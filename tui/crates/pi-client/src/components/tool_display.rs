@@ -19,10 +19,9 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::markdown::{should_truncate, text_to_lines, truncate_output, truncation_notice};
+use crate::styled::{BufferSnapshot, SnapshotSpan, SpanColor, SpanStyle};
 use pi_agent::tools::is_timeout_annotation;
-use pi_agent::{
-    BufferSnapshot, InstructionBlock, SnapshotSpan, SpanColor, SpanStyle, ToolInput, ToolOutput,
-};
+use pi_agent::{InstructionBlock, ToolInput, ToolOutput};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -1032,9 +1031,10 @@ mod tests {
     const TOL: ToolOutputLines = ToolOutputLines::DEFAULT;
     use crate::components::{DisplayRole, ToolRole};
     use crate::markdown::TRUNCATION_PREFIX;
+    use crate::styled::{DefaultColor, InlineStyle};
+    use crate::styled::{SnapshotLine, SnapshotSpan};
     use pi_agent::tools::{BASH_TOOL_NAME, READ_TOOL_NAME, TASK_TOOL_NAME};
-    use pi_agent::types::{DefaultColor, InlineStyle};
-    use pi_agent::{SnapshotLine, SnapshotSpan, TextOutput, ToolInput, ToolOutput};
+    use pi_agent::{TextOutput, ToolInput, ToolOutput};
     use test_case::test_case;
 
     fn test_rctx(width: u16) -> RenderCtx<'static> {

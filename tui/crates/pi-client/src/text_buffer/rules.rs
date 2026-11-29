@@ -16,7 +16,7 @@ use std::iter::repeat_with;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
-use pi_agent::SpanStyle;
+use crate::styled::SpanStyle;
 
 use super::decor::Decoration;
 use super::marks::Placed;

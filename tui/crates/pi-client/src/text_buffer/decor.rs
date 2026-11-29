@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use pi_agent::{SnapshotSpan, SpanStyle};
+use crate::styled::{SnapshotSpan, SpanStyle};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum VirtTextPos {

@@ -2,14 +2,13 @@
 //! highlighted, missing outputs fall back to plain text from `ToolResult`.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::tasks::{TaskClock, TaskOutcome, TaskParent, TaskStatus};
 use crate::components::input::Draft;
-use crate::components::messages::{ClickOutcome, MessagesPanel, PromptProgress, ScrollPos};
+use crate::components::messages::{ClickOutcome, MessagesPanel, ScrollPos};
 use crate::components::tool_display::append_annotation;
 use crate::components::{
     BackgroundBadge, BackgroundOutcome, DisplayMessage, DisplayRole, NoticeDetail, ToolRole,
@@ -18,11 +17,10 @@ use crate::components::{
 use crate::markdown::truncate_output;
 
 use crate::selection::{DocPos, RowPos, Selection};
-use pi_agent::tools::{MAIN_TASK_ID, ToolInvocation, ToolRegistry, WRITE_TOOL_NAME};
-use pi_agent::types::ALLOWED_BY;
+use pi_agent::tools::{MAIN_TASK_ID, ToolInvocation, ToolRegistry};
 use pi_agent::{
-    AgentEvent, BufferSnapshot, DisplayItem, SessionControl, SharedBuf, SteerKind, ToolDoneEvent,
-    ToolOutput, ToolStartEvent, display_order, observation_detail,
+    AgentEvent, DisplayItem, SessionControl, ToolDoneEvent, ToolOutput, ToolStartEvent,
+    display_order, observation_detail,
 };
 use pi_config::{ToolOutputLines, UiConfig};
 use pi_providers::{ContentBlock, ImageSource, Message, RequestOptions, Role, format_tokens};
@@ -38,15 +36,6 @@ pub(crate) const ERROR_TEXT: &str = "Error";
 pub(crate) const CANCELLED_TEXT: &str = "Cancelled";
 const COMPACTING_TEXT: &str = "Compacting...";
 pub(crate) const LOST_TEXT: &str = "Lost";
-/// One notice per streak: a wedged model can spend twenty nudges, and twenty
-/// identical bubbles bury the conversation they are about.
-const NUDGE_TEXT: &str = "Model stalled after tool calls, nudging...";
-const REWRITTEN_PREFIX: &str = "A plugin rewrote this message. The model got:";
-const DROPPED_PREFIX: &str = "A plugin kept this message from the model:";
-const CONTINUED_PREFIX: &str = "A plugin kept the agent going:";
-const COMPACT_DEFERRED_PREFIX: &str =
-    "A plugin paused an automatic compaction. The model was told:";
-const COMPACT_CONTINUED_PREFIX: &str = "A plugin told the model after the compaction:";
 pub(crate) const INBOX_DROPPED_SUFFIX: &str =
     " queued message(s) dropped: the subagent finished first";
 
@@ -172,17 +161,13 @@ impl Chat {
 
     /// A run is working from any event of its own to its `Done` or `Error`.
     /// A run woken by a moved call's result opens without a prompt, so no
-    /// single event marks the start. What trails a run, its transcript, its
-    /// close and frozen renders, says nothing either way. Only a plugin task
-    /// goes idle, but any run's own event means it no longer waits on auth.
+    /// single event marks the start. What trails a run, its close, says nothing
+    /// either way. Only a plugin task goes idle, but any run's own event means
+    /// it no longer waits on auth.
     pub(crate) fn track_run(&mut self, event: &AgentEvent) {
         let idle = match event {
             AgentEvent::Done { .. } | AgentEvent::Error { .. } => true,
-            AgentEvent::SubagentHistory { .. }
-            | AgentEvent::StreamClosed
-            | AgentEvent::ToolSnapshot { .. }
-            | AgentEvent::ToolHeaderSnapshot { .. }
-            | AgentEvent::LiveToolBuf { .. } => return,
+            AgentEvent::StreamClosed => return,
             _ => false,
         };
         self.auth_parked = false;
@@ -195,7 +180,7 @@ impl Chat {
         self.pending_turn_usage = Some(usage);
     }
 
-    pub fn handle_event(&mut self, event: AgentEvent, plan_path: Option<&Path>) -> ChatEventResult {
+    pub fn handle_event(&mut self, event: AgentEvent) -> ChatEventResult {
         match event {
             AgentEvent::ThinkingDelta { text } => {
                 self.messages_panel.clear_prompt_progress();
@@ -219,19 +204,8 @@ impl Chat {
                 self.messages_panel.tool_output(&id, &content)
             }
             AgentEvent::ToolDone(e) => {
-                let plan_write = plan_path.filter(|pp| e.wrote_to(pp));
-                let is_full_write = &*e.tool == WRITE_TOOL_NAME;
                 self.running_calls.retain(|call| call.id != e.id);
                 self.messages_panel.tool_done(*e);
-                if let Some(pp) = plan_write {
-                    let content = if is_full_write {
-                        std::fs::read_to_string(pp).unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    self.messages_panel
-                        .push(DisplayMessage::plan(content, pp.display().to_string()));
-                }
             }
             AgentEvent::TurnComplete(turn) => {
                 for block in turn.message.content {
@@ -278,14 +252,8 @@ impl Chat {
             // The App takes these before they reach a chat.
             AgentEvent::QueueItemConsumed { .. }
             | AgentEvent::PermissionRequest { .. }
-            | AgentEvent::AuthRequired
             | AgentEvent::Retry { .. } => {}
             AgentEvent::QueueDrained => {}
-            AgentEvent::ToolMovable { id, movable } => {
-                self.messages_panel.set_tool_movable(&id, movable);
-            }
-            // Parts belong to `/tasks`, which the App keeps, never to a transcript.
-            AgentEvent::ToolParts { .. } => {}
             AgentEvent::Done { .. } => {
                 self.messages_panel.flush();
                 return ChatEventResult::Done;
@@ -294,81 +262,12 @@ impl Chat {
                 self.messages_panel.flush();
                 return ChatEventResult::Error(message);
             }
-            AgentEvent::Steered { kind, text } => {
-                let prefix = match kind {
-                    SteerKind::MessageRewritten => REWRITTEN_PREFIX,
-                    SteerKind::MessageDropped => DROPPED_PREFIX,
-                    SteerKind::Continued => CONTINUED_PREFIX,
-                    SteerKind::CompactDeferred => COMPACT_DEFERRED_PREFIX,
-                    SteerKind::CompactContinued => COMPACT_CONTINUED_PREFIX,
-                };
-                self.messages_panel.flush();
-                self.messages_panel.push(DisplayMessage::new(
-                    DisplayRole::Assistant,
-                    format!("{prefix}\n\n{text}"),
-                ));
-            }
-            AgentEvent::AllowedByPlugin { id, plugin } => self
-                .messages_panel
-                .annotate_tool(&id, &format!("{ALLOWED_BY} {plugin}")),
-            AgentEvent::ToolSnapshot {
-                id,
-                snapshot,
-                theme_gen,
-            } => {
-                self.messages_panel.tool_snapshot(&id, snapshot, theme_gen);
-            }
-            AgentEvent::ToolHeaderSnapshot {
-                id,
-                snapshot,
-                theme_gen,
-            } => {
-                self.messages_panel
-                    .tool_header_snapshot(&id, snapshot, theme_gen);
-            }
-            AgentEvent::Nudge => {
-                self.messages_panel.flush();
-                if self.messages_panel.last_message_text() != NUDGE_TEXT {
-                    self.messages_panel.push(DisplayMessage::new(
-                        DisplayRole::Assistant,
-                        NUDGE_TEXT.into(),
-                    ));
-                }
-            }
             AgentEvent::Notice { text } => {
                 self.messages_panel.flush();
                 self.messages_panel
                     .push(DisplayMessage::new(DisplayRole::Notice, text));
             }
-            AgentEvent::ObservationLine {
-                text,
-                detail,
-                markdown,
-                end,
-            } => {
-                self.messages_panel.flush();
-                self.messages_panel.push(task_notice(
-                    text,
-                    detail.map(|text| NoticeDetail { text, markdown }),
-                    end.map(BackgroundOutcome::from),
-                ));
-            }
-            AgentEvent::SubagentHistory { .. } | AgentEvent::StreamClosed => {}
-            AgentEvent::LiveToolBuf { id, body } => {
-                self.messages_panel.register_live_buf(id, body);
-            }
-            AgentEvent::PromptProgress {
-                processed,
-                total,
-                cache,
-            } => {
-                self.messages_panel
-                    .set_prompt_progress((processed < total).then_some(PromptProgress {
-                        processed,
-                        total,
-                        cache,
-                    }));
-            }
+            AgentEvent::StreamClosed => {}
         }
         ChatEventResult::Continue
     }
@@ -462,30 +361,6 @@ impl Chat {
 
     pub fn toggle_click(&mut self, row: u16, area: Rect) -> ClickOutcome {
         self.messages_panel.toggle_click(row, area)
-    }
-
-    pub fn has_tool(&self, tool_id: &str) -> bool {
-        self.messages_panel.has_tool(tool_id)
-    }
-
-    pub fn tool_snapshot(
-        &mut self,
-        tool_id: &str,
-        snapshot: BufferSnapshot,
-        theme_gen: Option<u64>,
-    ) {
-        self.messages_panel
-            .tool_snapshot(tool_id, snapshot, theme_gen);
-    }
-
-    pub fn tool_header_snapshot(
-        &mut self,
-        tool_id: &str,
-        snapshot: BufferSnapshot,
-        theme_gen: Option<u64>,
-    ) {
-        self.messages_panel
-            .tool_header_snapshot(tool_id, snapshot, theme_gen);
     }
 
     pub fn stream_reset(&mut self) {
@@ -634,16 +509,8 @@ impl Chat {
         self.messages_panel.tool_message(tool_id)
     }
 
-    pub(crate) fn live_buf(&self, tool_id: &str) -> Option<Arc<SharedBuf>> {
-        self.messages_panel.live_buf(tool_id)
-    }
-
     pub(crate) fn tool_name(&self, tool_id: &str) -> Option<Arc<str>> {
         self.messages_panel.tool_name(tool_id)
-    }
-
-    pub(crate) fn register_live_buf(&mut self, tool_id: String, buf: Arc<SharedBuf>) {
-        self.messages_panel.register_live_buf(tool_id, buf);
     }
 
     pub(crate) fn settle_tool(&mut self, tool_id: &str, status: ToolStatus) {
@@ -723,11 +590,6 @@ impl Chat {
     #[cfg(test)]
     pub fn last_message_text(&self) -> &str {
         self.messages_panel.last_message_text()
-    }
-
-    #[cfg(test)]
-    pub fn last_message_is_plan(&self) -> bool {
-        self.messages_panel.last_message_is_plan()
     }
 
     #[cfg(test)]
@@ -1069,7 +931,6 @@ mod tests {
                 context_size: None,
                 context_window: 0,
             })),
-            None,
         );
         let image_index = usize::from(!text.is_empty());
         assert_eq!(chat.message_count(), image_index + 1);
@@ -1098,15 +959,6 @@ mod tests {
     }
 
     fn tool_done(id: &str, tool: &str, output: ToolOutput) -> AgentEvent {
-        tool_done_with_written_path(id, tool, output, None)
-    }
-
-    fn tool_done_with_written_path(
-        id: &str,
-        tool: &str,
-        output: ToolOutput,
-        written_path: Option<String>,
-    ) -> AgentEvent {
         AgentEvent::ToolDone(Box::new(ToolDoneEvent {
             call: None,
             id: id.into(),
@@ -1114,25 +966,9 @@ mod tests {
             output: Arc::new(output),
             is_error: false,
             annotation: None,
-            written_path,
+            written_path: None,
             backgrounded: false,
         }))
-    }
-
-    fn write_output(path: &str) -> (ToolOutput, Option<String>) {
-        (
-            ToolOutput::Plain(format!("wrote 42 bytes to {path}").into()),
-            Some(path.to_owned()),
-        )
-    }
-
-    fn edit_output(path: &str) -> ToolOutput {
-        ToolOutput::Diff {
-            path: path.into(),
-            before: String::new(),
-            after: String::new(),
-            summary: String::new(),
-        }
     }
 
     fn empty_outputs() -> HashMap<String, Arc<ToolOutput>> {
@@ -1171,95 +1007,19 @@ mod tests {
     }
 
     fn text_delta(chat: &mut Chat, text: &str) {
-        chat.handle_event(AgentEvent::TextDelta { text: text.into() }, None);
+        chat.handle_event(AgentEvent::TextDelta { text: text.into() });
     }
 
     #[test]
     fn tool_lifecycle() {
         let mut chat = chat();
-        chat.handle_event(tool_start("t1", "bash"), None);
+        chat.handle_event(tool_start("t1", "bash"));
         assert_eq!(chat.in_progress_count(), 1);
 
         chat.handle_event(
             tool_done("t1", "bash", ToolOutput::Plain("ok".into())),
-            None,
         );
         assert_eq!(chat.in_progress_count(), 0);
-    }
-
-    /// The call never opened a prompt, so the row is the only place the user
-    /// learns something let it through. A code_execution run marks its row
-    /// once per inner call, and the row needs to say it only once.
-    #[test]
-    fn a_call_a_plugin_allowed_is_marked_on_its_row_once() {
-        const PLUGIN: &str = "automode";
-        let mut chat = chat();
-        chat.handle_event(tool_start("t1", "code_execution"), None);
-        for _ in 0..2 {
-            chat.handle_event(
-                AgentEvent::AllowedByPlugin {
-                    id: "t1".into(),
-                    plugin: PLUGIN.into(),
-                },
-                None,
-            );
-        }
-        let row = chat.message_at(0).expect("the tool row");
-        assert_eq!(
-            row.annotation.as_deref(),
-            Some(format!("{ALLOWED_BY} {PLUGIN}").as_str())
-        );
-    }
-
-    #[test]
-    fn plan_write_renders_file_content() {
-        let mut chat = chat();
-        let dir = tempfile::tempdir().unwrap();
-        let plan_path = dir.path().join("plan.md");
-        std::fs::write(&plan_path, "# My Plan\n\n- Step 1").unwrap();
-        let plan_str = plan_path.to_str().unwrap();
-
-        chat.handle_event(tool_start("w1", "write"), Some(plan_path.as_path()));
-        let (output, wp) = write_output(plan_str);
-        chat.handle_event(
-            tool_done_with_written_path("w1", "write", output, wp),
-            Some(plan_path.as_path()),
-        );
-
-        assert!(chat.last_message_is_plan());
-        let last = chat.last_message_text();
-        assert!(last.contains("# My Plan"));
-    }
-
-    #[test]
-    fn plan_write_ignores_different_path() {
-        let mut chat = chat();
-        let plan_path = Path::new("/plans/123.md");
-        chat.handle_event(tool_start("w1", "write"), Some(plan_path));
-        let (output, wp) = write_output("src/main.rs");
-        chat.handle_event(
-            tool_done_with_written_path("w1", "write", output, wp),
-            Some(plan_path),
-        );
-        assert!(!chat.last_message_is_plan());
-    }
-
-    #[test]
-    fn plan_edit_shows_path_only() {
-        let mut chat = chat();
-        let dir = tempfile::tempdir().unwrap();
-        let plan_path = dir.path().join("plan.md");
-        std::fs::write(&plan_path, "# My Plan\n\n- Step 1").unwrap();
-        let plan_str = plan_path.to_str().unwrap();
-
-        chat.handle_event(tool_start("e1", "edit"), Some(plan_path.as_path()));
-        chat.handle_event(
-            tool_done("e1", "edit", edit_output(plan_str)),
-            Some(plan_path.as_path()),
-        );
-
-        assert!(chat.last_message_is_plan());
-        assert!(chat.last_message_text().is_empty());
     }
 
     #[test]
@@ -1558,7 +1318,6 @@ mod tests {
             AgentEvent::ThinkingDelta {
                 text: COMPACTION_THINKING.into(),
             },
-            None,
         );
         if automatic {
             chat.handle_event(
@@ -1566,11 +1325,10 @@ mod tests {
                     context_size: 0,
                     context_window: 0,
                 },
-                None,
             );
         }
 
-        chat.handle_event(AgentEvent::CompactionStarted, None);
+        chat.handle_event(AgentEvent::CompactionStarted);
 
         assert!(chat.streaming_text_is_empty());
         assert!(chat.streaming_thinking_is_empty());
@@ -1593,13 +1351,12 @@ mod tests {
         expected: &str,
     ) {
         let mut chat = chat();
-        chat.handle_event(AgentEvent::CompactionStarted, None);
+        chat.handle_event(AgentEvent::CompactionStarted);
         text_delta(&mut chat, COMPACTION_SUMMARY);
         chat.handle_event(
             AgentEvent::ThinkingDelta {
                 text: COMPACTION_THINKING.into(),
             },
-            None,
         );
         assert!(!chat.streaming_text_is_empty());
         assert!(!chat.streaming_thinking_is_empty());
@@ -1612,7 +1369,6 @@ mod tests {
                 summary: COMPACTION_SUMMARY.into(),
                 duration_ms,
             },
-            None,
         );
         assert!(chat.streaming_text_is_empty());
         assert!(chat.streaming_thinking_is_empty());
@@ -1637,10 +1393,10 @@ mod tests {
     #[test_case(AgentEvent::Done { usage: Default::default(), cost: None, list_cost: None, context_size: 0, context_window: 0, num_turns: 0, reason: DoneReason::Cancelled } ; "cancelled")]
     fn interrupted_compaction_has_no_success_notice(ending: AgentEvent) {
         let mut chat = chat();
-        chat.handle_event(AgentEvent::CompactionStarted, None);
+        chat.handle_event(AgentEvent::CompactionStarted);
         text_delta(&mut chat, COMPACTION_SUMMARY);
 
-        chat.handle_event(ending, None);
+        chat.handle_event(ending);
 
         assert!(chat.streaming_text_is_empty());
         assert_eq!(
@@ -1772,8 +1528,6 @@ mod tests {
     /// Once its run ends, only another run brings a task back. A woken run
     /// opens with no prompt, and what trails a run says nothing of the next.
     #[test_case(AgentEvent::TextDelta { text: USER_TEXT.into() }, TaskStatus::Working ; "a_run_streams")]
-    #[test_case(AgentEvent::ObservationLine { text: USER_TEXT.into(), detail: None, markdown: false, end: None }, TaskStatus::Working ; "a_woken_run_lands_its_notice")]
-    #[test_case(AgentEvent::SubagentHistory { tool_use_id: TASK_ID.into(), messages: Vec::new() }, TaskStatus::Idle ; "transcript_trails_the_run")]
     #[test_case(AgentEvent::StreamClosed, TaskStatus::Idle ; "close_trails_the_run")]
     fn only_a_run_event_brings_an_idle_task_back(event: AgentEvent, status: TaskStatus) {
         let mut sub = subagent_chat();
@@ -1788,30 +1542,5 @@ mod tests {
         sub.track_run(&event);
 
         assert_eq!(sub.task_status(), status);
-    }
-
-    const STEER_TEXT: &str = "keep going";
-
-    #[test_case(SteerKind::MessageRewritten, REWRITTEN_PREFIX ; "message_rewritten")]
-    #[test_case(SteerKind::MessageDropped, DROPPED_PREFIX ; "message_dropped")]
-    #[test_case(SteerKind::Continued, CONTINUED_PREFIX ; "continued")]
-    #[test_case(SteerKind::CompactDeferred, COMPACT_DEFERRED_PREFIX ; "compact_deferred")]
-    #[test_case(SteerKind::CompactContinued, COMPACT_CONTINUED_PREFIX ; "compact_continued")]
-    fn steered_shows_one_prefixed_assistant_message(kind: SteerKind, prefix: &str) {
-        let mut chat = chat();
-        chat.handle_event(
-            AgentEvent::Steered {
-                kind,
-                text: STEER_TEXT.into(),
-            },
-            None,
-        );
-        assert_eq!(chat.message_count(), 1);
-        let text = chat.last_message_text();
-        assert!(
-            text.starts_with(prefix) && text.ends_with(STEER_TEXT),
-            "{text}"
-        );
-        assert_eq!(chat.last_message_role(), Some(&DisplayRole::Assistant));
     }
 }

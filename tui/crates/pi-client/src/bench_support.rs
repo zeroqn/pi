@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use pi_agent::McpSnapshotReader;
 use pi_agent::permissions::PermissionManager;
-use pi_agent::{McpSnapshotReader, SnapshotSpan, SpanStyle};
 use pi_config::{PermissionsConfig, ProjectConfig, UiConfig};
 use pi_providers::{Model, ModelTier};
 use pi_storage::StateDir;
@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::components::streaming_content::StreamingContent;
 use crate::components::tool_display::{RoleStyle, assistant_style, thinking_style};
 use crate::storage_writer::StorageWriter;
+use crate::styled::{SnapshotSpan, SpanStyle};
 use crate::text_buffer::{Decoration, Mark, VirtTextPos};
 
 const CWD: &str = "/tmp";

@@ -6,15 +6,12 @@ use pi_providers::{TokenUsage, add_cost};
 use pi_storage::sessions::StoredTokenUsage;
 
 use super::{
-    AUTH_EXPIRED_MSG, App, ERROR_BUBBLE_MAX_CHARS, ExitOnDone, MAIN_CHAT, MISSING_TOOL_COMPLETION,
-    Mode, PlanTrigger,
+    App, ERROR_BUBBLE_MAX_CHARS, ExitOnDone, MAIN_CHAT, MISSING_TOOL_COMPLETION, Mode, PlanTrigger,
 };
 use crate::app::tasks::{TaskClock, TaskOutcome, TaskParent};
 use crate::chat::{Chat, ChatEventResult, DONE_TEXT, ERROR_TEXT};
 use crate::components::permission_prompt::ProjectAnswers;
-use crate::components::{
-    BackgroundOutcome, DisplayMessage, DisplayRole, ExitRequest, RetryInfo, Status,
-};
+use crate::components::{DisplayMessage, DisplayRole, ExitRequest, RetryInfo, Status};
 use crate::markdown::TRUNCATION_PREFIX;
 
 fn cap_error_text(message: &str) -> String {
@@ -27,13 +24,10 @@ fn cap_error_text(message: &str) -> String {
 /// The task an event belongs to: a transcript names it itself, every other
 /// event through its subagent stamp.
 fn task_id_of(envelope: &Envelope) -> Option<&str> {
-    match &envelope.event {
-        AgentEvent::SubagentHistory { tool_use_id, .. } => Some(tool_use_id.as_str()),
-        _ => envelope
-            .subagent
-            .as_ref()
-            .map(|s| s.parent_tool_use_id.as_str()),
-    }
+    envelope
+        .subagent
+        .as_ref()
+        .map(|s| s.parent_tool_use_id.as_str())
 }
 
 fn started_by(info: &SubagentInfo) -> Option<TaskParent> {
@@ -92,12 +86,6 @@ impl App {
     /// Run-scoped delivery for the tab's own agent: stale runs are dropped,
     /// the rest goes to [`Self::deliver`].
     pub(super) fn handle_agent_event(&mut self, envelope: Envelope) {
-        // Taken before the run check, since a moved call keeps reporting
-        // after its turn ended.
-        if let AgentEvent::ToolParts { id, parts } = envelope.event {
-            self.set_parts(id, parts);
-            return;
-        }
         // What an adopted subagent sent before its call moved belongs to its
         // task, not to the run, and may land after the next run started.
         if let Some(plugin) = task_id_of(&envelope).and_then(|id| self.task_plugin(id)) {
@@ -105,18 +93,6 @@ impl App {
             return;
         }
         if envelope.run_id != self.run_id && !self.is_racing_receipt(&envelope) {
-            // A snapshot dropped here degrades the tool body to llm_output.
-            if let AgentEvent::ToolSnapshot { id, .. }
-            | AgentEvent::ToolHeaderSnapshot { id, .. }
-            | AgentEvent::LiveToolBuf { id, .. } = &envelope.event
-            {
-                tracing::debug!(
-                    tool_id = %id,
-                    event_run_id = envelope.run_id,
-                    current_run_id = self.run_id,
-                    "tool render event dropped: stale run_id"
-                );
-            }
             return;
         }
         self.deliver(envelope, None);
@@ -137,7 +113,7 @@ impl App {
     /// the session outlives turns, Esc and rewinds, so the only gate is the
     /// chat session, which the event loop already matched.
     pub(crate) fn deliver(&mut self, envelope: Envelope, plugin: Option<Arc<str>>) {
-        let Some(envelope) = self.route_outside_chats(envelope, plugin.is_some()) else {
+        let Some(envelope) = self.route_outside_chats(envelope) else {
             return;
         };
 
@@ -154,14 +130,14 @@ impl App {
             None => MAIN_CHAT,
         };
         if is_plugin_task && matches!(envelope.event, AgentEvent::StreamClosed) {
-            self.close_plugin_task(chat_idx, subagent_id.as_deref());
+            self.close_plugin_task(chat_idx);
             return;
         }
         let event = envelope.event;
         self.chats[chat_idx].track_run(&event);
 
         if let AgentEvent::ToolDone(ref done) = event {
-            self.record_tool_done(chat_idx, done);
+            self.record_tool_done(done);
         }
 
         if let AgentEvent::Retry {
@@ -206,68 +182,11 @@ impl App {
         }
     }
 
-    /// What never reaches a chat's stream: events of a deleted task, a
-    /// closed transcript, and a moved call's final result. Hands the
-    /// envelope back for everything else.
-    fn route_outside_chats(&mut self, envelope: Envelope, from_plugin: bool) -> Option<Envelope> {
+    /// What never reaches a chat's stream: events of a deleted task. Hands
+    /// the envelope back for everything else.
+    fn route_outside_chats(&mut self, envelope: Envelope) -> Option<Envelope> {
         if task_id_of(&envelope).is_some_and(|id| self.deleted_tasks.contains(id)) {
             return None;
-        }
-
-        if let AgentEvent::SubagentHistory {
-            tool_use_id,
-            messages,
-        } = envelope.event
-        {
-            // Workflow sessions use synthetic ids that no ToolDone will match,
-            // so we finish them here on SubagentHistory. This event only knows
-            // that the transcript closed, so say Unknown and leave the verdict
-            // to the ToolDone that follows elsewhere. A plugin task is never in
-            // `chat_index`, and rightly stays open here: it writes its
-            // transcript after every prompt, and its close is `StreamClosed`.
-            if let Some(&sub_idx) = self.chat_index.get(tool_use_id.as_str()) {
-                self.chats[sub_idx].mark_finished(TaskOutcome::Unknown, DONE_TEXT);
-            }
-            self.state
-                .session_mut()
-                .set_subagent_messages(tool_use_id, messages, |m| {
-                    m.tool_uses().map(|(id, _, _)| id.to_owned()).collect()
-                });
-            return None;
-        }
-
-        // A moved call's final result names the call, and the envelope names
-        // no task or that same one. It ends the task and never reaches
-        // history: the receipt is what the model got for that call. A
-        // `ToolDone` inside another task's session is that session's own row.
-        if from_plugin
-            && let AgentEvent::ToolDone(done) = &envelope.event
-            && envelope
-                .subagent
-                .as_ref()
-                .is_none_or(|s| s.parent_tool_use_id == done.id)
-        {
-            match self.chat_of_task(&done.id) {
-                Ok(idx) if idx != MAIN_CHAT && self.chats[idx].plugin.is_some() => {
-                    self.finish_background_call(idx, envelope.event);
-                    return None;
-                }
-                // A subagent's tab is the turn's until the receipt adopts it,
-                // and the turn may have ended it by then. The result waits so
-                // the adoption can tell, see `App::adopt_subagent`.
-                Ok(idx) if idx != MAIN_CHAT => {
-                    self.early_finals.insert(done.id.clone(), envelope.event);
-                    return None;
-                }
-                // A deleted tab's receipt never comes back to claim it.
-                Err(_) if envelope.subagent.is_none() => {
-                    if !self.deleted_tasks.contains(&done.id) {
-                        self.early_finals.insert(done.id.clone(), envelope.event);
-                    }
-                    return None;
-                }
-                _ => {}
-            }
         }
         Some(envelope)
     }
@@ -275,20 +194,16 @@ impl App {
     /// The session is gone. If Esc already ended the task, its `Error`
     /// stays. A close mid-prompt leaves tools without a result, and nothing
     /// after this would settle them. The close knows no verdict, so the final
-    /// result of an adopted subagent's call can still refine it, and its
-    /// badge.
-    fn close_plugin_task(&mut self, chat_idx: usize, subagent_id: Option<&str>) {
+    /// result of an adopted subagent's call can still refine it.
+    fn close_plugin_task(&mut self, chat_idx: usize) {
         let chat = &mut self.chats[chat_idx];
         chat.cancel_in_progress();
         if !chat.is_finished() {
             chat.mark_finished(TaskOutcome::Unknown, DONE_TEXT);
-            if let Some(id) = subagent_id {
-                self.set_badge_outcome(id, BackgroundOutcome::Done);
-            }
         }
     }
 
-    fn record_tool_done(&mut self, chat_idx: usize, done: &ToolDoneEvent) {
+    fn record_tool_done(&mut self, done: &ToolDoneEvent) {
         if self.state.mode == Mode::Plan
             && self.state.plan.path().is_some_and(|pp| done.wrote_to(pp))
         {
@@ -297,11 +212,7 @@ impl App {
         self.state
             .session_mut()
             .insert_tool_output(done.id.clone(), done.output.clone());
-        // A receipt does not end the subagent behind it: the call goes
-        // on, and adopting its chat takes it off the turn first.
-        if done.backgrounded {
-            self.open_background_call(chat_idx, done);
-        } else if let Some(&sub_idx) = self.chat_index.get(&done.id) {
+        if let Some(&sub_idx) = self.chat_index.get(&done.id) {
             let (outcome, text) = if done.is_error {
                 (TaskOutcome::Error, ERROR_TEXT)
             } else {
@@ -343,8 +254,8 @@ impl App {
     }
 
     /// The events that ask the App rather than the chat for something: a
-    /// queued message going out, a permission prompt, a login. Hands any
-    /// other event back for the chat.
+    /// queued message going out, a permission prompt. Hands any other event
+    /// back for the chat.
     fn answer_request(
         &mut self,
         chat_idx: usize,
@@ -378,32 +289,9 @@ impl App {
                     );
                 });
             }
-            AgentEvent::AuthRequired => self.park_for_auth(chat_idx),
             event => return Some(event),
         }
         None
-    }
-
-    fn park_for_auth(&mut self, chat_idx: usize) {
-        self.chats[chat_idx].push(DisplayMessage::new(
-            DisplayRole::Error,
-            AUTH_EXPIRED_MSG.into(),
-        ));
-        if self.answer_channel(chat_idx).is_none() {
-            return;
-        }
-        if chat_idx != MAIN_CHAT {
-            self.main_chat().push(DisplayMessage::new(
-                DisplayRole::Error,
-                AUTH_EXPIRED_MSG.into(),
-            ));
-        }
-        let park = |app: &mut Self| app.chats[chat_idx].auth_parked = true;
-        if self.chats[chat_idx].plugin.is_none() {
-            self.open_prompt(park);
-        } else {
-            park(self);
-        }
     }
 
     /// Either way the prompt has returned, and the session waits for the next

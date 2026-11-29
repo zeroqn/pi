@@ -11,10 +11,10 @@ use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::plugin_types::{InputMarks, TextEdit};
+use crate::styled::{SnapshotSpan, SpanStyle};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastrand::Rng;
-use pi_agent::{SnapshotSpan, SpanStyle};
-use crate::plugin_types::{InputMarks, TextEdit};
 
 use super::test_support::text_edit;
 use super::{

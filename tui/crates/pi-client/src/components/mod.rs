@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pi_agent::AgentInput;
-use pi_agent::{BufferSnapshot, TaskEnd, ToolDoneEvent, ToolInput, ToolOutput};
+use pi_agent::{TaskEnd, ToolDoneEvent, ToolInput, ToolOutput};
 use pi_providers::{ImageSource, Message, ModelTier};
 use ratatui::Frame;
 use ratatui::buffer::{Buffer, CellWidth};
@@ -40,6 +40,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::OpenSession;
+use crate::styled::BufferSnapshot;
 
 pub(crate) use pi_providers::IMAGE_PLACEHOLDER;
 

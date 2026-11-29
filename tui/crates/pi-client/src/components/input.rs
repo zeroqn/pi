@@ -878,10 +878,10 @@ mod tests {
     use crate::components::scrollbar::SCROLLBAR_THUMB;
     use crate::components::tool_display::resolve_span_style;
     use crate::decor_worker;
+    use crate::styled::InlineStyle;
+    use crate::styled::{SnapshotSpan, SpanColor, SpanStyle};
     use crate::text_buffer::test_support::{mark_ranges, text_edit};
     use crate::text_buffer::{Decoration, INPUT_REPLACED_ERR, Reveal, RuleSet, VirtTextPos};
-    use pi_agent::types::InlineStyle;
-    use pi_agent::{SnapshotSpan, SpanColor, SpanStyle};
     use pi_providers::ImageMediaType;
     use ratatui::layout::{Position, Rect};
     use std::ops::Range;

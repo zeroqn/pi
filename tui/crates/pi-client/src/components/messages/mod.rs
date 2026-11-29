@@ -12,7 +12,7 @@ use super::tool_display::{
     MOVABLE_HINT, RenderCtx, RoleStyle, ToolLines, append_annotation, append_right_info,
     assistant_style, build_instructions_lines, build_tool_lines, done_style, error_style,
     format_timestamp_now, hint_columns, instructions_search_text, notice_style, outcome_glyph,
-    replace_header, search_text_for, thinking_style, truncate_to_header, user_style,
+    search_text_for, thinking_style, truncate_to_header, user_style,
 };
 use super::{
     BackgroundBadge, BackgroundOutcome, DisplayMessage, DisplayRole, IMAGE_PLACEHOLDER,
@@ -30,7 +30,7 @@ use crate::update;
 use pi_config::{ClockFormat, ThinkingLines, ToolOutputLines, UiConfig};
 use ratatui_image::picker::Picker;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,8 +39,7 @@ use super::scrollbar::{self, render_vertical_scrollbar};
 use super::streaming_content::StreamingContent;
 use super::thinking;
 use pi_agent::{
-    BufWatch, BufferSnapshot, ImageSource, InstructionBlock, NO_FILES_FOUND,
-    SharedBuf, ToolDoneEvent, ToolOutput, ToolStartEvent,
+    ImageSource, InstructionBlock, NO_FILES_FOUND, ToolDoneEvent, ToolOutput, ToolStartEvent,
 };
 use pi_storage::id::{MakiId, SessionRef};
 
@@ -48,9 +47,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use crate::repaint::{Cadence, Dirty};
-use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use tracing::warn;
 
 const REFLOW_MARGIN_VIEWPORTS: u32 = 1;
 /// How far outside the drawn range an image keeps its encoded protocol.
@@ -72,13 +69,6 @@ pub enum ClickOutcome {
     MoveCall(String),
 }
 
-#[derive(Clone, Copy)]
-pub struct PromptProgress {
-    pub processed: u32,
-    pub total: u32,
-    pub cache: u32,
-}
-
 pub struct MessagesPanel {
     messages: Vec<DisplayMessage>,
     streaming_thinking: StreamingContent,
@@ -98,19 +88,12 @@ pub struct MessagesPanel {
     idle_splash: Splash,
     accent: ColorTransition,
     expanded_tools: HashMap<String, SectionFlags>,
-    /// Bufs of rows that stream, kept apart from `watched_bufs` by
-    /// [`Self::sync_buf`] alone.
-    live_bufs: HashMap<String, BufWatch>,
-    /// Bufs of finished tools we keep polling, so their snapshots keep
-    /// updating and a moved call can hand its buf to its task tab.
-    watched_bufs: VecDeque<(String, BufWatch)>,
     tool_output_lines: ToolOutputLines,
     thinking_lines: ThinkingLines,
     /// The reader's click on the live thinking, handed to its message by
     /// [`Self::flush_thinking`].
     live_thinking_expanded: bool,
     clock_format: ClockFormat,
-    prompt_progress: Option<PromptProgress>,
     /// The chat this panel shows.
     session_id: Option<SessionRef>,
     task_id: Option<Arc<str>>,
@@ -153,13 +136,10 @@ impl MessagesPanel {
             idle_splash: Splash::new(ui_config.splash_animation),
             accent: ColorTransition::new(theme::current().mode_build),
             expanded_tools: HashMap::new(),
-            live_bufs: HashMap::new(),
-            watched_bufs: VecDeque::new(),
             tool_output_lines: ui_config.tool_output_lines,
             thinking_lines: ui_config.thinking_lines,
             live_thinking_expanded: false,
             clock_format: ui_config.clock_format,
-            prompt_progress: None,
             session_id: None,
             task_id: None,
             live_start: 0,
@@ -202,8 +182,6 @@ impl MessagesPanel {
         self.messages = msgs;
         self.cache.clear();
         self.expanded_tools.clear();
-        self.live_bufs.clear();
-        self.watched_bufs.clear();
         self.highlight_segment = None;
         self.live_thinking_expanded = false;
     }
@@ -293,7 +271,6 @@ impl MessagesPanel {
                 msg.background = Some(BackgroundBadge::moved(&event));
             }
         }
-        let had_buf = self.sync_buf(&event.id);
         let max_output_lines = self.tool_output_lines.get(&event.tool);
         let Some(msg) = self.find_tool_msg_mut(&event.id) else {
             return;
@@ -312,16 +289,6 @@ impl MessagesPanel {
             ToolOutput::Plain(text) | ToolOutput::Markdown(text) | ToolOutput::ReadDir(text)
                 if msg.render_snapshot.is_none() =>
             {
-                if had_buf && !event.backgrounded {
-                    // The plugin streamed a body buf but no snapshot ever
-                    // landed: this is the raw llm_output glitch users report.
-                    warn!(
-                        tool_id = %event.id,
-                        tool = %event.tool,
-                        is_error = event.is_error,
-                        "live buf had no snapshot at tool_done; falling back to llm_output"
-                    );
-                }
                 let tr = truncate_output(&text.text, max_output_lines);
                 msg.truncated_lines = tr.skipped;
                 if !tr.kept.is_empty() {
@@ -345,16 +312,10 @@ impl MessagesPanel {
                 tool.status = status;
             }
         });
-        self.sync_buf(tool_id);
-    }
-
-    pub fn set_tool_movable(&mut self, tool_id: &str, movable: bool) {
-        self.update_tool(tool_id, |msg| msg.movable = movable);
     }
 
     pub fn set_tool_background(&mut self, tool_id: &str, badge: BackgroundBadge) {
         self.update_tool(tool_id, |msg| msg.background = Some(badge));
-        self.sync_buf(tool_id);
     }
 
     pub fn set_background_outcome(&mut self, tool_id: &str, outcome: BackgroundOutcome) {
@@ -363,7 +324,6 @@ impl MessagesPanel {
                 badge.outcome = Some(outcome);
             }
         });
-        self.sync_buf(tool_id);
     }
 
     pub fn has_background_badge(&self, tool_id: &str) -> bool {
@@ -390,46 +350,12 @@ impl MessagesPanel {
         }
     }
 
-    /// The buf a running tool streams into, live or still watched.
-    pub fn live_buf(&self, tool_id: &str) -> Option<Arc<SharedBuf>> {
-        self.live_bufs
-            .get(tool_id)
-            .or_else(|| {
-                self.watched_bufs
-                    .iter()
-                    .find_map(|(id, watch)| (id == tool_id).then_some(watch))
-            })
-            .map(|watch| Arc::clone(watch.buf()))
-    }
-
     pub fn update_tool_summary(&mut self, tool_id: &str, summary: &str) {
         self.update_tool(tool_id, |msg| msg.text = summary.to_owned());
     }
 
-    pub fn annotate_tool(&mut self, tool_id: &str, note: &str) {
-        self.update_tool(tool_id, |msg| append_annotation(&mut msg.annotation, note));
-    }
-
     pub fn has_tool(&self, tool_id: &str) -> bool {
         self.find_tool_msg(tool_id).is_some()
-    }
-
-    pub fn tool_snapshot(
-        &mut self,
-        tool_id: &str,
-        snapshot: BufferSnapshot,
-        theme_gen: Option<u64>,
-    ) {
-        self.store_snapshot(tool_id, snapshot, false, theme_gen);
-    }
-
-    pub fn tool_header_snapshot(
-        &mut self,
-        tool_id: &str,
-        snapshot: BufferSnapshot,
-        theme_gen: Option<u64>,
-    ) {
-        self.store_snapshot(tool_id, snapshot, true, theme_gen);
     }
 
     /// A subagent stamps its own cumulative usage on the task header, and that
@@ -541,9 +467,6 @@ impl MessagesPanel {
             .collect();
 
         for id in &affected_ids {
-            // The stale-run_id filter drops these tools' ToolDone events,
-            // so their bufs settle here.
-            self.sync_buf(id);
             self.rebuild_tool_segment(id);
         }
     }
@@ -603,17 +526,8 @@ impl MessagesPanel {
         })
     }
 
-    pub fn set_prompt_progress(&mut self, progress: Option<PromptProgress>) {
-        self.prompt_progress = progress;
-    }
-
-    pub fn clear_prompt_progress(&mut self) {
-        self.prompt_progress = None;
-    }
-
     pub fn flush(&mut self) {
         self.flush_thinking();
-        self.prompt_progress = None;
         if !self.streaming_text.is_empty() {
             self.messages.push(DisplayMessage::new(
                 DisplayRole::Assistant,
@@ -803,12 +717,11 @@ impl MessagesPanel {
         msg.tool_output.as_deref()?.owned_instructions()
     }
 
-    /// Drains the highlight worker, every live tool buffer and the finished
-    /// image decodes. These used to run inside [`Self::view`], which is why a
-    /// running tool had to claim it was animating: it was the only way to keep
-    /// them fed.
+    /// Drains the highlight worker and the finished image decodes. These used
+    /// to run inside [`Self::view`], which is why a running tool had to claim
+    /// it was animating: it was the only way to keep them fed.
     pub fn tick(&mut self) -> Dirty {
-        let mut dirty = self.drain_highlights() | self.poll_live_bufs() | self.refresh_images();
+        let mut dirty = self.drain_highlights() | self.refresh_images();
         if self.show_idle_splash() {
             dirty |= self.idle_splash.poll_update(update::latest_version());
         }
@@ -961,32 +874,6 @@ impl MessagesPanel {
         }
         self.release_images_outside(last_drawn);
 
-        if let Some(pp) = self.prompt_progress
-            && pp.total > 0
-        {
-            let ratio = pp.processed as f64 / pp.total as f64;
-            let bar_width = (width as f64 * 0.1).round() as u16;
-            let label = " Processing ";
-            let label_width = label.len() as u16;
-            let total_width = label_width + bar_width;
-            let bar_x = area.x + width.saturating_sub(total_width);
-            let bar_y = area.y + area.height.saturating_sub(1);
-            let bar_area = Rect::new(bar_x, bar_y, total_width, 1);
-            crate::components::progress_bar::render(
-                frame,
-                bar_area,
-                &crate::components::progress_bar::ProgressBarConfig {
-                    ratio,
-                    style: theme::current().progress_bar,
-                    cache_ratio: pp.cache as f64 / pp.total as f64,
-                    cache_style: Style::new().fg(Color::Green),
-                    label: Some(label),
-                    label_style: Some(theme::current().tool_dim),
-                    bar_width,
-                },
-            );
-        }
-
         // Both walks are O(transcript) and a resize makes each one re-wrap
         // every segment it touches, so they stay behind the toggle that
         // decides whether anything is drawn from them.
@@ -1107,91 +994,6 @@ impl MessagesPanel {
         selection::extract_selection_text(&self.cache, self.viewport_width, sel, msg_area)
     }
 
-    fn stop_watching(&mut self, tool_id: &str) {
-        self.watched_bufs.retain(|(id, _)| id != tool_id);
-    }
-
-    /// Files {id}'s buf by what its row is now, after flushing its last
-    /// lines: in `live_bufs` while the row [streams](DisplayMessage::streams),
-    /// else last in the watched set. Whatever changes whether a row
-    /// streams calls this, so a buf is live exactly while its call writes
-    /// to it: none outlives its call.
-    /// Returns whether {id} had a buf.
-    fn sync_buf(&mut self, id: &str) -> bool {
-        let watch = self.live_bufs.remove(id).or_else(|| {
-            let pos = self
-                .watched_bufs
-                .iter()
-                .position(|(watched, _)| watched == id)?;
-            self.watched_bufs.remove(pos).map(|(_, watch)| watch)
-        });
-        let Some(mut watch) = watch else {
-            return false;
-        };
-        if let Some(snapshot) = watch.changed() {
-            self.store_snapshot(id, snapshot, false, None);
-        }
-        if self.find_tool_msg(id).is_some_and(DisplayMessage::streams) {
-            self.live_bufs.insert(id.to_owned(), watch);
-        } else {
-            self.watched_bufs.push_back((id.to_owned(), watch));
-        }
-        true
-    }
-
-    /// Live snapshots (`None`) get the panel's current generation.
-    /// Re-bake replies are monotonic: drop if something newer landed.
-    fn resolve_snapshot_gen(&self, tool_id: &str, incoming: Option<u64>) -> Option<u64> {
-        let Some(incoming_gen) = incoming else {
-            return Some(self.theme_generation);
-        };
-        match self.current_snapshot_gen(tool_id) {
-            Some(applied) if applied > incoming_gen => None,
-            _ => Some(incoming_gen),
-        }
-    }
-
-    fn current_snapshot_gen(&self, tool_id: &str) -> Option<u64> {
-        self.messages
-            .iter()
-            .rfind(|m| matches!(&m.role, DisplayRole::Tool(t) if t.id == tool_id))
-            .map(|m| m.snapshot_theme_gen)
-    }
-
-    fn store_snapshot(
-        &mut self,
-        tool_id: &str,
-        snapshot: BufferSnapshot,
-        is_header: bool,
-        theme_gen: Option<u64>,
-    ) {
-        if theme_gen.is_some() {
-            // A generation only comes with restore replies. The restore
-            // superseded the old live view (and evicted the runtime's
-            // warm handle), so its buf must not overwrite this snapshot.
-            self.stop_watching(tool_id);
-        }
-        let Some(applied_gen) = self.resolve_snapshot_gen(tool_id, theme_gen) else {
-            return;
-        };
-        if let Some(msg) = self.find_tool_msg_mut(tool_id) {
-            if is_header {
-                replace_header(&mut msg.text, &snapshot.first_line_text());
-                msg.render_header = Some(snapshot);
-            } else {
-                truncate_to_header(&mut msg.text);
-                msg.render_snapshot = Some(snapshot);
-            }
-            msg.snapshot_theme_gen = applied_gen;
-            self.rebuild_tool_segment(tool_id);
-        } else {
-            warn!(
-                tool_id,
-                is_header, "snapshot dropped: no tool message with this id"
-            );
-        }
-    }
-
     fn find_tool_msg(&self, tool_id: &str) -> Option<&DisplayMessage> {
         self.messages
             .iter()
@@ -1210,38 +1012,6 @@ impl MessagesPanel {
             width: body_width(self.viewport_width),
             tool_output_lines: &self.tool_output_lines,
         }
-    }
-
-    /// A buf that comes before its row stays live until the row settles it,
-    /// see [`Self::sync_buf`]. A part's tab registers the same buf again on
-    /// every report.
-    pub fn register_live_buf(&mut self, id: String, body: Arc<SharedBuf>) {
-        self.stop_watching(&id);
-        self.live_bufs.insert(id.clone(), BufWatch::new(body));
-        if self.find_tool_msg(&id).is_some() {
-            self.sync_buf(&id);
-        }
-    }
-
-    /// Snapshots are baked at the last width `view` saw, and a resize
-    /// invalidates every segment anyway (see `width_changed` in `view`), so
-    /// polling ahead of the frame that reflows them is safe.
-    fn poll_live_bufs(&mut self) -> Dirty {
-        let updated: Vec<_> = self
-            .live_bufs
-            .iter_mut()
-            .chain(
-                self.watched_bufs
-                    .iter_mut()
-                    .map(|(id, watch)| (&*id, watch)),
-            )
-            .filter_map(|(id, watch)| watch.changed().map(|snapshot| (id.clone(), snapshot)))
-            .collect();
-        let dirty = Dirty::from(!updated.is_empty());
-        for (tool_id, snapshot) in updated {
-            self.store_snapshot(&tool_id, snapshot, false, None);
-        }
-        dirty
     }
 
     fn build_tool_segment_lines(

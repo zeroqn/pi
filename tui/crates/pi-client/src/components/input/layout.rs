@@ -21,7 +21,7 @@ use std::mem;
 use std::ops::Range;
 use std::rc::Rc;
 
-use pi_agent::SnapshotSpan;
+use crate::styled::SnapshotSpan;
 use unicode_width::UnicodeWidthChar;
 
 use crate::text_buffer::TextBuffer;
@@ -560,7 +560,7 @@ mod tests {
     use std::ops::Range;
     use std::sync::Arc;
 
-    use pi_agent::{SnapshotSpan, SpanStyle};
+    use crate::styled::{SnapshotSpan, SpanStyle};
     use test_case::test_case;
 
     use super::{Layout, Row, RowSums, Shape, wrap};

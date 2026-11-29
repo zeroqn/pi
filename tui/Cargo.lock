@@ -222,6 +222,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bstr"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
+dependencies = [
+ "memchr",
+ "serde_core",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -890,6 +900,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
+name = "globset"
+version = "0.4.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0"
+dependencies = [
+ "aho-corasick",
+ "bstr",
+ "log",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -956,6 +979,22 @@ name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
+
+[[package]]
+name = "ignore"
+version = "0.4.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df0a7d5f105e76bda602bed0a44af048542d3c9af12ec35aaf16f106c6f34270"
+dependencies = [
+ "crossbeam-deque",
+ "globset",
+ "log",
+ "memchr",
+ "regex-automata",
+ "same-file",
+ "walkdir",
+ "winapi-util",
+]
 
 [[package]]
 name = "image"
@@ -1847,6 +1886,21 @@ dependencies = [
 [[package]]
 name = "pi-agent"
 version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "futures",
+ "getrandom 0.4.3",
+ "ignore",
+ "nucleo-matcher",
+ "pi-config",
+ "pi-providers",
+ "pi-storage",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "pi-client"
@@ -1898,6 +1952,11 @@ dependencies = [
 [[package]]
 name = "pi-config"
 version = "0.1.0"
+dependencies = [
+ "pi-storage",
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "pi-highlight"
@@ -1931,6 +1990,10 @@ version = "0.1.0"
 [[package]]
 name = "pi-providers"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "pi-rpc"
@@ -1942,6 +2005,14 @@ dependencies = [
 [[package]]
 name = "pi-storage"
 version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "pi-providers",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "pi-tui"

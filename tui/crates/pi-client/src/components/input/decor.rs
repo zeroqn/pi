@@ -10,7 +10,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem;
 use std::ops::Range;
 
-use pi_agent::SpanStyle;
+use crate::styled::SpanStyle;
 use pi_highlight::Highlighter;
 use ratatui::style::Style;
 use ratatui::text::Span;
@@ -543,7 +543,7 @@ fn mark_style(style: &SpanStyle) -> Style {
 mod tests {
     use std::sync::Arc;
 
-    use pi_agent::{SnapshotSpan, SpanStyle};
+    use crate::styled::{SnapshotSpan, SpanStyle};
     use test_case::test_case;
 
     use super::{LangCache, LineDecor};

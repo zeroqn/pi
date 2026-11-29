@@ -27,6 +27,7 @@ pub mod repaint;
 mod selection;
 pub mod splash;
 mod storage_writer;
+mod styled;
 mod text_buffer;
 mod theme;
 mod trust_card;

@@ -6,3 +6,5 @@ license.workspace = true
 description = "Model catalogue and provider-facing types"
 
 [dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"

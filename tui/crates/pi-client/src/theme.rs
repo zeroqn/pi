@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
+use crate::styled::SpanColor;
 use arc_swap::{ArcSwap, Guard};
-use pi_agent::SpanColor;
 use pi_highlight::SegmentColor;
 use pi_storage::StateDir;
 use ratatui::style::{Color, Modifier, Style};

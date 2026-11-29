@@ -6,3 +6,16 @@ license.workspace = true
 description = "The agent seam: the transcript/event model the client renders"
 
 [dependencies]
+pi-config = { path = "../pi-config" }
+pi-providers = { path = "../pi-providers" }
+pi-storage = { path = "../pi-storage" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "process", "io-util", "fs", "macros"] }
+tracing = "0.1"
+futures = "0.3"
+nucleo-matcher = "0.3"
+getrandom = "0.4"
+ignore = "0.4"
+arc-swap = "1"
+unicode-segmentation = "1"

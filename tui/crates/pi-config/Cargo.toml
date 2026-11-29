@@ -6,3 +6,6 @@ license.workspace = true
 description = "Client configuration types"
 
 [dependencies]
+pi-storage = { path = "../pi-storage" }
+serde = { version = "1", features = ["derive", "rc"] }
+toml = "1"
