@@ -46,8 +46,8 @@ fn edit_since<'a>(changes: impl Iterator<Item = &'a Change>) -> Option<Squashed>
         })
 }
 
-const SEED_VAR: &str = "MAKI_FUZZ_SEED";
-const SEEDS_VAR: &str = "MAKI_FUZZ_SEEDS";
+const SEED_VAR: &str = "PI_FUZZ_SEED";
+const SEEDS_VAR: &str = "PI_FUZZ_SEEDS";
 const SEEDS: u64 = 12;
 pub(crate) const OPS_PER_SEED: usize = 300;
 

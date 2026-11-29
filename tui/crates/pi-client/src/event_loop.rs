@@ -62,7 +62,7 @@ const FORKED_MSG: &str = "Forked, {key} to switch back";
 const CWD_GONE_FLASH: &str = "current directory no longer exists. /cd to move elsewhere";
 /// A `/reload` cannot ask the terminal: its input reader owns the tty.
 const RESTART_FOR_BACKGROUND: &str =
-    "ui.theme: restart Maki to detect the terminal background, using dark until then";
+    "ui.theme: restart pi to detect the terminal background, using dark until then";
 /// A tab with no `pi --mode rpc` child behind it: it draws its stored transcript and streams nothing.
 const NO_HOST_MSG: &str = "no pi host for this tab: it shows its stored transcript and cannot send";
 

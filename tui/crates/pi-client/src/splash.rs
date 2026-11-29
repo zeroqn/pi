@@ -9,7 +9,7 @@ use std::time::Instant;
 
 const LOGO: &str = "pi";
 const TAGLINE: &str = "the efficient coder";
-const UPDATE_HINT: &str = " run maki update to get v";
+const UPDATE_HINT: &str = " run pi update to get v";
 const HELP_SEGMENTS: &[(&str, bool)] = &[
     (key::HELP.label, true),
     (" help", false),
