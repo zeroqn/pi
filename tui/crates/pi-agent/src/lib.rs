@@ -24,7 +24,7 @@ pub mod session;
 pub mod tools;
 pub mod types;
 
-pub use diff::{DiffHunk, DiffLine, DiffSpan, parse_display_diff};
+pub use diff::{DiffHunk, DiffLine, DiffSpan, parse_display_diff, parse_unified_patch};
 pub use file_index::{
     FILE_MATCH_CONFIG, FileIndex, FileMatch, FileQuery, FileReader, Ranked, WalkEnd, byte_highlights,
     cancel_walks, file_haystack_owned, file_index, file_pattern,
@@ -33,7 +33,7 @@ pub use permissions::{PermissionAnswer, TaggedAnswer};
 pub use child_guard::ChildGuard;
 pub use cancel::{CancelMap, CancelToken, CancelTrigger};
 pub use session::{Resumed, SessionHeader, StoreError, StoredSession, save_new};
-pub use tools::{MAIN_TASK_ID, NO_FILES_FOUND, is_timeout_annotation};
+pub use tools::{MAIN_TASK_ID, is_timeout_annotation};
 pub use types::{
     AgentEvent, DisplayItem, DoneReason, Envelope, EventSender, RunTotals, TextOutput, ToolDoneEvent,
     ToolInput, ToolOutput, ToolStartEvent, TurnCompleteEvent, UiWaker, USER_CANCEL_MARKER,

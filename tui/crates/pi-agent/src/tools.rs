@@ -23,10 +23,6 @@ pub const GLOB_TOOL_NAME: &str = "glob";
 pub const LS_TOOL_NAME: &str = "ls";
 pub const TASK_TOOL_NAME: &str = "task";
 
-/// What the transcript says when a file search found nothing: pi's `find` tool words it
-/// "No files found matching pattern", and the client's own `NO_FILES_FOUND` line is the picker's.
-pub const NO_FILES_FOUND: &str = "No files found";
-
 /// The suffix a call's annotation carries when it was cut short by a timeout, e.g. `1h2m timeout`.
 const TIMEOUT_SUFFIX: &str = " timeout";
 const COMPACT_DURATION_UNITS: [char; 3] = ['h', 'm', 's'];

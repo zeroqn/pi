@@ -947,10 +947,12 @@ mod tests {
     }
 
     fn code_output() -> Option<ToolOutput> {
+        // The body the code view renders comes from the patch, so the fixture's one line has to be
+        // there too; `diff` stays for the row's own hints.
         Some(ToolOutput::Diff {
             path: "test.rs".into(),
             diff: " 1 fn main() {}".into(),
-            patch: "--- a/test.rs\n+++ b/test.rs\n".into(),
+            patch: "--- a/test.rs\n+++ b/test.rs\n@@ -1 +1 @@\n fn main() {}\n".into(),
             first_changed_line: None,
         })
     }

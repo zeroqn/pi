@@ -128,8 +128,9 @@ pub enum ToolInput {
 pub enum ToolOutput {
     Plain(TextOutput),
     /// pi's edit tool, whose `details` is `{diff, patch, firstChangedLine}`: a display diff (one line per
-    /// shown line, `+`/`-`/space then a padded line number) and a real unified patch. The client parses the
-    /// display diff for the code view and keeps the patch for "copy as patch".
+    /// shown line, `+`/`-`/space then a padded line number) and a real unified patch. The code view renders
+    /// the patch, whose `@@` header numbers a change exactly, and the display form is what the row's own
+    /// hints read.
     Diff {
         /// The file the call edited, taken from the call's arguments: pi's `details` names no path, but
         /// `tool_execution_start.args.path` does and the driver has it by the time the result lands.
@@ -138,8 +139,9 @@ pub enum ToolOutput {
         diff: String,
         /// `details.patch`, a unified patch with file headers only.
         patch: String,
-        /// `details.firstChangedLine`, 1-based in the new file.
-        first_changed_line: Option<u32>,
+        /// `details.firstChangedLine`, 1-based in the new file. A line number, so it is a `usize` like
+        /// every other count in this crate.
+        first_changed_line: Option<usize>,
     },
     /// A tool result whose content is an image block, which is how pi's `read` returns a picture.
     Image { source: ImageSource, text: String },
