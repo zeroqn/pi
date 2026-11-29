@@ -1,0 +1,8 @@
+[package]
+name = "pi-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "On-disk state: state dir, session paths, ids"
+
+[dependencies]

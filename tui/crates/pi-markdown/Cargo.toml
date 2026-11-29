@@ -1,0 +1,16 @@
+[package]
+name = "pi-markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Theme-free markdown parser and width-aware renderer carried from maki-markdown"
+
+[dependencies]
+pi-highlight = { path = "../pi-highlight" }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+
+[dev-dependencies]
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+test-case = "3"
+fastrand = "2"

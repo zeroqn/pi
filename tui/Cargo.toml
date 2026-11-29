@@ -1,12 +1,32 @@
 [workspace]
-resolver = "2"
-members = ["crates/pi-rpc", "crates/pi-tui"]
+resolver = "3"
+members = [
+  "crates/pi-rpc",
+  "crates/pi-tui",
+  "crates/pi-client",
+  "crates/pi-markdown",
+  "crates/pi-highlight",
+  "crates/pi-agent",
+  "crates/pi-config",
+  "crates/pi-providers",
+  "crates/pi-storage",
+  "crates/pi-otel",
+]
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 
 [profile.release]
 debug = 0
 lto = "thin"
+
+# Both pins are behaviour, carried from maki's workspace manifest at the pin
+# crossterm 0.29.0 has no VT input on Windows, so bracketed paste never decodes and a
+# multiline paste submits at the first newline (#336); syntect 5.3.0 spins forever on a
+# JavaScript line like `x /*` (two rules match empty at the same byte and `set` each
+# other back, which is neither the push nor the pop its loop guard watches).
+[patch.crates-io]
+crossterm = { git = "https://github.com/crossterm-rs/crossterm", rev = "94ed7154e35d24a2f643c61760e1eb05b8ca9e63" }
+syntect = { git = "https://github.com/tontinton/syntect", rev = "01df275f6f25da670e5ba5b7128cb89d03795119" }
