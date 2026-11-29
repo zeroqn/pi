@@ -50,7 +50,7 @@ const PLACEHOLDER_SUGGESTIONS: &[&str] = &[
 ];
 const QUEUE_PLACEHOLDER: &str = "Queue another prompt...";
 const SUBAGENT_QUEUE_PLACEHOLDER: &str = "Queue a message for this subagent...";
-const ASK_PREFIX: &str = "Ask maki to ";
+const ASK_PREFIX: &str = "Ask pi to ";
 const ASK_SUFFIX: &str = "...";
 const BLANK_PLACEHOLDER: &str = " ";
 const BACKGROUND_WAIT_PREFIX: &str = "Waiting on ";
