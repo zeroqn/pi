@@ -340,10 +340,6 @@ impl MessagesPanel {
         self.update_tool(tool_id, |msg| msg.text = summary.to_owned());
     }
 
-    pub fn has_tool(&self, tool_id: &str) -> bool {
-        self.find_tool_msg(tool_id).is_some()
-    }
-
     /// A subagent stamps its own cumulative usage on the task header, and that
     /// header is usually the last tool of the turn, so an existing stamp wins.
     pub fn set_turn_usage_on_last_tool(&mut self, usage: String) {
@@ -452,11 +448,6 @@ impl MessagesPanel {
 
     pub fn last_message_text(&self) -> &str {
         self.messages.last().map(|m| m.text.as_str()).unwrap_or("")
-    }
-
-    #[cfg(test)]
-    pub fn last_message_is_plan(&self) -> bool {
-        self.messages.last().is_some_and(|m| m.plan_path.is_some())
     }
 
     #[cfg(test)]

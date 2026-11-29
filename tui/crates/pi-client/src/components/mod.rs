@@ -472,31 +472,6 @@ impl DisplayMessage {
         }
     }
 
-    pub fn plan(text: String, plan_path: String) -> Self {
-        Self {
-            role: DisplayRole::Assistant,
-            text,
-            images: Vec::new(),
-            tool_input: None,
-            tool_raw_input: None,
-            tool_output: None,
-            live_output: None,
-            annotation: None,
-            plan_path: Some(plan_path),
-            timestamp: None,
-            turn_usage: None,
-            truncated_lines: 0,
-            render_snapshot: None,
-            snapshot_theme_gen: 0,
-            thinking_expanded: false,
-            movable: false,
-            background: None,
-            detail: None,
-            detail_expanded: false,
-            task_end: None,
-        }
-    }
-
     /// Whether its call still writes to the buf the row draws: a moved call
     /// until its badge has an outcome, any other one while it runs.
     pub fn streams(&self) -> bool {
