@@ -195,7 +195,9 @@ impl Writer {
         for (id, entry) in batch {
             match entry {
                 Entry::Save(session, claim) => {
-                    let result = claim.persist(&*session);
+                    // No `&*`: pi-storage carries `impl<T: SessionDocument + ?Sized> SessionDocument
+                    // for Arc<T>`, because Rust does not deref-coerce behind `impl Trait`.
+                    let result = claim.persist(&session);
                     if result.is_err() {
                         // `checkpoint` never resends an unchanged revision, so
                         // a dropped snapshot would miss disk for good.
