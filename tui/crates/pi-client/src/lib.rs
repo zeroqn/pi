@@ -36,7 +36,7 @@ pub use trust_card::ask_trust;
 pub mod update;
 pub mod wrap;
 
-mod agent;
+mod driver;
 mod event_loop;
 mod input;
 mod present;

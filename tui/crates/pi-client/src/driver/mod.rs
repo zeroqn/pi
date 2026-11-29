@@ -1,5 +1,11 @@
 //! The client half of the driver boundary.
 //!
+//! **This is the module the `pi --mode rpc` driver lands in.** What a ticket filling it writes here: the
+//! host spawn (one child process per tab), its JSONL framing, the translation of the host's `AgentEvent`s
+//! into the [`Envelope`]s `agent_rx` yields, and the command channel back out (`prompt`, `steer`,
+//! `follow_up`, `abort`, `set_model`). The handles below are named for the agent because they carry the
+//! agent's events; the module is named for the process behind them.
+//!
 //! A tab does not run an agent. pi's agent is a child process spoken to over `pi --mode rpc`, so what the
 //! render side needs from it is one channel pair plus a task handle: envelopes arrive on `agent_rx`, the
 //! driver writes on `agent_tx`, and [`join_all`] waits the tasks out at shutdown.

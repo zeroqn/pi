@@ -23,7 +23,7 @@ use futures::future::{LocalBoxFuture, select_all};
 use pi_agent::command::CustomCommand;
 use pi_agent::{AgentEvent, CancelToken, Envelope};
 use pi_config::project::TrustState;
-use pi_config::{ModelPolicy, ProjectConfig, UiConfig};
+use pi_config::{ModelPolicy, ProjectConfig, ShellPreference, UiConfig};
 use pi_providers::{Message, Model, ModelList, ModelTier};
 use pi_storage::StateDir;
 use pi_storage::id::MakiId;
@@ -35,7 +35,7 @@ use tokio::time::timeout;
 use tracing::{info, warn};
 use tokio_util::task::TaskTracker;
 
-use crate::agent::AgentHandles;
+use crate::driver::AgentHandles;
 use crate::app::shell::{ShellEvent, spawn_shell};
 use crate::app::{App, Msg, Notification, turn_response};
 use crate::appearance::{self, Background};
@@ -1030,7 +1030,17 @@ impl<'t> EventLoop<'t> {
                 let rt = &mut self.sessions[idx];
                 let (trigger, cancel) = CancelToken::new();
                 rt.app.shell.add_trigger(trigger);
-                spawn_shell(command, id, visible, rt.shell_tx.clone(), cancel);
+                // No config source carries a shell setting yet — `UiConfig` has no `shell` field and
+                // nothing calls `UiConfig::load` — so a `!` line runs the platform default. This is the one
+                // line a config path replaces; `shell_command` already honours a `Program` override.
+                spawn_shell(
+                    command,
+                    id,
+                    visible,
+                    rt.shell_tx.clone(),
+                    cancel,
+                    ShellPreference::default(),
+                );
             }
             Action::OpenEditor(path) => {
                 self.open_editor(idx, &path);
@@ -1142,7 +1152,7 @@ impl<'t> EventLoop<'t> {
             agent_tasks.push(handles.into_task());
         }
         let save_sessions_ms = lap();
-        crate::agent::join_all(agent_tasks, AGENT_SHUTDOWN_TIMEOUT).await;
+        crate::driver::join_all(agent_tasks, AGENT_SHUTDOWN_TIMEOUT).await;
         let join_agents_ms = lap();
         let unsaved = match Arc::try_unwrap(self.ctx.storage_writer) {
             Ok(writer) => writer.shutdown(AGENT_SHUTDOWN_TIMEOUT).await,
