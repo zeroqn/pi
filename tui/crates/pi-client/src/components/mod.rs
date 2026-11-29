@@ -571,7 +571,6 @@ pub(crate) fn test_model() -> pi_providers::Model {
             pi_providers::model::InputModality::Image,
         ],
         reasoning: true,
-        tier: pi_providers::ModelTier::Medium,
     }
 }
 

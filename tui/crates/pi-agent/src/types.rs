@@ -109,13 +109,12 @@ impl std::fmt::Display for TextOutput {
 /// What to show in the code pane for a call, built from pi's raw `args`.
 ///
 /// pi sends every tool call's arguments as JSON and nothing else, so a variant here says which shape the
-/// client recognised: a command or a script in a language it can highlight. Anything else keeps
-/// [`raw_input`](ToolStartEvent::raw_input) only.
+/// client recognised: a body of code in a language it can highlight. There is no separate shape for a
+/// script, because `args` gives one string either way and nothing on the wire tells a command from a
+/// script. Anything else keeps [`raw_input`](ToolStartEvent::raw_input) only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToolInput {
     Code { language: String, code: String },
-    /// A call whose arguments asked for a script rather than a single command.
-    Script { language: String, code: String },
 }
 
 /// A call's result, as the client renders it.
@@ -123,12 +122,11 @@ pub enum ToolInput {
 /// pi's `tool_execution_end.result` is `{content, details, structuredContent}`; `content` is text (or an
 /// image block) and only the edit tool's `details` carries structure worth a typed body — a diff. Everything
 /// else renders as [`Self::Plain`] from `content`, which is what ticket 03 decided rather than re-parsing
-/// text back into read/grep bodies.
+/// text back into read/grep bodies. No wire flag marks a text result as markdown, so there is no variant
+/// for one: `content` is text and a renderer that wants markdown brings its own decision.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToolOutput {
     Plain(TextOutput),
-    /// Markdown, because the tool said its text is (`task` replies).
-    Markdown(TextOutput),
     /// pi's edit tool, whose `details` is `{diff, patch, firstChangedLine}`: a display diff (one line per
     /// shown line, `+`/`-`/space then a padded line number) and a real unified patch. The client parses the
     /// display diff for the code view and keeps the patch for "copy as patch".
@@ -151,7 +149,7 @@ impl ToolOutput {
     /// A short suffix for the header, e.g. `12 lines`.
     pub fn annotation(&self) -> Option<String> {
         match self {
-            Self::Plain(text) | Self::Markdown(text) => {
+            Self::Plain(text) => {
                 let lines = text.lines();
                 (lines > 0).then(|| counted(lines, "line", "lines"))
             }
@@ -167,7 +165,7 @@ impl ToolOutput {
     /// The text a tool result block carries.
     pub fn as_text(&self) -> String {
         match self {
-            Self::Plain(text) | Self::Markdown(text) => text.text.clone(),
+            Self::Plain(text) => text.text.clone(),
             Self::Diff { patch, .. } => patch.clone(),
             Self::Image { text, .. } => text.clone(),
         }
@@ -178,10 +176,6 @@ impl ToolOutput {
             Self::Diff { path, .. } => Some(path),
             _ => None,
         }
-    }
-
-    pub fn is_markdown(&self) -> bool {
-        matches!(self, Self::Markdown(_))
     }
 }
 

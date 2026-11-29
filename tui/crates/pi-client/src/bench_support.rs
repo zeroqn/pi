@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use pi_config::UiConfig;
-use pi_providers::{Model, ModelPricing, ModelTier};
+use pi_providers::{Model, ModelPricing};
 use pi_storage::StateDir;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -61,7 +61,6 @@ fn bench_model() -> Model {
         pricing: ModelPricing::default(),
         input: vec![pi_providers::model::InputModality::Text],
         reasoning: false,
-        tier: ModelTier::Medium,
     }
 }
 

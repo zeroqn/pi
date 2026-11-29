@@ -1103,16 +1103,14 @@ impl<'t> EventLoop<'t> {
     }
 
     /// A model's role in the client's own picker. pi has no tiers on the wire, so this is memory only until
-    /// the client's config has a table to keep it in; the picker reads it back from the tab's model.
+    /// the client's config has a table to keep it in: the assignment lives on the tab, keyed by spec, and
+    /// the picker reads it back from there.
     fn set_tier(&mut self, spec: &str, tier: Option<ModelTier>) {
-        let app = self.focused_app();
-        if app.state.model.spec() != spec {
-            return;
-        }
+        let assignments = &mut self.focused_app().state.tier_assignments;
         match tier {
-            Some(tier) => app.state.model.tier = tier,
-            None => app.state.model.tier = ModelTier::default(),
-        }
+            Some(tier) => assignments.insert(spec.to_owned(), tier),
+            None => assignments.remove(spec),
+        };
     }
 
     async fn shutdown(mut self) -> ShutdownReport {

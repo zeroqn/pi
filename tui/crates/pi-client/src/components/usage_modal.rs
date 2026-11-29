@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use pi_providers::{Model, TokenUsage, format_tokens};
+use pi_providers::{TokenUsage, format_tokens};
 use pi_storage::sessions::StoredTokenUsage;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -27,11 +27,7 @@ pub struct UsageModalContext<'a> {
     /// What the session billed. `None` means nothing here is priced, so the
     /// modal shows tokens only.
     pub total_cost: Option<f64>,
-    /// What the session would have billed at the published list price, shown
-    /// next to `total_cost` only when `model` is subsidised.
-    pub total_list_cost: Option<f64>,
     pub by_model: &'a HashMap<String, StoredTokenUsage>,
-    pub model: &'a Model,
 }
 
 pub struct UsageModal {
@@ -113,13 +109,7 @@ fn build_lines(ctx: &UsageModalContext, theme: &crate::theme::Theme) -> Vec<Line
         theme.keybind_section,
     )));
 
-    lines.push(Line::from(totals_row(
-        ctx.total,
-        ctx.total_cost,
-        ctx.total_list_cost,
-        ctx.model.subsidy_source().as_deref(),
-        theme,
-    )));
+    lines.push(Line::from(totals_row(ctx.total, ctx.total_cost, theme)));
 
     if ctx.by_model.is_empty() {
         return lines;
@@ -152,11 +142,12 @@ fn build_lines(ctx: &UsageModalContext, theme: &crate::theme::Theme) -> Vec<Line
     lines
 }
 
+/// The session's own counters and bill. pi reports one price per model and no
+/// subsidy field, so there is no list price to put beside the bill, and nothing
+/// here re-prices the counters.
 fn totals_row(
     total: &TokenUsage,
     cost: Option<f64>,
-    list_cost: Option<f64>,
-    subsidy_source: Option<&str>,
     theme: &crate::theme::Theme,
 ) -> Vec<Span<'static>> {
     let mut spans = vec![
@@ -173,15 +164,8 @@ fn totals_row(
             Style::new().fg(theme.foreground),
         ),
     ];
-    match (cost, list_cost, subsidy_source) {
-        (Some(c), Some(list), Some(source)) if list > 0.0 => {
-            spans.push(Span::styled(
-                format!("  ${c:.3} (~${list:.3} {source})"),
-                theme.accent,
-            ));
-        }
-        (Some(c), _, _) => spans.push(Span::styled(format!("  ${c:.3}"), theme.accent)),
-        (None, _, _) => {}
+    if let Some(c) = cost {
+        spans.push(Span::styled(format!("  ${c:.3}"), theme.accent));
     }
     spans
 }
@@ -265,7 +249,7 @@ mod tests {
     use super::*;
     use crate::components::buffer_text;
     use crossterm::event::KeyModifiers;
-    use pi_providers::ModelPricing;
+    use pi_providers::{Model, ModelPricing};
     use test_case::test_case;
 
     const RECORDED_COST: f64 = 0.123;
@@ -296,7 +280,6 @@ mod tests {
             },
             input: Vec::new(),
             reasoning: false,
-            tier: Default::default(),
         }
     }
 
@@ -351,14 +334,11 @@ mod tests {
         total: &TokenUsage,
         total_cost: Option<f64>,
         by_model: &HashMap<String, StoredTokenUsage>,
-        model: &Model,
     ) -> Vec<String> {
         let ctx = UsageModalContext {
             total,
             total_cost,
-            total_list_cost: None,
             by_model,
-            model,
         };
         line_texts(&build_lines(&ctx, &crate::theme::current()))
     }
@@ -379,7 +359,7 @@ mod tests {
             (UNKNOWN_MODEL.to_string(), stored(None)),
         ]);
 
-        let rows = modal_rows(&total, Some(RECORDED_COST), &by_model, &model);
+        let rows = modal_rows(&total, Some(RECORDED_COST), &by_model);
         let row = |id: &str| {
             rows.iter()
                 .find(|t| t.contains(id))
@@ -409,9 +389,7 @@ mod tests {
         let ctx = UsageModalContext {
             total: &total,
             total_cost: Some(RECORDED_COST),
-            total_list_cost: None,
             by_model: &by_model,
-            model: &model,
         };
         let mut modal = UsageModal::new();
         modal.toggle();
@@ -444,7 +422,7 @@ mod tests {
             ..Default::default()
         };
 
-        let rows = modal_rows(&total, total_cost, &HashMap::new(), &model);
+        let rows = modal_rows(&total, total_cost, &HashMap::new());
         // With no breakdown, the totals row is the only one carrying counters.
         let totals = rows
             .iter()

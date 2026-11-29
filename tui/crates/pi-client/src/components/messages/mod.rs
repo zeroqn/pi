@@ -277,7 +277,7 @@ impl MessagesPanel {
             append_annotation(&mut msg.annotation, suffix);
         }
 
-        if let ToolOutput::Plain(text) | ToolOutput::Markdown(text) = event.output.as_ref()
+        if let ToolOutput::Plain(text) = event.output.as_ref()
             && msg.render_snapshot.is_none()
         {
             let tr = truncate_output(&text.text, max_output_lines);

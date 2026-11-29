@@ -256,11 +256,7 @@ pub fn render_tool_content(
 ) -> ToolContent {
     let mut lines = Vec::new();
     let mut truncation = SectionFlags::default();
-    if let Some((language, code)) = input.map(|i| match i {
-        ToolInput::Script { language, code } | ToolInput::Code { language, code } => {
-            (language, code)
-        }
-    }) {
+    if let Some(ToolInput::Code { language, code }) = input {
         let code_lines: Vec<String> = code
             .trim_end_matches('\n')
             .lines()
@@ -272,7 +268,7 @@ pub fn render_tool_content(
         truncation.script = trunc;
         lines.extend(code_result);
     }
-    // Only a diff has a body the code view draws; plain and markdown text and an image are the tool row's.
+    // Only a diff has a body the code view draws; plain text and an image are the tool row's.
     let (output_lines, output_trunc) = match output {
         Some(ToolOutput::Diff { path, diff, .. }) => (
             render_diff(highlight.then(|| pi_highlight::syntax_for_path(path)), diff),

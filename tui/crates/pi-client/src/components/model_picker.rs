@@ -18,7 +18,7 @@ use crate::repaint::{Cadence, Dirty, Watch};
 
 const TITLE: &str = " Models ";
 const RECENT_SECTION: &str = "Recent";
-const FREE_PREFIX: &str = "Free · ";
+const FREE_LABEL: &str = "Free";
 const PRICE_SEPARATOR: &str = " · ";
 const PRICE_WIDTH: usize = 7;
 const LOADING_NOTICE: &str = "loading models...";
@@ -91,8 +91,9 @@ struct ModelEntry {
     provider_display: String,
     suffix: Option<String>,
     detail: String,
-    /// The client's own role for this model, which [`Model`] carries. `None` on
-    /// a provider row, which is not a model.
+    /// The client's own role for this model, read from the tab's assignments.
+    /// `None` on a provider row, which is not a model, and on a model no
+    /// shortcut has given a role to.
     tier: Option<ModelTier>,
     free: bool,
     is_provider: bool,
@@ -199,12 +200,14 @@ impl ModelPicker {
         self.needs_rebuild = true;
     }
 
-    pub fn open(&mut self, current_spec: &str) {
+    /// `tiers` is the tab's own spec-to-role map: a row shows the role its
+    /// model holds there, and pi reports none.
+    pub fn open(&mut self, current_spec: &str, tiers: &BTreeMap<String, ModelTier>) {
         self.current_spec = current_spec.to_owned();
         self.anchor = None;
         self.needs_rebuild = false;
         let _ = self.available.poll(self.models.load_full());
-        let entries = self.load_entries();
+        let entries = self.load_entries(tiers);
         self.picker.open(entries, TITLE);
         self.show_loading();
         if self.preselect_current_model() {
@@ -216,7 +219,7 @@ impl ModelPicker {
     /// driver fills, and that wakes nothing. An open picker has to notice on
     /// its own, so `App::tick` polls this instead of [`Self::view`] reading the
     /// slot mid render.
-    pub fn refresh(&mut self) -> Dirty {
+    pub fn refresh(&mut self, tiers: &BTreeMap<String, ModelTier>) -> Dirty {
         if !self.picker.is_open() {
             return Dirty::NO;
         }
@@ -225,7 +228,7 @@ impl ModelPicker {
             return Dirty::NO;
         }
         self.needs_rebuild = false;
-        let entries = self.load_entries();
+        let entries = self.load_entries(tiers);
         self.picker.replace_items(entries);
         self.show_loading();
         if let Some((was_recent, spec)) = &self.anchor {
@@ -244,7 +247,7 @@ impl ModelPicker {
         self.picker.set_notice(loading.then_some(LOADING_NOTICE));
     }
 
-    fn load_entries(&self) -> Vec<ModelEntry> {
+    fn load_entries(&self, tiers: &BTreeMap<String, ModelTier>) -> Vec<ModelEntry> {
         let list = self.available.get();
         // `get_available_models` is the whole answer, so a recent the list does
         // not carry is a model the host no longer offers. A picker that has not
@@ -256,12 +259,12 @@ impl ModelPicker {
             if retired(spec) {
                 continue;
             }
-            entries.extend(recent_entry(spec, list));
+            entries.extend(recent_entry(spec, list, tiers));
         }
         // Keyed by display name, then slug: the order the providers list in.
         let mut groups: BTreeMap<(String, String), Vec<ModelEntry>> = BTreeMap::new();
         for model in list.iter().flat_map(|l| &l.models) {
-            let entry = model_entry(model);
+            let entry = model_entry(model, tiers);
             let key = (entry.provider_display.clone(), entry.provider.clone());
             groups.entry(key).or_default().push(entry);
         }
@@ -445,32 +448,34 @@ fn format_pricing(model: &Model) -> Option<String> {
 }
 
 /// The row's second line: the client's role for the model and what it charges.
-/// pi's `get_available_models` carries no tiers, so the role is whatever the
-/// client's own config stamped on the model, and the price is the one the host
-/// reports for it.
-fn model_detail(model: &Model) -> String {
-    let tier = model.tier.to_string();
-    let tier = if model.is_free() {
-        format!("{FREE_PREFIX}{tier}")
-    } else {
-        tier
-    };
-    match format_pricing(model) {
-        Some(price) => format!("{tier}{PRICE_SEPARATOR}{price}"),
-        None => tier,
+/// pi's `get_available_models` carries no roles, so the role is the tab's own
+/// assignment for the spec and goes unmentioned while there is none; the price
+/// is the one the host reports for it.
+fn model_detail(model: &Model, tier: Option<ModelTier>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if model.is_free() {
+        parts.push(FREE_LABEL.to_owned());
     }
+    if let Some(tier) = tier {
+        parts.push(tier.to_string());
+    }
+    if let Some(price) = format_pricing(model) {
+        parts.push(price);
+    }
+    parts.join(PRICE_SEPARATOR)
 }
 
 /// One model of the list, as the row that offers it.
-fn model_entry(model: &Model) -> ModelEntry {
+fn model_entry(model: &Model, tiers: &BTreeMap<String, ModelTier>) -> ModelEntry {
+    let tier = tiers.get(&model.spec()).copied();
     ModelEntry {
         spec: model.spec(),
         id: model.id.clone(),
         provider: model.provider.clone(),
         provider_display: model.provider_display_name(),
         suffix: None,
-        detail: model_detail(model),
-        tier: Some(model.tier),
+        detail: model_detail(model, tier),
+        tier,
         free: model.is_free(),
         is_provider: false,
         hidden: false,
@@ -480,9 +485,13 @@ fn model_entry(model: &Model) -> ModelEntry {
 /// A recent's row, in the Recent section. Before the list arrives no [`Model`]
 /// stands behind the spec, and `provider/id` is still the whole row: the spec is
 /// what picking it hands back, and only the detail line goes missing.
-fn recent_entry(spec: &str, list: Option<&ModelList>) -> Option<ModelEntry> {
+fn recent_entry(
+    spec: &str,
+    list: Option<&ModelList>,
+    tiers: &BTreeMap<String, ModelTier>,
+) -> Option<ModelEntry> {
     let mut entry = match list.and_then(|l| l.find(spec)) {
-        Some(model) => model_entry(model),
+        Some(model) => model_entry(model, tiers),
         None => {
             let (provider, id) = Model::split_spec(spec)?;
             ModelEntry {
@@ -536,8 +545,13 @@ mod tests {
     };
     const PAID_PRICE_LABEL: &str = "  $3.00/$15.00 ";
 
-    /// One model as `get_available_models` reports it: priced, and holding the
-    /// client's default role.
+    /// No model in this tab holds a role: the picker draws rows without one.
+    fn no_roles() -> BTreeMap<String, ModelTier> {
+        BTreeMap::new()
+    }
+
+    /// One model as `get_available_models` reports it: priced, and holding no
+    /// role, since the host reports none.
     fn model(spec: &str) -> Model {
         priced(spec, PAID_PRICING)
     }
@@ -554,7 +568,6 @@ mod tests {
             pricing,
             input: Vec::new(),
             reasoning: true,
-            tier: ModelTier::Medium,
         }
     }
 
@@ -574,11 +587,11 @@ mod tests {
         let models = Arc::new(ArcSwapOption::empty());
         models.store(Some(loaded(&[SONNET_SPEC])));
         let mut p = unfolded(Arc::clone(&models));
-        p.open("");
-        assert_eq!(p.refresh(), Dirty::NO);
+        p.open("", &no_roles());
+        assert_eq!(p.refresh(&no_roles()), Dirty::NO);
 
         models.store(Some(loaded(&[SWAPPED_SPEC])));
-        assert_eq!(p.refresh(), Dirty::YES, "{SAME_SIZED_LIST}");
+        assert_eq!(p.refresh(&no_roles()), Dirty::YES, "{SAME_SIZED_LIST}");
         assert_eq!(
             p.picker.selected_item().map(|e| e.spec.as_str()),
             Some(SWAPPED_SPEC),
@@ -605,11 +618,11 @@ mod tests {
     fn loading_row_shows_until_the_host_answers() {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = ModelPicker::new(Arc::clone(&models));
-        p.open("");
+        p.open("", &no_roles());
         assert!(rendered(&mut p).contains(LOADING_NOTICE));
 
         models.store(Some(loaded(&[SWAPPED_SPEC])));
-        assert_eq!(p.refresh(), Dirty::YES);
+        assert_eq!(p.refresh(&no_roles()), Dirty::YES);
         assert!(!rendered(&mut p).contains(LOADING_NOTICE));
     }
 
@@ -622,7 +635,7 @@ mod tests {
     }
 
     fn lists_models_of(p: &ModelPicker, slug: &str) -> bool {
-        p.load_entries()
+        p.load_entries(&no_roles())
             .iter()
             .any(|e| !e.is_provider && !e.hidden && e.provider == slug)
     }
@@ -637,7 +650,7 @@ mod tests {
     #[test]
     fn providers_open_folded_but_search_still_finds_their_models() {
         let mut p = ModelPicker::new(test_models());
-        p.open("");
+        p.open("", &no_roles());
         assert!(!lists_models_of(&p, PROVIDER));
         assert!(!lists_models_of(&p, ZAI));
 
@@ -650,7 +663,7 @@ mod tests {
     #[test_case(key(KeyCode::Enter)     ; "enter")]
     fn a_provider_row_unfolds_and_folds_again(toggle: KeyEvent) {
         let mut p = ModelPicker::new(test_models());
-        p.open("");
+        p.open("", &no_roles());
         select_provider(&mut p, PROVIDER);
 
         let action = p.handle_key(toggle);
@@ -660,7 +673,7 @@ mod tests {
             *p.expanded_providers(),
             BTreeSet::from([PROVIDER.to_owned()])
         );
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
         assert!(lists_models_of(&p, PROVIDER), "its models come out");
         assert!(!lists_models_of(&p, ZAI), "other providers are untouched");
 
@@ -674,11 +687,11 @@ mod tests {
     #[test]
     fn the_fold_key_on_a_model_folds_its_provider() {
         let mut p = unfolded(test_models());
-        p.open(FOLD_SPEC);
+        p.open(FOLD_SPEC, &no_roles());
 
         p.handle_key(key(KeyCode::Char('%')));
         assert_eq!(*p.expanded_providers(), BTreeSet::from([ZAI.to_owned()]));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
         assert_eq!(
             p.picker.selected_item().map(|e| e.spec.as_str()),
             Some(PROVIDER),
@@ -689,7 +702,7 @@ mod tests {
     #[test]
     fn the_fold_all_key_unfolds_everything_then_folds_it_back() {
         let mut p = ModelPicker::new(test_models());
-        p.open("");
+        p.open("", &no_roles());
 
         assert!(matches!(
             p.handle_key(key(FOLD_ALL_KEY)),
@@ -709,13 +722,13 @@ mod tests {
     }
 
     fn unfold_provider(p: &mut ModelPicker) {
-        p.open("");
+        p.open("", &no_roles());
         select_provider(p, PROVIDER);
         p.handle_key(key(FOLD_KEY));
     }
 
     fn lists_recent(p: &ModelPicker) -> bool {
-        p.load_entries()
+        p.load_entries(&no_roles())
             .iter()
             .any(|e| e.is_recent() && e.spec == FOLD_SPEC)
     }
@@ -735,7 +748,7 @@ mod tests {
         let mut second = ModelPicker::new(test_models()).sharing(memory);
 
         change(&mut first);
-        second.open("");
+        second.open("", &no_roles());
         assert!(lists_change(&second), "{SHARED_BY_TABS}");
     }
 
@@ -744,17 +757,17 @@ mod tests {
     #[test]
     fn a_provider_with_no_models_has_no_row() {
         let mut p = ModelPicker::new(Arc::new(ArcSwapOption::from(Some(listed(Vec::new())))));
-        p.open("");
-        assert!(p.load_entries().is_empty());
+        p.open("", &no_roles());
+        assert!(p.load_entries(&no_roles()).is_empty());
     }
 
     #[test]
     fn the_current_model_is_marked() {
         let mut p = ModelPicker::new(test_models());
         p.set_recents(vec![FOLD_SPEC.into()]);
-        p.open(FOLD_SPEC);
+        p.open(FOLD_SPEC, &no_roles());
         let marked: Vec<String> = p
-            .load_entries()
+            .load_entries(&no_roles())
             .into_iter()
             .filter(|e| e.id.starts_with(CURRENT_MARK))
             .map(|e| e.spec)
@@ -770,7 +783,7 @@ mod tests {
     #[test_case(kb::QUIT.to_key_event()    ; "ctrl_c_closes")]
     fn close_keys(cancel_key: KeyEvent) {
         let mut p = ModelPicker::new(test_models());
-        p.open("");
+        p.open("", &no_roles());
         let action = p.handle_key(cancel_key);
         assert!(matches!(action, ModelPickerAction::Close));
         assert!(!p.is_open());
@@ -781,12 +794,12 @@ mod tests {
         let models = Arc::new(ArcSwapOption::empty());
         models.store(Some(loaded(&[SONNET_SPEC])));
         let mut p = ModelPicker::new(models.clone());
-        p.open("");
+        p.open("", &no_roles());
 
         p.handle_paste("opus");
 
         models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC])));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
         let action = p.handle_key(key(KeyCode::Enter));
         assert!(
@@ -798,14 +811,14 @@ mod tests {
     #[test]
     fn open_preselects_current_model() {
         let mut p = unfolded(test_models());
-        p.open(OPUS_SPEC);
+        p.open(OPUS_SPEC, &no_roles());
         let action = p.handle_key(key(KeyCode::Enter));
         assert!(matches!(action, ModelPickerAction::Select(ref s) if s == OPUS_SPEC));
     }
 
     #[test]
     fn model_entry_names_the_model_and_its_provider() {
-        let entry = model_entry(&model(SONNET_SPEC));
+        let entry = model_entry(&model(SONNET_SPEC), &no_roles());
         assert_eq!(entry.spec, SONNET_SPEC);
         assert_eq!(entry.id, "claude-sonnet-4-20250514");
         assert_eq!(entry.provider, PROVIDER);
@@ -815,13 +828,13 @@ mod tests {
 
     #[test]
     fn a_paid_model_is_not_marked_free() {
-        let entry = model_entry(&model(SONNET_SPEC));
+        let entry = model_entry(&model(SONNET_SPEC), &no_roles());
         assert!(
-            !entry.detail.starts_with(FREE_PREFIX),
+            !entry.detail.starts_with(FREE_LABEL),
             "paid anthropic model must not be marked free"
         );
         assert!(
-            entry.detail.contains(PRICE_SEPARATOR),
+            entry.detail.contains(PAID_PRICE_LABEL),
             "a paid model's row carries its price: {}",
             entry.detail
         );
@@ -831,13 +844,14 @@ mod tests {
     /// spec alone still makes the row.
     #[test]
     fn a_recent_with_no_model_behind_it_is_still_a_row() {
-        let entry = recent_entry(SWAPPED_SPEC, None).expect("a two-part spec is a row");
+        let entry =
+            recent_entry(SWAPPED_SPEC, None, &no_roles()).expect("a two-part spec is a row");
         assert_eq!(entry.spec, SWAPPED_SPEC);
         assert_eq!(entry.provider, ZAI);
         assert_eq!(entry.provider_display, "Recent");
         assert_eq!(entry.suffix.as_deref(), Some(ZAI));
         assert_eq!(entry.tier, None);
-        assert!(recent_entry("no-slash", None).is_none());
+        assert!(recent_entry("no-slash", None, &no_roles()).is_none());
     }
 
     #[test_case(key(KeyCode::Char('!')),           ModelTier::Strong     ; "legacy_bang_strong")]
@@ -845,7 +859,7 @@ mod tests {
     #[test_case(key(KeyCode::Char('€')),           ModelTier::Compaction ; "legacy_euro_compaction")]
     fn tier_shortcut_assigns_and_keeps_picker_open(k: KeyEvent, want: ModelTier) {
         let mut p = unfolded(test_models());
-        p.open(SONNET_SPEC);
+        p.open(SONNET_SPEC, &no_roles());
         let action = p.handle_key(k);
         assert!(
             matches!(&action, ModelPickerAction::AssignTier(s, t) if s == SONNET_SPEC && *t == want),
@@ -854,17 +868,14 @@ mod tests {
         assert!(p.is_open());
     }
 
-    /// The model carries the client's own role, so a key for the role it
-    /// already holds takes it away instead of assigning it twice.
+    /// The tab holds the client's own role, so a key for the role a model
+    /// already has takes it away instead of assigning it twice.
     #[test]
     fn tier_shortcut_takes_away_the_role_the_model_carries() {
-        let strong = Model {
-            tier: ModelTier::Strong,
-            ..model(SONNET_SPEC)
-        };
-        let models = Arc::new(ArcSwapOption::from(Some(listed(vec![strong]))));
+        let models = test_models();
         let mut p = unfolded(models);
-        p.open(SONNET_SPEC);
+        let roles = BTreeMap::from([(SONNET_SPEC.to_string(), ModelTier::Strong)]);
+        p.open(SONNET_SPEC, &roles);
         let action = p.handle_key(key(KeyCode::Char('!')));
         assert!(matches!(
             &action,
@@ -876,10 +887,10 @@ mod tests {
     fn refresh_preserves_selection_for_current_model() {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = unfolded(models.clone());
-        p.open(OPUS_SPEC);
+        p.open(OPUS_SPEC, &no_roles());
 
         models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
         let action = p.handle_key(key(KeyCode::Enter));
         assert!(
@@ -893,7 +904,7 @@ mod tests {
         let models = test_models();
         let mut p = unfolded(models);
         p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
-        p.open(OPUS_SPEC);
+        p.open(OPUS_SPEC, &no_roles());
 
         p.picker.select(0);
         let action = p.handle_key(key(KeyCode::Enter));
@@ -903,7 +914,7 @@ mod tests {
         );
 
         p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
-        p.open(SWAPPED_SPEC);
+        p.open(SWAPPED_SPEC, &no_roles());
         let action = p.handle_key(key(KeyCode::Enter));
         assert!(
             matches!(action, ModelPickerAction::Select(ref s) if s == SWAPPED_SPEC),
@@ -916,7 +927,7 @@ mod tests {
         let models = test_models();
         let mut p = unfolded(models);
         p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
-        p.open(SONNET_SPEC);
+        p.open(SONNET_SPEC, &no_roles());
         // Past the Z.AI row.
         p.handle_key(key(KeyCode::Down));
         p.handle_key(key(KeyCode::Down));
@@ -926,7 +937,7 @@ mod tests {
             "selecting the provider entry should return its spec",
         );
 
-        p.open(SWAPPED_SPEC);
+        p.open(SWAPPED_SPEC, &no_roles());
 
         let entry = p.picker.selected_item().expect("selection on reopen");
         assert_eq!(entry.spec, SWAPPED_SPEC);
@@ -942,12 +953,12 @@ mod tests {
         let models = test_models();
         let mut p = unfolded(models);
         p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
-        p.open(SONNET_SPEC);
+        p.open(SONNET_SPEC, &no_roles());
         p.handle_key(key(KeyCode::Down));
         p.handle_key(key(KeyCode::Down));
         p.handle_key(key(KeyCode::Char('!')));
 
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
         let entry = p.picker.selected_item().expect("selection after refresh");
         assert_eq!(entry.spec, SWAPPED_SPEC);
@@ -963,16 +974,16 @@ mod tests {
         let models = test_models();
         let mut p = unfolded(models.clone());
         p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
-        p.open(SONNET_SPEC);
+        p.open(SONNET_SPEC, &no_roles());
 
         models.store(None);
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
         let entry = p.picker.selected_item().expect("selection during collapse");
         assert_eq!(entry.spec, SONNET_SPEC);
         assert_eq!(entry.section(), Some("Recent"));
 
         models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
         let entry = p.picker.selected_item().expect("selection after arrival");
         assert_eq!(entry.spec, SONNET_SPEC);
@@ -988,7 +999,7 @@ mod tests {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = unfolded(models.clone());
         p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
-        p.open(SONNET_SPEC);
+        p.open(SONNET_SPEC, &no_roles());
 
         let entry = p.picker.selected_item().expect("selection on open");
         assert_eq!(
@@ -998,7 +1009,7 @@ mod tests {
         );
 
         models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
         let entry = p.picker.selected_item().expect("selection after arrival");
         assert_eq!(entry.spec, SONNET_SPEC);
@@ -1014,10 +1025,10 @@ mod tests {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = unfolded(models.clone());
         p.set_recents(vec![SWAPPED_SPEC.into()]);
-        p.open(OPUS_SPEC);
+        p.open(OPUS_SPEC, &no_roles());
 
         models.store(Some(loaded(&[OPUS_SPEC, SWAPPED_SPEC])));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
         let entry = p.picker.selected_item().expect("selection after arrival");
         assert_eq!(entry.spec, OPUS_SPEC);
@@ -1028,12 +1039,12 @@ mod tests {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = unfolded(models.clone());
         p.set_recents(vec![RETIRED_SPEC.into(), SWAPPED_SPEC.into()]);
-        p.open(SWAPPED_SPEC);
+        p.open(SWAPPED_SPEC, &no_roles());
 
         models.store(Some(loaded(&[SWAPPED_SPEC])));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
-        let entries = p.load_entries();
+        let entries = p.load_entries(&no_roles());
         assert!(!entries.iter().any(|e| e.spec == RETIRED_SPEC));
         assert!(entries.iter().any(|e| e.spec == SWAPPED_SPEC));
     }
@@ -1043,13 +1054,13 @@ mod tests {
         let models = test_models();
         let mut p = unfolded(models.clone());
         p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
-        p.open(SONNET_SPEC);
+        p.open(SONNET_SPEC, &no_roles());
         models.store(None);
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
         p.handle_key(key(KeyCode::Down));
 
         models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
         let entry = p.picker.selected_item().expect("selection after arrival");
         assert_eq!(entry.spec, SWAPPED_SPEC);
@@ -1073,13 +1084,13 @@ mod tests {
         let models = test_models();
         let mut p = unfolded(models.clone());
         p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
-        p.open(SONNET_SPEC);
+        p.open(SONNET_SPEC, &no_roles());
         filter(&mut p);
 
         models.store(None);
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
         models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
-        let _ = p.refresh();
+        let _ = p.refresh(&no_roles());
 
         let entry = p.picker.selected_item().expect("selection after refresh");
         assert_eq!(entry.spec, SWAPPED_SPEC);
@@ -1088,19 +1099,27 @@ mod tests {
 
     #[test]
     fn a_zero_priced_model_is_marked_free() {
-        let entry = model_entry(&priced(OX_SPEC, ModelPricing::default()));
+        let entry = model_entry(&priced(OX_SPEC, ModelPricing::default()), &no_roles());
         assert!(
-            entry.detail.starts_with(FREE_PREFIX),
+            entry.detail.starts_with(FREE_LABEL),
             "a zero-priced model must mark the entry free"
         );
         assert!(entry.free);
     }
 
+    /// The role the tab assigned comes first and the host's price after it.
     #[test]
-    fn a_priced_model_shows_its_price() {
-        let entry = model_entry(&priced(&format!("ollama/{PAID_ID}"), PAID_PRICING));
+    fn a_priced_model_shows_its_role_and_its_price() {
+        let spec = format!("ollama/{PAID_ID}");
+        let roles = BTreeMap::from([(spec.clone(), ModelTier::Weak)]);
+        let entry = model_entry(&priced(&spec, PAID_PRICING), &roles);
+        assert_eq!(
+            entry.tier,
+            Some(ModelTier::Weak),
+            "the row carries the role the tab assigned it"
+        );
         assert!(
-            !entry.detail.starts_with(FREE_PREFIX),
+            !entry.detail.starts_with(FREE_LABEL),
             "a priced model must not mark the entry free"
         );
         assert!(
@@ -1112,6 +1131,20 @@ mod tests {
         );
     }
 
+    /// No shortcut has given this spec a role, so the row says nothing about one
+    /// rather than inventing a default.
+    #[test]
+    fn a_model_with_no_assigned_role_shows_only_its_price() {
+        let entry = model_entry(&model(SONNET_SPEC), &no_roles());
+        assert_eq!(entry.tier, None);
+        assert_eq!(
+            entry.detail.trim_end(),
+            PAID_PRICE_LABEL.trim_end(),
+            "{}",
+            entry.detail
+        );
+    }
+
     #[test]
     fn free_models_sort_before_paid_within_a_provider() {
         let models = Arc::new(ArcSwapOption::from(Some(listed(vec![
@@ -1119,8 +1152,8 @@ mod tests {
             priced(OX_SPEC, ModelPricing::default()),
         ]))));
         let mut p = unfolded(models);
-        p.open("");
-        let entries = p.load_entries();
+        p.open("", &no_roles());
+        let entries = p.load_entries(&no_roles());
         let ids: Vec<&str> = entries
             .iter()
             .filter(|e| !e.is_provider)

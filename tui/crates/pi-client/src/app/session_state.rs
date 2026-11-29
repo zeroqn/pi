@@ -1,7 +1,8 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pi_providers::{Model, ThinkingConfig, TokenUsage};
+use pi_providers::{Model, ModelTier, ThinkingConfig, TokenUsage};
 use pi_storage::StateDir;
 use pi_storage::sessions::{SessionClaim, StoredMode};
 
@@ -17,6 +18,12 @@ pub(crate) struct SessionState {
     /// snapshot lands.
     pub claim: SessionClaim,
     pub model: Model,
+    /// The client's own roles for models, spec to tier: what the picker's
+    /// shortcut keys assign. It lives here and not on [`Model`] because a role
+    /// is the client's policy, not something the host reports —
+    /// `get_available_models` carries no roles — and because the client has no
+    /// tier store yet, an assignment lasts as long as this tab does.
+    pub tier_assignments: BTreeMap<String, ModelTier>,
     pub token_usage: TokenUsage,
     /// What the session has billed so far: the sum of the per-model rows the
     /// host priced. Kept running, because re-deriving it from the counters
@@ -122,6 +129,7 @@ impl SessionState {
             session: Arc::new(session),
             claim,
             model,
+            tier_assignments: BTreeMap::new(),
             token_usage,
             cost,
             subsidised_list_cost,

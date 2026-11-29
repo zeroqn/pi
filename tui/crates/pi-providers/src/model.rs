@@ -34,10 +34,6 @@ pub struct Model {
     /// Whether the model reasons, from the wire's `reasoning` flag.
     #[serde(default)]
     pub reasoning: bool,
-    /// The client's own role for this model in its model policy, saved in the client's config. pi's wire
-    /// carries no tiers; the client maps a role to a spec and calls `set_model`.
-    #[serde(default)]
-    pub tier: ModelTier,
 }
 
 impl Model {
@@ -69,10 +65,6 @@ impl Model {
         self.input.contains(&InputModality::Image)
     }
 
-    pub fn supports_fast(&self) -> bool {
-        false
-    }
-
     pub fn is_free(&self) -> bool {
         self.pricing.is_zero()
     }
@@ -88,18 +80,8 @@ impl Model {
         })
     }
 
-    /// What the model would cost a subscriber: nothing, since pi bills the subscription. `None` for a
-    /// metered model, so a `$0` bill and an unpriced one stay distinguishable.
-    pub fn subsidised_list_cost(&self) -> Option<f64> {
-        None
-    }
-
     pub fn provider_display_name(&self) -> String {
         self.provider.clone()
-    }
-
-    pub fn subsidy_source(&self) -> Option<String> {
-        None
     }
 }
 
@@ -130,10 +112,11 @@ impl ModelPricing {
     }
 }
 
-/// The client's own roles in its model policy, saved in the client's config and applied with `set_model`.
+/// The client's own roles in its model policy, applied with `set_model`.
 ///
 /// pi's RPC has no tier list and no role assignment, so this is the client's vocabulary, not the host's:
-/// `/model` writes one, and the policy it feeds lives in `pi-config`.
+/// `get_available_models` reports no roles, and a role is assigned in the picker and kept by the client's
+/// own state, never on the model DTO the host sent.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelTier {

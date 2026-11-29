@@ -1132,8 +1132,9 @@ mod tests {
         assert_eq!(display[3].text, "Done!");
     }
 
-    /// The four bodies pi's wire can produce, stored and read back: text, markdown, the edit diff and an
-    /// image. Nothing else has a wire source, so nothing else is a variant.
+    /// The bodies pi's wire can produce, stored and read back: text and the edit diff. Nothing else has a
+    /// wire source, so nothing else is a variant — a tool's `content` is text or an image block and no flag
+    /// says which of them is markdown.
     #[test]
     fn history_stored_output_variants_pass_through() {
         let variants: Vec<(&str, serde_json::Value, ToolOutput)> = vec![
@@ -1156,11 +1157,6 @@ mod tests {
                 "grep",
                 serde_json::json!({"pattern": "TODO"}),
                 ToolOutput::Plain("No matches".into()),
-            ),
-            (
-                "task",
-                serde_json::json!({"description": "review"}),
-                ToolOutput::Markdown("**done**".into()),
             ),
         ];
         for (tool_name, input_json, output) in variants {

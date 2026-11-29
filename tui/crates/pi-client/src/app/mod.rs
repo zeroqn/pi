@@ -916,7 +916,8 @@ impl App {
             BuiltinAction::ModelPicker => {
                 // The picker draws from the catalogue the host already answered; asking for it again is the
                 // driver's `get_available_models`.
-                self.model_picker.open(&self.state.model.spec());
+                self.model_picker
+                    .open(&self.state.model.spec(), &self.state.tier_assignments);
                 true
             }
             BuiltinAction::InputRaw => {
@@ -1336,7 +1337,7 @@ impl App {
 
             | self.status_bar.poll_branch_update()
             | self.status_bar.clear_expired_hint()
-            | self.model_picker.refresh()
+            | self.model_picker.refresh(&self.state.tier_assignments)
 
             | Dirty::from(self.input_box.poll_decor())
             | self.tick_file_picker()

@@ -18,7 +18,7 @@ use unicode_width::UnicodeWidthStr;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::markdown::{should_truncate, text_to_lines, truncate_output, truncation_notice};
+use crate::markdown::{should_truncate, truncate_output, truncation_notice};
 use crate::styled::{BufferSnapshot, SnapshotSpan, SpanColor, SpanStyle};
 use pi_agent::tools::is_timeout_annotation;
 use pi_agent::{ToolInput, ToolOutput};
@@ -186,7 +186,7 @@ impl HighlightRequest {
         }
         let output = output.and_then(|o| match *o {
             ToolOutput::Diff { .. } => Some(o),
-            ToolOutput::Plain(_) | ToolOutput::Markdown(_) | ToolOutput::Image { .. } => None,
+            ToolOutput::Plain(_) | ToolOutput::Image { .. } => None,
         });
         if input.is_none() && output.is_none() {
             return None;
@@ -453,7 +453,6 @@ struct ToolLineBuilder {
     width: u16,
     truncation: SectionFlags,
     limits: RenderLimits,
-    markdown: bool,
     indicator: Indicator,
     elapsed: Option<ElapsedSpan>,
 }
@@ -474,15 +473,8 @@ impl ToolLineBuilder {
             width,
             truncation: SectionFlags::default(),
             limits,
-            markdown: false,
             indicator,
             elapsed: None,
-        }
-    }
-
-    fn apply_output_format(&mut self, output: Option<&ToolOutput>) {
-        if output.is_some_and(ToolOutput::is_markdown) {
-            self.markdown = true;
         }
     }
 
@@ -545,26 +537,9 @@ impl ToolLineBuilder {
         }
 
         if let Some(text) = &resolved.text {
-            if self.markdown {
-                self.push_markdown_body(text);
-            } else {
-                push_text_lines(&mut self.lines, text);
-            }
+            push_text_lines(&mut self.lines, text);
             self.push_truncation_count(resolved.skipped);
         }
-    }
-
-    fn push_markdown_body(&mut self, text: &str) {
-        let style = theme::current().assistant;
-        let md_lines = text_to_lines(
-            text,
-            "",
-            style,
-            style,
-            self.width,
-            Some(pi_markdown::render::TOOL_OUTPUT_MAX_LINE_BYTES),
-        );
-        self.lines.extend(md_lines);
     }
 
     fn push_truncation_count(&mut self, skipped: usize) {
@@ -778,7 +753,6 @@ pub fn build_tool_lines(
         }
         return b.finish(rctx.started_at, None, None);
     }
-    b.apply_output_format(msg.tool_output.as_deref());
     b.push_header(tool_name, header, msg.annotation.as_deref());
     let has_snapshot = msg.render_snapshot.is_some();
     b.push_code_content(
@@ -853,9 +827,7 @@ pub fn search_text_for(msg: &DisplayMessage) -> String {
     let mut out = header_search_text(tool_name, header, msg.annotation.as_deref());
 
     let output = msg.tool_output.as_deref();
-    if let Some(ToolInput::Code { code, .. } | ToolInput::Script { code, .. }) =
-        msg.tool_input.as_deref()
-    {
+    if let Some(ToolInput::Code { code, .. }) = msg.tool_input.as_deref() {
         push_section(&mut out, code.trim_end());
     }
     if let Some(ToolOutput::Diff { path, diff, .. }) = output {
@@ -901,7 +873,7 @@ fn push_section(out: &mut String, text: &str) {
 /// The untruncated output text, for the variants that carry one.
 fn plain_output_text(output: &ToolOutput) -> Option<&str> {
     match output {
-        ToolOutput::Plain(t) | ToolOutput::Markdown(t) => Some(t.text.as_str()),
+        ToolOutput::Plain(t) => Some(t.text.as_str()),
         _ => None,
     }
 }
@@ -1216,7 +1188,7 @@ mod tests {
             text: "Find auth".into(),
             tool_input: None,
             tool_raw_input: None,
-            tool_output: Some(Arc::new(ToolOutput::Markdown(output.into()))),
+            tool_output: Some(Arc::new(ToolOutput::Plain(output.into()))),
             live_output: None,
             annotation: None,
             plan_path: None,
@@ -1273,37 +1245,6 @@ mod tests {
             task_max + 1,
         );
         assert_truncation_styled(&tl);
-    }
-
-    fn assert_hr_fits(tl: &ToolLines, width: u16) {
-        let hr_line = tl
-            .lines
-            .iter()
-            .find(|l| l.spans.iter().any(|s| s.content.contains('─')));
-        assert!(hr_line.is_some());
-        let total_width: usize = hr_line
-            .unwrap()
-            .spans
-            .iter()
-            .map(|s| s.content.chars().count())
-            .sum();
-        assert!(
-            total_width <= width as usize,
-            "HR ({total_width} chars) should fit in {width} cols"
-        );
-    }
-
-    #[test]
-    fn task_hr_fits_within_indented_width() {
-        let width: u16 = 60;
-        let msg = task_msg("before\n\n---\n\nafter".into());
-        let tl = build_tool_lines(
-            &msg,
-            ToolStatus::Success,
-            &test_rctx(width),
-            SectionFlags::default(),
-        );
-        assert_hr_fits(&tl, width);
     }
 
     fn index_msg(body: &str) -> DisplayMessage {
@@ -1590,11 +1531,6 @@ mod tests {
     #[test_case(
         Some(ToolOutput::Plain(String::new().into())), None, "bash", false
         ; "empty_plain_resolves_to_none"
-    )]
-    #[test_case(
-        Some(ToolOutput::Markdown("**bold**".into())),
-        None, "task", true
-        ; "markdown_uses_text_field"
     )]
     #[test_case(
         Some(ToolOutput::Diff {
