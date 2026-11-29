@@ -453,8 +453,8 @@ mod tests {
         );
     }
 
-    #[test_case("maki>", &["you> hello", "maki> world", "thinking> hmm"], 1 ; "maki_label")]
-    #[test_case("you>",  &["you> request", "maki> response", "bash> output"], 0 ; "you_label")]
+    #[test_case("pi>", &["you> hello", "pi> world", "thinking> hmm"], 1 ; "maki_label")]
+    #[test_case("you>",  &["you> request", "pi> response", "bash> output"], 0 ; "you_label")]
     fn search_role_label_matches(query: &str, texts: &[&str], expected_idx: usize) {
         let modal = modal_with_query(query, texts);
         assert_eq!(modal.matches.len(), 1);

@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use std::time::Instant;
 
-const LOGO: &str = "maki";
+const LOGO: &str = "pi";
 const TAGLINE: &str = "the efficient coder";
 const UPDATE_HINT: &str = " run maki update to get v";
 const HELP_SEGMENTS: &[(&str, bool)] = &[

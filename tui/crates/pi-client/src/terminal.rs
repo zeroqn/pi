@@ -41,7 +41,7 @@ const POP_WINDOW_TITLE_SEQUENCE: &str = "\u{1b}[23;2t";
 /// Raw mode is already on when the tmux query runs, so a wedged tmux server
 /// must not be able to hang startup with Ctrl-C disabled.
 const TMUX_QUERY_TIMEOUT: Duration = Duration::from_millis(500);
-const PROGRAM_STATUS_APP: &str = "maki";
+const PROGRAM_STATUS_APP: &str = "pi";
 const PROGRAM_STATUS_TITLE_MAX_BYTES: usize = 192;
 const PROGRAM_STATUS_MSG_MAX_BYTES: usize = 2048;
 const PROGRAM_STATUS_CLEAR: &str = "state=clear";
@@ -1014,9 +1014,9 @@ mod tests {
         assert!(!auto_supports_osc9(&terminal, None));
     }
 
-    #[test_case(None, ProgramState::Working, "", None, "state=working:app=maki" ; "empty_title_omitted")]
-    #[test_case(None, ProgramState::Blocked(BlockedKind::Question), "fix\nbug", Some("Ask"), "state=blocked:kind=question:app=maki:title=Zml4IGJ1Zw==:msg=QXNr" ; "blocked_kind_title_and_msg")]
-    #[test_case(Some("3"), ProgramState::Done, "\u{7}\t", None, "state=done:id=3:app=maki" ; "id_and_control_only_title")]
+    #[test_case(None, ProgramState::Working, "", None, "state=working:app=pi" ; "empty_title_omitted")]
+    #[test_case(None, ProgramState::Blocked(BlockedKind::Question), "fix\nbug", Some("Ask"), "state=blocked:kind=question:app=pi:title=Zml4IGJ1Zw==:msg=QXNr" ; "blocked_kind_title_and_msg")]
+    #[test_case(Some("3"), ProgramState::Done, "\u{7}\t", None, "state=done:id=3:app=pi" ; "id_and_control_only_title")]
     fn program_status_body_cases(
         id: Option<&str>,
         state: ProgramState,
