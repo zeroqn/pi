@@ -1,4 +1,4 @@
-//! `pi-client` — the ratatui client, driven by a `pi --mode rpc` host.
+//! `rpi` — the ratatui client, driven by a `pi --mode rpc` host.
 //!
 //! This is the v2 binary: maki's carried widget layer renders, and every turn comes from a real host
 //! process. What it does, in order, because the order is the contract:
@@ -86,8 +86,8 @@ async fn async_main() -> Result<()> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "pi-client — the ratatui client for pi\n\n\
-                     Usage: pi-client [SESSION FLAGS] [PROMPT]\n\n\
+                    "rpi — the ratatui client for pi\n\n\
+                     Usage: rpi [SESSION FLAGS] [PROMPT]\n\n\
                      Sessions:\n  \
                      -c, --continue         open the newest session of this directory\n      \
                      --resume [PATH]    open a named session file (a client session, or one of pi's), or\n                         \
@@ -101,7 +101,7 @@ async fn async_main() -> Result<()> {
                 return Ok(());
             }
             "--version" | "-V" => {
-                println!("pi-client {}", env!("CARGO_PKG_VERSION"));
+                println!("rpi {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             "--continue" | "-c" => cont = true,
@@ -278,7 +278,7 @@ fn continue_session(storage: &StateDir, cwd: &std::path::Path) -> Result<Startup
         .find(|summary| std::path::Path::new(&summary.cwd) == cwd);
     let Some(summary) = newest else {
         eprintln!(
-            "pi-client: no saved session for {}, starting a fresh one",
+            "rpi: no saved session for {}, starting a fresh one",
             cwd.display()
         );
         return Ok(Startup::Fresh);

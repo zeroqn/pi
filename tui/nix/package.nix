@@ -6,13 +6,22 @@
 { lib, rustPlatform, src }:
 
 rustPlatform.buildRustPackage {
-  pname = "pi-tui";
+  pname = "rpi";
   # Mirrors [workspace.package] version in ../Cargo.toml, which is what `tui-release` names a release after.
   version = "0.1.0";
 
   inherit src;
 
-  cargoLock.lockFile = src + "/Cargo.lock";
+  cargoLock = {
+    lockFile = src + "/Cargo.lock";
+    # The two [patch.crates-io] pins are git sources, so each needs the hash of its checkout rather than a
+    # registry hash (see ../Cargo.toml's note on why both are patched: crossterm's VT input on Windows,
+    # syntect's infinite loop on `x /*`). Read them from `nix build`'s own "got:" line, not by hand.
+    outputHashes = {
+      "crossterm-0.29.0" = "sha256-r2Xsxw8+eqESsJKaax5pb/rIWshkoqi5E81Dkh8snZ8=";
+      "syntect-5.3.0" = "sha256-ZszhXL+Bd0zZGOfOodvP4z6dLD3jJr3pO07riwFUC70=";
+    };
+  };
   # The crate tests read a recorded corpus that is not in the repository.
   doCheck = false;
 
@@ -24,7 +33,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "The Rust terminal client for pi, and the `pi` wrapper that starts it";
+    description = "rpi — the Rust terminal client for pi, and the `pi` wrapper that starts it";
     homepage = "https://github.com/earendil-works/pi";
     license = lib.licenses.mit;
     mainProgram = "pi";
