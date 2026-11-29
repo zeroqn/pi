@@ -36,7 +36,7 @@ pub use trust_card::ask_trust;
 pub mod update;
 pub mod wrap;
 
-mod driver;
+pub mod driver;
 mod event_loop;
 mod input;
 mod present;
@@ -47,6 +47,7 @@ use std::time::Instant;
 
 use color_eyre::Result;
 use pi_agent::session::{StoreError, save_new};
+use pi_config::UiConfig;
 use pi_storage::StateDir;
 use pi_storage::blocking;
 use pi_storage::id::MakiId;
@@ -128,6 +129,21 @@ pub enum RunOutcome {
 }
 
 pub async fn run(params: EventLoopParams, initial_prompt: Option<String>) -> Result<RunOutcome> {
+    // The one place a UI generation starts, so the one place the user's `[ui]` settings are read. Ticket
+    // 04 recorded the hole: `UiConfig::load` existed and nothing called it, so the client ignored its
+    // config file. A file that half-parses gives every setting it did parse, and each problem is a flash.
+    let mut params = params;
+    match pi_storage::paths::config_dir() {
+        Ok(dir) => {
+            let (config, warnings) = UiConfig::load(&dir.join("config.toml"));
+            params.ui_config = config;
+            params.startup_warnings.extend(warnings);
+        }
+        Err(error) => params
+            .startup_warnings
+            .push(format!("no config directory, using defaults: {error}")),
+    }
+    let params = params;
     let report = {
         let (_guard, mut terminal) = terminal::TerminalGuard::init(params.max_log_bytes)?;
         color_compat::init();

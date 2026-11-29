@@ -29,6 +29,9 @@ pub(crate) enum SubmitOutcome {
 pub(crate) struct QueuedMessage {
     pub(crate) text: String,
     pub(crate) images: Vec<ImageSource>,
+    /// Already written to the host as a `steer`/`follow_up`, and waiting there. It stays in the panel (it is
+    /// pending on the host, which is true) until the host's `queue_update` reports it consumed.
+    pub(crate) delivered: bool,
     /// The thinking level the message is queued with. pi takes it per session rather than per prompt, so
     /// the driver applies it with `set_thinking_level` before it delivers.
     pub(crate) thinking: ThinkingConfig,
@@ -40,6 +43,7 @@ impl From<Submission> for QueuedMessage {
             text: sub.text,
             images: sub.images,
             thinking: ThinkingConfig::default(),
+            delivered: false,
         }
     }
 }
@@ -63,6 +67,20 @@ pub(crate) struct MessageQueue {
 impl MessageQueue {
     fn push(&mut self, msg: QueuedMessage) {
         self.entries.push_back(msg);
+    }
+
+    pub(crate) fn front(&self) -> Option<&QueuedMessage> {
+        self.entries.front()
+    }
+
+    pub(crate) fn front_text(&self) -> Option<&str> {
+        self.entries.front().map(|msg| msg.text.as_str())
+    }
+
+    fn mark_front_delivered(&mut self) {
+        if let Some(front) = self.entries.front_mut() {
+            front.delivered = true;
+        }
     }
 
     pub(crate) fn pop_front(&mut self) -> Option<QueuedMessage> {
@@ -211,8 +229,34 @@ impl App {
     /// a run without the client drawing anything, and this is where the app learns the host is busy.
     pub(super) fn on_queue_item_consumed(&mut self, text: String, images: Vec<ImageSource>) {
         self.status = Status::Streaming;
-        self.queue.pop_front();
+        // The host reports the message it took. A front that is not it was queued by someone else (an
+        // extension's `prompt`), so it is drawn without taking the user's own pending entry with it.
+        if self.queue.front_text() == Some(text.as_str()) {
+            self.queue.pop_front();
+        }
         self.main_chat().show_user_message(text, images);
+    }
+
+    /// The front of the client's queue, for the driver's delivery pass.
+    pub(crate) fn queued_prompt(&self) -> Option<&QueuedMessage> {
+        self.queue.front()
+    }
+
+    /// The host already holds this message (it queued a `steer`), so the panel keeps showing it as pending
+    /// and the next pass must not send it twice.
+    pub(crate) fn mark_queued_prompt_delivered(&mut self) {
+        self.queue.mark_front_delivered();
+    }
+
+    /// The host started a run from the front of the queue: pi takes a `prompt` straight into a turn, so no
+    /// `queue_update` ever announces it. The row leaves the panel and the transcript takes over, exactly as
+    /// [`Self::on_queue_item_consumed`] does for a queued message.
+    pub(crate) fn on_queued_prompt_started(&mut self) -> Option<QueuedMessage> {
+        let msg = self.queue.pop_front()?;
+        self.status = Status::Streaming;
+        self.main_chat()
+            .show_user_message(msg.text.clone(), msg.images.clone());
+        Some(msg)
     }
 
     /// A message the client itself produces for the host: the digest of a `!` command's output, which the
@@ -238,6 +282,7 @@ impl App {
                 text,
                 images: Vec::new(),
                 thinking,
+                delivered: false,
             });
         }
     }

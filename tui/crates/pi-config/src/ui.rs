@@ -264,6 +264,9 @@ pub struct UiConfig {
     /// background.
     pub theme: Option<ThemePair>,
     pub tool_output_lines: ToolOutputLines,
+    /// The program a bare `!` line runs under. `auto` is the platform default (the same shell pi's own bash
+    /// tool uses), and a path is a shell the user chose because theirs is none of those.
+    pub shell: ShellPreference,
 }
 
 impl Default for UiConfig {
@@ -282,6 +285,7 @@ impl Default for UiConfig {
             clock_format: ClockFormat::default(),
             theme: None,
             tool_output_lines: ToolOutputLines::DEFAULT,
+            shell: ShellPreference::default(),
         }
     }
 }
@@ -362,6 +366,17 @@ impl UiConfig {
                 "tool_output_lines" => {
                     apply(value, &mut config.tool_output_lines, key, &mut warnings);
                 }
+                // The one maki key the loader had dropped: without it a `!` line always ran the platform
+                // default, whatever the user's shell actually was.
+                "shell" => match value.as_str() {
+                    Some("auto") => config.shell = ShellPreference::Auto,
+                    Some(program) => {
+                        config.shell = ShellPreference::Program(std::path::PathBuf::from(program))
+                    }
+                    None => {
+                        warnings.push("ui.shell: expected a program path or \"auto\"".to_string())
+                    }
+                },
                 unknown => warnings.push(format!("ui.{unknown}: unknown setting, ignored")),
             }
         }
@@ -409,6 +424,24 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("create");
         file.write_all(text.as_bytes()).expect("write");
         path
+    }
+
+    #[test]
+    fn the_shell_setting_is_a_program_or_auto() {
+        // The one maki key the loader had dropped: a `!` line runs the user's shell, not always bash.
+        let path = written("shell", "[ui]\nshell = \"/bin/zsh\"\n");
+        let (config, warnings) = UiConfig::load(&path);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            config.shell,
+            ShellPreference::Program(std::path::PathBuf::from("/bin/zsh"))
+        );
+        let path = written("shell-auto", "[ui]\nshell = \"auto\"\n");
+        assert_eq!(UiConfig::load(&path).0.shell, ShellPreference::Auto);
+        let path = written("shell-bad", "[ui]\nshell = 7\n");
+        let (config, warnings) = UiConfig::load(&path);
+        assert_eq!(config.shell, ShellPreference::Auto);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
     #[test]

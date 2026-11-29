@@ -10,6 +10,7 @@ pi-agent = { path = "../pi-agent" }
 pi-config = { path = "../pi-config" }
 pi-highlight = { path = "../pi-highlight" }
 pi-markdown = { path = "../pi-markdown" }
+pi-rpc = { path = "../pi-rpc" }
 pi-otel = { path = "../pi-otel" }
 pi-providers = { path = "../pi-providers" }
 pi-storage = { path = "../pi-storage" }

@@ -287,6 +287,13 @@ pub enum Action {
     CancelAgent {
         run_id: u64,
     },
+    /// The user answered a host dialog (`extension_ui_request`): the driver writes the
+    /// `extension_ui_response`. `allow` is the permission prompt's own yes/no, because the carried dialog
+    /// speaks answers rather than a specific wire method.
+    AnswerUi {
+        id: String,
+        allow: bool,
+    },
     /// A copy of this session, to run beside it and take the focus.
     OpenFork(Box<OpenSession>),
     /// `set_model`, by `provider/id`. The host applies it; the client moves its own tab in step.

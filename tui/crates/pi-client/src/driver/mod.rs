@@ -1,57 +1,651 @@
-//! The client half of the driver boundary.
-//!
-//! **This is the module the `pi --mode rpc` driver lands in.** What a ticket filling it writes here: the
-//! host spawn (one child process per tab), its JSONL framing, the translation of the host's `AgentEvent`s
-//! into the [`Envelope`]s `agent_rx` yields, and the command channel back out (`prompt`, `steer`,
-//! `follow_up`, `abort`, `set_model`). The handles below are named for the agent because they carry the
-//! agent's events; the module is named for the process behind them.
+//! The driver: `pi --mode rpc` as the client's agent.
 //!
 //! A tab does not run an agent. pi's agent is a child process spoken to over `pi --mode rpc`, so what the
-//! render side needs from it is one channel pair plus a task handle: envelopes arrive on `agent_rx`, the
-//! driver writes on `agent_tx`, and [`join_all`] waits the tasks out at shutdown.
+//! render side needs from it is one channel pair plus something that keeps the pipe moving:
 //!
-//! **The task that writes into `agent_tx` does not exist yet.** It is the RPC driver — one host process per
-//! tab, its JSONL framing, its translation into [`Envelope`] — and until it lands nothing writes there, so
-//! a tab today shows its stored transcript and streams nothing. [`AgentHandles::detached`] is what stands a
-//! tab up in that meantime; `agent_rx` is the channel the driver's events will arrive on, and `agent_tx` is
-//! the sender it will be handed.
+//! ```text
+//!   host stdout ──▶ host::Host (reader thread) ──▶ pump task ──▶ translate::Translator ──▶ agent_tx
+//!   UI ──▶ command::Outgoing ─────────────────▶ pump task ──▶ host stdin (writer thread)
+//! ```
+//!
+//! Three rules, and each one is a defect the layer would have without it:
+//!
+//! 1. **Nothing on the render path waits.** The child's pipes are read and written on their own threads, and
+//!    the pump `select!`s over them plus its command channel. A frame never blocks on the host, and a slow
+//!    host costs latency in the transcript, not dropped frames.
+//! 2. **One writer of the host's stdin.** Every command — including an `extension_ui_response` — goes
+//!    through [`command::Outgoing`], so two writes can never interleave inside one line.
+//! 3. **The vocabulary is maki's, and only what pi can feed.** [`translate`] produces the events ticket 03
+//!    kept; the ones pi cannot feed are not defined at all, so nothing here can quietly become a facade.
 //!
 //! What is deliberately absent, and must not be added back: maki's agent loop, its seed and params, the
 //! shared queue the loop drained, the model slots it was respawned onto, its session mailbox and its run
-//! cancels. All of them were the in-process agent, and pi answers every one of them either on the wire
-//! (`prompt`/`steer`/`follow_up`, `abort`, `set_model`) or not at all.
+//! cancels. pi answers every one of them on the wire (`prompt`/`steer`/`follow_up`, `abort`, `set_model`) or
+//! not at all.
+//!
+//! ## The failure model, in one place
+//!
+//! Ticket 03 fixed three endings, and [`Pump::on_exit`] is where all three live:
+//!
+//! - **A death mid-turn** is an `Error` row (with the child's exit code and its last stderr lines) plus one
+//!   status line. The transcript is kept; nothing panics and nothing exits.
+//! - **A malformed line** is one notice and a skip. `crates/pi-rpc/tests/corpus.rs` is the drift detector, so
+//!   a malformed line means pi changed shape, not that the transport broke.
+//! - **An exit with a turn unfinished** ends with `StreamClosed` plus a status line, so the screen never
+//!   looks mid-stream forever.
+//!
+//! ## The run id
+//!
+//! An [`Envelope`] carries a `run_id` so a tab can drop events from a run it has replaced. With one
+//! long-lived host per tab there is nothing to replace: the driver stamps every event with the run id it was
+//! started with, and the event loop re-stamps each envelope with the tab's current id as it delivers it. The
+//! tab's id is the tab's own generation (`App::run_id`, bumped by Esc); the driver has no business guessing
+//! it.
 
+pub mod command;
+pub mod host;
+pub mod state;
+pub mod translate;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
-use pi_agent::Envelope;
+use arc_swap::ArcSwapOption;
+use pi_agent::command::CustomCommand;
+use pi_agent::{AgentEvent, Envelope};
+use pi_providers::ModelList;
+use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 use tokio_util::task::AbortOnDropHandle;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
-/// One tab's event channel and the task behind it.
-///
-/// The output channel is per-tab and survives whatever serves it, so anyone still holding a sender can
-/// always deliver; stale events are filtered by `run_id`, not by closing the channel.
-pub(crate) struct AgentHandles {
+use self::command::{Answer, Command, Outgoing};
+use self::host::{Frame, Host, HostConfig};
+use self::state::HostSession;
+use self::translate::Translator;
+
+/// How long a handshake request may take. A live host boots its extensions before it answers anything (the
+/// probe's `get_state` waited seconds behind them); a replayed fixture answers from its first lines.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What connecting told the caller: the catalogue to draw, the palette's commands, and the host's session.
+#[derive(Debug, Clone, Default)]
+pub struct ConnectInfo {
+    pub models: ModelList,
+    pub commands: Vec<CustomCommand>,
+    /// The host's projected conversation at connect, which is what a tab can seed itself from.
+    pub messages: Vec<pi_providers::Message>,
+    pub session: HostSession,
+    /// What did not go to plan, as lines the tab can flash.
+    pub warnings: Vec<String>,
+    /// `rpc` or `replay`, for a startup line.
+    pub host_kind: &'static str,
+}
+
+/// A connected driver, split into what a tab needs: its event channel, its request channel and the host's
+/// session. This is what an event loop is handed.
+pub struct Connected {
+    pub(crate) handles: AgentHandles,
+    pub(crate) commands: UnboundedSender<Outgoing>,
+}
+
+/// One tab's host, its channels, and the pump behind them.
+pub struct Driver {
     pub(crate) agent_rx: UnboundedReceiver<Envelope>,
     pub(crate) agent_tx: UnboundedSender<Envelope>,
+    /// The request channel. Fire-and-forget is [`Outgoing::tell`]; a getter uses [`Outgoing::ask`].
+    pub(crate) commands: UnboundedSender<Outgoing>,
+    task: AbortOnDropHandle<()>,
+}
+
+impl Driver {
+    /// Spawn the host and complete the handshake, each request bounded by [`HANDSHAKE_TIMEOUT`].
+    pub async fn connect(
+        config: HostConfig,
+        models: Arc<ArcSwapOption<ModelList>>,
+    ) -> Result<(Self, ConnectInfo), String> {
+        Self::connect_within(config, models, HANDSHAKE_TIMEOUT).await
+    }
+
+    /// [`Self::connect`] with the handshake's bound named, so a test with a scripted host that never answers
+    /// still finishes in a second.
+    pub async fn connect_within(
+        config: HostConfig,
+        models: Arc<ArcSwapOption<ModelList>>,
+        timeout: Duration,
+    ) -> Result<(Self, ConnectInfo), String> {
+        let host = Host::start(&config).map_err(|error| {
+            format!(
+                "could not start the host ({}): {error}",
+                config.argv.first().cloned().unwrap_or_default()
+            )
+        })?;
+        let host_kind = host.kind();
+
+        let (agent_tx, agent_rx) = unbounded_channel();
+        let (command_tx, command_rx) = unbounded_channel();
+        let session: state::SharedSession =
+            Arc::new(arc_swap::ArcSwap::from_pointee(HostSession::default()));
+        let pump = Pump::new(
+            host,
+            command_rx,
+            agent_tx.clone(),
+            Arc::clone(&session),
+            Arc::clone(&models),
+        );
+        let task = AbortOnDropHandle::new(tokio::spawn(pump.run()));
+
+        // The four handshake requests go out together and are awaited against one deadline: the host answers
+        // them concurrently, and a fixture's recorded answers may all be queued before the first is read.
+        let deadline = tokio::time::Instant::now() + timeout;
+        let (state_request, state_answer) = Outgoing::ask(Command::GetState);
+        let (catalogue_request, catalogue_answer) = Outgoing::ask(Command::GetAvailableModels);
+        let (messages_request, messages_answer) = Outgoing::ask(Command::GetMessages);
+        let (commands_request, commands_answer) = Outgoing::ask(Command::Commands);
+        for outgoing in [state_request, catalogue_request, messages_request, commands_request] {
+            if command_tx.send(outgoing).is_err() {
+                return Err("the driver stopped before the handshake".to_string());
+            }
+        }
+        let mut warnings = Vec::new();
+        match answer(state_answer, deadline).await {
+            Ok(data) => update(&session, |host| host.apply_state(&data)),
+            Err(error) => warnings.push(format!("the host did not answer get_state: {error}")),
+        }
+        match answer(catalogue_answer, deadline).await {
+            Ok(data) => {
+                update(&session, |host| {
+                    host.apply_models(&data);
+                });
+                let list = HostSession::clone(&session.load_full()).models;
+                models.store(Some(Arc::new(list)));
+            }
+            Err(error) => warnings.push(format!("no model catalogue yet: {error}")),
+        }
+        match answer(messages_answer, deadline).await {
+            Ok(data) => update(&session, |host| host.apply_messages(&data)),
+            Err(error) => warnings.push(format!("the transcript was not read: {error}")),
+        }
+        let mut commands = Vec::new();
+        match answer(commands_answer, deadline).await {
+            Ok(data) => commands = state::commands_from_wire(&data),
+            Err(error) => warnings.push(format!("no command list: {error}")),
+        }
+
+        let snapshot = HostSession::clone(&session.load_full());
+        let info = ConnectInfo {
+            messages: snapshot.messages.clone(),
+            models: snapshot.models.clone(),
+            commands,
+            session: snapshot,
+            warnings,
+            host_kind,
+        };
+        Ok((
+            Self {
+                agent_rx,
+                agent_tx,
+                commands: command_tx,
+                task,
+            },
+            info,
+        ))
+    }
+
+    /// Split into the parts a tab owns.
+    ///
+    /// The pump's own `agent_tx` is dropped: the driver writes that channel, so nothing outside it may. The
+    /// host's session is read through the pump; a caller that wants it keeps the `Arc` it passed in.
+    pub fn into_connected(self) -> Connected {
+        let Driver { agent_rx, agent_tx: _, commands, task } = self;
+        Connected {
+            handles: AgentHandles::connected(agent_rx, task),
+            commands,
+        }
+    }
+}
+
+/// Read-modify-write the shared session.
+fn update(session: &state::SharedSession, apply: impl Fn(&mut HostSession)) {
+    session.rcu(|current| {
+        let mut next = HostSession::clone(current);
+        apply(&mut next);
+        next
+    });
+}
+
+/// Wait for one command's answer, bounded by `deadline`: a caller must never wait on a host that stopped
+/// talking.
+async fn answer(
+    reply: oneshot::Receiver<Answer>,
+    deadline: tokio::time::Instant,
+) -> Result<Value, String> {
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    match tokio::time::timeout(left, reply).await {
+        Ok(Ok(Ok(data))) => Ok(data),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err("the driver stopped before answering".to_string()),
+        Err(_) => Err("no answer within the handshake's bound".to_string()),
+    }
+}
+
+/// One request waiting for its `response` line. A `None` reply is a getter whose answer is applied and not
+/// told to anyone (`SessionStats` after each run), so its failure is swallowed instead of becoming an error
+/// row nobody asked for.
+struct Pending {
+    id: String,
+    command: &'static str,
+    reply: Option<oneshot::Sender<Answer>>,
+}
+
+/// What woke the pump.
+enum Wake {
+    Frame(Option<Frame>),
+    Command(Option<Outgoing>),
+    Exit(Option<host::ExitReport>),
+}
+
+/// The task behind one tab's driver.
+struct Pump {
+    host: Host,
+    commands: UnboundedReceiver<Outgoing>,
+    agent_tx: UnboundedSender<Envelope>,
+    session: state::SharedSession,
+    models: Arc<ArcSwapOption<ModelList>>,
+    translator: Translator,
+    pending: Vec<Pending>,
+    /// Malformed lines already reported, so a broken host costs one notice rather than one per line.
+    reported: HashSet<String>,
+    run_id: u64,
+    /// A counter for request ids: unique among the requests in flight, which is all correlation needs.
+    seq: u64,
+    /// Set once the failure model has emitted its `StreamClosed`, so nothing follows it.
+    closed: bool,
+    /// The dialogs the host asked with `select`/`confirm`, by id, so a yes/no answer can be shaped into the
+    /// method the host is waiting on.
+    dialogs: HashMap<String, DialogShape>,
+}
+
+/// What an open host dialog expects back.
+enum DialogShape {
+    /// `confirm`: `{confirmed: bool}`.
+    Confirmed,
+    /// `select`: `{value}` naming one of the options, which is what an "allow" has to choose.
+    Options(Vec<String>),
+}
+
+impl Pump {
+    fn new(
+        host: Host,
+        commands: UnboundedReceiver<Outgoing>,
+        agent_tx: UnboundedSender<Envelope>,
+        session: state::SharedSession,
+        models: Arc<ArcSwapOption<ModelList>>,
+    ) -> Self {
+        Self {
+            host,
+            commands,
+            agent_tx,
+            session,
+            models,
+            translator: Translator::new(),
+            pending: Vec::new(),
+            reported: HashSet::new(),
+            run_id: 0,
+            seq: 0,
+            closed: false,
+            dialogs: HashMap::new(),
+        }
+    }
+
+    async fn run(mut self) {
+        loop {
+            match self.wake().await {
+                Wake::Frame(Some(frame)) => self.on_frame(frame),
+                Wake::Frame(None) => {
+                    // The stream ended. The exit report says how; if the reporter is gone too, this is a
+                    // stream that simply stopped (a replay, or a host dropped under us).
+                    let report = self
+                        .host
+                        .exits
+                        .recv()
+                        .await
+                        .unwrap_or(host::ExitReport {
+                            stream_end: true,
+                            ..Default::default()
+                        });
+                    self.on_exit(report);
+                    return;
+                }
+                Wake::Command(Some(outgoing)) => self.on_command(outgoing),
+                Wake::Command(None) => {
+                    // Nobody can send another command, so the tab is shutting down. Dropping the host
+                    // signals the guard, which kills the child's process group.
+                    self.host.shutdown().await;
+                    return;
+                }
+                Wake::Exit(Some(report)) => {
+                    // Whatever the reader already buffered is still the last of the transcript.
+                    while let Ok(frame) = self.host.frames.try_recv() {
+                        self.on_frame(frame);
+                    }
+                    self.on_exit(report);
+                    return;
+                }
+                Wake::Exit(None) => {
+                    self.on_exit(host::ExitReport {
+                        stream_end: true,
+                        ..Default::default()
+                    });
+                    return;
+                }
+            }
+            self.sync_window();
+        }
+    }
+
+    /// Wait for whichever source has something. The select borrows only what it polls, and returns an owned
+    /// value, so the handler bodies below can borrow the whole pump.
+    async fn wake(&mut self) -> Wake {
+        tokio::select! {
+            frame = self.host.frames.recv() => Wake::Frame(frame),
+            command = self.commands.recv() => Wake::Command(command),
+            exit = self.host.exits.recv() => Wake::Exit(exit),
+        }
+    }
+
+    /// The model's window is what turns token counts into a percentage, so the translator is told it after
+    /// every wake rather than only at connect: `set_model` can change it mid-session.
+    fn sync_window(&mut self) {
+        if let Some(model) = &self.session.load().model {
+            self.translator.set_context_window(model.context_window);
+        }
+    }
+
+    fn on_frame(&mut self, frame: Frame) {
+        match frame {
+            Frame::Malformed(line) => self.report_malformed(&line),
+            Frame::Value(value) => self.on_value(value),
+        }
+    }
+
+    fn on_value(&mut self, value: Value) {
+        let kind = value.get("type").and_then(Value::as_str).unwrap_or_default();
+        match kind {
+            "response" => {
+                self.route_response(&value);
+            }
+            "extension_ui_request" => {
+                self.remember_dialog(&value);
+                let outcome = self.translator.ui_request(&value);
+                self.emit(outcome.events);
+                if let Some((id, answer)) = outcome.answer {
+                    self.host.send(Command::ExtensionUi { id, answer }.encode(""));
+                }
+            }
+            _ => {
+                // The transcript the host says it has, kept current for the model picker, the title and the
+                // context gauge.
+                update(&self.session, |host| host.observe(&value));
+                let events = self.translator.translate(&value);
+                let settled = events.iter().any(|event| {
+                    matches!(event, AgentEvent::Done { .. } | AgentEvent::QueueDrained | AgentEvent::Error { .. })
+                });
+                self.emit(events);
+                if settled {
+                    // After a run, the host's own totals are what the usage screen and the gauge read.
+                    self.on_command(Outgoing::tell(Command::SessionStats));
+                }
+            }
+        }
+    }
+
+    fn on_command(&mut self, outgoing: Outgoing) {
+        let command = match outgoing.command {
+            Command::AnswerDialog { id, allow } => Command::ExtensionUi {
+                answer: self.shape_answer(&id, allow),
+                id,
+            },
+            command => command,
+        };
+        let name = command.name();
+        if !command.expects_answer() {
+            self.host.send(command.encode(""));
+            return;
+        }
+        self.seq += 1;
+        let id = format!("c{}", self.seq);
+        self.pending.push(Pending {
+            id: id.clone(),
+            command: name,
+            reply: outgoing.reply,
+        });
+        self.host.send(command.encode(&id));
+        self.sweep_pending();
+    }
+
+    fn remember_dialog(&mut self, value: &Value) {
+        let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+        if id.is_empty() {
+            return;
+        }
+        let shape = match value.get("method").and_then(Value::as_str) {
+            Some("confirm") => Some(DialogShape::Confirmed),
+            Some("select") => Some(DialogShape::Options(
+                value
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|options| {
+                        options.iter().filter_map(Value::as_str).map(str::to_string).collect()
+                    })
+                    .unwrap_or_default(),
+            )),
+            _ => None,
+        };
+        if let Some(shape) = shape {
+            self.dialogs.insert(id.to_string(), shape);
+        }
+    }
+
+    /// The carried dialog answers yes or no; the host is waiting on one specific method.
+    ///
+    /// A refusal is `cancelled` for both methods, which is what an extension's `await` reads as "the user said
+    /// no" and what unblocks its fallback. An approval for a `select` picks its first option: pi sends the
+    /// options and no other ranking, so the first one is the only defensible guess, and a permission
+    /// extension lists its allow rows before its denials.
+    fn shape_answer(&mut self, id: &str, allow: bool) -> command::UiAnswer {
+        match self.dialogs.remove(id) {
+            Some(DialogShape::Confirmed) => command::UiAnswer::Confirmed(allow),
+            Some(DialogShape::Options(options)) if allow => command::UiAnswer::Value(
+                options.first().cloned().unwrap_or_default(),
+            ),
+            _ => command::UiAnswer::Cancelled,
+        }
+    }
+
+    /// A response line: apply what it says to the session, and tell whoever is waiting.
+    fn route_response(&mut self, value: &Value) {
+        let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+        let command = value.get("command").and_then(Value::as_str).unwrap_or_default();
+        self.apply_response(command, value);
+        let index = self
+            .pending
+            .iter()
+            .position(|pending| !id.is_empty() && pending.id == id)
+            // A host that answers without echoing the id (a replayed fixture does) is matched by command,
+            // oldest request first.
+            .or_else(|| self.pending.iter().position(|pending| pending.command == command));
+        let Some(index) = index else {
+            // Nobody is waiting for it: a stray reply, or a failure nobody could report another way, which
+            // the translator turns into one `Error` row.
+            let events = self.translator.translate(value);
+            self.emit(events);
+            return;
+        };
+        let pending = self.pending.remove(index);
+        if let Some(reply) = pending.reply {
+            let answer = match value.get("success").and_then(Value::as_bool) {
+                Some(false) => Err(value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("the host rejected the command")
+                    .to_string()),
+                _ => Ok(value.get("data").cloned().unwrap_or(Value::Null)),
+            };
+            let _ = reply.send(answer);
+        }
+    }
+
+    /// What a `response` changes in the session, whoever asked for it.
+    fn apply_response(&mut self, command: &str, value: &Value) {
+        if value.get("success").and_then(Value::as_bool) == Some(false) {
+            return;
+        }
+        let Some(data) = value.get("data") else { return };
+        match command {
+            "get_state" => update(&self.session, |host| host.apply_state(data)),
+            "get_messages" => update(&self.session, |host| host.apply_messages(data)),
+            "get_session_stats" => update(&self.session, |host| host.apply_stats(data)),
+            "get_available_models" => {
+                update(&self.session, |host| {
+                    host.apply_models(data);
+                });
+                let catalogue = HostSession::clone(&self.session.load_full()).models;
+                self.models.store(Some(Arc::new(catalogue)));
+            }
+            // `prompt`/`steer`/`clear_queue` answer with what the host did with the message, and `set_model`
+            // answers the model it applied. The stream is the report the screen uses; the tab moves its own
+            // copy, so nothing is applied here.
+            _ => {}
+        }
+    }
+
+    /// Drop a waiter whose caller gave up (its timeout fired and it dropped the receiver): the answer would
+    /// have nowhere to go, and the table must not grow with a host that stopped answering.
+    fn sweep_pending(&mut self) {
+        self.pending.retain(|pending| match &pending.reply {
+            Some(reply) => !reply.is_closed(),
+            None => true,
+        });
+    }
+
+    fn report_malformed(&mut self, line: &str) {
+        let key: String = line.chars().take(120).collect();
+        if !self.reported.insert(key) {
+            return;
+        }
+        let shown: String = line.chars().take(200).collect();
+        warn!(line = %shown, "the host sent a line this client cannot read");
+        self.emit([AgentEvent::Notice {
+            text: format!("the host sent a line this client cannot read: {shown}"),
+        }]);
+    }
+
+    /// The failure model (ticket 03): a death mid-turn is an `Error` row plus one status line, the transcript
+    /// is kept, and every ending is followed by `StreamClosed` so nothing waits mid-stream.
+    fn on_exit(&mut self, report: host::ExitReport) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        let mid_turn = self.translator.running();
+        let crashed = !report.killed && !report.stream_end && report.code != Some(0);
+        let mut events = Vec::new();
+        if mid_turn && crashed {
+            let mut message = String::from("the pi host died in the middle of a turn");
+            if let Some(code) = report.code {
+                message.push_str(&format!(" (exit code {code})"));
+            }
+            if !report.stderr_tail.is_empty() {
+                message.push_str("\n\n");
+                message.push_str(&report.stderr_tail);
+            }
+            events.push(AgentEvent::Error {
+                message,
+                auth: false,
+                totals: self.translator.totals(),
+            });
+        }
+        if mid_turn || crashed || report.code == Some(0) || report.stream_end || report.killed {
+            events.push(AgentEvent::Notice {
+                text: report.summary(),
+            });
+        }
+        // Requests in flight can never be answered: tell their callers rather than leaking a waiter.
+        for pending in self.pending.drain(..) {
+            if let Some(reply) = pending.reply {
+                let _ = reply.send(Err(format!("the host stopped before answering {}", pending.command)));
+            }
+        }
+        events.push(AgentEvent::StreamClosed);
+        self.emit(events);
+        info!(code = ?report.code, killed = report.killed, mid_turn, "the host stopped");
+    }
+
+    fn emit(&self, events: impl IntoIterator<Item = AgentEvent>) {
+        for event in events {
+            debug!(event = event_name(&event), "host event");
+            if self.agent_tx.send(Envelope { event, run_id: self.run_id }).is_err() {
+                // The tab stopped listening. Keep reading the host until its command channel closes, so a
+                // live child is not abandoned mid-write.
+                debug!("the tab stopped listening");
+            }
+        }
+    }
+}
+
+/// The event's name, for a debug line (the enum has no `kind()` of its own).
+fn event_name(event: &AgentEvent) -> &'static str {
+    match event {
+        AgentEvent::TextDelta { .. } => "text_delta",
+        AgentEvent::ThinkingDelta { .. } => "thinking_delta",
+        AgentEvent::ToolPending { .. } => "tool_pending",
+        AgentEvent::ToolStart(_) => "tool_start",
+        AgentEvent::ToolOutput { .. } => "tool_output",
+        AgentEvent::ToolDone(_) => "tool_done",
+        AgentEvent::TurnComplete(_) => "turn_complete",
+        AgentEvent::ToolResultsSubmitted { .. } => "tool_results_submitted",
+        AgentEvent::QueueItemConsumed { .. } => "queue_item_consumed",
+        AgentEvent::QueueDrained => "queue_drained",
+        AgentEvent::Done { .. } => "done",
+        AgentEvent::AutoCompacting { .. } => "auto_compacting",
+        AgentEvent::CompactionStarted => "compaction_started",
+        AgentEvent::CompactionDone { .. } => "compaction_done",
+        AgentEvent::Retry { .. } => "retry",
+        AgentEvent::Error { .. } => "error",
+        AgentEvent::PermissionRequest { .. } => "permission_request",
+        AgentEvent::Notice { .. } => "notice",
+        AgentEvent::StreamClosed => "stream_closed",
+    }
+}
+
+/// The sending half of a tab's event stream, and the task behind it.
+pub(crate) struct AgentHandles {
+    pub(crate) agent_rx: UnboundedReceiver<Envelope>,
     task: AbortOnDropHandle<()>,
 }
 
 impl AgentHandles {
-    /// A tab with no driver behind it yet.
+    /// A tab with no driver behind it.
     ///
-    /// The channels are real, so `agent_rx` can be polled and `agent_tx` handed to the driver when it
-    /// exists; the task is already finished, so shutdown has nothing to wait for and nothing to kill.
+    /// The channels are real, so `agent_rx` can be polled and `agent_tx` handed to a driver when it exists;
+    /// the task is already finished, so shutdown has nothing to wait for and nothing to kill.
     pub(crate) fn detached() -> Self {
-        let (agent_tx, agent_rx) = unbounded_channel();
+        let (_agent_tx, agent_rx) = unbounded_channel();
         Self {
             agent_rx,
-            agent_tx,
             task: AbortOnDropHandle::new(tokio::spawn(async {})),
         }
     }
 
+    /// A tab whose driver is connected: the pump's event channel and its task.
+    pub(crate) fn connected(agent_rx: UnboundedReceiver<Envelope>, task: AbortOnDropHandle<()>) -> Self {
+        Self { agent_rx, task }
+    }
+
+    /// A tab whose driver is connected: the pump's channels and its task.
     pub(crate) fn is_finished(&self) -> bool {
         self.task.is_finished()
     }
@@ -80,5 +674,170 @@ pub(crate) async fn join_all(tasks: Vec<AbortOnDropHandle<()>>, timeout: Duratio
     .await;
     if joined.is_err() {
         warn!("agents did not finish within {timeout:?}, forcing shutdown");
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// A short bound so a scripted host that never answers costs a second, not twenty.
+    const TEST_HANDSHAKE: Duration = Duration::from_millis(150);
+
+    fn models() -> Arc<ArcSwapOption<ModelList>> {
+        Arc::new(ArcSwapOption::empty())
+    }
+
+    /// Every event the tab saw within `within`, then `StreamClosed` is expected among them.
+    async fn collect(agent_rx: &mut UnboundedReceiver<Envelope>, within: Duration) -> Vec<AgentEvent> {
+        let deadline = Instant::now() + within;
+        let mut events = Vec::new();
+        while Instant::now() < deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(left, agent_rx.recv()).await {
+                Ok(Some(envelope)) => {
+                    let closed = matches!(envelope.event, AgentEvent::StreamClosed);
+                    events.push(envelope.event);
+                    if closed {
+                        return events;
+                    }
+                }
+                _ => return events,
+            }
+        }
+        events
+    }
+
+    #[tokio::test]
+    async fn a_child_that_dies_mid_turn_yields_an_error_not_a_panic() {
+        // A scripted host: one event that opens a turn, then exit 7 with a line on stderr.
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let script = dir.path().join("host.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"agent_start\"}' '{\"type\":\"turn_start\"}'\necho 'boom: provider exploded' >&2\nexit 7\n",
+        )
+        .expect("a script");
+        let config = HostConfig {
+            argv: vec!["sh".to_string(), script.to_string_lossy().to_string()],
+            ..HostConfig::default()
+        };
+        let (mut driver, info) =
+            Driver::connect_within(config, models(), TEST_HANDSHAKE).await.expect("a driver");
+        assert_eq!(info.host_kind, "rpc");
+        assert!(!info.warnings.is_empty(), "a silent script cannot complete the handshake");
+        let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
+        let error = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::Error { message, .. } => Some(message.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no error row in {events:?}"));
+        assert!(error.contains("exit code 7"), "{error}");
+        assert!(error.contains("provider exploded"), "the stderr tail is quoted: {error}");
+        assert!(matches!(events.last(), Some(AgentEvent::StreamClosed)), "{events:?}");
+        // One status line, and it names the exit.
+        assert!(
+            events.iter().any(|event| matches!(event, AgentEvent::Notice { text } if text.contains("exit"))),
+            "{events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clean_exit_with_a_turn_unfinished_ends_with_stream_closed() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let script = dir.path().join("host.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"agent_start\"}'\nexit 0\n",
+        )
+        .expect("a script");
+        let config = HostConfig {
+            argv: vec!["sh".to_string(), script.to_string_lossy().to_string()],
+            ..HostConfig::default()
+        };
+        let (mut driver, _info) =
+            Driver::connect_within(config, models(), TEST_HANDSHAKE).await.expect("a driver");
+        let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
+        assert!(
+            !events.iter().any(|event| matches!(event, AgentEvent::Error { .. })),
+            "a clean exit is not an error: {events:?}"
+        );
+        assert!(matches!(events.last(), Some(AgentEvent::StreamClosed)), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn a_malformed_line_is_one_notice_and_the_stream_continues() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let fixture = dir.path().join("broken.jsonl");
+        std::fs::write(
+            &fixture,
+            concat!(
+                "{ not json at all\n",
+                "{\"type\":\"message_update\",\"usage\":{},\"assistantMessageEvent\":{\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"hello\"}}\n",
+                "{ also not json\n",
+                "{\"type\":\"message_update\",\"usage\":{},\"assistantMessageEvent\":{\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\" world\"}}\n"
+            ),
+        )
+        .expect("a fixture");
+        let config = HostConfig {
+            replay: Some(fixture),
+            replay_pace: Duration::ZERO,
+            ..HostConfig::default()
+        };
+        let (mut driver, _info) =
+            Driver::connect_within(config, models(), TEST_HANDSHAKE).await.expect("a driver");
+        let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
+        let notices = events
+            .iter()
+            .filter(|event| matches!(event, AgentEvent::Notice { .. }))
+            .count();
+        assert_eq!(notices, 2, "one notice per distinct malformed line: {events:?}");
+        let text: String = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, "hello world", "the stream continued past both bad lines");
+    }
+
+    #[tokio::test]
+    async fn a_replay_streams_into_the_tabs_channel() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let fixture = dir.path().join("text.jsonl");
+        std::fs::write(
+            &fixture,
+            concat!(
+                "{\"id\":\"1\",\"type\":\"response\",\"command\":\"get_available_models\",\"success\":true,\"data\":{\"models\":[{\"id\":\"m\",\"name\":\"M\",\"api\":\"x\",\"provider\":\"p\",\"reasoning\":false,\"input\":[\"text\"],\"contextWindow\":1000,\"maxTokens\":10,\"cost\":{\"input\":1,\"output\":2,\"cacheRead\":0,\"cacheWrite\":0}}]}}\n",
+                "{\"type\":\"agent_start\"}\n",
+                "{\"type\":\"message_update\",\"usage\":{},\"assistantMessageEvent\":{\"type\":\"text_delta\",\"contentIndex\":0,\"delta\":\"hi\"}}\n",
+                "{\"type\":\"agent_settled\",\"aborted\":false}\n"
+            ),
+        )
+        .expect("a fixture");
+        let config = HostConfig {
+            replay: Some(fixture),
+            replay_pace: Duration::ZERO,
+            ..HostConfig::default()
+        };
+        let catalogue = models();
+        let (mut driver, info) = Driver::connect_within(config, Arc::clone(&catalogue), TEST_HANDSHAKE)
+            .await
+            .expect("a driver");
+        assert_eq!(info.host_kind, "replay");
+        // The fixture's catalogue answered the handshake even though it echoed another request's id.
+        assert_eq!(info.models.len(), 1);
+        assert_eq!(catalogue.load().as_ref().map(|list| list.len()), Some(1));
+        let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
+        assert!(
+            events.iter().any(|event| matches!(event, AgentEvent::TextDelta { text } if text == "hi")),
+            "{events:?}"
+        );
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::Done { .. })), "{events:?}");
     }
 }

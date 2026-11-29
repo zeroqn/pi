@@ -1928,6 +1928,7 @@ dependencies = [
  "pi-markdown",
  "pi-otel",
  "pi-providers",
+ "pi-rpc",
  "pi-storage",
  "ratatui",
  "ratatui-image",

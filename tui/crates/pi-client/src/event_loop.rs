@@ -23,7 +23,7 @@ use futures::future::{LocalBoxFuture, select_all};
 use pi_agent::command::CustomCommand;
 use pi_agent::{AgentEvent, CancelToken, Envelope};
 use pi_config::project::TrustState;
-use pi_config::{ModelPolicy, ProjectConfig, ShellPreference, UiConfig};
+use pi_config::{ModelPolicy, ProjectConfig, UiConfig};
 use pi_providers::{Message, Model, ModelList, ModelTier};
 use pi_storage::StateDir;
 use pi_storage::id::MakiId;
@@ -35,11 +35,13 @@ use tokio::time::timeout;
 use tracing::{info, warn};
 use tokio_util::task::TaskTracker;
 
-use crate::driver::AgentHandles;
+use crate::driver::command::{Command, Delivery, Outgoing};
+use crate::driver::{AgentHandles, Connected};
 use crate::app::shell::{ShellEvent, spawn_shell};
 use crate::app::{App, Msg, Notification, turn_response};
 use crate::appearance::{self, Background};
 use crate::color_compat;
+use crate::components::Status;
 use crate::components::input::Submission;
 use crate::components::keybindings::key;
 use crate::components::model_picker::PickerMemory;
@@ -61,6 +63,8 @@ const CWD_GONE_FLASH: &str = "current directory no longer exists. /cd to move el
 /// A `/reload` cannot ask the terminal: its input reader owns the tty.
 const RESTART_FOR_BACKGROUND: &str =
     "ui.theme: restart Maki to detect the terminal background, using dark until then";
+/// A tab with no `pi --mode rpc` child behind it: it draws its stored transcript and streams nothing.
+const NO_HOST_MSG: &str = "no pi host for this tab: it shows its stored transcript and cannot send";
 
 /// Tabs carry their in-memory sessions so `/reload` reopens them without a
 /// disk round-trip; `session_has_content` tells which ones were saved.
@@ -99,6 +103,9 @@ pub struct EventLoopParams {
     /// The catalogue `get_available_models` answered. Shared with every tab's picker, and read-only here:
     /// the driver writes it when the host answers, and `ChangeModel` looks the picked spec up in it.
     pub available_models: Arc<ArcSwapOption<ModelList>>,
+    /// The focused tab's connected `pi --mode rpc` host, and the channel its commands go out on. `None` is a
+    /// tab with no driver: it shows its stored transcript and streams nothing.
+    pub driver: Option<Connected>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -337,6 +344,8 @@ impl Focus {
 struct SessionRuntime {
     app: App,
     handles: AgentHandles,
+    /// The host's request channel. `None` when this tab has no driver.
+    commands: Option<UnboundedSender<Outgoing>>,
     shell_tx: UnboundedSender<ShellEvent>,
     shell_rx: UnboundedReceiver<ShellEvent>,
     last_status: SessionStatus,
@@ -381,6 +390,18 @@ struct SpawnCtx {
 
 impl SpawnCtx {
     fn spawn_runtime(&self, open: OpenSession, model: &Model) -> SessionRuntime {
+        self.spawn_runtime_with(open, model, None)
+    }
+
+    /// A runtime whose host is already connected. Only the tab the caller connected gets one: a fork or a
+    /// new session needs its own `pi --mode rpc` child, which is ticket 07's session model, so those tabs
+    /// start hostless and say so.
+    fn spawn_runtime_with(
+        &self,
+        open: OpenSession,
+        model: &Model,
+        driver: Option<Connected>,
+    ) -> SessionRuntime {
         let resumed = !open.session.messages().is_empty();
         let mut app = App::new(
             model,
@@ -398,9 +419,14 @@ impl SpawnCtx {
             app.restore_resumed_session();
         }
         let (shell_tx, shell_rx) = unbounded_channel::<ShellEvent>();
+        let (handles, commands) = match driver {
+            Some(connected) => (connected.handles, Some(connected.commands)),
+            None => (AgentHandles::detached(), None),
+        };
         SessionRuntime {
             app,
-            handles: AgentHandles::detached(),
+            handles,
+            commands,
             shell_tx,
             shell_rx,
             last_status: SessionStatus::Idle,
@@ -498,6 +524,7 @@ impl<'t> EventLoop<'t> {
             project_config: _,
             trust,
             available_models,
+            driver,
         } = params;
         // Apply the config theme before the warmup thread spawns, or warmup
         // could bake the syntax palette from the old theme. It is not
@@ -558,6 +585,15 @@ impl<'t> EventLoop<'t> {
             return Err(eyre!("event loop needs at least one session"));
         }
         let focused = focused.min(runtimes.len() - 1);
+        // The host serves one tab. The tab the caller connected gets it; a restored sibling or a fork starts
+        // hostless rather than silently sharing one child's session, and says so.
+        match driver {
+            Some(connected) => {
+                runtimes[focused].handles = connected.handles;
+                runtimes[focused].commands = Some(connected.commands);
+            }
+            None => startup_warnings.push(NO_HOST_MSG.to_string()),
+        }
         let app = &mut runtimes[focused].app;
         if exit_on_done {
             app.exit_when_done();
@@ -623,6 +659,7 @@ impl<'t> EventLoop<'t> {
                 Ok(d) => dirty |= d,
                 Err(e) => break Err(e),
             }
+            self.deliver_prompts();
             self.checkpoint_all();
             if dirty.take()
                 && let Err(e) = self.paint()
@@ -709,6 +746,62 @@ impl<'t> EventLoop<'t> {
         Ok(())
     }
 
+    /// The driver's delivery pass: the front of each tab's queue goes to its host, as a `prompt` that starts
+    /// a run when the tab is idle, or as a `steer` queued on the host while one is in flight.
+    ///
+    /// Idle is read from the tab's status rather than `App::is_working` on purpose: the latter counts a
+    /// non-empty queue as work, so a freshly typed message would always look busy and never be sent.
+    fn deliver_prompts(&mut self) {
+        for idx in 0..self.sessions.len() {
+            let Some(commands) = self.sessions[idx].commands.clone() else {
+                continue;
+            };
+            loop {
+                let rt = &mut self.sessions[idx];
+                let Some(front) = rt.app.queued_prompt() else { break };
+                if front.delivered {
+                    break;
+                }
+                let text = front.text.clone();
+                let images = front.images.clone();
+                let delivery = if rt.app.status == Status::Streaming {
+                    Delivery::Steer
+                } else {
+                    Delivery::Start
+                };
+                let sent = commands
+                    .send(Outgoing::tell(Command::Prompt { text, images, delivery }))
+                    .is_ok();
+                if !sent {
+                    rt.app
+                        .queue_flash("the pi host is not reachable; the prompt is still queued".into());
+                    break;
+                }
+                match delivery {
+                    Delivery::Start => {
+                        rt.app.on_queued_prompt_started();
+                    }
+                    // The host holds it now: it leaves the panel when `queue_update` reports it consumed.
+                    Delivery::Steer => rt.app.mark_queued_prompt_delivered(),
+                }
+                break;
+            }
+        }
+    }
+
+    /// One command to one tab's host, or a flash when that tab has none.
+    fn send_command(&mut self, idx: usize, command: Command) {
+        let Some(commands) = self.sessions[idx].commands.clone() else {
+            self.sessions[idx].app.queue_flash(NO_HOST_MSG.into());
+            return;
+        };
+        if commands.send(Outgoing::tell(command)).is_err() {
+            self.sessions[idx]
+                .app
+                .queue_flash("the pi host is not reachable".into());
+        }
+    }
+
     /// The one save trigger. A checkpoint writes only on a real change, so
     /// every tool result reaches disk within a frame while an idle session
     /// writes nothing.
@@ -758,6 +851,13 @@ impl<'t> EventLoop<'t> {
 
     fn handle_agent(&mut self, idx: usize, envelope: Box<pi_agent::Envelope>) {
         let rt = &mut self.sessions[idx];
+        // The tab's own generation, not the driver's: one host serves this tab for its whole life, and the tab
+        // is the thing that gets replaced (Esc bumps `run_id`). Stamping here is what keeps the filtering
+        // honest without the driver having to guess a UI concept.
+        let envelope = Box::new(pi_agent::Envelope {
+            run_id: rt.app.run_id,
+            ..*envelope
+        });
         let current = is_current_top_level(rt.app.run_id, &envelope);
         match &envelope.event {
             AgentEvent::QueueDrained => {
@@ -1011,17 +1111,24 @@ impl<'t> EventLoop<'t> {
 
     fn handle_action(&mut self, idx: usize, action: Action) {
         match action {
-            // Esc stopped the tab's own drawing in `App`, and the `abort` that stops the host belongs to the
-            // driver: it takes this run id and writes the command.
+            // Esc stopped the tab's own drawing in `App`; the host has to be told too, or its run keeps
+            // spending. `clear_queue` first, because pi's `abort` continues whatever is still queued.
             Action::CancelAgent { run_id: _ } => {
                 self.sessions[idx].notifications.reset();
+                self.send_command(idx, Command::ClearQueue);
+                self.send_command(idx, Command::Abort);
+            }
+            Action::AnswerUi { id, allow } => {
+                self.send_command(idx, Command::AnswerDialog { id, allow });
             }
             Action::OpenFork(open) => self.open_fork(idx, *open),
             Action::ChangeModel(spec) => self.change_model(spec),
             Action::AssignTier(spec, tier) => self.set_tier(&spec, Some(tier)),
             Action::UnassignTier(spec, _tier) => self.set_tier(&spec, None),
-            // `/compact` is one RPC command on the host's own history, which the driver writes.
-            Action::Compact(_instructions) => {}
+            // `/compact` is one RPC command on the host's own history.
+            Action::Compact(instructions) => {
+                self.send_command(idx, Command::Compact { instructions });
+            }
             Action::ShellCommand {
                 id,
                 command,
@@ -1030,16 +1137,15 @@ impl<'t> EventLoop<'t> {
                 let rt = &mut self.sessions[idx];
                 let (trigger, cancel) = CancelToken::new();
                 rt.app.shell.add_trigger(trigger);
-                // No config source carries a shell setting yet — `UiConfig` has no `shell` field and
-                // nothing calls `UiConfig::load` — so a `!` line runs the platform default. This is the one
-                // line a config path replaces; `shell_command` already honours a `Program` override.
+                // `[ui].shell` from the config `lib::run` loaded at startup: the one setting a `!` line
+                // needed and the loader did not keep.
                 spawn_shell(
                     command,
                     id,
                     visible,
                     rt.shell_tx.clone(),
                     cancel,
-                    ShellPreference::default(),
+                    rt.app.ui_config.shell.clone(),
                 );
             }
             Action::OpenEditor(path) => {
@@ -1105,6 +1211,15 @@ impl<'t> EventLoop<'t> {
             return;
         };
         self.apply_model(self.focused, &model);
+        if let Some((provider, model_id)) = Model::split_spec(&spec) {
+            self.send_command(
+                self.focused,
+                Command::SetModel {
+                    provider: provider.to_string(),
+                    model_id: model_id.to_string(),
+                },
+            );
+        }
         self.ctx.picker_memory.record_recent(&spec, &self.ctx.model_policy);
         self.ctx.storage_writer.persist(move |dir| {
             persist_model(dir, &spec);

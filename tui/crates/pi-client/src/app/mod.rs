@@ -715,10 +715,13 @@ impl App {
             // The answer belongs to the host now: pi asks through `extension_ui_request` and reads the
             // reply from `extension_ui_response`, which the driver writes. What the client keeps is the
             // queue and the wording, so an ask still blocks the panel until it is answered.
-            KeyboardOwner::Permission => {
-                self.permission_prompt.handle_key(key);
-                Some(vec![])
-            }
+            KeyboardOwner::Permission => match self.permission_prompt.handle_key(key) {
+                Some(answered) => Some(vec![Action::AnswerUi {
+                    id: answered.id,
+                    allow: answered.answer.is_allow(),
+                }]),
+                None => Some(vec![]),
+            },
             KeyboardOwner::Help => {
                 self.help_modal.handle_key(key);
                 Some(vec![])
