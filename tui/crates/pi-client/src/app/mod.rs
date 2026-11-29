@@ -41,6 +41,7 @@ use crate::components::permission_prompt::PermissionPrompt;
 use crate::components::rewind_picker::{RewindPicker, RewindPickerAction};
 use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
+use crate::components::session_picker::{SessionPicker, SessionPickerAction};
 use crate::components::status_bar::{Motion, StatusBar};
 use crate::components::theme_picker::{ThemePicker, ThemePickerAction};
 use crate::components::usage_modal::UsageModal;
@@ -130,6 +131,7 @@ enum KeyboardOwner {
     RewindPicker,
     ThemePicker,
     ModelPicker,
+    SessionPicker,
     /// Nothing above holds the keyboard: the chat input, or the transcript of
     /// a tab with no input. It comes last because the command palette it
     /// answers is drawn under every modal above. maki's built-in keys run from
@@ -282,6 +284,7 @@ pub struct App {
     pub(super) command_palette: CommandPalette,
     pub(super) theme_picker: ThemePicker,
     pub(super) model_picker: ModelPicker,
+    pub(super) session_picker: SessionPicker,
     pub(super) rewind_picker: RewindPicker,
     pub(super) alert_modal: AlertModal,
     pub(super) help_modal: HelpModal,
@@ -356,6 +359,7 @@ impl App {
             command_palette: CommandPalette::new(custom_commands),
             theme_picker: ThemePicker::new(),
             model_picker: ModelPicker::new(available_models).sharing(picker_memory),
+            session_picker: SessionPicker::new(),
             rewind_picker: RewindPicker::new(),
             alert_modal: AlertModal::new(),
             help_modal: HelpModal::new(),
@@ -671,6 +675,9 @@ impl App {
         if key::HELP.matches(key) {
             return Some(self.run_builtin(BuiltinAction::Help));
         }
+        if key::SESSIONS.matches(key) {
+            return Some(self.run_builtin(BuiltinAction::SessionPicker));
+        }
         if key::SCROLL_HALF_UP.matches(key) {
             let half = self.chats[self.active_chat].half_page();
             self.active_chat().scroll(half);
@@ -815,6 +822,11 @@ impl App {
                 }
                 ModelPickerAction::Close => vec![],
             }),
+            KeyboardOwner::SessionPicker => Some(match self.session_picker.handle_key(key) {
+                SessionPickerAction::Consumed => vec![],
+                SessionPickerAction::Select(id) => vec![Action::SwitchSession(id)],
+                SessionPickerAction::Close => vec![],
+            }),
             KeyboardOwner::Chat => {
                 if key::PLAN_TOGGLE.matches(key) && self.plan_toggle_ready() {
                     return Some(self.run_builtin(BuiltinAction::PlanToggle));
@@ -935,6 +947,10 @@ impl App {
                 input.newline();
                 true
             }),
+            BuiltinAction::SessionPicker => {
+                self.open_session_picker();
+                true
+            }
         };
         (handled, vec![])
     }
@@ -1166,9 +1182,12 @@ impl App {
     }
 
     /// `/new` swaps a fresh session under this tab.
+    /// `/new`: a fresh session here, and on the host too — pi's `new_session` replaces its session
+    /// object, so the two cannot drift into one tab rendering an empty transcript while the host still
+    /// holds the conversation.
     fn start_new_session(&mut self) -> Vec<Action> {
         self.reset_session();
-        vec![]
+        vec![Action::NewSession]
     }
 
     /// An exit the user asks for goes now, never held.
@@ -1258,6 +1277,7 @@ impl App {
             KeyboardOwner::RewindPicker => &self.rewind_picker,
             KeyboardOwner::ThemePicker => &self.theme_picker,
             KeyboardOwner::ModelPicker => &self.model_picker,
+            KeyboardOwner::SessionPicker => &self.session_picker,
             KeyboardOwner::Queue | KeyboardOwner::Chat => return None,
         })
     }
@@ -1273,6 +1293,7 @@ impl App {
             KeyboardOwner::RewindPicker => &mut self.rewind_picker,
             KeyboardOwner::ThemePicker => &mut self.theme_picker,
             KeyboardOwner::ModelPicker => &mut self.model_picker,
+            KeyboardOwner::SessionPicker => &mut self.session_picker,
             KeyboardOwner::Queue | KeyboardOwner::Chat => return None,
         })
     }
@@ -1443,6 +1464,7 @@ impl App {
             KeyboardOwner::RewindPicker => self.rewind_picker.handle_paste(text),
             KeyboardOwner::ThemePicker => self.theme_picker.handle_paste(text),
             KeyboardOwner::ModelPicker => self.model_picker.handle_paste(text),
+            KeyboardOwner::SessionPicker => self.session_picker.handle_paste(text),
             KeyboardOwner::Chat => self.builtin_paste(text),
         }
     }

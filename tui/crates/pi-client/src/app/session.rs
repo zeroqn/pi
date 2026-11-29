@@ -5,12 +5,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::app::tasks::{TaskClock, TaskOutcome};
+use crate::components::session_picker::{SessionRow, epoch_now};
 use crate::chat::{Chat, DONE_TEXT, history_to_display};
 use crate::components::rewind_picker::{RewindEntry, drops_receipt};
 use crate::components::Action;
 use pi_providers::{Model, RequestOptions, TokenUsage, estimate_message_tokens};
 use pi_storage::id::MakiId;
-use pi_storage::sessions::{SessionClaim, SessionMeta, StoredMode, StoredSubagent};
+use pi_storage::sessions::{SESSIONS_DIR, SessionClaim, SessionMeta, StoredMode, StoredSubagent, scan_sessions};
 
 use crate::{AppSession, OpenSession};
 
@@ -21,6 +22,7 @@ use super::{App, MAIN_CHAT, Mode, PlanState, Status};
 const SOFT_SAVE_DELAY: Duration = Duration::from_millis(1000);
 
 pub(super) const FORK_TITLE_PREFIX: &str = "fork of ";
+const NO_SESSIONS_MSG: &str = "No saved sessions yet";
 pub(super) const FORK_EMPTY_MSG: &str = "Nothing to fork, the copy would be empty";
 const FORK_FAILED_MSG: &str = "Fork failed";
 
@@ -167,6 +169,7 @@ impl App {
             workflow: state.workflow,
             yolo: None,
             pending_background: state.session.meta.pending_background.clone(),
+            host_session: state.host_session.clone(),
         }
     }
 
@@ -348,6 +351,9 @@ impl App {
             queued_messages: Vec::new(),
             yolo: None,
             pending_background: Vec::new(),
+            // A new session is a new conversation on the host too, so the pointer waits for the host to
+            // name its file (the event loop copies it back from the driver once it has).
+            host_session: None,
         };
         open
     }
@@ -368,6 +374,7 @@ impl App {
         let OpenSession { session, claim } = self.blank_session();
         self.state.session = Arc::new(session);
         self.state.claim = claim;
+        self.state.host_session = None;
         self.reset_ui_chrome();
         pi_otel::emit::session_started(
             pi_otel::emit::START_FRESH,
@@ -499,6 +506,43 @@ impl App {
     fn restore_input(&mut self, text: &str) {
         self.input_box.set_input(text);
         self.input_box.buffer.move_to_end();
+    }
+
+    /// `/resume` and `Ctrl-P`: one row per session this client wrote, newest first.
+    ///
+    /// The list exists because pi has no session *list* on the wire: `switch_session` takes a path, and
+    /// the files the client wrote are the sessions it can offer (`results/wire-storage-models.md` §5.6).
+    /// A row costs one file read — the header and the trailing meta record — so a list of a hundred
+    /// sessions is a hundred small reads, not a hundred transcripts.
+    pub(crate) fn open_session_picker(&mut self) {
+        let dir = match self.storage.ensure_subdir(SESSIONS_DIR) {
+            Ok(dir) => dir,
+            Err(error) => {
+                self.flash(format!("cannot open the session directory: {error}"));
+                return;
+            }
+        };
+        let summaries = match scan_sessions(&dir) {
+            Ok(summaries) => summaries,
+            Err(error) => {
+                self.flash(format!("cannot list sessions: {error}"));
+                return;
+            }
+        };
+        if summaries.is_empty() {
+            self.flash(NO_SESSIONS_MSG.into());
+            return;
+        }
+        let now = epoch_now();
+        let current = self.state.session.id;
+        let rows = summaries
+            .into_iter()
+            .map(|summary| {
+                let current = summary.id == current;
+                SessionRow::new(summary, now, current)
+            })
+            .collect();
+        self.session_picker.open(rows);
     }
 
     /// The session the tab shows is swapped for {open}; the stored spec decides the model unless the

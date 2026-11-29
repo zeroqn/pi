@@ -16,6 +16,7 @@ pub mod queue_panel;
 pub(crate) mod rewind_picker;
 pub(crate) mod scrollbar;
 pub(crate) mod search_modal;
+pub(crate) mod session_picker;
 pub(crate) mod split_layout;
 pub mod status_bar;
 pub(crate) mod streaming_content;
@@ -303,6 +304,10 @@ pub enum Action {
     UnassignTier(String, ModelTier),
     /// `/compact`: the host rewrites its own history, so the request is a `compact` command.
     Compact(Option<String>),
+    /// A session the user picked: the tab opens that file and the host is told to follow it.
+    SwitchSession(pi_storage::id::MakiId),
+    /// `/new`: the host starts an empty session, so the tab and its conversation stay in step.
+    NewSession,
     OpenEditor(PathBuf),
     /// A URL to open in the user's browser, e.g. a provider's keys page.
     OpenUrl(String),

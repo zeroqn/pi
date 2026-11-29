@@ -48,6 +48,7 @@ pub mod state;
 pub mod translate;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,6 +90,12 @@ pub struct ConnectInfo {
 pub struct Connected {
     pub(crate) handles: AgentHandles,
     pub(crate) commands: UnboundedSender<Outgoing>,
+    /// The host's session as the pump keeps it, live.
+    ///
+    /// The event loop reads one field from it — `session_file` — because a session the client file
+    /// mirrors is only recoverable if the tab records which file the host is on. `switch_session` and
+    /// `new_session` change it under the tab's feet, so a snapshot taken at connect would go stale.
+    pub(crate) session: state::SharedSession,
 }
 
 /// One tab's host, its channels, and the pump behind them.
@@ -97,6 +104,8 @@ pub struct Driver {
     pub(crate) agent_tx: UnboundedSender<Envelope>,
     /// The request channel. Fire-and-forget is [`Outgoing::tell`]; a getter uses [`Outgoing::ask`].
     pub(crate) commands: UnboundedSender<Outgoing>,
+    /// [`Connected::session`], kept here so [`Self::into_connected`] can hand it over.
+    session: state::SharedSession,
     task: AbortOnDropHandle<()>,
 }
 
@@ -106,15 +115,21 @@ impl Driver {
         config: HostConfig,
         models: Arc<ArcSwapOption<ModelList>>,
     ) -> Result<(Self, ConnectInfo), String> {
-        Self::connect_within(config, models, HANDSHAKE_TIMEOUT).await
+        Self::connect_within(config, models, HANDSHAKE_TIMEOUT, None).await
     }
 
     /// [`Self::connect`] with the handshake's bound named, so a test with a scripted host that never answers
-    /// still finishes in a second.
+    /// still finishes in a second, and with an optional session to open first.
+    ///
+    /// `resume` is pi's own session file: it goes out as `switch_session` **before** the handshake, because
+    /// that command replaces the whole session object and every other answer would otherwise describe the
+    /// session it replaced. A failed or vetoed switch is a warning, not a failure to start: the tab still
+    /// has its transcript, and the host is simply on a session of its own.
     pub async fn connect_within(
         config: HostConfig,
         models: Arc<ArcSwapOption<ModelList>>,
         timeout: Duration,
+        resume: Option<PathBuf>,
     ) -> Result<(Self, ConnectInfo), String> {
         let host = Host::start(&config).map_err(|error| {
             format!(
@@ -137,9 +152,30 @@ impl Driver {
         );
         let task = AbortOnDropHandle::new(tokio::spawn(pump.run()));
 
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut warnings = Vec::new();
+        if let Some(path) = resume {
+            let (request, reply) = Outgoing::ask(Command::SwitchSession { path: path.clone() });
+            let outcome = match command_tx.send(request) {
+                Ok(()) => answer(reply, deadline).await,
+                Err(_) => Err("the driver stopped before the handshake".to_string()),
+            };
+            match outcome {
+                // The host answers `{cancelled}`: an extension's `session_before_switch` vetoed it, and
+                // nothing changed, so the tab is told rather than shown a half-open session.
+                Ok(data) if data.get("cancelled").and_then(Value::as_bool) == Some(true) => warnings
+                    .push(format!(
+                        "the host refused to switch to {}: an extension vetoed it",
+                        path.display()
+                    )),
+                Ok(_) => {}
+                Err(error) => warnings
+                    .push(format!("the host could not open {}: {error}", path.display())),
+            }
+        }
+
         // The four handshake requests go out together and are awaited against one deadline: the host answers
         // them concurrently, and a fixture's recorded answers may all be queued before the first is read.
-        let deadline = tokio::time::Instant::now() + timeout;
         let (state_request, state_answer) = Outgoing::ask(Command::GetState);
         let (catalogue_request, catalogue_answer) = Outgoing::ask(Command::GetAvailableModels);
         let (messages_request, messages_answer) = Outgoing::ask(Command::GetMessages);
@@ -149,7 +185,6 @@ impl Driver {
                 return Err("the driver stopped before the handshake".to_string());
             }
         }
-        let mut warnings = Vec::new();
         match answer(state_answer, deadline).await {
             Ok(data) => update(&session, |host| host.apply_state(&data)),
             Err(error) => warnings.push(format!("the host did not answer get_state: {error}")),
@@ -188,6 +223,7 @@ impl Driver {
                 agent_rx,
                 agent_tx,
                 commands: command_tx,
+                session,
                 task,
             },
             info,
@@ -199,10 +235,11 @@ impl Driver {
     /// The pump's own `agent_tx` is dropped: the driver writes that channel, so nothing outside it may. The
     /// host's session is read through the pump; a caller that wants it keeps the `Arc` it passed in.
     pub fn into_connected(self) -> Connected {
-        let Driver { agent_rx, agent_tx: _, commands, task } = self;
+        let Driver { agent_rx, agent_tx: _, commands, session, task } = self;
         Connected {
             handles: AgentHandles::connected(agent_rx, task),
             commands,
+            session,
         }
     }
 }
@@ -470,6 +507,16 @@ impl Pump {
         let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
         let command = value.get("command").and_then(Value::as_str).unwrap_or_default();
         self.apply_response(command, value);
+        // `switch_session` and `new_session` replace the host's whole session object, so everything
+        // cached from the old one is stale. They answer with a signal rather than data (a switch answers
+        // `cancelled` alone), so the refetch is the command's real payload and it is the pump's to send:
+        // the tab's next frame reads the new file, name and message count from the shared session.
+        if matches!(command, "switch_session" | "new_session")
+            && value.get("success").and_then(Value::as_bool) != Some(false)
+        {
+            self.on_command(Outgoing::tell(Command::GetState));
+            self.on_command(Outgoing::tell(Command::GetMessages));
+        }
         let index = self
             .pending
             .iter()
@@ -725,7 +772,7 @@ mod tests {
             ..HostConfig::default()
         };
         let (mut driver, info) =
-            Driver::connect_within(config, models(), TEST_HANDSHAKE).await.expect("a driver");
+            Driver::connect_within(config, models(), TEST_HANDSHAKE, None).await.expect("a driver");
         assert_eq!(info.host_kind, "rpc");
         assert!(!info.warnings.is_empty(), "a silent script cannot complete the handshake");
         let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
@@ -760,7 +807,7 @@ mod tests {
             ..HostConfig::default()
         };
         let (mut driver, _info) =
-            Driver::connect_within(config, models(), TEST_HANDSHAKE).await.expect("a driver");
+            Driver::connect_within(config, models(), TEST_HANDSHAKE, None).await.expect("a driver");
         let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
         assert!(
             !events.iter().any(|event| matches!(event, AgentEvent::Error { .. })),
@@ -789,7 +836,7 @@ mod tests {
             ..HostConfig::default()
         };
         let (mut driver, _info) =
-            Driver::connect_within(config, models(), TEST_HANDSHAKE).await.expect("a driver");
+            Driver::connect_within(config, models(), TEST_HANDSHAKE, None).await.expect("a driver");
         let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
         let notices = events
             .iter()
@@ -826,7 +873,7 @@ mod tests {
             ..HostConfig::default()
         };
         let catalogue = models();
-        let (mut driver, info) = Driver::connect_within(config, Arc::clone(&catalogue), TEST_HANDSHAKE)
+        let (mut driver, info) = Driver::connect_within(config, Arc::clone(&catalogue), TEST_HANDSHAKE, None)
             .await
             .expect("a driver");
         assert_eq!(info.host_kind, "replay");

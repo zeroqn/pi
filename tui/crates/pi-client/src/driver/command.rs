@@ -17,6 +17,8 @@
 //! `extension_ui_response` is here too even though pi answers it with nothing: it is the only other thing
 //! the client writes on stdin, and leaving it in a second place would be two writers of one pipe.
 
+use std::path::PathBuf;
+
 use pi_providers::ImageSource;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -62,6 +64,33 @@ pub(crate) enum Command {
     GetMessages,
     /// Extension commands, prompt templates and skills: what the palette's `/` rows show.
     Commands,
+    /// `switch_session`: the host tears its session down and opens that file instead.
+    ///
+    /// It replaces the whole session object, so the answer is a *signal to refetch*, not data: the
+    /// pump sends `get_state` and `get_messages` after it, and everything cached from the old session
+    /// (id, file, model, entries, stats) is stale. `cancelled: true` means a `session_before_switch`
+    /// extension handler vetoed it and nothing changed.
+    SwitchSession { path: PathBuf },
+    /// `new_session`: an empty session on the same cwd and model, which pi assigns a file at once and
+    /// only creates once the session holds a message.
+    NewSession,
+    /// `set_session_name`: pi appends a `session_info` entry, it does not rename a field.
+    SetSessionName { name: String },
+    /// `get_tree`: pi's entry tree with a `leafId`, the ids `Fork` addresses.
+    ///
+    /// No widget sends it yet, which is why it is allowed to be unconstructed: the carried rewind
+    /// picker's rows are this client's messages, and pi's entry ids appear in none of them, so a
+    /// pi-side fork needs the timestamp-to-entry mapping the picker does not have. The variant is here
+    /// because the session set is one vocabulary and its wire shape is pinned by a test, not because
+    /// something currently half-uses it.
+    #[allow(dead_code)]
+    GetTree,
+    /// `fork`: branch pi's session before a user-message entry into a session file of its own.
+    ///
+    /// Unconstructed for the same reason as [`Self::GetTree`]: the copy the carried `/fork` makes is
+    /// this client's own session, and it names no pi entry.
+    #[allow(dead_code)]
+    Fork { entry_id: String },
     /// Tokens, cost and context usage for the session.
     SessionStats,
     /// The answer to an `extension_ui_request`, which is the only command with no response of its own.
@@ -111,6 +140,11 @@ impl Command {
             Self::GetAvailableModels => "get_available_models",
             Self::GetMessages => "get_messages",
             Self::Commands => "get_commands",
+            Self::SwitchSession { .. } => "switch_session",
+            Self::NewSession => "new_session",
+            Self::SetSessionName { .. } => "set_session_name",
+            Self::GetTree => "get_tree",
+            Self::Fork { .. } => "fork",
             Self::SessionStats => "get_session_stats",
             Self::ExtensionUi { .. } | Self::AnswerDialog { .. } => "extension_ui_response",
         }
@@ -158,6 +192,17 @@ impl Command {
             Self::GetAvailableModels => json!({ "id": id, "type": "get_available_models" }),
             Self::GetMessages => json!({ "id": id, "type": "get_messages" }),
             Self::Commands => json!({ "id": id, "type": "get_commands" }),
+            Self::SwitchSession { path } => json!({
+                "id": id,
+                "type": "switch_session",
+                "sessionPath": path.to_string_lossy(),
+            }),
+            Self::NewSession => json!({ "id": id, "type": "new_session" }),
+            Self::SetSessionName { name } => {
+                json!({ "id": id, "type": "set_session_name", "name": name })
+            }
+            Self::GetTree => json!({ "id": id, "type": "get_tree" }),
+            Self::Fork { entry_id } => json!({ "id": id, "type": "fork", "entryId": entry_id }),
             Self::SessionStats => json!({ "id": id, "type": "get_session_stats" }),
             // The dialog id is the request's own, and the host's answer to it is the extension's promise
             // resolving rather than a `response` line.
@@ -274,6 +319,45 @@ mod tests {
         assert!(!command.expects_answer());
         // The payload's id is the dialog's, and no request id is stamped over it.
         assert_eq!(command.encode("request-9")["id"], json!("d1"));
+    }
+
+    #[test]
+    fn the_session_set_is_one_shape_per_command() {
+        let path = std::path::PathBuf::from("/tmp/sessions/2026-11-29_01a2.jsonl");
+        let switch = Command::SwitchSession { path: path.clone() };
+        assert_eq!(switch.name(), "switch_session");
+        assert_eq!(
+            switch.encode("r1"),
+            json!({
+                "id": "r1",
+                "type": "switch_session",
+                "sessionPath": "/tmp/sessions/2026-11-29_01a2.jsonl",
+            })
+        );
+        assert_eq!(
+            Command::NewSession.encode("r2"),
+            json!({ "id": "r2", "type": "new_session" })
+        );
+        assert_eq!(
+            Command::SetSessionName { name: "renamed".into() }.encode("r3"),
+            json!({ "id": "r3", "type": "set_session_name", "name": "renamed" })
+        );
+        assert_eq!(Command::GetTree.encode("r4"), json!({ "id": "r4", "type": "get_tree" }));
+        assert_eq!(
+            Command::Fork { entry_id: "abc12345".into() }.encode("r5"),
+            json!({ "id": "r5", "type": "fork", "entryId": "abc12345" })
+        );
+        // Every one of them is answered with a `response` line, which is how a switch learns a
+        // `session_before_switch` handler vetoed it.
+        for command in [
+            switch,
+            Command::NewSession,
+            Command::SetSessionName { name: "n".into() },
+            Command::GetTree,
+            Command::Fork { entry_id: "e".into() },
+        ] {
+            assert!(command.expects_answer(), "{} expects a response", command.name());
+        }
     }
 
     #[test]

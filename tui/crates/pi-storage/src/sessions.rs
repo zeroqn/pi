@@ -535,6 +535,17 @@ pub struct SessionMeta {
     /// the model is told so instead of waiting forever.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_background: Vec<String>,
+    /// The `pi --mode rpc` session file this tab mirrors, as `get_state`'s
+    /// `sessionFile` reported it.
+    ///
+    /// A pointer, never content: the conversation is pi's, the transcript
+    /// beside it is what this client rendered. Resuming sends
+    /// `switch_session{sessionPath}` and both halves come back together. `None`
+    /// for a session whose host file pi never created — it makes one only once
+    /// the session holds a message — and for one written before this field
+    /// existed, which resumes on its transcript alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_session: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

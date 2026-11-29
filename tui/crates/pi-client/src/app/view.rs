@@ -58,7 +58,8 @@ impl App {
             | KeyboardOwner::FilePicker
             | KeyboardOwner::RewindPicker
             | KeyboardOwner::ThemePicker
-            | KeyboardOwner::ModelPicker => picker,
+            | KeyboardOwner::ModelPicker
+            | KeyboardOwner::SessionPicker => picker,
             KeyboardOwner::Alert | KeyboardOwner::Help | KeyboardOwner::Usage | KeyboardOwner::Queue => {
                 None
             }
@@ -264,6 +265,12 @@ impl App {
             record(
                 KeyboardOwner::ModelPicker,
                 self.model_picker.view(frame, full),
+            );
+        }
+        if self.session_picker.is_open() {
+            record(
+                KeyboardOwner::SessionPicker,
+                self.session_picker.view(frame, full),
             );
         }
 

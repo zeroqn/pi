@@ -65,6 +65,11 @@ const RESTART_FOR_BACKGROUND: &str =
     "ui.theme: restart pi to detect the terminal background, using dark until then";
 /// A tab with no `pi --mode rpc` child behind it: it draws its stored transcript and streams nothing.
 const NO_HOST_MSG: &str = "no pi host for this tab: it shows its stored transcript and cannot send";
+/// A resumed session whose record names no pi session file, or names one that is gone: the transcript is
+/// the client's and the host has nothing to continue.
+const SESSION_WITHOUT_HOST: &str =
+    "no pi session for this tab: the host starts a new conversation, the transcript here is the client's";
+const ALREADY_OPEN_MSG: &str = "that session is already open in this tab";
 
 /// Tabs carry their in-memory sessions so `/reload` reopens them without a
 /// disk round-trip; `session_has_content` tells which ones were saved.
@@ -106,6 +111,8 @@ pub struct EventLoopParams {
     /// The focused tab's connected `pi --mode rpc` host, and the channel its commands go out on. `None` is a
     /// tab with no driver: it shows its stored transcript and streams nothing.
     pub driver: Option<Connected>,
+    /// `--resume` with no path: the session list opens over the first frame instead of a guessed session.
+    pub open_picker: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -346,6 +353,16 @@ struct SessionRuntime {
     handles: AgentHandles,
     /// The host's request channel. `None` when this tab has no driver.
     commands: Option<UnboundedSender<Outgoing>>,
+    /// The host's session, live: the one field the tab needs from it is `session_file`, which pi
+    /// reassigns on `new_session` and `switch_session`.
+    host_session: Option<crate::driver::state::SharedSession>,
+    /// The host's session file as of the last frame, so the tab records a pointer when it *moves* rather
+    /// than every frame. Writing it every frame would overwrite a switch's target with the file the host
+    /// was still on while the command was in flight.
+    host_file_seen: Option<std::path::PathBuf>,
+    /// The tab's title has been offered to the host once. The two stores should agree on what a session is
+    /// called, and the client's title is the one the picker draws.
+    title_pushed: bool,
     shell_tx: UnboundedSender<ShellEvent>,
     shell_rx: UnboundedReceiver<ShellEvent>,
     last_status: SessionStatus,
@@ -419,14 +436,23 @@ impl SpawnCtx {
             app.restore_resumed_session();
         }
         let (shell_tx, shell_rx) = unbounded_channel::<ShellEvent>();
-        let (handles, commands) = match driver {
-            Some(connected) => (connected.handles, Some(connected.commands)),
-            None => (AgentHandles::detached(), None),
+        let (handles, commands, host_session) = match driver {
+            Some(connected) => (
+                connected.handles,
+                Some(connected.commands),
+                Some(connected.session),
+            ),
+            None => (AgentHandles::detached(), None, None),
         };
+        // The pointer the session file already carries is the baseline: only a real move is written back.
+        let host_file_seen = app.state.host_session.as_ref().map(std::path::PathBuf::from);
         SessionRuntime {
             app,
             handles,
             commands,
+            host_session,
+            host_file_seen,
+            title_pushed: false,
             shell_tx,
             shell_rx,
             last_status: SessionStatus::Idle,
@@ -445,6 +471,10 @@ pub(crate) struct EventLoop<'t> {
     ctx: SpawnCtx,
     input: InputReader,
     warn_rx: UnboundedReceiver<String>,
+    /// Opening a session reads and parses its file, which is CPU work on the size of the transcript: the
+    /// picker's `Enter` starts it, the answer comes back here.
+    adopt_tx: UnboundedSender<(MakiId, Result<OpenSession, String>)>,
+    adopt_rx: UnboundedReceiver<(MakiId, Result<OpenSession, String>)>,
     /// Writes to sessions no tab has open, which shutdown waits for like it
     /// waits for the storage writer.
     stored_writes: TaskTracker,
@@ -463,6 +493,8 @@ enum Wake {
     Agent(usize, Box<pi_agent::Envelope>),
     Shell(usize, ShellEvent),
     Warn(String),
+    /// A session the user picked, loaded off the render thread.
+    Adopt(MakiId, Result<OpenSession, String>),
 }
 
 /// A value from the channel, or never, once it is closed: a closed channel
@@ -525,6 +557,7 @@ impl<'t> EventLoop<'t> {
             trust,
             available_models,
             driver,
+            open_picker,
         } = params;
         // Apply the config theme before the warmup thread spawns, or warmup
         // could bake the syntax palette from the old theme. It is not
@@ -551,6 +584,7 @@ impl<'t> EventLoop<'t> {
         // handle to one, so there is no `mcp::start` here and no process group to kill at exit.
 
         let (warn_tx, warn_rx) = unbounded_channel::<String>();
+        let (adopt_tx, adopt_rx) = unbounded_channel::<(MakiId, Result<OpenSession, String>)>();
         let storage_writer = Arc::new(StorageWriter::new(storage.clone(), warn_tx.clone()));
 
         let notifier = terminal::TerminalNotifier::new(ui_config.notifications).await;
@@ -591,6 +625,7 @@ impl<'t> EventLoop<'t> {
             Some(connected) => {
                 runtimes[focused].handles = connected.handles;
                 runtimes[focused].commands = Some(connected.commands);
+                runtimes[focused].host_session = Some(connected.session);
             }
             None => startup_warnings.push(NO_HOST_MSG.to_string()),
         }
@@ -607,6 +642,9 @@ impl<'t> EventLoop<'t> {
         if let Some(alert) = startup_alert {
             app.open_alert(alert);
         }
+        if open_picker {
+            runtimes[focused].app.open_session_picker();
+        }
 
         Ok(Self {
             terminal,
@@ -618,6 +656,8 @@ impl<'t> EventLoop<'t> {
             ctx,
             input: InputReader::new().context("watch terminal input")?,
             warn_rx,
+            adopt_tx,
+            adopt_rx,
             stored_writes: TaskTracker::new(),
             cwd_lost: false,
         })
@@ -730,6 +770,7 @@ impl<'t> EventLoop<'t> {
             event = self.input.next() => event.map_or(Wake::InputGone, Wake::Input),
             () = decor_worker::wakes().woken() => Wake::Decor,
             Some(warning) = self.warn_rx.recv() => Wake::Warn(warning),
+            Some((id, outcome)) = self.adopt_rx.recv() => Wake::Adopt(id, outcome),
             wake = session_wake(&mut self.sessions) => wake,
         }
     }
@@ -742,6 +783,7 @@ impl<'t> EventLoop<'t> {
             Wake::Agent(i, envelope) => self.handle_agent(i, envelope),
             Wake::Shell(i, event) => self.sessions[i].app.handle_shell_event(event),
             Wake::Warn(warning) => self.focused_app().flash(warning),
+            Wake::Adopt(id, outcome) => self.adopt_session(id, outcome),
         }
         Ok(())
     }
@@ -806,7 +848,18 @@ impl<'t> EventLoop<'t> {
     /// every tool result reaches disk within a frame while an idle session
     /// writes nothing.
     fn checkpoint_all(&mut self) {
+        self.sync_session_titles();
         for rt in &mut self.sessions {
+            // The host names its session file, and pi reassigns it on `new_session` and
+            // `switch_session`, so the tab records the pointer when it *moves*. Writing it every frame
+            // would point a session at the file it is leaving while a switch is in flight.
+            if let Some(shared) = &rt.host_session {
+                let now = shared.load().session_file.clone();
+                if now != rt.host_file_seen {
+                    rt.host_file_seen = now.clone();
+                    rt.app.state.host_session = now.map(|path| path.to_string_lossy().into_owned());
+                }
+            }
             rt.app.checkpoint();
         }
     }
@@ -825,6 +878,34 @@ impl<'t> EventLoop<'t> {
         }
         self.focused_app().flash(CWD_GONE_FLASH.into());
         Dirty::YES
+    }
+
+    /// Offers each tab's title to its host, once, when the two disagree. pi stores a name as a
+    /// `session_info` entry rather than a field, so this is one append per session, not a write per frame.
+    ///
+    /// It runs before the checkpoint loop because it may send: a command needs `self`, and the loop over
+    /// runtimes holds it.
+    fn sync_session_titles(&mut self) {
+        for idx in 0..self.sessions.len() {
+            if self.sessions[idx].title_pushed || self.sessions[idx].host_session.is_none() {
+                continue;
+            }
+            self.sessions[idx].title_pushed = true;
+            let title = self.sessions[idx].app.state.session.title.clone();
+            // A session nobody has named yet is not worth a rename: pi names it from its first message,
+            // and this client's default is the same string.
+            if title == pi_storage::sessions::title_from(None) {
+                continue;
+            }
+            let shared = self.sessions[idx]
+                .host_session
+                .as_ref()
+                .expect("checked above");
+            if shared.load().name.as_deref() == Some(title.as_str()) {
+                continue;
+            }
+            self.send_command(idx, Command::SetSessionName { name: title });
+        }
     }
 
     /// Only the focused session is drawn, so only it can owe a frame; focusing
@@ -1098,6 +1179,66 @@ impl<'t> EventLoop<'t> {
         self.sessions[idx].app.state.update_model(model);
     }
 
+    /// A pick from the session picker. A session another tab already holds is not opened twice: the
+    /// claim is single-writer, so the second open would fail after doing the work.
+    fn open_session(&mut self, id: MakiId) {
+        if let Some(i) = self.sessions.iter().position(|rt| rt.id() == id) {
+            self.set_focused(i);
+            self.sessions[i].app.flash(ALREADY_OPEN_MSG.into());
+            return;
+        }
+        let storage = self.ctx.storage.clone();
+        let adopt = self.adopt_tx.clone();
+        tokio::spawn(async move {
+            let outcome = OpenSession::load_async(id, storage)
+                .await
+                .map_err(|error| error.to_string());
+            let _ = adopt.send((id, outcome));
+        });
+    }
+
+    /// The picked session arrived. The tab takes it through [`App::apply_loaded_session`] — the same path
+    /// a fork or a stored session takes — so the transcript is drawn by the code that already knows how,
+    /// and then the host is told which pi session the tab mirrors.
+    fn adopt_session(&mut self, id: MakiId, outcome: Result<OpenSession, String>) {
+        let open = match outcome {
+            Ok(open) => open,
+            Err(error) => {
+                self.focused_app()
+                    .flash(format!("cannot open session {id}: {error}"));
+                return;
+            }
+        };
+        let host = open.session.meta.host_session.clone();
+        let model = self.model_for(&open);
+        let idx = self.focused;
+        self.sessions[idx].notifications.reset();
+        // A different session has a different name to offer the host.
+        self.sessions[idx].title_pushed = false;
+        self.sessions[idx].app.apply_loaded_session(open, &model);
+        match host.map(std::path::PathBuf::from).filter(|path| path.exists()) {
+            // `switch_session` replaces the host's whole session object, so the switch is followed by a
+            // refetch from the pump, and the next frame's `get_state` carries the new file.
+            Some(path) => self.send_command(idx, Command::SwitchSession { path }),
+            None => {
+                self.send_command(idx, Command::NewSession);
+                self.sessions[idx].app.flash(SESSION_WITHOUT_HOST.into());
+            }
+        }
+    }
+
+    /// The model a reopened session runs on: its stored spec when the catalogue names it, else the one
+    /// the tab it replaces was on. `SessionState::from_session` applies it, so the bar, the file and the
+    /// next request agree.
+    fn model_for(&self, open: &OpenSession) -> Model {
+        self.ctx
+            .available_models
+            .load()
+            .as_ref()
+            .and_then(|list| list.find(&open.session.model).cloned())
+            .unwrap_or_else(|| self.sessions[self.focused].app.state.model.clone())
+    }
+
     /// The fork runs on the model of the session it came from.
     fn open_fork(&mut self, idx: usize, open: OpenSession) {
         let model = self.sessions[idx].app.state.model.clone();
@@ -1122,6 +1263,11 @@ impl<'t> EventLoop<'t> {
                 self.send_command(idx, Command::AnswerDialog { id, allow });
             }
             Action::OpenFork(open) => self.open_fork(idx, *open),
+            // `/resume`'s pick: the tab takes that session, and the host follows it to the pi file the
+            // session records. Loading reads the whole file, so it happens off this thread.
+            Action::SwitchSession(id) => self.open_session(id),
+            // `/new`: the client has already blanked the tab; pi replaces its session object in step.
+            Action::NewSession => self.send_command(idx, Command::NewSession),
             Action::ChangeModel(spec) => self.change_model(spec),
             Action::AssignTier(spec, tier) => self.set_tier(&spec, Some(tier)),
             Action::UnassignTier(spec, _tier) => self.set_tier(&spec, None),

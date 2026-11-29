@@ -27,6 +27,10 @@ impl App {
                 vec![]
             }
             "/new" => self.start_new_session(),
+            "/resume" => {
+                self.open_session_picker();
+                vec![]
+            }
             "/fork" => self.fork_session(),
             "/queue" => {
                 self.queue.set_focus();

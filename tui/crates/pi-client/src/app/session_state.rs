@@ -40,6 +40,13 @@ pub(crate) struct SessionState {
     pub thinking: ThinkingConfig,
     pub pending_thinking: Option<ThinkingConfig>,
     pub workflow: bool,
+    /// The `pi --mode rpc` session file this tab mirrors, as the host's `get_state` reported it.
+    ///
+    /// Kept here rather than read from the driver every frame so that it reaches the session file
+    /// through [`App::build_meta`](#) like every other mirrored field, and so a resumed tab knows which
+    /// pi session `switch_session` has to open before its first prompt. `None` for a session whose host
+    /// file pi has not created, and for one written before the field existed.
+    pub host_session: Option<String>,
 }
 
 const PLAN_FILE_MISSING_WARNING: &str = "Plan file was deleted \u{2014} started a new plan";
@@ -121,6 +128,7 @@ impl SessionState {
             .filter_map(|usage| usage.subsidised_list_cost)
             .reduce(|total, cost| total + cost);
         let context_size = session.meta.context_size;
+        let host_session = session.meta.host_session.clone();
 
         Self {
             thinking,
@@ -137,6 +145,7 @@ impl SessionState {
             mode,
             plan,
             warnings,
+            host_session,
         }
     }
 

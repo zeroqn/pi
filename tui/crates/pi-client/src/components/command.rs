@@ -41,6 +41,7 @@ pub enum BuiltinAction {
     HistoryPrev,
     HistoryNext,
     Newline,
+    SessionPicker,
 }
 
 pub struct BuiltinCommand {
@@ -68,6 +69,12 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
     BuiltinCommand {
         name: "/fork",
         description: "Fork this session and switch to the copy",
+        max_args: 0,
+        bang: false,
+    },
+    BuiltinCommand {
+        name: "/resume",
+        description: "Open a saved session (Ctrl-P)",
         max_args: 0,
         bang: false,
     },
