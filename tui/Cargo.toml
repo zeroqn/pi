@@ -2,7 +2,6 @@
 resolver = "3"
 members = [
   "crates/pi-rpc",
-  "crates/pi-tui",
   "crates/pi-client",
   "crates/pi-markdown",
   "crates/pi-highlight",
