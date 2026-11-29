@@ -285,8 +285,8 @@ impl StatusBar {
 
                 let context_text = format!(
                     "  {}/{} ({}%)",
-                    format_tokens(ctx.stats.context_size),
-                    format_tokens(ctx.stats.context_window),
+                    format_tokens(u64::from(ctx.stats.context_size)),
+                    format_tokens(u64::from(ctx.stats.context_window)),
                     pct,
                 );
                 let rest_text = match (

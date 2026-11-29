@@ -230,7 +230,7 @@ mod tests {
         let folder = CanonicalFolder::resolve(std::env::temp_dir().as_path()).unwrap();
         TrustCard::new(&TrustQuestion {
             folder,
-            present: vec![GatedFile::InitLua],
+            present: vec![GatedFile::Settings],
             added: Vec::new(),
         })
     }

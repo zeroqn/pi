@@ -10,9 +10,8 @@ use self::segment::{Segment, SegmentCache, body_width};
 
 use super::tool_display::{
     MOVABLE_HINT, RenderCtx, RoleStyle, ToolLines, append_annotation, append_right_info,
-    assistant_style, build_instructions_lines, build_tool_lines, done_style, error_style,
-    format_timestamp_now, hint_columns, instructions_search_text, notice_style, outcome_glyph,
-    search_text_for, thinking_style, truncate_to_header, user_style,
+    assistant_style, build_tool_lines, done_style, error_style, format_timestamp_now, hint_columns,
+    notice_style, outcome_glyph, search_text_for, thinking_style, truncate_to_header, user_style,
 };
 use super::{
     BackgroundBadge, BackgroundOutcome, DisplayMessage, DisplayRole, IMAGE_PLACEHOLDER,
@@ -38,9 +37,7 @@ use std::time::{Duration, Instant};
 use super::scrollbar::{self, render_vertical_scrollbar};
 use super::streaming_content::StreamingContent;
 use super::thinking;
-use pi_agent::{
-    ImageSource, InstructionBlock, NO_FILES_FOUND, ToolDoneEvent, ToolOutput, ToolStartEvent,
-};
+use pi_agent::{ImageSource, ToolDoneEvent, ToolOutput, ToolStartEvent};
 use pi_storage::id::{MakiId, SessionRef};
 
 use ratatui::Frame;
@@ -217,7 +214,6 @@ impl MessagesPanel {
             msg.tool_raw_input = event.raw_input.map(Arc::new);
             msg.tool_output = event.output.map(Arc::new);
             msg.annotation = event.annotation;
-            msg.render_header = event.render_header;
             self.rebuild_tool_segment(&event.id);
             return;
         }
@@ -234,7 +230,6 @@ impl MessagesPanel {
         msg.tool_raw_input = event.raw_input.map(Arc::new);
         msg.tool_output = event.output.map(Arc::new);
         msg.annotation = event.annotation;
-        msg.render_header = event.render_header;
         msg.timestamp = Some(format_timestamp_now(self.clock_format));
         self.messages.push(msg);
     }
@@ -267,9 +262,6 @@ impl MessagesPanel {
                 };
             }
             msg.movable = false;
-            if event.backgrounded && msg.background.is_none() {
-                msg.background = Some(BackgroundBadge::moved(&event));
-            }
         }
         let max_output_lines = self.tool_output_lines.get(&event.tool);
         let Some(msg) = self.find_tool_msg_mut(&event.id) else {
@@ -285,20 +277,14 @@ impl MessagesPanel {
             append_annotation(&mut msg.annotation, suffix);
         }
 
-        match event.output.as_ref() {
-            ToolOutput::Plain(text) | ToolOutput::Markdown(text) | ToolOutput::ReadDir(text)
-                if msg.render_snapshot.is_none() =>
-            {
-                let tr = truncate_output(&text.text, max_output_lines);
-                msg.truncated_lines = tr.skipped;
-                if !tr.kept.is_empty() {
-                    msg.text = format!("{}\n{}", msg.text, tr.kept);
-                }
+        if let ToolOutput::Plain(text) | ToolOutput::Markdown(text) = event.output.as_ref()
+            && msg.render_snapshot.is_none()
+        {
+            let tr = truncate_output(&text.text, max_output_lines);
+            msg.truncated_lines = tr.skipped;
+            if !tr.kept.is_empty() {
+                msg.text = format!("{}\n{}", msg.text, tr.kept);
             }
-            ToolOutput::GrepResult { entries } if entries.is_empty() => {
-                msg.text = format!("{}\n{NO_FILES_FOUND}", msg.text);
-            }
-            _ => {}
         }
         msg.tool_output = Some(event.output);
         msg.live_output = None;
@@ -376,32 +362,6 @@ impl MessagesPanel {
         self.update_tool(tool_id, |msg| msg.turn_usage = Some(usage));
     }
 
-    fn upsert_instruction_segment(&mut self, parent_id: &str, blocks: &[InstructionBlock]) {
-        if blocks.is_empty() {
-            return;
-        }
-        let inst_id = segment::instruction_id(parent_id);
-        let Some(seg_idx) = self.cache.find_by_tool_id(&inst_id) else {
-            return;
-        };
-        let exp = self
-            .expanded_tools
-            .get(&inst_id)
-            .copied()
-            .unwrap_or_default();
-        let tl = build_instructions_lines(blocks, body_width(self.viewport_width), exp.output);
-
-        // The spacer gets its line only now. Empty means no rows, so a tool
-        // that never sends instructions leaves no gap behind.
-        if let Some(spacer) = self.cache.get_mut(seg_idx - 1)
-            && spacer.lines().is_empty()
-        {
-            spacer.set_lines(vec![Line::default()]);
-        }
-        let seg = self.cache.get_mut(seg_idx).unwrap();
-        seg.update_with_reuse(tl, &self.hl_worker);
-    }
-
     fn update_tool(&mut self, tool_id: &str, update_msg: impl FnOnce(&mut DisplayMessage)) {
         let Some(msg) = self.find_tool_msg_mut(tool_id) else {
             return;
@@ -437,16 +397,12 @@ impl MessagesPanel {
             })
             .collect();
         for (id, tool) in ids {
-            self.tool_done(ToolDoneEvent {
-                call: None,
+            self.tool_done(ToolDoneEvent::new(
                 id,
                 tool,
-                output: Arc::new(ToolOutput::Plain(message.clone().into())),
-                is_error: true,
-                annotation: None,
-                written_path: None,
-                backgrounded: false,
-            });
+                ToolOutput::Plain(message.clone().into()),
+                true,
+            ));
         }
     }
 
@@ -693,28 +649,8 @@ impl MessagesPanel {
         } else if truncation.script || entry.script {
             entry.script = !entry.script;
         }
-        self.rebuild_expanded_tool(&tool_id);
+        self.rebuild_tool_segment(&tool_id);
         true
-    }
-
-    fn rebuild_expanded_tool(&mut self, tool_id: &str) {
-        if segment::is_instruction_segment(tool_id) {
-            if let Some(parent_id) = segment::instruction_parent(tool_id)
-                && let Some(blocks) = self.get_instructions_for_tool(parent_id)
-            {
-                self.upsert_instruction_segment(parent_id, &blocks);
-            }
-        } else {
-            self.rebuild_tool_segment(tool_id);
-        }
-    }
-
-    fn get_instructions_for_tool(&self, tool_id: &str) -> Option<Vec<InstructionBlock>> {
-        let msg = self
-            .messages
-            .iter()
-            .rfind(|m| matches!(&m.role, DisplayRole::Tool(t) if t.id == tool_id))?;
-        msg.tool_output.as_deref()?.owned_instructions()
     }
 
     /// Drains the highlight worker and the finished image decodes. These used
@@ -966,14 +902,7 @@ impl MessagesPanel {
                 _ => None,
             })
             .collect();
-        let tool_text = |id: &str| match segment::instruction_parent(id) {
-            Some(parent) => by_tool
-                .get(parent)
-                .and_then(|m| m.tool_output.as_deref())
-                .and_then(ToolOutput::instructions)
-                .map(instructions_search_text),
-            None => by_tool.get(id).map(|m| search_text_for(m)),
-        };
+        let tool_text = |id: &str| by_tool.get(id).map(|m| search_text_for(m));
         self.cache
             .segments()
             .iter()
@@ -1150,18 +1079,9 @@ impl MessagesPanel {
         let rctx = self.rctx();
         let tl = Self::build_tool_segment_lines(msg, status, &rctx, exp);
 
-        let instructions = msg
-            .tool_output
-            .as_deref()
-            .and_then(|o| o.owned_instructions());
-
         let seg = self.cache.get_mut(seg_idx).unwrap();
         seg.update_with_reuse(tl, &self.hl_worker);
         seg.set_images(message_images(msg));
-
-        if let Some(blocks) = instructions {
-            self.upsert_instruction_segment(tool_id, &blocks);
-        }
     }
 
     fn rebuild_line_cache(&mut self) {
@@ -1177,19 +1097,10 @@ impl MessagesPanel {
                 let tl = Self::build_tool_segment_lines(msg, status, &self.rctx(), exp);
                 let id = t.id.clone();
                 self.cache.push_spacer_if_needed();
-                let mut seg = Segment::with_tool(id.clone());
+                let mut seg = Segment::with_tool(id);
                 seg.apply_highlight(tl, &self.hl_worker);
                 seg.set_images(message_images(msg));
                 self.cache.push(seg);
-                self.cache.reserve_instructions(&id);
-
-                let blocks = msg
-                    .tool_output
-                    .as_deref()
-                    .and_then(|o| o.owned_instructions());
-                if let Some(blocks) = blocks {
-                    self.upsert_instruction_segment(&id, &blocks);
-                }
             } else {
                 let view = message_view(msg, self.thinking_lines, self.viewport_width);
                 self.cache.push_spacer_if_needed();
@@ -1265,9 +1176,8 @@ impl MessagesPanel {
     }
 
     fn reflow_segment(&mut self, seg_idx: usize, width: u16) {
-        // Clear up front so a reflow that bails early (message gone, empty
-        // instructions) costs one frame of old-width lines instead of
-        // retrying forever.
+        // Clear up front so a reflow that bails early (message gone) costs one
+        // frame of old-width lines instead of retrying forever.
         let Some(seg) = self.cache.get_mut(seg_idx) else {
             return;
         };
@@ -1276,10 +1186,7 @@ impl MessagesPanel {
             self.reflow_text_segment(seg_idx, width);
             return;
         };
-        let parent = segment::instruction_parent(&tid)
-            .map(str::to_string)
-            .unwrap_or(tid);
-        self.rebuild_tool_segment(&parent);
+        self.rebuild_tool_segment(&tid);
     }
 
     fn reflow_text_segment(&mut self, seg_idx: usize, width: u16) {

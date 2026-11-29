@@ -2,22 +2,11 @@ use crate::highlight::{fallback_span, highlight_line};
 use crate::markdown::{should_truncate, truncation_notice};
 use crate::theme;
 
-use pi_agent::diff::{DiffLine, DiffSpan, compute_hunks};
-use pi_agent::{GrepFileEntry, InstructionBlock, ToolInput, ToolOutput};
+use pi_agent::diff::{DiffLine, DiffSpan, parse_display_diff};
+use pi_agent::{ToolInput, ToolOutput};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use syntect::parsing::SyntaxReference;
-use syntect::util::LinesWithEndings;
-
-pub(crate) const MAX_INSTRUCTION_LINES: usize = 15;
-
-pub(crate) fn instruction_limit(expanded: bool) -> usize {
-    if expanded {
-        usize::MAX
-    } else {
-        MAX_INSTRUCTION_LINES
-    }
-}
 
 fn nr_width(max_nr: usize) -> usize {
     max_nr.max(1).ilog10() as usize + 1
@@ -92,73 +81,12 @@ fn render_code(
     (lines, has_truncation)
 }
 
-/// Syntect is stateful, so to color line N you need lines 1..N first.
-/// A diff has two files, each with its own parser state. We keep one
-/// walker per side and step them in lockstep with the hunks.
-struct FileWalker<'a> {
-    lines: LinesWithEndings<'a>,
-    pos: usize,
-    hl: pi_highlight::Highlighter,
-}
-
-impl<'a> FileWalker<'a> {
-    fn new(content: &'a str, syntax: &'static SyntaxReference) -> Self {
-        Self {
-            lines: LinesWithEndings::from(content),
-            pos: 1,
-            hl: pi_highlight::Highlighter::for_syntax(syntax),
-        }
-    }
-
-    /// Advances the parser without keeping styled output (for lines we
-    /// skip over in the diff). Debug-asserts if we run past EOF.
-    fn skip(&mut self) -> bool {
-        let Some(line) = self.lines.next() else {
-            debug_assert!(
-                false,
-                "FileWalker::skip called past EOF at pos {}",
-                self.pos
-            );
-            return false;
-        };
-        self.hl.advance(line);
-        self.pos += 1;
-        true
-    }
-
-    fn highlight_next(&mut self) -> Option<Vec<Span<'static>>> {
-        let Some(line) = self.lines.next() else {
-            debug_assert!(
-                false,
-                "FileWalker::highlight_next called past EOF at pos {}",
-                self.pos
-            );
-            return None;
-        };
-        let spans = highlight_line(&mut self.hl, line);
-        self.pos += 1;
-        Some(spans)
-    }
-
-    fn skip_to(&mut self, target: usize) {
-        while self.pos < target {
-            if !self.skip() {
-                return;
-            }
-        }
-        debug_assert_eq!(
-            self.pos, target,
-            "FileWalker overshot or failed to reach target",
-        );
-    }
-}
-
-fn render_diff(
-    syntax: Option<&'static SyntaxReference>,
-    before: &str,
-    after: &str,
-) -> Vec<Line<'static>> {
-    let hunks = compute_hunks(before, after);
+/// The edit body: pi's display diff, one shown line per line.
+///
+/// The host sends the diff without the files it came from, so a line is highlighted on its own instead of
+/// inheriting the parser state of everything above it.
+fn render_diff(syntax: Option<&'static SyntaxReference>, diff: &str) -> Vec<Line<'static>> {
+    let hunks = parse_display_diff(diff);
     let Some(last) = hunks.last() else {
         return Vec::new();
     };
@@ -169,21 +97,15 @@ fn render_diff(
         .count();
     let w = nr_width(last.before_start + numbered.saturating_sub(1));
 
-    let mut walkers = syntax.map(|s| (FileWalker::new(before, s), FileWalker::new(after, s)));
-
     let mut lines = Vec::new();
     for (i, hunk) in hunks.iter().enumerate() {
         if i > 0 {
             lines.push(gap_ellipsis());
         }
-        if let Some((before, after)) = walkers.as_mut() {
-            before.skip_to(hunk.before_start);
-            after.skip_to(hunk.after_start);
-        }
 
         let mut line_nr = hunk.before_start;
         for dl in &hunk.lines {
-            lines.push(render_hunk_line(dl, walkers.as_mut(), &mut line_nr, w));
+            lines.push(render_hunk_line(dl, syntax, &mut line_nr, w));
         }
     }
 
@@ -196,35 +118,29 @@ fn numbered_gutter(line_nr: &mut usize, w: usize, style: Style) -> Span<'static>
     span
 }
 
-/// Unchanged lines step both walkers but take spans from `after`.
-/// Removed/added lines only step their own side.
+/// One shown line: numbered from the old file, then the sign and the text the reader sees.
 fn render_hunk_line(
     dl: &DiffLine,
-    walkers: Option<&mut (FileWalker<'_>, FileWalker<'_>)>,
+    syntax: Option<&'static SyntaxReference>,
     line_nr: &mut usize,
     w: usize,
 ) -> Line<'static> {
     let theme = theme::current();
     match dl {
         DiffLine::Unchanged(t) => {
-            let after_spans = walkers.and_then(|(before, after)| {
-                before.skip();
-                after.highlight_next()
-            });
             let mut spans = vec![
                 numbered_gutter(line_nr, w, theme.diff_line_nr),
                 Span::raw("  "),
             ];
-            spans.extend(syntax_to_spans(after_spans, t));
+            spans.extend(syntax_to_spans(line_spans(syntax, t), t));
             Line::from(spans)
         }
         DiffLine::Removed(ds) => {
-            let before_spans = walkers.and_then(|(before, _)| before.highlight_next());
             let mut spans = vec![numbered_gutter(line_nr, w, theme.diff_old_line_nr)];
             spans.extend(diff_change_spans(
                 "- ",
                 ds,
-                before_spans,
+                line_spans(syntax, &diff_line_text(ds)),
                 theme.diff_old_sign,
                 theme.diff_old,
                 theme.diff_old_emphasis,
@@ -232,12 +148,11 @@ fn render_hunk_line(
             Line::from(spans)
         }
         DiffLine::Added(ds) => {
-            let after_spans = walkers.and_then(|(_, after)| after.highlight_next());
             let mut spans = vec![gutter_styled(&" ".repeat(w), theme.diff_new_line_nr)];
             spans.extend(diff_change_spans(
                 "+ ",
                 ds,
-                after_spans,
+                line_spans(syntax, &diff_line_text(ds)),
                 theme.diff_new_sign,
                 theme.diff_new,
                 theme.diff_new_emphasis,
@@ -245,6 +160,16 @@ fn render_hunk_line(
             Line::from(spans)
         }
     }
+}
+
+/// A changed line's text, which is what the highlighter is given.
+fn diff_line_text(ds: &[DiffSpan]) -> String {
+    ds.iter().map(|s| s.text.as_str()).collect()
+}
+
+/// Highlights one line on its own, from a fresh parser: a display diff carries no file above it.
+fn line_spans(syntax: Option<&'static SyntaxReference>, text: &str) -> Option<Vec<Span<'static>>> {
+    syntax.map(|syntax| highlight_spans(&mut pi_highlight::Highlighter::for_syntax(syntax), text))
 }
 
 fn syntax_to_spans(syntax: Option<Vec<Span<'static>>>, text: &str) -> Vec<Span<'static>> {
@@ -277,136 +202,6 @@ fn diff_change_spans(
         }
     }
     spans
-}
-
-fn render_grep_results(
-    entries: &[GrepFileEntry],
-    max_lines: usize,
-    highlight: bool,
-) -> (Vec<Line<'static>>, bool) {
-    let mut out = Vec::new();
-    let mut budget = max_lines;
-    let total_matches: usize = entries.iter().map(|e| e.match_count()).sum();
-    let mut rendered_matches: usize = 0;
-
-    let global_max_nr = entries
-        .iter()
-        .flat_map(|e| {
-            e.groups
-                .iter()
-                .flat_map(|g| g.lines.iter().map(|l| l.line_nr))
-        })
-        .max()
-        .unwrap_or(1);
-    let w = nr_width(global_max_nr);
-    let multi = entries.len() > 1;
-    let dim = theme::current().tool_dim;
-
-    for entry in entries {
-        if budget == 0 {
-            break;
-        }
-
-        if multi {
-            out.push(Line::from(Span::styled(
-                entry.path.clone(),
-                theme::current().tool_path,
-            )));
-        }
-
-        let syntax = highlight.then(|| pi_highlight::syntax_for_path(&entry.path));
-        let has_context = entry.groups.iter().any(|g| g.lines.len() > 1);
-
-        for (gi, group) in entry.groups.iter().enumerate() {
-            if budget == 0 {
-                break;
-            }
-            if gi > 0 && has_context {
-                out.push(Line::from(Span::styled("  --".to_owned(), dim)));
-                budget -= 1;
-            }
-            for line in &group.lines {
-                if budget == 0 {
-                    break;
-                }
-                let mut spans = vec![gutter(&format!("{:>w$}", line.line_nr))];
-                let text_spans = if let Some(syn) = syntax {
-                    highlight_spans(
-                        &mut pi_highlight::Highlighter::for_syntax(syn),
-                        &line.text,
-                    )
-                } else if line.is_match {
-                    vec![fallback_span(&line.text)]
-                } else {
-                    vec![Span::styled(line.text.clone(), dim)]
-                };
-                if line.is_match {
-                    spans.extend(text_spans);
-                    rendered_matches += 1;
-                } else {
-                    spans.extend(
-                        text_spans
-                            .into_iter()
-                            .map(|s| Span::styled(s.content, theme::dim_style(s.style, 0.3))),
-                    );
-                }
-                out.push(Line::from(spans));
-                budget -= 1;
-            }
-        }
-    }
-    let hidden = if budget == 0 {
-        total_matches - rendered_matches
-    } else {
-        0
-    };
-    let truncated = should_truncate(hidden);
-    if truncated {
-        out.push(truncation_line(hidden));
-    }
-    (out, truncated)
-}
-
-pub(crate) fn render_instructions(
-    blocks: &[InstructionBlock],
-    lines: &mut Vec<Line<'static>>,
-    max_lines: usize,
-    highlight: bool,
-) -> bool {
-    let dim = theme::current().tool_dim;
-    let mut used = 0;
-    let mut truncated = false;
-    let multi = blocks.len() > 1;
-
-    for (i, block) in blocks.iter().enumerate() {
-        if used >= max_lines {
-            truncated = true;
-            break;
-        }
-
-        if multi {
-            lines.push(Line::from(Span::styled(block.path.clone(), dim)));
-            used += 1;
-            if i > 0 && used >= max_lines {
-                truncated = true;
-                break;
-            }
-        }
-
-        if block.content.is_empty() {
-            continue;
-        }
-
-        let code_lines: Vec<String> = block.content.lines().map(String::from).collect();
-        let total = code_lines.len();
-        let remaining = max_lines.saturating_sub(used);
-        let hl = highlight.then(|| pi_highlight::Highlighter::for_path(&block.path));
-        let (rendered, was_truncated) = render_code(hl, 1, &code_lines, total, remaining);
-        used += rendered.len();
-        truncated |= was_truncated;
-        lines.extend(rendered);
-    }
-    truncated
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -477,53 +272,12 @@ pub fn render_tool_content(
         truncation.script = trunc;
         lines.extend(code_result);
     }
+    // Only a diff has a body the code view draws; plain and markdown text and an image are the tool row's.
     let (output_lines, output_trunc) = match output {
-        Some(ToolOutput::ReadCode {
-            path,
-            start_line,
-            lines: code_lines,
-            ..
-        }) => render_code(
-            highlight.then(|| pi_highlight::Highlighter::for_path(path)),
-            *start_line,
-            code_lines,
-            code_lines.len(),
-            limits.output,
-        ),
-        Some(ToolOutput::WriteCode {
-            path,
-            lines: code_lines,
-            ..
-        }) => render_code(
-            highlight.then(|| pi_highlight::Highlighter::for_path(path)),
-            1,
-            code_lines,
-            code_lines.len(),
-            limits.output,
-        ),
-        Some(ToolOutput::Diff {
-            path,
-            before,
-            after,
-            ..
-        }) => (
-            render_diff(
-                highlight.then(|| pi_highlight::syntax_for_path(path)),
-                before,
-                after,
-            ),
+        Some(ToolOutput::Diff { path, diff, .. }) => (
+            render_diff(highlight.then(|| pi_highlight::syntax_for_path(path)), diff),
             false,
         ),
-        Some(ToolOutput::GrepResult { entries }) => {
-            render_grep_results(entries, limits.output, highlight)
-        }
-        Some(ToolOutput::Instructions { blocks }) => {
-            let mut instruction_lines = Vec::new();
-            let trunc =
-                render_instructions(blocks, &mut instruction_lines, limits.output, highlight);
-            (instruction_lines, trunc)
-        }
-        Some(ToolOutput::ReadDir(_)) => (Vec::new(), false),
         _ => (Vec::new(), false),
     };
     truncation.output = output_trunc;
@@ -582,8 +336,6 @@ fn merge_syntax_with_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::markdown::TRUNCATION_PREFIX;
-    use pi_agent::GrepMatchGroup;
     use test_case::test_case;
 
     fn plain(text: &str) -> DiffSpan {
@@ -596,6 +348,10 @@ mod tests {
     use ratatui::style::Color;
 
     const READ_MAX_LINES: usize = 5;
+
+    fn spans_text(spans: &[Span]) -> String {
+        spans.iter().map(|s| s.content.as_ref()).collect()
+    }
 
     #[test_case(20, 20, READ_MAX_LINES + 1 ; "truncates_with_ellipsis")]
     #[test_case(3,  3,  3                    ; "no_truncation_when_short")]
@@ -611,73 +367,6 @@ mod tests {
             READ_MAX_LINES,
         );
         assert_eq!(result.len(), expected);
-    }
-
-    fn diff_fg(lines: &[Line<'static>], substr: &str) -> ratatui::style::Color {
-        lines
-            .iter()
-            .find_map(|l| {
-                l.spans
-                    .iter()
-                    .find(|s| s.content.contains(substr))
-                    .and_then(|s| s.style.fg)
-            })
-            .unwrap_or_else(|| panic!("no fg-styled span containing {substr:?}"))
-    }
-
-    /// Walk the file from scratch up to `prefix`, then highlight `text`
-    /// and return the fg for `find`. This is our ground truth.
-    fn fg_in_context(path: &str, prefix: &str, text: &str, find: &str) -> ratatui::style::Color {
-        let mut hl = pi_highlight::Highlighter::for_path(path);
-        for line in prefix.lines() {
-            let with_nl = format!("{line}\n");
-            let _ = highlight_line(&mut hl, &with_nl);
-        }
-        let with_nl = format!("{text}\n");
-        highlight_line(&mut hl, &with_nl)
-            .into_iter()
-            .find_map(|span| {
-                if span.content.contains(find) {
-                    span.style.fg
-                } else {
-                    None
-                }
-            })
-            .unwrap_or_else(|| panic!("ref fg for {find:?} missing"))
-    }
-
-    /// Context lines inside a block comment must carry the full-file parser
-    /// state, not a fresh one from the hunk start.
-    #[test]
-    fn diff_context_line_inside_block_comment_matches_full_file_state() {
-        let before = "/*\nalpha\nbravo\ncharlie\ndelta\necho\nfoxtrot\nOLD\ngolf\n*/\n";
-        let after = "/*\nalpha\nbravo\ncharlie\ndelta\necho\nfoxtrot\nNEW\ngolf\n*/\n";
-
-        let lines = render_diff(
-            Some(pi_highlight::syntax_for_path("test.rs")),
-            before,
-            after,
-        );
-
-        let expected = fg_in_context("test.rs", "/*\nalpha\nbravo\ncharlie\n", "delta", "delta");
-        assert_eq!(diff_fg(&lines, "delta"), expected);
-    }
-
-    /// When an edit removes `*/`, formerly-code lines become comment.
-    /// Unchanged context lines must use the AFTER parser state.
-    #[test]
-    fn diff_unchanged_line_uses_after_state_when_close_tag_removed() {
-        let before = "/*\ndoc\n*/\nfn x() {}\n";
-        let after = "/*\ndoc\nfn x() {}\n";
-
-        let lines = render_diff(
-            Some(pi_highlight::syntax_for_path("test.rs")),
-            before,
-            after,
-        );
-
-        let expected = fg_in_context("test.rs", "/*\ndoc\n", "fn x() {}", "fn");
-        assert_eq!(diff_fg(&lines, "fn x() {}"), expected);
     }
 
     #[test]
@@ -769,9 +458,7 @@ diff_new_line_nr = { fg = "new_nr" }
     fn render_diff_wires_dedicated_sign_and_line_nr_styles() {
         theme::set(theme::Theme::from_toml(DIFF_GUTTER_TEST_THEME).expect("theme must parse"));
 
-        let before = "keep\nold\n";
-        let after = "keep\nnew\n";
-        let lines = render_diff(None, before, after);
+        let lines = render_diff(None, " 1 keep\n-2 old\n+2 new");
 
         let old_sign_fg = Some(Color::Rgb(0x11, 0x11, 0x11));
         let old_nr_fg = Some(Color::Rgb(0x33, 0x33, 0x33));
@@ -791,94 +478,6 @@ diff_new_line_nr = { fg = "new_nr" }
         assert_eq!(added.spans[0].style.fg, new_nr_fg);
         assert_eq!(added.spans[1].content.as_ref(), "+ ");
         assert_eq!(added.spans[1].style.fg, new_sign_fg);
-    }
-
-    fn grep_entries(files: &[(&str, &[usize])]) -> Vec<GrepFileEntry> {
-        files
-            .iter()
-            .map(|(path, nrs)| GrepFileEntry {
-                path: path.to_string(),
-                groups: nrs
-                    .iter()
-                    .map(|&n| GrepMatchGroup::single(n, format!("code at {path}:{n}")))
-                    .collect(),
-            })
-            .collect()
-    }
-
-    #[test_case(&[("a.rs", &[1,2,3,4,5,6,7,8,9,10_usize] as &[usize])], 3, 4  ; "truncates_with_ellipsis")]
-    #[test_case(&[("a.rs", &[1_usize,2])],                                5, 2  ; "no_truncation_when_fits")]
-    #[test_case(&[("a.rs", &[1_usize,2,3]), ("b.rs", &[10,20])],          4, 6  ; "multi_file_budget_one_hidden")]
-    #[test_case(&[("a.rs", &[1_usize,2])],                                1, 1  ; "one_hidden_match_no_truncation")]
-    fn render_grep_line_count(files: &[(&str, &[usize])], max: usize, expected: usize) {
-        let entries = grep_entries(files);
-        assert_eq!(render_grep_results(&entries, max, true).0.len(), expected);
-    }
-
-    fn spans_text(spans: &[Span]) -> String {
-        spans.iter().map(|s| s.content.as_ref()).collect()
-    }
-
-    fn line_text(line: &Line) -> String {
-        spans_text(&line.spans)
-    }
-
-    #[test]
-    fn multi_file_grep_headers_and_alignment() {
-        let entries = grep_entries(&[("a.rs", &[1]), ("b.rs", &[100])]);
-        let (lines, _) = render_grep_results(&entries, 10, false);
-
-        let texts: Vec<String> = lines.iter().map(line_text).collect();
-        assert!(texts.iter().any(|t| t.contains("a.rs")));
-        assert!(texts.iter().any(|t| t.contains("b.rs")));
-
-        let gutter_width =
-            |line: &str| line.find(|c: char| c.is_alphabetic()).unwrap_or(usize::MAX);
-        let content_gutters: Vec<usize> = texts
-            .iter()
-            .filter(|t| !t.contains(".rs"))
-            .map(|t| gutter_width(t))
-            .collect();
-        assert!(
-            content_gutters.windows(2).all(|w| w[0] == w[1]),
-            "gutter widths should be uniform across files: {content_gutters:?}"
-        );
-    }
-
-    #[test_case(MAX_INSTRUCTION_LINES, true,  true  ; "collapsed_truncates")]
-    #[test_case(usize::MAX,             false, false ; "expanded_shows_all")]
-    fn render_instructions_truncation(
-        max_lines: usize,
-        expect_truncated: bool,
-        expect_notice: bool,
-    ) {
-        let long_content: String = (0..30)
-            .map(|i| format!("line {i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let blocks = vec![InstructionBlock {
-            path: "AGENTS.md".into(),
-            content: long_content,
-        }];
-        let mut lines = Vec::new();
-        let truncated = render_instructions(&blocks, &mut lines, max_lines, false);
-        assert_eq!(truncated, expect_truncated);
-        let has_notice = lines
-            .iter()
-            .any(|l| line_text(l).contains(TRUNCATION_PREFIX));
-        assert_eq!(has_notice, expect_notice);
-    }
-
-    #[test]
-    fn render_instructions_empty_content() {
-        let blocks = vec![InstructionBlock {
-            path: "AGENTS.md".into(),
-            content: String::new(),
-        }];
-        let mut lines = Vec::new();
-        let truncated = render_instructions(&blocks, &mut lines, MAX_INSTRUCTION_LINES, false);
-        assert!(!truncated);
-        assert_eq!(lines.len(), 0);
     }
 
     #[test_case("héllo",           &["hé", "llo"]          ; "accented")]

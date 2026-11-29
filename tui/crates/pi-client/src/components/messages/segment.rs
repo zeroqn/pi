@@ -15,7 +15,6 @@ use std::ops::Range;
 use std::time::Duration;
 
 pub(crate) const GUTTER_COLS: u16 = 2;
-const INST_SUFFIX: &str = "__inst";
 const ELAPSED_STEP: Duration = Duration::from_secs(1);
 
 /// On a pane no wider than the gutter the body would get no room, so there
@@ -27,18 +26,6 @@ fn gutter_cols(width: u16) -> u16 {
 
 pub(crate) fn body_width(width: u16) -> u16 {
     width - gutter_cols(width)
-}
-
-pub fn is_instruction_segment(id: &str) -> bool {
-    id.ends_with(INST_SUFFIX)
-}
-
-pub fn instruction_id(parent_id: &str) -> String {
-    format!("{parent_id}{INST_SUFFIX}")
-}
-
-pub fn instruction_parent(id: &str) -> Option<&str> {
-    id.strip_suffix(INST_SUFFIX)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -432,18 +419,6 @@ impl SegmentCache {
         self.segments.truncate(len);
     }
 
-    /// Books the spacer and instruction slots a tool fills in later, when its
-    /// output finally arrives. Splicing them in at that point would shift
-    /// every segment after them, and plenty of things hold a segment index by
-    /// then: the scroll position, the search highlight, the scroll a search
-    /// restores, the anchors of a live selection. Empty segments take no rows,
-    /// so a pair nobody fills stays invisible.
-    pub fn reserve_instructions(&mut self, tool_id: &str) {
-        self.segments.push(Segment::default());
-        self.segments
-            .push(Segment::with_tool(instruction_id(tool_id)));
-    }
-
     pub fn needs_rebuild(&self, msg_len: usize) -> bool {
         self.msg_count != msg_len
     }
@@ -544,13 +519,7 @@ mod tests {
         use pi_agent::ToolOutput;
         use std::sync::Arc;
 
-        let output = Arc::new(ToolOutput::ReadCode {
-            path: "f.rs".into(),
-            start_line: 1,
-            lines: vec!["fn main() {}".into()],
-            total_lines: 1,
-            instructions: None,
-        });
+        let output = Arc::new(ToolOutput::Plain("fn main() {}".into()));
         let key = || {
             HighlightKey::from_request(Some(&HighlightRequest {
                 range: (1, 3),

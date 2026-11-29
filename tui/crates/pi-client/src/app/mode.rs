@@ -1,10 +1,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use crate::agent::QueuedMessage;
 use crate::theme;
-use pi_agent::{AgentInput, AgentMode, InputSource};
-use pi_providers::RequestOptions;
 use pi_storage::StateDir;
 use pi_storage::plans;
 use ratatui::style::{Color, Modifier, Style};
@@ -113,44 +110,6 @@ impl App {
             Mode::Plan => self.state.mode = Mode::Build,
         };
         vec![]
-    }
-
-    pub(crate) fn agent_mode(&self) -> AgentMode {
-        match self.state.mode {
-            Mode::Plan => match self.state.plan.path() {
-                Some(p) => AgentMode::Plan(p.to_path_buf()),
-                None => {
-                    debug_assert!(false, "Plan mode without path - invariant violated");
-                    AgentMode::Build
-                }
-            },
-            Mode::Build => AgentMode::Build,
-        }
-    }
-
-    /// Background subagents are capped by this same value, so they can never
-    /// disagree with the chat's next prompt.
-    pub(crate) fn request_options(&self) -> RequestOptions {
-        RequestOptions {
-            thinking: self.state.thinking,
-            fast: self.state.fast,
-        }
-    }
-
-    pub(crate) fn build_agent_input(&self, msg: &QueuedMessage) -> AgentInput {
-        let RequestOptions { thinking, fast } = self.request_options();
-        AgentInput {
-            message: msg.text.clone(),
-            mode: self.agent_mode(),
-            images: msg.images.clone(),
-            preamble: Vec::new(),
-            earlier: Vec::new(),
-            thinking,
-            fast,
-            workflow: self.state.workflow,
-            prompt: None,
-            source: InputSource::Tui,
-        }
     }
 
     pub(super) fn mode_label(&self) -> (Cow<'static, str>, Style) {

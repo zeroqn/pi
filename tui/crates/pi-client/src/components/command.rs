@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use pi_agent::command::{COMPACT_DESCRIPTION, CustomCommand, PromptCommand};
-use pi_agent::{McpPromptInfo, McpSnapshotReader};
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config, Matcher, Nucleo, Utf32String};
 use ratatui::Frame;
@@ -121,12 +120,6 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         bang: false,
     },
     BuiltinCommand {
-        name: "/btw",
-        description: "Ask a quick question (no tools, no history pollution)",
-        max_args: usize::MAX,
-        bang: false,
-    },
-    BuiltinCommand {
         name: "/yolo",
         description: "Toggle YOLO mode (skip all permission prompts)",
         max_args: 0,
@@ -135,12 +128,6 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
     BuiltinCommand {
         name: "/fast",
         description: "Toggle fast mode (Anthropic Opus or Codex subscription models)",
-        max_args: 0,
-        bang: false,
-    },
-    BuiltinCommand {
-        name: "/workflow",
-        description: "Toggle workflow mode (task callable inside code_execution)",
         max_args: 0,
         bang: false,
     },
@@ -195,7 +182,6 @@ pub enum CommandAction {
 enum CommandType {
     Builtin(&'static BuiltinCommand),
     Custom(usize),
-    McpPrompt(usize),
 }
 
 struct CommandItem {
@@ -221,9 +207,6 @@ pub struct CommandPalette {
     scroll_offset: usize,
     filtered: Vec<Match>,
     custom: Arc<[CustomCommand]>,
-    mcp_reader: McpSnapshotReader,
-    mcp_prompts: Vec<McpPromptInfo>,
-    mcp_generation: u64,
     nucleo: Nucleo<CommandItem>,
     matcher: Matcher,
     current_arg_count: usize,
@@ -231,21 +214,14 @@ pub struct CommandPalette {
 }
 
 impl CommandPalette {
-    pub fn new(custom_commands: Arc<[CustomCommand]>, mcp_reader: McpSnapshotReader) -> Self {
-        let snap = mcp_reader.load();
-        let mcp_generation = snap.generation;
-        let prompts = snap.prompts.clone();
-
-        let nucleo = Self::build_nucleo(&custom_commands, &prompts);
+    pub fn new(custom_commands: Arc<[CustomCommand]>) -> Self {
+        let nucleo = Self::build_nucleo(&custom_commands);
         Self {
             synced_version: None,
             selected: 0,
             scroll_offset: 0,
             filtered: Vec::new(),
             custom: custom_commands,
-            mcp_reader,
-            mcp_prompts: prompts,
-            mcp_generation,
             nucleo,
             matcher: Matcher::new(Config::DEFAULT),
             current_arg_count: 0,
@@ -254,36 +230,29 @@ impl CommandPalette {
     }
 
     /// Every command the palette knows, in display order. The one place that
-    /// enumerates the three sources: matching and name lookup both read it.
-    fn items<'a>(
-        custom_commands: &'a [CustomCommand],
-        mcp_prompts: &'a [McpPromptInfo],
-    ) -> impl Iterator<Item = CommandItem> + 'a {
+    /// enumerates both sources: matching and name lookup both read it.
+    fn items(custom_commands: &[CustomCommand]) -> impl Iterator<Item = CommandItem> + '_ {
         let builtins = BUILTIN_COMMANDS.iter().map(|cmd| CommandItem {
             name: cmd.name.to_string(),
             max_args: cmd.max_args,
             command_type: CommandType::Builtin(cmd),
         });
         let prompt_commands =
-            PromptCommand::catalog(custom_commands, mcp_prompts).map(|(i, command)| CommandItem {
+            PromptCommand::catalog(custom_commands).map(|(i, command)| CommandItem {
                 name: command.slash_name(),
                 max_args: if command.takes_args() { usize::MAX } else { 0 },
                 command_type: match command {
                     PromptCommand::Custom(_) => CommandType::Custom(i),
-                    PromptCommand::Mcp(_) => CommandType::McpPrompt(i),
                 },
             });
         builtins.chain(prompt_commands)
     }
 
-    fn build_nucleo(
-        custom_commands: &[CustomCommand],
-        mcp_prompts: &[McpPromptInfo],
-    ) -> Nucleo<CommandItem> {
+    fn build_nucleo(custom_commands: &[CustomCommand]) -> Nucleo<CommandItem> {
         let nucleo = Nucleo::new(Config::DEFAULT, Arc::new(|| {}), None, 1);
         let injector = nucleo.injector();
 
-        for item in Self::items(custom_commands, mcp_prompts) {
+        for item in Self::items(custom_commands) {
             injector.push(item, |item, cols| {
                 cols[0] = Utf32String::from(item.name.as_str());
             });
@@ -371,12 +340,6 @@ impl CommandPalette {
     }
 
     fn sync(&mut self, input: &str) {
-        let mcp_snap = self.mcp_reader.load();
-        if mcp_snap.generation != self.mcp_generation {
-            self.mcp_generation = mcp_snap.generation;
-            self.mcp_prompts = mcp_snap.prompts.clone();
-            self.nucleo = Self::build_nucleo(&self.custom, &self.mcp_prompts);
-        }
         let Some(stripped) = sent_text(input).strip_prefix(COMMAND_PREFIX) else {
             self.filtered.clear();
             self.current_arg_count = 0;
@@ -524,7 +487,6 @@ impl CommandPalette {
         match m.command_type {
             CommandType::Builtin(cmd) => cmd.name.to_string(),
             CommandType::Custom(i) => PromptCommand::Custom(&self.custom[i]).slash_name(),
-            CommandType::McpPrompt(i) => PromptCommand::Mcp(&self.mcp_prompts[i]).slash_name(),
         }
     }
 
@@ -532,7 +494,6 @@ impl CommandPalette {
         match m.command_type {
             CommandType::Builtin(cmd) => cmd.max_args > 0,
             CommandType::Custom(i) => PromptCommand::Custom(&self.custom[i]).takes_args(),
-            CommandType::McpPrompt(i) => PromptCommand::Mcp(&self.mcp_prompts[i]).takes_args(),
         }
     }
 
@@ -540,7 +501,6 @@ impl CommandPalette {
         match m.command_type {
             CommandType::Builtin(cmd) => cmd.description,
             CommandType::Custom(i) => PromptCommand::Custom(&self.custom[i]).description(),
-            CommandType::McpPrompt(i) => PromptCommand::Mcp(&self.mcp_prompts[i]).description(),
         }
     }
 
@@ -563,8 +523,7 @@ impl CommandPalette {
     /// alias names one command on purpose, and a typo should report itself
     /// instead of running the closest neighbor.
     fn find_item(&self, name: &str) -> Option<CommandItem> {
-        Self::items(&self.custom, &self.mcp_prompts)
-            .find(|item| item.name.eq_ignore_ascii_case(name))
+        Self::items(&self.custom).find(|item| item.name.eq_ignore_ascii_case(name))
     }
 
     pub fn find_custom_command(&self, display_name: &str) -> Option<&CustomCommand> {
@@ -572,11 +531,6 @@ impl CommandPalette {
         self.custom
             .iter()
             .find(|&cmd| PromptCommand::Custom(cmd).is_named(name))
-    }
-
-    pub fn find_mcp_prompt(&self, slash_name: &str) -> Option<&McpPromptInfo> {
-        let name = slash_name.strip_prefix('/')?;
-        self.mcp_prompts.iter().find(|p| p.display_name == name)
     }
 
     pub fn view(
@@ -706,24 +660,19 @@ mod tests {
     use super::*;
     use crate::components::key;
     use pi_agent::command::COMPACT_NAME;
-    use pi_agent::{McpPromptArg, McpSnapshot};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
     use test_case::test_case;
 
-    fn empty_snapshot() -> McpSnapshotReader {
-        McpSnapshotReader::empty()
-    }
-
     fn synced(input: &str) -> CommandPalette {
-        let mut p = CommandPalette::new(Arc::from([]), empty_snapshot());
+        let mut p = CommandPalette::new(Arc::from([]));
         p.sync(input);
         p
     }
 
     fn synced_with_custom(input: &str, custom: Arc<[CustomCommand]>) -> CommandPalette {
-        let mut p = CommandPalette::new(custom, empty_snapshot());
+        let mut p = CommandPalette::new(custom);
         p.sync(input);
         p
     }
@@ -756,9 +705,6 @@ mod tests {
 
         let with_custom = synced_with_custom("/", sample_custom());
         assert_eq!(with_custom.filtered.len(), builtin_count + 2);
-
-        let with_prompts = synced_with_prompts("/");
-        assert_eq!(with_prompts.filtered.len(), builtin_count + 2);
     }
 
     #[test]
@@ -796,7 +742,7 @@ mod tests {
 
     #[test]
     fn confirm_when_inactive_returns_none() {
-        let p = CommandPalette::new(Arc::from([]), empty_snapshot());
+        let p = CommandPalette::new(Arc::from([]));
         assert!(p.confirm("").is_none());
     }
 
@@ -825,7 +771,7 @@ mod tests {
     #[test_case("/cd  ~/foo", true  ; "one_arg_cmd_double_space")]
     #[test_case("/cd ~/foo ", true  ; "one_arg_cmd_second_space")]
     #[test_case("/cd ~/foo bar", false ; "one_arg_cmd_two_args")]
-    #[test_case("/btw hello world", true ; "btw_stays_active_with_many_args")]
+    #[test_case("/compact keep the failing test names", true ; "many_args_stays_active")]
     fn sync_respects_nargs(input: &str, expect_active: bool) {
         let p = synced(input);
         assert_eq!(p.is_open(), expect_active);
@@ -849,9 +795,9 @@ mod tests {
     #[test_case("/compact ", "/compact", ""   ; "whitespace_only_args_are_empty")]
     #[test_case("/cmp", "/compact", ""    ; "fuzzy-match-1")]
     #[test_case("/cpt", "/compact", ""    ; "fuzzy-match-2")]
-    #[test_case("/btw hello world", "/btw", "hello world" ; "btw_multi_word")]
+    #[test_case("/compact keep the failing test names", "/compact", "keep the failing test names" ; "multi_word_args")]
     fn confirm_parses_args(input: &str, expected_name: &str, expected_args: &str) {
-        let mut p = CommandPalette::new(Arc::from([]), empty_snapshot());
+        let mut p = CommandPalette::new(Arc::from([]));
         p.sync(input);
         let cmd = p.confirm(input).unwrap();
         assert_eq!(cmd.name, expected_name);
@@ -861,7 +807,7 @@ mod tests {
     #[test]
     fn confirm_custom_command() {
         let custom = sample_custom();
-        let mut p = CommandPalette::new(custom, empty_snapshot());
+        let mut p = CommandPalette::new(custom);
         p.sync("/project:review");
         assert!(p.is_open());
         let cmd = p.confirm("/project:review some-file.rs").unwrap();
@@ -872,79 +818,11 @@ mod tests {
     #[test]
     fn find_custom_command_lookup() {
         let custom = sample_custom();
-        let p = CommandPalette::new(custom, empty_snapshot());
+        let p = CommandPalette::new(custom);
         let found = p.find_custom_command("/project:review");
         assert!(found.is_some());
         assert_eq!(found.unwrap().content, "Review $ARGUMENTS");
         assert!(p.find_custom_command("/nonexistent").is_none());
-    }
-
-    fn sample_prompts() -> McpSnapshotReader {
-        McpSnapshotReader::from_snapshot(McpSnapshot {
-            infos: vec![],
-            prompts: vec![
-                McpPromptInfo {
-                    display_name: "myserver:code-review".into(),
-                    qualified_name: "myserver/code-review".into(),
-                    description: "Review code changes".into(),
-                    arguments: vec![McpPromptArg {
-                        name: "diff".into(),
-                        description: "The diff".into(),
-                        required: true,
-                    }],
-                },
-                McpPromptInfo {
-                    display_name: "myserver:summarize".into(),
-                    qualified_name: "myserver/summarize".into(),
-                    description: "Summarize text".into(),
-                    arguments: vec![],
-                },
-            ],
-            pids: vec![],
-            generation: 0,
-        })
-    }
-
-    fn synced_with_prompts(input: &str) -> CommandPalette {
-        let mut p = CommandPalette::new(Arc::from([]), sample_prompts());
-        p.sync(input);
-        p
-    }
-
-    #[test]
-    fn filter_mcp_prompt_by_substring() {
-        let p = synced_with_prompts("/code");
-        assert!(p.is_open());
-        assert_eq!(p.filtered.len(), 1);
-        assert!(matches!(
-            p.filtered[0].command_type,
-            CommandType::McpPrompt(0)
-        ));
-    }
-
-    #[test]
-    fn mcp_prompt_with_args_stays_active() {
-        let p = synced_with_prompts("/myserver:code-review some diff");
-        assert!(p.is_open());
-    }
-
-    #[test]
-    fn mcp_prompt_without_args_hides_on_an_arg() {
-        let p = synced_with_prompts("/myserver:summarize now");
-        assert!(
-            !p.filtered
-                .iter()
-                .any(|f| matches!(f.command_type, CommandType::McpPrompt(1)))
-        );
-    }
-
-    #[test]
-    fn find_mcp_prompt_lookup() {
-        let p = synced_with_prompts("/");
-        let found = p.find_mcp_prompt("/myserver:code-review");
-        assert!(found.is_some());
-        assert_eq!(found.unwrap().qualified_name, "myserver/code-review");
-        assert!(p.find_mcp_prompt("/nonexistent").is_none());
     }
 
     /// ACP advertises `compact` plus [`PromptCommand::catalog`] without the
@@ -952,89 +830,19 @@ mod tests {
     #[test]
     fn palette_runs_every_name_acp_advertises() {
         let custom = sample_custom();
-        let prompts = sample_prompts().load().prompts.clone();
-        let p = CommandPalette::new(custom.clone(), sample_prompts());
+        let p = CommandPalette::new(custom.clone());
         let compact = p.find_item(&format!("{COMMAND_PREFIX}{COMPACT_NAME}"));
         assert!(matches!(
             compact.map(|item| item.command_type),
             Some(CommandType::Builtin(_))
         ));
-        for (_, command) in PromptCommand::catalog(&custom, &prompts) {
+        for (_, command) in PromptCommand::catalog(&custom) {
             let item = p.find_item(&format!("{COMMAND_PREFIX}{command}"));
             let same = match (item.map(|item| item.command_type), command) {
                 (Some(CommandType::Custom(i)), PromptCommand::Custom(cmd)) => custom[i] == *cmd,
-                (Some(CommandType::McpPrompt(i)), PromptCommand::Mcp(prompt)) => {
-                    prompts[i].qualified_name == prompt.qualified_name
-                }
                 _ => false,
             };
             assert!(same, "{command} does not reach the same command in the TUI");
-        }
-    }
-
-    #[test]
-    fn confirm_mcp_prompt_parses_args() {
-        let input = "/myserver:code-review my-diff-content";
-        let mut p = synced_with_prompts(input);
-        p.selected = p
-            .filtered
-            .iter()
-            .position(|f| matches!(f.command_type, CommandType::McpPrompt(0)))
-            .unwrap();
-        let cmd = p.confirm(input).unwrap();
-        assert_eq!(cmd.name, "/myserver:code-review");
-        assert_eq!(cmd.args, "my-diff-content");
-    }
-
-    #[test]
-    fn mcp_update_clears_old_prompts() {
-        let reader = sample_prompts();
-        let mut p = CommandPalette::new(Arc::from([]), reader);
-
-        p.sync("/");
-        let initial_count = p
-            .filtered
-            .iter()
-            .filter(|f| matches!(f.command_type, CommandType::McpPrompt(_)))
-            .count();
-        assert_eq!(initial_count, 2, "Should have 2 MCP prompts initially");
-
-        let updated_reader = McpSnapshotReader::from_snapshot(McpSnapshot {
-            infos: vec![],
-            prompts: vec![McpPromptInfo {
-                display_name: "myserver:new-prompt".into(),
-                qualified_name: "myserver/new-prompt".into(),
-                description: "A new prompt".into(),
-                arguments: vec![],
-            }],
-            pids: vec![],
-            generation: 1,
-        });
-
-        p.mcp_reader = updated_reader;
-        p.sync("/");
-
-        let updated_count = p
-            .filtered
-            .iter()
-            .filter(|f| matches!(f.command_type, CommandType::McpPrompt(_)))
-            .count();
-        assert_eq!(
-            updated_count, 1,
-            "Should have only 1 MCP prompt after update"
-        );
-
-        assert!(!p.filtered.is_empty(), "Should have filtered results");
-        let prompt = &p
-            .filtered
-            .iter()
-            .find(|f| matches!(f.command_type, CommandType::McpPrompt(_)))
-            .expect("Should have at least one MCP prompt");
-        match &prompt.command_type {
-            CommandType::McpPrompt(i) => {
-                assert_eq!(p.mcp_prompts[*i].display_name, "myserver:new-prompt");
-            }
-            _ => panic!("Should have MCP prompt"),
         }
     }
 
@@ -1078,7 +886,7 @@ mod tests {
 
     #[test]
     fn reads_follow_the_buffer_and_esc_holds_until_it_changes() {
-        let mut p = CommandPalette::new(Arc::from([]), empty_snapshot());
+        let mut p = CommandPalette::new(Arc::from([]));
         let mut input = TextBuffer::new("/he".into());
         assert!(p.is_active(&input));
 

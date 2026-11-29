@@ -4,12 +4,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc::UnboundedSender;
-
 use crate::app::tasks::{TaskClock, TaskOutcome, TaskParent, TaskStatus};
 use crate::components::input::Draft;
 use crate::components::messages::{ClickOutcome, MessagesPanel, ScrollPos};
-use crate::components::tool_display::append_annotation;
 use crate::components::{
     BackgroundBadge, BackgroundOutcome, DisplayMessage, DisplayRole, NoticeDetail, ToolRole,
     ToolStatus,
@@ -17,10 +14,10 @@ use crate::components::{
 use crate::markdown::truncate_output;
 
 use crate::selection::{DocPos, RowPos, Selection};
-use pi_agent::tools::{MAIN_TASK_ID, ToolInvocation, ToolRegistry};
+use pi_agent::tools::MAIN_TASK_ID;
 use pi_agent::{
-    AgentEvent, DisplayItem, SessionControl, ToolDoneEvent, ToolOutput, ToolStartEvent,
-    display_order, observation_detail,
+    AgentEvent, DisplayItem, ToolDoneEvent, ToolOutput, ToolStartEvent, display_order,
+    observation_detail,
 };
 use pi_config::{ToolOutputLines, UiConfig};
 use pi_providers::{ContentBlock, ImageSource, Message, RequestOptions, Role, format_tokens};
@@ -36,8 +33,6 @@ pub(crate) const ERROR_TEXT: &str = "Error";
 pub(crate) const CANCELLED_TEXT: &str = "Cancelled";
 const COMPACTING_TEXT: &str = "Compacting...";
 pub(crate) const LOST_TEXT: &str = "Lost";
-pub(crate) const INBOX_DROPPED_SUFFIX: &str =
-    " queued message(s) dropped: the subagent finished first";
 
 pub enum ChatEventResult {
     Continue,
@@ -78,14 +73,6 @@ pub struct Chat {
     /// A subagent's own settings; `None` on the main chat, which reads the
     /// session's.
     pub opts: Option<RequestOptions>,
-    /// A running subagent's control, whose inbox takes messages typed in its
-    /// chat. Taken when the chat finishes, since nothing would drain it after
-    /// that.
-    pub(crate) control: Option<Arc<SessionControl>>,
-    /// Where a subagent's permission answers go. It lives until the chat
-    /// finishes, not the turn, so a subagent moved off its turn can still be
-    /// answered.
-    pub(crate) answer_tx: Option<UnboundedSender<String>>,
     /// Parked while another chat is in front, see `App::set_active_chat`.
     pub(crate) draft: Draft,
     pending_turn_usage: Option<String>,
@@ -123,8 +110,6 @@ impl Chat {
             context_size: 0,
             model_id: None,
             opts: None,
-            control: None,
-            answer_tx: None,
             draft: Draft::default(),
             pending_turn_usage: None,
             messages_panel,
@@ -182,14 +167,8 @@ impl Chat {
 
     pub fn handle_event(&mut self, event: AgentEvent) -> ChatEventResult {
         match event {
-            AgentEvent::ThinkingDelta { text } => {
-                self.messages_panel.clear_prompt_progress();
-                self.messages_panel.thinking_delta(&text);
-            }
-            AgentEvent::TextDelta { text } => {
-                self.messages_panel.clear_prompt_progress();
-                self.messages_panel.text_delta(&text);
-            }
+            AgentEvent::ThinkingDelta { text } => self.messages_panel.thinking_delta(&text),
+            AgentEvent::TextDelta { text } => self.messages_panel.text_delta(&text),
             AgentEvent::ToolPending { id, name } => self.messages_panel.tool_pending(id, &name),
             AgentEvent::ToolStart(e) => {
                 if !self.running_calls.iter().any(|call| call.id == e.id) {
@@ -244,8 +223,8 @@ impl Chat {
                     format!(
                         "Compacted in {:.1}s · context {} → {} tokens",
                         Duration::from_millis(duration_ms).as_secs_f64(),
-                        format_tokens(context_size_before),
-                        format_tokens(context_size_after),
+                        format_tokens(u64::from(context_size_before)),
+                        format_tokens(u64::from(context_size_after)),
                     ),
                 ));
             }
@@ -415,14 +394,6 @@ impl Chat {
         self.finish.map(|(outcome, _)| outcome)
     }
 
-    /// The call this tab is a part of, see [`TaskParent::Part`].
-    pub(crate) fn part_of(&self) -> Option<&Arc<str>> {
-        match &self.parent {
-            Some(TaskParent::Part(call)) => Some(call),
-            _ => None,
-        }
-    }
-
     /// The call whose receipt the model holds for this task. A batch child
     /// goes by its batch, since only the batch has a receipt.
     pub(crate) fn receipt(&self) -> Option<&Arc<str>> {
@@ -445,17 +416,9 @@ impl Chat {
             return;
         }
         self.messages_panel.flush();
-        self.answer_tx = None;
         self.auth_parked = false;
         if let Some(clock) = &mut self.clock {
             clock.stop();
-        }
-        let undelivered = self.control.take().map_or(0, |control| control.len());
-        if undelivered > 0 {
-            self.messages_panel.push(DisplayMessage::new(
-                DisplayRole::Error,
-                format!("{undelivered}{INBOX_DROPPED_SUFFIX}"),
-            ));
         }
         let bubble = self
             .messages_panel
@@ -477,17 +440,8 @@ impl Chat {
         self.finish.is_some()
     }
 
-    /// A moved call's task has no inbox, a finished one nothing to read it.
-    pub(crate) fn takes_messages(&self) -> bool {
-        self.control.is_some() && !self.is_finished()
-    }
-
     pub fn update_tool_summary(&mut self, tool_id: &str, summary: &str) {
         self.messages_panel.update_tool_summary(tool_id, summary);
-    }
-
-    pub fn update_tool_model(&mut self, tool_id: &str, model: &str) {
-        self.messages_panel.annotate_tool(tool_id, model);
     }
 
     pub fn set_tool_turn_usage(&mut self, tool_id: &str, usage: String) {
@@ -647,7 +601,14 @@ pub fn history_to_display(
                     continue;
                 }
                 let images = user_images(msg);
-                let text = msg.user_text();
+                // What the user typed wins over what the model was given (an expanded command, a `!shell`
+                // line), and pi's `user_text` answers `Some("")` for an empty text block where maki's
+                // answered `None`, so an empty one must not become an empty bubble.
+                let text = msg
+                    .display_text
+                    .as_deref()
+                    .or_else(|| msg.user_text())
+                    .filter(|text| !text.is_empty());
                 if text.is_some() || !images.is_empty() {
                     display.push(DisplayMessage::with_images(
                         DisplayRole::User,
@@ -677,10 +638,10 @@ pub fn history_to_display(
                             id, name, input, ..
                         } => {
                             let static_name = name.as_str();
-                            let reg = ToolRegistry::global();
-                            let tool_call: Option<Box<dyn ToolInvocation>> =
-                                reg.get(name).and_then(|entry| entry.try_parse(input));
-                            let summary = reg.resolve_header(name, input);
+                            // pi sends a call's `args` and nothing else, so the header a restored row shows
+                            // is computed from them here rather than replayed from a registry maki's tools
+                            // once filled.
+                            let summary = pi_agent::tools::summarize(name, input);
                             let (status, result_text) = results
                                 .get(id.as_str())
                                 .map(|(err, text)| {
@@ -701,11 +662,6 @@ pub fn history_to_display(
                                     result_text,
                                     tool_output_lines,
                                 );
-                            if let Some(ta) =
-                                tool_call.as_deref().and_then(|tc| tc.start_annotation())
-                            {
-                                append_annotation(&mut annotation, &ta);
-                            }
                             display.push(DisplayMessage {
                                 role: DisplayRole::Tool(Box::new(ToolRole {
                                     id: id.clone(),
@@ -724,8 +680,7 @@ pub fn history_to_display(
                                 turn_usage: None,
                                 truncated_lines,
                                 render_snapshot: None,
-                                render_header: None,
-                                snapshot_theme_gen: 0,
+                                                    snapshot_theme_gen: 0,
                                 thinking_expanded: false,
                                 movable: false,
                                 background: None,
@@ -813,7 +768,7 @@ fn user_images(msg: &Message) -> Vec<ImageSource> {
 fn build_tool_results_map(messages: &[Message]) -> HashMap<&str, (bool, &str)> {
     let mut map = HashMap::new();
     for msg in messages {
-        if !matches!(msg.role, Role::User) || msg.is_from_host() {
+        if !matches!(msg.role, Role::User) || msg.is_observation() || msg.is_context_update() {
             continue;
         }
         for block in &msg.content {
@@ -840,7 +795,7 @@ mod tests {
         TurnCompleteEvent,
     };
     use pi_config::UiConfig;
-    use pi_providers::{ImageMediaType, TaskAnswer, TaskEnd, TaskSettled};
+    use pi_providers::{ImageMediaType, MessageKind, TaskAnswer, TaskEnd, TaskSettled};
     use test_case::test_case;
 
     const IMAGE_DATA: &str = "dGVzdA==";
@@ -848,7 +803,7 @@ mod tests {
     const COMPACTION_THINKING: &str = "thinking";
     const COMPACTION_ERROR: &str = "compaction failed";
     const COMPACTED_ZERO: &str = "Compacted in 0.0s · context 0 → 0 tokens";
-    const COMPACTED_CONTEXT: &str = "Compacted in 12.4s · context 148.0k → 23.0k tokens";
+    const COMPACTED_CONTEXT: &str = "Compacted in 12.4s · context 148k → 23k tokens";
 
     fn image() -> ImageSource {
         ImageSource::new(ImageMediaType::Png, Arc::from(IMAGE_DATA))
@@ -954,20 +909,18 @@ mod tests {
             input: None,
             raw_input: None,
             output: None,
-            render_header: None,
         }))
     }
 
     fn tool_done(id: &str, tool: &str, output: ToolOutput) -> AgentEvent {
         AgentEvent::ToolDone(Box::new(ToolDoneEvent {
-            call: None,
             id: id.into(),
             tool: tool.into(),
             output: Arc::new(output),
             is_error: false,
             annotation: None,
             written_path: None,
-            backgrounded: false,
+            duration_ms: 0,
         }))
     }
 
@@ -1037,7 +990,7 @@ mod tests {
     }
 
     #[test_case(Message::observation("build failed".into()) ; "observation")]
-    #[test_case(Message::context_update("<context-update>Date is now tomorrow.</context-update>".into(), Default::default()) ; "context_update")]
+    #[test_case(Message { kind: MessageKind::ContextUpdate, ..Message::user("<context-update>Date is now tomorrow.</context-update>".into()) } ; "context_update")]
     fn history_hides_host_messages_but_keeps_the_prompt(host: Message) {
         let msgs = vec![host, Message::user(USER_TEXT.into())];
         let display = history_to_display(&msgs, &empty_outputs(), &ToolOutputLines::default());
@@ -1179,6 +1132,8 @@ mod tests {
         assert_eq!(display[3].text, "Done!");
     }
 
+    /// The four bodies pi's wire can produce, stored and read back: text, markdown, the edit diff and an
+    /// image. Nothing else has a wire source, so nothing else is a variant.
     #[test]
     fn history_stored_output_variants_pass_through() {
         let variants: Vec<(&str, serde_json::Value, ToolOutput)> = vec![
@@ -1187,31 +1142,25 @@ mod tests {
                 serde_json::json!({"path": "a", "old_string": "x", "new_string": "y"}),
                 ToolOutput::Diff {
                     path: "a".into(),
-                    before: "x\n".into(),
-                    after: "y\n".into(),
-                    summary: "edited a".into(),
+                    diff: "-1 x\n+1 y".into(),
+                    patch: "--- a\n+++ a\n@@ -1 +1 @@\n-x\n+y".into(),
+                    first_changed_line: Some(1),
                 },
             ),
             (
                 "read",
                 serde_json::json!({"path": "/src/main.rs"}),
-                ToolOutput::ReadCode {
-                    path: "/src/main.rs".into(),
-                    start_line: 1,
-                    lines: vec!["fn main() {}".into()],
-                    total_lines: 1,
-                    instructions: None,
-                },
+                ToolOutput::Plain("fn main() {}".into()),
             ),
             (
                 "grep",
                 serde_json::json!({"pattern": "TODO"}),
-                ToolOutput::GrepResult { entries: vec![] },
+                ToolOutput::Plain("No matches".into()),
             ),
             (
-                "todo_write",
-                serde_json::json!({"todos": []}),
-                ToolOutput::Plain("Todos cleared".into()),
+                "task",
+                serde_json::json!({"description": "review"}),
+                ToolOutput::Markdown("**done**".into()),
             ),
         ];
         for (tool_name, input_json, output) in variants {
@@ -1229,11 +1178,7 @@ mod tests {
 
     #[test]
     fn history_stored_write_has_annotation() {
-        let write_output = ToolOutput::WriteCode {
-            path: "/src/main.rs".into(),
-            byte_count: 12,
-            lines: vec!["fn main() {}".into()],
-        };
+        let write_output = ToolOutput::Plain("wrote 12 bytes".into());
         let msgs = tool_use_pair(
             "write",
             serde_json::json!({"path": "/src/main.rs", "content": "fn main() {}"}),
@@ -1284,12 +1229,11 @@ mod tests {
                 ContentBlock::Thinking {
                     thinking: "reasoning".into(),
                     signature: None,
-                    reasoning_id: None,
+                    redacted: false,
                 },
                 ContentBlock::Text {
                     text: "answer".into(),
                 },
-                ContentBlock::RedactedThinking { data: "x".into() },
             ],
             ..Default::default()
         }];

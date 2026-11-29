@@ -1,10 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pi_config::Effect;
-use pi_providers::{Model, RequestOptions, ThinkingConfig, TokenUsage, settle_session};
+use pi_providers::{Model, ThinkingConfig, TokenUsage};
 use pi_storage::StateDir;
-use pi_storage::sessions::{SessionClaim, StoredEffect, StoredMode, StoredRule};
+use pi_storage::sessions::{SessionClaim, StoredMode};
 
 use crate::{AppSession, OpenSession};
 
@@ -19,14 +18,13 @@ pub(crate) struct SessionState {
     pub claim: SessionClaim,
     pub model: Model,
     pub token_usage: TokenUsage,
-    /// What the session has billed so far: the restored total plus every turn
-    /// since. Kept running, because re-deriving it from the counters would
-    /// re-price history at today's rates. `None` while nothing was priced.
+    /// What the session has billed so far: the sum of the per-model rows the
+    /// host priced. Kept running, because re-deriving it from the counters
+    /// would re-price history at today's rates.
     pub cost: Option<f64>,
-    /// Sum of what subsidised turns in this session would have cost at the
-    /// provider's published list price: the total restored from the session
-    /// file plus every subsidised turn since. `None` until a subsidised turn
-    /// lands; unaffected by ordinary, per-token-billed turns.
+    /// Sum of the list-price figures recorded for this session: the total
+    /// restored from the session file plus every subsidised turn since. `None`
+    /// until such a turn lands.
     pub subsidised_list_cost: Option<f64>,
     pub context_size: u32,
     pub mode: Mode,
@@ -34,39 +32,30 @@ pub(crate) struct SessionState {
     pub warnings: Vec<String>,
     pub thinking: ThinkingConfig,
     pub pending_thinking: Option<ThinkingConfig>,
-    /// What we actually bill and send.
-    pub fast: bool,
-    /// A wish parked until discovery answers, so a `/fast` typed while the
-    /// model list is still loading is not thrown on the floor.
-    pub pending_fast: bool,
     pub workflow: bool,
 }
 
 const PLAN_FILE_MISSING_WARNING: &str = "Plan file was deleted \u{2014} started a new plan";
 
-/// The badge, the cost line and the request all read the same gate, so none of
-/// them can advertise a mode this model lacks, or miss one it demands. Fast
-/// comes back split into "on now" and "still waiting", which is the only place
-/// those two bits are derived.
+/// The badge and the request both read the same gate, so neither can
+/// advertise a level this model lacks. `pending` is what the user asked for
+/// while the model cannot honour it yet, which is all the model change has to
+/// restore.
 fn clamp(
     thinking: ThinkingConfig,
-    fast: bool,
     model: &Model,
-) -> (ThinkingConfig, Option<ThinkingConfig>, bool, bool) {
-    let opts = RequestOptions { thinking, fast }.clamped(model);
+) -> (ThinkingConfig, Option<ThinkingConfig>) {
     (
-        opts.thinking,
+        thinking.clamped(model),
         (thinking.is_enabled() && !model.supports_thinking()).then_some(thinking),
-        opts.fast,
-        fast && model.fast_pending(),
     )
 }
 
 impl SessionState {
-    /// The caller already resolved this model against the policy and the
-    /// provider. Deciding again here is exactly how the app and the agent used
-    /// to drift apart, so this adopts what it is handed and stays the only
-    /// writer of `session.model`. Drawn, sent and stored then agree for free.
+    /// The caller already resolved this model against the catalogue. Deciding
+    /// again here is exactly how the app and the agent used to drift apart, so
+    /// this adopts what it is handed and stays the only writer of
+    /// `session.model`. Drawn, sent and stored then agree for free.
     pub fn from_session(open: OpenSession, model: &Model, storage: &StateDir) -> Self {
         let OpenSession { mut session, claim } = open;
         session.set_model(model.spec());
@@ -100,14 +89,25 @@ impl SessionState {
 
         // Saved model may differ from the live one (updated, removed, etc), so
         // reconcile before anyone reads the toggles or prices history with them.
-        let (thinking, pending_thinking, fast, pending_fast) =
-            clamp(session.meta.thinking.into(), session.meta.fast, &model);
+        let stored_thinking = session
+            .meta
+            .thinking
+            .map(ThinkingConfig::from)
+            .unwrap_or_default();
+        let (thinking, pending_thinking) = clamp(stored_thinking, &model);
         let token_usage = session.token_usage;
-        let cost = settle_session(&token_usage, session.usage_by_model_mut(), &model, fast);
+        // The host priced every turn it sent, so the bill is the sum of what it recorded, never a re-price
+        // of the counters under today's rates. A session with no per-model rows falls back to the one price
+        // the totals carry.
+        let cost = session
+            .usage_by_model()
+            .values()
+            .filter_map(|usage| usage.cost)
+            .reduce(|total, cost| total + cost)
+            .or(token_usage.cost);
         // Unlike `cost` there is nothing to settle: the list price was
         // recorded per turn and never moves, so resuming just adds the rows
-        // back up. Without it a resumed subsidised session reads `$0.000`
-        // with no reference figure until the next turn lands.
+        // back up.
         let subsidised_list_cost = session
             .usage_by_model()
             .values()
@@ -118,8 +118,6 @@ impl SessionState {
         Self {
             thinking,
             pending_thinking,
-            fast,
-            pending_fast,
             workflow: session.meta.workflow,
             session: Arc::new(session),
             claim,
@@ -138,32 +136,12 @@ impl SessionState {
         Arc::make_mut(&mut self.session)
     }
 
-    /// What the user asked for, whether or not the model can honour it yet.
-    /// This is the bit that gets persisted.
-    pub fn fast_intent(&self) -> bool {
-        self.fast || self.pending_fast
-    }
-
     pub fn thinking_intent(&self) -> ThinkingConfig {
         self.pending_thinking.unwrap_or(self.thinking)
     }
 
-    pub fn set_fast(&mut self, fast: bool) {
-        (
-            self.thinking,
-            self.pending_thinking,
-            self.fast,
-            self.pending_fast,
-        ) = clamp(self.thinking_intent(), fast, &self.model);
-    }
-
     pub fn update_model(&mut self, model: &Model) {
-        (
-            self.thinking,
-            self.pending_thinking,
-            self.fast,
-            self.pending_fast,
-        ) = clamp(self.thinking_intent(), self.fast_intent(), model);
+        (self.thinking, self.pending_thinking) = clamp(self.thinking_intent(), model);
         self.session_mut().set_model(model.spec());
         self.model = model.clone();
     }
@@ -178,103 +156,22 @@ impl From<Mode> for StoredMode {
     }
 }
 
-pub(crate) fn rules_to_stored(rules: &[pi_config::PermissionRule]) -> Vec<StoredRule> {
-    rules
-        .iter()
-        .map(|r| {
-            let effect = match r.effect {
-                Effect::Allow => StoredEffect::Allow,
-                Effect::Deny => StoredEffect::Deny,
-            };
-            StoredRule {
-                tool: r.tool.to_string(),
-                scope: r.scope.clone(),
-                effect,
-            }
-        })
-        .collect()
-}
-
-/// Migrate old stored tool key formats to `ToolKey`.
-/// Handles `"mcp:server__tool"` (pre-PR1 format) -> `McpTool`.
-/// All other formats go through `ToolKey::parse` (current format: `server.tool`).
-fn migrate_stored_tool_key(s: &str) -> Option<pi_config::ToolKey> {
-    // Pre-PR1 format: "mcp:server__tool" — rewrite to new format and parse.
-    if let Some(rest) = s.strip_prefix("mcp:")
-        && let Some((server, tool)) = rest.split_once("__")
-    {
-        let new_form = format!("{server}.{tool}");
-        return pi_config::ToolKey::parse(&new_form)
-            .map_err(|e| tracing::warn!(key = s, error = %e, "malformed stored tool key: skipping"))
-            .ok();
-    }
-    match pi_config::ToolKey::parse(s) {
-        Ok(key) => Some(key),
-        Err(e) => {
-            tracing::error!(key = s, error = %e, "malformed stored tool key: rule DROPPED; a deny rule may have been lost");
-            None
-        }
-    }
-}
-
-pub(crate) fn stored_to_rules(stored: &[StoredRule]) -> Vec<pi_config::PermissionRule> {
-    stored
-        .iter()
-        .filter_map(|r| {
-            let tool = match migrate_stored_tool_key(&r.tool) {
-                Some(t) => t,
-                None => {
-                    if matches!(r.effect, StoredEffect::Deny) {
-                        tracing::error!(
-                            key = %r.tool,
-                            "SECURITY: stored DENY rule dropped: tool may now be accessible. \
-                             Re-add this rule manually in permissions.toml"
-                        );
-                    }
-                    return None;
-                }
-            };
-            let effect = match r.effect {
-                StoredEffect::Allow => Effect::Allow,
-                StoredEffect::Deny => Effect::Deny,
-            };
-            Some(pi_config::PermissionRule {
-                tool,
-                scope: r.scope.clone(),
-                effect,
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::{test_model, test_pricing};
-    use pi_providers::model::FastSupport;
-    use pi_providers::{FastPricing, ModelPricing, ThinkingSupport};
+    use crate::components::test_model;
+    use pi_providers::ThinkingSupport;
     use pi_storage::sessions::{Effort, SessionClaim, SessionError, SessionLog, StoredThinking};
     use test_case::test_case;
 
     const RECORDED_COST: f64 = 0.42;
     /// What a subsidised turn would have billed; the turn itself billed `$0`.
     const RECORDED_LIST_COST: f64 = 1.75;
-    /// A round million, so a per-million rate reads straight off the bill.
-    const MILLION_INPUT: TokenUsage = TokenUsage {
-        input: 1_000_000,
-        output: 0,
-        cache_creation: 0,
-        cache_read: 0,
-        cost: None,
-    };
-    /// [`MILLION_INPUT`] at `test_pricing`'s standard input rate.
-    const LIST_PRICE: f64 = 3.0;
-    /// Twice the standard rate, so a resume that ignores `fast` bills half.
-    const FAST_INPUT_RATE: f64 = 6.0;
     const UNRESOLVABLE_MODEL: &str = "a-model-no-table-has-ever-heard-of";
-    const FAST_FLAG_LOST: &str = "the model has fast pricing, so the flag must survive as stored";
-    const THINKING_NOT_LIFTED: &str =
-        "a model that requires thinking must not show, or send, thinking off";
+    const THINKING_NOT_SILENCED: &str =
+        "a model that cannot reason must not show, or send, a level it does not have";
+    const THINKING_NOT_RESTORED: &str =
+        "the level the user asked for must come back when a model that reasons is picked again";
     const USAGE_REATTRIBUTED: &str =
         "usage earned under another model must stay keyed to it, not move onto the adopted one";
     const CURSOR_VOIDED_FOR_NOTHING: &str =
@@ -288,13 +185,6 @@ mod tests {
         SessionState::from_session(OpenSession::claimed(session, &storage), model, &storage)
     }
 
-    /// An old session: counters, no per-model breakdown.
-    fn session_with_counters() -> AppSession {
-        let mut session = AppSession::new("test-model", "/tmp");
-        session.token_usage = MILLION_INPUT;
-        session
-    }
-
     fn make_plan_session(mode: Option<StoredMode>, plan_path: Option<String>) -> AppSession {
         let mut session = AppSession::new("test-model", "/tmp");
         session.meta.mode = mode;
@@ -302,110 +192,55 @@ mod tests {
         session
     }
 
-    /// A resumed session opens on the bill it ran up, not on its counters
-    /// re-priced with whatever model is selected now. The model that recorded
-    /// this one prices to nothing, so only the recorded cost can answer.
+    /// A resumed session opens on the bill its rows recorded, not on its counters re-priced with whatever
+    /// model is selected now. The model that recorded this one prices to nothing, so only the recorded cost
+    /// can answer.
     #[test]
     fn resumed_session_opens_on_the_cost_its_turns_recorded() {
-        let mut session = session_with_counters();
+        let mut session = AppSession::new("test-model", "/tmp");
         session.add_model_usage(
             UNRESOLVABLE_MODEL,
-            session.token_usage.billed(Some(RECORDED_COST)),
+            pi_storage::sessions::StoredTokenUsage {
+                input: 1_000,
+                cost: Some(RECORDED_COST),
+                ..Default::default()
+            },
         );
-        let state = resumed(session, &test_model());
-        assert_eq!(state.cost, Some(RECORDED_COST));
+        assert_eq!(resumed(session, &test_model()).cost, Some(RECORDED_COST));
     }
 
-    /// The list price is written per model and never re-derived, so a resumed
-    /// subsidised session has to add the stored rows back up. Dropping it left
-    /// the status bar on a bare `$0.000` until the next turn landed.
+    /// The list price is written per model and never re-derived, so a resumed subsidised session has to add
+    /// the stored rows back up. Dropping it left the status bar on a bare `$0.000` until the next turn.
     #[test]
     fn resumed_session_restores_the_recorded_list_price() {
-        let mut session = session_with_counters();
+        let mut session = AppSession::new("test-model", "/tmp");
         session.add_model_usage(
             UNRESOLVABLE_MODEL,
-            session
-                .token_usage
-                .billed_with_subsidised_list_cost(Some(0.0), Some(RECORDED_LIST_COST)),
+            pi_storage::sessions::StoredTokenUsage {
+                cost: Some(0.0),
+                subsidised_list_cost: Some(RECORDED_LIST_COST),
+                ..Default::default()
+            },
         );
-        let state = resumed(session, &test_model());
-        assert_eq!(state.subsidised_list_cost, Some(RECORDED_LIST_COST));
+        assert_eq!(
+            resumed(session, &test_model()).subsidised_list_cost,
+            Some(RECORDED_LIST_COST)
+        );
     }
 
-    /// Nothing subsidised ever ran, so there is no reference figure to show
-    /// and the status bar must not invent one.
+    /// Nothing subsidised ever ran, so there is no reference figure to show and the status bar must not
+    /// invent one.
     #[test]
     fn resumed_metered_session_has_no_list_price() {
-        let mut session = session_with_counters();
+        let mut session = AppSession::new("test-model", "/tmp");
         session.add_model_usage(
             UNRESOLVABLE_MODEL,
-            session.token_usage.billed(Some(RECORDED_COST)),
+            pi_storage::sessions::StoredTokenUsage {
+                cost: Some(RECORDED_COST),
+                ..Default::default()
+            },
         );
         assert_eq!(resumed(session, &test_model()).subsidised_list_cost, None);
-    }
-
-    /// Older sessions kept counters only, and those are priced with the
-    /// session's own clamped `fast` flag. A hardcoded `false` would open a
-    /// resumed fast session on half its bill.
-    #[test_case(false => Some(LIST_PRICE)     ; "standard_rates")]
-    #[test_case(true  => Some(FAST_INPUT_RATE) ; "fast_rates")]
-    fn resume_without_a_breakdown_prices_the_counters(fast: bool) -> Option<f64> {
-        let mut session = session_with_counters();
-        session.meta.fast = fast;
-        let model = Model {
-            pricing: ModelPricing {
-                fast: Some(FastPricing {
-                    input: FAST_INPUT_RATE,
-                    output: test_pricing().output,
-                }),
-                ..test_pricing()
-            },
-            ..test_model()
-        };
-
-        let state = resumed(session, &model);
-
-        assert_eq!(state.fast, fast, "{FAST_FLAG_LOST}");
-        state.cost
-    }
-
-    #[test_case(FastSupport::Pending, false, true ; "pending_preserves_saved_intent")]
-    #[test_case(FastSupport::Supported, true, false ; "supported_restores_fast")]
-    #[test_case(FastSupport::Unsupported, false, false ; "unsupported_clears_saved_intent")]
-    fn resume_fast_support(support: FastSupport, fast: bool, pending: bool) {
-        let mut session = session_with_counters();
-        session.meta.fast = true;
-        let mut model = test_model();
-        model.supports_fast_override = Some(support);
-        model.pricing.fast = Some(FastPricing {
-            input: FAST_INPUT_RATE,
-            output: test_pricing().output,
-        });
-        let state = resumed(session, &model);
-        assert_eq!((state.fast, state.pending_fast), (fast, pending));
-        assert_eq!(
-            state.cost,
-            Some(if fast { FAST_INPUT_RATE } else { LIST_PRICE })
-        );
-    }
-
-    #[test_case(FastSupport::Supported, false, true, false ; "discovery_enables_fast")]
-    #[test_case(FastSupport::Unsupported, false, false, false ; "discovery_rejects_fast")]
-    #[test_case(FastSupport::Pending, false, false, true ; "still_pending_keeps_intent")]
-    #[test_case(FastSupport::Supported, true, true, false ; "switch_keeps_pending_intent")]
-    fn pending_fast_model_update(support: FastSupport, switch: bool, fast: bool, pending: bool) {
-        let mut session = session_with_counters();
-        session.meta.fast = true;
-        let mut model = test_model();
-        model.supports_fast_override = Some(FastSupport::Pending);
-        let mut state = resumed(session, &model);
-        assert_eq!((state.fast, state.pending_fast), (false, true));
-        if switch {
-            model.id = UNRESOLVABLE_MODEL.into();
-        }
-        model.supports_fast_override = Some(support);
-        state.update_model(&model);
-        assert_eq!((state.fast, state.pending_fast), (fast, pending));
     }
 
     #[test]
@@ -491,25 +326,28 @@ mod tests {
         assert!(state.plan.path().is_none());
     }
 
-    /// The level `clamped` picks is its own business. All this layer promises
-    /// is that it asks, instead of keeping its own rule that only knew how to
-    /// turn thinking off.
+    /// pi's wire says only whether a model reasons, so a pick of one that does not silences the level
+    /// instead of sending it — and keeps the wish, so picking a reasoning model again restores it.
     #[test]
-    fn update_model_lifts_thinking_for_a_model_that_requires_it() {
+    fn update_model_clamps_thinking_to_the_new_models_support() {
         let mut state = resumed(AppSession::new("test-model", "/tmp"), &test_model());
-        state.thinking = ThinkingConfig::Off;
+        let high = ThinkingConfig::Effort(Effort::High);
+        state.thinking = high;
+        state.pending_thinking = None;
 
-        let mut required = test_model();
-        required.thinking_override = Some(ThinkingSupport::Required);
-        state.update_model(&required);
+        let mut silent = test_model();
+        silent.reasoning = false;
+        state.update_model(&silent);
 
-        assert_ne!(state.thinking, ThinkingConfig::Off, "{THINKING_NOT_LIFTED}");
+        assert_eq!(state.thinking, ThinkingConfig::Off, "{THINKING_NOT_SILENCED}");
+        assert_eq!(state.pending_thinking, Some(high));
+
+        state.update_model(&test_model());
+        assert_eq!(state.thinking, high, "{THINKING_NOT_RESTORED}");
     }
 
-    /// Resume no longer re-derives the model, so the stored toggle now meets
-    /// whatever the caller resolved with no `adjust_model` behind it to paper
-    /// over a mismatch. A model that cannot think has to silence the toggle,
-    /// one that can has to keep it.
+    /// Resume no longer re-derives the model, so the stored toggle meets whatever the caller resolved with.
+    /// A model that cannot think has to silence the toggle, one that can has to keep it.
     #[test_case(StoredThinking::Adaptive, ThinkingSupport::No => ThinkingConfig::Off ; "unsupported_silences_adaptive")]
     #[test_case(StoredThinking::Effort { level: Effort::High }, ThinkingSupport::No => ThinkingConfig::Off ; "unsupported_silences_effort")]
     #[test_case(StoredThinking::Adaptive, ThinkingSupport::Yes => ThinkingConfig::Adaptive ; "supported_preserves_adaptive")]
@@ -521,41 +359,25 @@ mod tests {
         let mut session = AppSession::new("test-model", "/tmp");
         session.meta.thinking = Some(stored);
         let model = Model {
-            thinking_override: Some(support),
+            reasoning: matches!(support, ThinkingSupport::Yes),
             ..test_model()
         };
 
         resumed(session, &model).thinking
     }
 
-    #[test_case(StoredThinking::Off)]
-    #[test_case(StoredThinking::Adaptive)]
-    #[test_case(StoredThinking::Effort { level: Effort::High })]
-    #[test_case(StoredThinking::Budget { tokens: 8192 })]
-    fn discovery_restores_thinking_after_startup_clamps_it(stored: StoredThinking) {
-        let mut session = AppSession::new("test-model", "/tmp");
-        session.meta.thinking = Some(stored);
-        let mut model = test_model();
-        model.thinking_override = Some(ThinkingSupport::No);
-        let mut state = resumed(session, &model);
-        assert_eq!(state.thinking, ThinkingConfig::Off);
-
-        state.set_fast(false);
-        model.thinking_override = Some(ThinkingSupport::Yes);
-        state.update_model(&model);
-
-        assert_eq!(state.thinking, ThinkingConfig::from(stored));
-    }
-
-    /// Adoption overwrites `session.model`, so the per-model breakdown is the
-    /// only record left of who earned what. Resuming onto a different model
-    /// leaves that history where it stands instead of re-keying it.
+    /// Adoption overwrites `session.model`, so the per-model breakdown is the only record left of who earned
+    /// what. Resuming onto a different model leaves that history where it stands instead of re-keying it.
     #[test]
     fn adopting_a_model_leaves_recorded_usage_with_the_model_that_earned_it() {
-        let mut session = session_with_counters();
+        let mut session = AppSession::new("test-model", "/tmp");
         session.add_model_usage(
             UNRESOLVABLE_MODEL,
-            session.token_usage.billed(Some(RECORDED_COST)),
+            pi_storage::sessions::StoredTokenUsage {
+                input: 1_000,
+                cost: Some(RECORDED_COST),
+                ..Default::default()
+            },
         );
 
         let state = resumed(session, &test_model());
@@ -567,10 +389,9 @@ mod tests {
         );
     }
 
-    /// The writer only starts the file over when the log reports divergence, so
-    /// a quiet `set_model` would leave the old spec in the header and the next
-    /// `maki` would resume on it. The other direction costs as well, since
-    /// voiding the cursor for an unchanged spec buys a rewrite on every resume.
+    /// The writer only starts the file over when the log reports divergence, so a quiet `set_model` would
+    /// leave the old spec in the header and the next start would resume on it. The other direction costs as
+    /// well, since voiding the cursor for an unchanged spec buys a rewrite on every resume.
     #[test_case(false ; "same_model_keeps_the_append_cursor")]
     #[test_case(true ; "new_model_voids_the_append_cursor")]
     fn adopting_a_model_rewrites_the_header_only_when_the_spec_moves(adopt_other: bool) {

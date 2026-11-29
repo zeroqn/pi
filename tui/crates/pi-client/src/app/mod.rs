@@ -1,11 +1,10 @@
 //! Elm-style `update(Msg) -> Vec<Action>`; side effects are dispatched by the caller.
 //! Double-esc: first esc flashes a hint, second within `flash_duration` cancels/rewinds.
-//! `run_id` invalidates in-flight agent events. It bumps in exactly three
-//! places, one per transition: `start_run`, `handle_cancel`, and
-//! `AgentHandles::respawn`. Everything else only reads it.
+//! `run_id` invalidates in-flight agent events. Only a cancel bumps it now: with
+//! no in-process loop there is nothing to start, so the bump that used to open a
+//! run is the driver's, when it sends a prompt. Everything else only reads it.
 
 mod agent_events;
-mod btw;
 mod commands;
 mod image_paste;
 pub(crate) mod mode;
@@ -24,16 +23,14 @@ use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
-use tokio::sync::mpsc::UnboundedSender;
+use std::time::Instant;
 
 use crate::OpenSession;
-use crate::app::tasks::{TaskOutcome, TaskStatus, count_phrase};
+use crate::app::tasks::{TaskOutcome, TaskStatus};
 use crate::chat::Chat;
 use crate::chat::{CANCELLED_TEXT, ERROR_TEXT};
 use crate::clipboard::ClipboardState;
 use crate::components::alert_modal::AlertModal;
-use crate::components::btw_modal::BtwModal;
 use crate::components::command::{CommandAction, CommandPalette};
 use crate::components::file_picker::{FilePickerModal, FilePickerModalAction};
 use crate::components::help_modal::HelpModal;
@@ -46,7 +43,7 @@ use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
 use crate::components::status_bar::{Motion, StatusBar};
 use crate::components::theme_picker::{ThemePicker, ThemePickerAction};
-use crate::components::usage_modal::{UsageFetchState, UsageModal};
+use crate::components::usage_modal::UsageModal;
 use crate::components::{
     Action, DisplayMessage, DisplayRole, ExitRequest, Overlay, RetryInfo, Status, is_ctrl,
 };
@@ -55,15 +52,11 @@ use crate::selection::{SelectionState, SelectionZone, ZoneRegistry};
 use crate::text_buffer::{RuleSet, normalize_line_endings};
 use arc_swap::ArcSwapOption;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
-use pi_agent::permissions::{PermissionManager, TaggedAnswer};
-use pi_agent::{
-    AgentEvent, Envelope, McpConfigErrors, McpSnapshotReader, SessionMailbox, SharedBuf,
-    SharedMessages, ToolPart,
-};
+use pi_agent::Envelope;
 use pi_config::UiConfig;
-use pi_config::project::{self, GatedFile, TrustState};
+use pi_config::project::TrustState;
 use crate::components::command::BuiltinAction;
-use pi_providers::models_cache::ModelList;
+use pi_providers::ModelList;
 use pi_providers::{ContentBlock, Message, Model, ThinkingConfig};
 use pi_storage::StateDir;
 use pi_storage::input_history::InputHistory;
@@ -75,7 +68,7 @@ use ratatui::layout::Position;
 use strum::{EnumIter, IntoEnumIterator};
 use tokio::sync::oneshot;
 
-pub(crate) use crate::agent::QueuedMessage;
+pub(crate) use queue::QueuedMessage;
 use image_paste::PastedContent;
 pub(crate) use mode::{Mode, PlanState, PlanTrigger};
 pub(crate) use queue::MessageQueue;
@@ -91,17 +84,6 @@ const EXIT_WORD: &str = "exit";
 const EXIT_COMMAND: &str = "/exit";
 const FLASH_CANCEL: &str = "Press esc again to stop...";
 const FLASH_REWIND: &str = "Press esc again to rewind...";
-// Short, because the flash shares the status bar with the model and cost.
-const ESC_ONE_RUNNING: &str = "1 task in background";
-const ESC_MANY_RUNNING_SUFFIX: &str = " tasks in background";
-const QUIT_ONE_RUNNING: &str = "1 background task stops if you quit again";
-const QUIT_MANY_RUNNING_SUFFIX: &str = " background tasks stop if you quit again";
-const RELOAD_ONE_RUNNING: &str = "1 background task would stop. /reload! reloads anyway";
-const RELOAD_MANY_RUNNING_SUFFIX: &str = " background tasks would stop. /reload! reloads anyway";
-const NEW_ONE_RUNNING: &str = "1 background task would stop. /new! starts anyway";
-const NEW_MANY_RUNNING_SUFFIX: &str = " background tasks would stop. /new! starts anyway";
-const AUTH_EXPIRED_MSG: &str =
-    "Token expired. Run `maki auth login` in another terminal, then press Enter to retry.";
 const FLASH_NO_PLAN: &str = "No plan file";
 /// A provider login is pi's own business: the plugin seam carried the login
 /// picker that used to run it from here.
@@ -109,38 +91,21 @@ pub(crate) const PROVIDER_LOGIN_HINT_MSG: &str =
     "Log in with pi's own auth, outside this client";
 /// The MCP picker died with the plugin seam; the servers themselves are pi's.
 const MCP_CONFIG_HINT_MSG: &str = "MCP servers are pi's, and are not listed here";
-const FAST_UNSUPPORTED_MSG: &str = "Fast mode needs Anthropic Opus 4.6+ with an API key, or an eligible Codex model with a ChatGPT subscription";
 const THINKING_UNSUPPORTED_MSG: &str = "Thinking requires a model that supports it";
-const FAST_ON_MSG: &str = "Fast mode: on";
-const FAST_PENDING_MSG: &str = "Fast mode: pending model discovery";
-const FAST_OFF_MSG: &str = "Fast mode: off";
-const WORKFLOW_ON_MSG: &str = "Workflow mode: on";
-const WORKFLOW_OFF_MSG: &str = "Workflow mode: off";
-const YOLO_ON_MSG: &str = "YOLO mode enabled";
-const YOLO_OFF_MSG: &str = "YOLO mode disabled";
-const BTW_USAGE_MSG: &str = "Usage: /btw <question>";
-const AGENT_BUSY_MSG: &str = "Agent is busy, try again later";
+/// pi's permission extension asks through the TUI's dialog, and enforces its own answer: there is no
+/// client-side rule table left to toggle.
+pub(crate) const YOLO_HINT_MSG: &str =
+    "Permission rules are pi's: answer its dialog, or run pi with its own flags";
+/// pi's wire carries one request flag, so a fast/priority tier is not a client setting any more.
+pub(crate) const FAST_HINT_MSG: &str = "pi has no fast mode on its wire";
 const SHELL_CD_REFUSED_MSG: &str = "Only /cd can change the working directory";
 const UNKNOWN_COMMAND_PREFIX: &str = "Unknown command:";
-pub(crate) const NOTHING_TO_TRUST_MSG: &str = "nothing to trust in this folder";
-pub(crate) const ALREADY_TRUSTED_MSG: &str = "this folder is already trusted";
-pub(crate) const TRUSTED_VACANT_MSG: &str =
-    "Trusted this folder, project answers are saved from now on";
-const TRUSTED_PREFIX: &str = "Trusted this folder: ";
-
 const MISSING_TOOL_COMPLETION: &str = "Tool did not report completion before the turn ended";
 const NOTIFICATION_PREVIEW_CHARS: usize = 200;
 /// An API error carries the provider's raw response body, sometimes a whole
 /// HTML page from a broken proxy, and the bubble stays for the rest of the
 /// session. Well above any real error message, small enough to not drown chat.
 const ERROR_BUBBLE_MAX_CHARS: usize = 2_000;
-
-/// Depth budget for `maki.api.run_command` chains. Aliases nest a level or two
-/// in practice; the cap only exists so a command aliasing itself reports an
-/// error instead of ping-ponging with the Lua thread forever.
-pub(crate) const MAX_COMMAND_DEPTH: u8 = 8;
-pub(crate) const COMMAND_DEPTH_MSG: &str = "slash command nested too deeply (alias cycle?)";
-
 
 /// Who the keyboard belongs to. The first variant, in declaration order, whose
 /// state holds it answers the key, takes the paste and gets the IME caret, see
@@ -159,7 +124,6 @@ enum KeyboardOwner {
     Permission,
     Help,
     Usage,
-    Btw,
     Search,
     FilePicker,
     Queue,
@@ -305,13 +269,6 @@ pub enum Msg {
     Agent(Box<Envelope>),
 }
 
-/// `--exit-on-done`: the end of a turn exits the app.
-struct ExitOnDone {
-    /// How long a successful exit waits for background work, `None` for not
-    /// at all. One deadline, from the first held exit on, covers the whole
-    /// wait, so a chain of woken runs cannot keep the process up.
-    background_wait: Option<Duration>,
-}
 
 pub struct App {
     pub(super) chats: Vec<Chat>,
@@ -329,7 +286,6 @@ pub struct App {
     pub(super) alert_modal: AlertModal,
     pub(super) help_modal: HelpModal,
     pub(super) usage_modal: UsageModal,
-    pub(super) btw_modal: BtwModal,
     pub(super) search_modal: SearchModal,
     pub(super) file_picker: FilePickerModal,
     pub(super) permission_prompt: PermissionPrompt,
@@ -337,13 +293,10 @@ pub struct App {
     pub status: Status,
     pub(crate) state: session_state::SessionState,
     pub exit_request: ExitRequest,
-    exit_on_done: Option<ExitOnDone>,
-    /// The overall budget of the background wait, armed by the first held
-    /// exit and never reset, not even by [`Self::clear_exit_request`].
-    background_deadline: Option<Instant>,
+    /// `--exit-on-done`: the end of a turn exits the app.
+    exit_on_done: bool,
     pub(crate) queue: MessageQueue,
     recoverable_queue: Vec<String>,
-    pub answer_tx: Option<UnboundedSender<String>>,
     pub(crate) run_id: u64,
     pub(super) retry_info: Option<RetryInfo>,
     pub(super) zones: ZoneRegistry,
@@ -353,41 +306,20 @@ pub struct App {
     /// The last key was a `Ctrl+C` that copied, see [`Self::handle_ctrl`].
     quit_copied: bool,
     pub(super) last_quit: Option<Instant>,
-    /// Background tasks running in the other open sessions, which a quit
-    /// ends too. Only the event loop sees every session, so it keeps this.
-    pub(crate) background_elsewhere: usize,
-    /// Final results of moved calls whose receipt has not landed yet. The two
-    /// travel on different channels, and the receipt opens the tab.
-    pub(super) early_finals: HashMap<String, AgentEvent>,
-    /// The last parts each call reported, by call id. Kept from the first
-    /// report, since a call reports before it moves and `/tasks` lists the
-    /// parts only after.
-    pub(super) tool_parts: HashMap<String, Vec<ToolPart>>,
-
     pub(crate) storage: StateDir,
     /// The folder trust state this run was started with. Frozen at startup on
     /// purpose: a kind the project adds mid-session is not something the user
     /// was shown, so `/trust` must not cover it and the next start asks.
     pub(crate) trust: TrustState,
-    pub(crate) usage_slot: Arc<ArcSwapOption<UsageFetchState>>,
-    /// The model picked for this tab while its provider is still building.
-    /// Until it lands a run starts on the old one, so the status bar shows
-    /// both.
-    pub(crate) picking: Option<String>,
-    pub(crate) shared_history: Option<SharedMessages>,
     pub(crate) paste_rx: Vec<oneshot::Receiver<Result<PastedContent, String>>>,
     pub(crate) mouse_paste_rx: Vec<oneshot::Receiver<Option<String>>>,
     storage_writer: Arc<StorageWriter>,
     last_sent: Option<Sent>,
     pub(crate) shell: shell::ShellState,
     pub(crate) ui_config: UiConfig,
-    pub(crate) permissions: Arc<PermissionManager>,
     /// Actions produced outside key handling, drained by the event loop.
     pub(super) pending_actions: Vec<Action>,
     pub(super) restoring: Arc<AtomicBool>,
-    /// The agent's mailbox, held here so the live session outlives every
-    /// write of its receipts.
-    pub(crate) mailbox: Option<SessionMailbox>,
 }
 
 impl App {
@@ -398,16 +330,13 @@ impl App {
         storage: StateDir,
         available_models: Arc<ArcSwapOption<ModelList>>,
         picker_memory: Arc<PickerMemory>,
-        mcp_reader: McpSnapshotReader,
         storage_writer: Arc<StorageWriter>,
         ui_config: UiConfig,
         input_history_size: usize,
-        permissions: Arc<PermissionManager>,
         custom_commands: Arc<[pi_agent::command::CustomCommand]>,
     ) -> Self {
         scrollbar::set_enabled(ui_config.scrollbar);
         let state = SessionState::from_session(session, model, &storage);
-        let typewriter = ui_config.typewriter_ms_per_char;
         let flash = ui_config.flash_duration();
         let mut input_box = InputBox::new(
             InputHistory::load(
@@ -418,20 +347,19 @@ impl App {
             ui_config.max_input_lines,
         );
         input_box.buffer.set_rules(RuleSet::shell());
-        let app = Self {
+        Self {
             chats: vec![Chat::new(state.session.id, None, "Main".into(), ui_config.clone())],
             active_chat: 0,
             chat_index: HashMap::new(),
             deleted_tasks: HashSet::new(),
             input_box,
-            command_palette: CommandPalette::new(custom_commands, mcp_reader),
+            command_palette: CommandPalette::new(custom_commands),
             theme_picker: ThemePicker::new(),
             model_picker: ModelPicker::new(available_models).sharing(picker_memory),
             rewind_picker: RewindPicker::new(),
             alert_modal: AlertModal::new(),
             help_modal: HelpModal::new(),
             usage_modal: UsageModal::new(),
-            btw_modal: BtwModal::new(typewriter, ui_config.thinking_lines),
             search_modal: SearchModal::new(),
             file_picker: FilePickerModal::new(),
             permission_prompt: PermissionPrompt::new(),
@@ -439,11 +367,9 @@ impl App {
             status: Status::Idle,
             state,
             exit_request: ExitRequest::None,
-            exit_on_done: None,
-            background_deadline: None,
+            exit_on_done: false,
             queue: MessageQueue::default(),
             recoverable_queue: Vec::new(),
-            answer_tx: None,
             run_id: 0,
             retry_info: None,
             zones: ZoneRegistry::new(),
@@ -452,30 +378,17 @@ impl App {
             last_esc: None,
             quit_copied: false,
             last_quit: None,
-            background_elsewhere: 0,
-            early_finals: HashMap::new(),
-            tool_parts: HashMap::new(),
             storage,
             trust: TrustState::Inert,
-            usage_slot: Arc::new(ArcSwapOption::empty()),
-            picking: None,
-            shared_history: None,
             paste_rx: vec![],
             mouse_paste_rx: vec![],
             storage_writer,
             last_sent: None,
             shell: shell::ShellState::default(),
             ui_config,
-            permissions,
             pending_actions: Vec::new(),
-            mailbox: None,
             restoring: Arc::new(AtomicBool::new(false)),
-        };
-        // The manager arrives forked from the prototype the process was
-        // started with, so a tab that resumes or spawns blank runs on
-        // `--yolo` until its own meta is read back here.
-        app.apply_stored_permissions(&app.state.session.meta);
-        app
+        }
     }
 
     pub(crate) fn main_chat(&mut self) -> &mut Chat {
@@ -486,12 +399,10 @@ impl App {
         self.active_chat == MAIN_CHAT
     }
 
-    /// Whether the chat in front shows the input box. A running subagent's
-    /// chat does, so a message can be queued for that subagent while it is
-    /// watched. A finished one, or a task with no inbox like a moved `bash`,
-    /// is a transcript, so it does not: Esc leaves it and `/tasks` stops it.
+    /// Whether the chat in front shows the input box. A task tab is a transcript and nothing else: pi's
+    /// subagents are sessions of their own, so a message typed here has no inbox to reach.
     pub(super) fn chat_accepts_input(&self) -> bool {
-        self.is_main_chat() || self.chats[self.active_chat].takes_messages()
+        self.is_main_chat()
     }
 
     /// Whether the agent behind the chat in front is at work: the main
@@ -548,16 +459,10 @@ impl App {
     }
 
     pub(super) fn input_placeholder(&self) -> Placeholder {
-        if !self.is_main_chat() {
-            return Placeholder::SubagentQueue;
-        }
         if self.status == Status::Streaming {
             return Placeholder::Queue;
         }
-        let waiting_on = self.awaited_tasks();
-        if waiting_on > 0 {
-            Placeholder::Background(waiting_on)
-        } else if self.state.session.messages().is_empty() {
+        if self.state.session.messages().is_empty() {
             Placeholder::Suggestion
         } else {
             Placeholder::Blank
@@ -615,29 +520,10 @@ impl App {
         Ok(self.state.thinking)
     }
 
-    pub(crate) fn set_fast(&mut self, fast: bool) -> Result<(), String> {
-        let model = &self.state.model;
-        if fast && !model.supports_fast() && !model.fast_pending() {
-            return Err(FAST_UNSUPPORTED_MSG.into());
-        }
-        self.state.set_fast(fast);
-        Ok(())
-    }
-
-    /// What `maki.model.get` hands to Lua.
-    pub(crate) fn model_state(&self) -> serde_json::Value {
-        let model = &self.state.model;
-        serde_json::json!({
-            "spec": model.spec(),
-            "id": model.id,
-            "provider": model.provider.to_string(),
-            "thinking": self.state.thinking.to_string(),
-            "thinking_shown": self.state.thinking.shown(model).to_string(),
-            "thinking_options": model.thinking_options(),
-            "fast": self.state.fast,
-            "supports_thinking": model.supports_thinking(),
-            "supports_fast": model.supports_fast(),
-        })
+    /// Whether this folder's gated files are already granted, which is what decides whether an "always"
+    /// answer could be saved: the prompt says so, and pi-config answers for the folder rather than a manager.
+    fn project_is_trusted(&self) -> bool {
+        matches!(self.trust, TrustState::Inert | TrustState::Trusted)
     }
 
     pub(crate) fn flash(&mut self, msg: String) {
@@ -708,32 +594,6 @@ impl App {
         }
     }
 
-    fn send_to_agent(&self, subagent_id: Option<&str>, answer: String) {
-        let idx = subagent_id
-            .and_then(|id| self.chat_of_task(id).ok())
-            .unwrap_or(MAIN_CHAT);
-        if let Some(tx) = self.answer_channel(idx) {
-            let _ = tx.send(answer);
-        }
-    }
-
-    /// Who hears the user's answer to an ask from {idx}. A tool task without a
-    /// channel of its own shares its turn's. A plugin task without one has
-    /// nobody to ask, so its run fails rather than park, and its caller hears.
-    /// A finished chat has no run left to answer, and the turn's channel is
-    /// not its to borrow.
-    fn answer_channel(&self, idx: usize) -> Option<&UnboundedSender<String>> {
-        let chat = &self.chats[idx];
-        if chat.is_finished() {
-            return None;
-        }
-        match (&chat.answer_tx, &chat.plugin) {
-            (Some(tx), _) => Some(tx),
-            (None, None) => self.answer_tx.as_ref(),
-            (None, Some(_)) => None,
-        }
-    }
-
     /// The main turn waits on expired credentials: its own run or a
     /// subagent still on it. A task off the turn waits without holding it.
     fn turn_awaits_auth(&self) -> bool {
@@ -745,20 +605,14 @@ impl App {
     /// One Enter retries every parked run: a lapsed login fails each of
     /// them, and one left out would wait forever.
     fn retry_auth(&mut self) {
-        for idx in 0..self.chats.len() {
-            if mem::take(&mut self.chats[idx].auth_parked)
-                && let Some(tx) = self.answer_channel(idx)
-            {
-                let _ = tx.send(String::new());
-            }
+        // The retry itself is a `prompt` on the driver's command channel; all this side still owns is the
+        // park flag, which every chat that had one drops here so a second Enter cannot park again.
+        for chat in &mut self.chats {
+            chat.auth_parked = false;
         }
     }
 
     fn scroll_at(&mut self, column: u16, row: u16, delta: i32) -> Option<SelectionZone> {
-        if self.btw_modal.is_open() {
-            self.btw_modal.scroll(delta);
-            return None;
-        }
         if self.help_modal.is_open() {
             self.help_modal.scroll(delta);
             return None;
@@ -858,11 +712,11 @@ impl App {
                 Some(vec![])
             }
             // Ctrl+B passes it by, so the user hears why the parked call stays.
+            // The answer belongs to the host now: pi asks through `extension_ui_request` and reads the
+            // reply from `extension_ui_response`, which the driver writes. What the client keeps is the
+            // queue and the wording, so an ask still blocks the panel until it is answered.
             KeyboardOwner::Permission => {
-                if let Some(answered) = self.permission_prompt.handle_key(key) {
-                    let encoded = TaggedAnswer::new(&answered.id, answered.answer).encode();
-                    self.send_to_agent(answered.subagent_id.as_deref(), encoded);
-                }
+                self.permission_prompt.handle_key(key);
                 Some(vec![])
             }
             KeyboardOwner::Help => {
@@ -870,14 +724,7 @@ impl App {
                 Some(vec![])
             }
             KeyboardOwner::Usage => {
-                if key::REFRESH.matches(key) {
-                    return Some(vec![Action::RefreshUsage]);
-                }
                 self.usage_modal.handle_key(key);
-                Some(vec![])
-            }
-            KeyboardOwner::Btw => {
-                self.btw_modal.handle_key(key);
                 Some(vec![])
             }
             KeyboardOwner::Search => {
@@ -963,13 +810,6 @@ impl App {
                         .persist(move |dir| persist_expanded_providers(dir, &slugs));
                     vec![]
                 }
-                // The picker's own login row outlived the login picker the
-                // plugin seam carried; a provider login is pi's business now,
-                // so the row only re-reads what pi knows about.
-                ModelPickerAction::Login(slug) => {
-                    self.model_picker.close();
-                    vec![Action::RefreshProvider { slug }, Action::RefreshModels]
-                }
                 ModelPickerAction::Close => vec![],
             }),
             KeyboardOwner::Chat => {
@@ -1004,7 +844,7 @@ impl App {
                 // behind as the subagent chat's draft.
                 self.input_box.discard();
                 self.set_active_chat(MAIN_CHAT);
-                PaletteKey::Handled(self.execute_command(cmd, 0))
+                PaletteKey::Handled(self.execute_command(cmd))
             }
             CommandAction::Complete(text) => {
                 self.input_box.rewrite_input(&text);
@@ -1045,7 +885,9 @@ impl App {
             BuiltinAction::PlanToggle => {
                 let ready = self.plan_toggle_ready();
                 if ready {
-                    self.open_prompt(|app| app.toggle_mode());
+                    self.open_prompt(|app| {
+                        app.toggle_mode();
+                    });
                 }
                 ready
             }
@@ -1072,8 +914,10 @@ impl App {
                 true
             }
             BuiltinAction::ModelPicker => {
+                // The picker draws from the catalogue the host already answered; asking for it again is the
+                // driver's `get_available_models`.
                 self.model_picker.open(&self.state.model.spec());
-                return (true, vec![Action::RefreshModels]);
+                true
             }
             BuiltinAction::InputRaw => {
                 self.input_box.buffer.toggle_raw();
@@ -1150,11 +994,8 @@ impl App {
         self.handle_chat_key(key, mode)
     }
 
-    /// A message typed while watching a running subagent is for that
-    /// subagent, see [`Self::queue_for_subagent`]. `Esc` follows the chat in front
-    /// too: armed twice in a running subagent's chat it cancels that subagent
-    /// alone. A chat without an input box, see [`Self::chat_accepts_input`],
-    /// answers only the mode toggle, and Esc goes back to the main chat.
+    /// A tab without an input box, see [`Self::chat_accepts_input`], answers only
+    /// the mode toggle, and Esc goes back to the main chat.
     ///
     /// While the agent in front works, `Esc` drops a selection and arms the
     /// cancel in the same press, so stopping a turn never takes a second
@@ -1219,8 +1060,12 @@ impl App {
             self.input_box.buffer.deselect();
             return self.handle_esc(working);
         }
-        match self.input_box.handle_key(key, mode) {
-            InputAction::Submit => self.handle_submit(self.input_box.submit().unwrap_or_default()),
+        let input_action = self.input_box.handle_key(key, mode);
+        match input_action {
+            InputAction::Submit => {
+                let sub = self.input_box.submit().unwrap_or_default();
+                self.handle_submit(sub)
+            }
             InputAction::Passthrough(key) => {
                 if key.code != KeyCode::Esc {
                     self.last_esc = None;
@@ -1239,7 +1084,7 @@ impl App {
                     _ => vec![],
                 }
             }
-            InputAction::ContinueLine | InputAction::None => vec![],
+            InputAction::ContinueLine | InputAction::Changed | InputAction::None => vec![],
         }
     }
 
@@ -1264,57 +1109,24 @@ impl App {
         } else {
             FLASH_REWIND
         };
-        // Esc never reaches background work, which a flash about stopping
-        // would otherwise suggest.
-        let running = self.running_background_tasks().count();
-        let flash = if in_subagent || running == 0 {
-            hint.to_owned()
-        } else {
-            let still = count_phrase(running, ESC_ONE_RUNNING, ESC_MANY_RUNNING_SUFFIX);
-            format!("{hint} {still}")
-        };
-        self.status_bar.flash(flash);
+        self.status_bar.flash(hint.to_owned());
         vec![]
     }
 
-    /// True while something goes on without the user. Once it turns false
-    /// Maki waits on them, and that is when a finished turn notifies. It never
-    /// blocks input: the bar spins and the session reads "working", but a new
-    /// prompt still starts right away.
+    /// True while something goes on without the user. Once it turns false Maki waits on them, and that is
+    /// when a finished turn notifies. It never blocks input: the bar spins and the session reads "working",
+    /// but a new prompt still queues right away.
     ///
-    /// Receipts count, so a task whose tab already closed leaves no idle gap
-    /// before its result wakes the agent. A wake that
-    /// [`Self::start_woken_run`] is about to claim counts for the same reason.
+    /// Only the turn and the queue count. maki also counted background tasks and a wake waiting in the
+    /// session mailbox; those were its own agent's, and pi's subagents report into their own sessions.
     pub(crate) fn is_working(&self) -> bool {
         self.runs_turn()
-            || self.running_background_tasks().next().is_some()
-            || self.live_mailbox().is_some_and(|mailbox| {
-                let backlog = mailbox.backlog();
-                backlog.running || (backlog.wake && self.takes_wake())
-            })
     }
 
-    /// Queued input counts as a turn. The agent loop starts its run by itself,
-    /// and restored queue items never pass through `start_run`, so the status
-    /// alone would miss them.
+    /// Queued input counts as a turn: a restored queue item never passes through a run start here, so the
+    /// status alone would miss it.
     fn runs_turn(&self) -> bool {
         self.status == Status::Streaming || !self.queue.is_empty()
-    }
-
-    /// Whether a pending wake may start its run now. [`Self::is_working`] and
-    /// [`Self::start_woken_run`] both ask here, so the session never looks
-    /// busy for a wake that will not run, or idle for one that will.
-    ///
-    /// A turn that runs or is queued picks up the notices by itself, and a
-    /// prompt means the user goes first. A woken run would also wipe two
-    /// things the user still needs: the text kept for recovery after an agent
-    /// error (`start_run` clears it), and the error a failed `--exit-on-done`
-    /// turn exits with.
-    fn takes_wake(&self) -> bool {
-        !self.runs_turn()
-            && !self.awaiting_input()
-            && self.recoverable_queue.is_empty()
-            && self.exit_request != ExitRequest::Error
     }
 
     fn status_motion(&self) -> Motion<'_> {
@@ -1325,115 +1137,42 @@ impl App {
         }
     }
 
-    /// Background tasks of every open session. They all run in the one Lua
-    /// host, which a quit or a reload ends.
-    fn background_everywhere(&self) -> usize {
-        self.running_background_tasks().count() + self.background_elsewhere
-    }
-
-    /// Flashes how many background tasks are {running}, if any, and says
-    /// whether it did, so the caller holds off.
-    fn warn_if_running(&mut self, running: usize, one: &str, many_suffix: &str) -> bool {
-        if running == 0 {
-            return false;
-        }
-        self.flash(count_phrase(running, one, many_suffix));
-        true
-    }
-
-    /// With background tasks running, quitting takes a second press, the way
-    /// Esc does.
-    fn quit(&mut self) -> Vec<Action> {
-        let running = self.background_everywhere();
-        let armed = self
-            .last_quit
-            .take()
-            .is_some_and(|t| t.elapsed() < self.status_bar.flash_duration);
-        if !armed && self.warn_if_running(running, QUIT_ONE_RUNNING, QUIT_MANY_RUNNING_SUFFIX) {
-            self.last_quit = Some(Instant::now());
-            return vec![];
-        }
-        self.quit_with(ExitRequest::Success)
-    }
-
-    /// A press is easy to repeat, a typed command is not, so with background
-    /// tasks running a reload takes the bang.
-    fn reload(&mut self, force: bool) -> Vec<Action> {
-        let running = self.background_everywhere();
-        if !force && self.warn_if_running(running, RELOAD_ONE_RUNNING, RELOAD_MANY_RUNNING_SUFFIX) {
-            return vec![];
-        }
-        self.quit_with(ExitRequest::Reload)
-    }
-
-    /// `/new` ends this session, and its background tasks with it. Only the
-    /// tab's own count: other tabs keep running.
-    fn start_new_session(&mut self, force: bool) -> Vec<Action> {
-        let running = self.running_background_tasks().count();
-        if !force && self.warn_if_running(running, NEW_ONE_RUNNING, NEW_MANY_RUNNING_SUFFIX) {
-            return vec![];
-        }
-        self.reset_session()
-    }
-
-    /// `maki trust` lives outside the TUI, so without this a "not now" or a
-    /// `.maki/` created mid-session is unrecoverable without quitting.
-    fn trust_folder(&mut self) -> Vec<Action> {
-        let Some(question) = self.trust.grantable().cloned() else {
-            let reason = match self.trust {
-                TrustState::Trusted => ALREADY_TRUSTED_MSG,
-                _ => NOTHING_TO_TRUST_MSG,
-            };
-            self.flash(reason.into());
-            return Vec::new();
-        };
-        if let Err(error) = project::grant(&self.storage, &question) {
-            self.flash(error);
-            return Vec::new();
-        }
-        if question.present.is_empty() {
-            self.flash(TRUSTED_VACANT_MSG.into());
-        } else {
-            let covered: Vec<String> = question.present.iter().map(GatedFile::to_string).collect();
-            self.flash(format!("{TRUSTED_PREFIX}{}", covered.join(", ")));
-        }
-        self.quit_with(ExitRequest::Reload)
-    }
-
-    /// An exit the user asks for goes now, never held by
-    /// [`Self::awaits_background`].
-    fn quit_with(&mut self, req: ExitRequest) -> Vec<Action> {
-        self.save_input_history();
-        self.exit_request = req;
-        self.exit_on_done = None;
-        vec![Action::ManualExit]
-    }
-
-    /// `--exit-on-done` holds a successful exit while work a run moved to the
-    /// background is out: its result wakes a run, and that run's drain exits.
-    /// A failed turn exits with its error. Once the deadline lapses the exit
-    /// goes, the work stops with the process and the meta keeps its receipts.
-    pub(crate) fn awaits_background(&self, now: Instant) -> bool {
-        self.exits_on_done()
-            && self.exit_request == ExitRequest::Success
-            && self
-                .background_deadline
-                .is_some_and(|deadline| now < deadline)
-            && self
-                .live_mailbox()
-                .is_some_and(|mailbox| mailbox.outstanding() > 0)
-    }
-
-    pub(crate) fn exit_when_done(&mut self, background_wait: Option<Duration>) {
-        self.exit_on_done = Some(ExitOnDone { background_wait });
+    /// `--exit-on-done`: the end of a turn exits the app. There is nothing to hold the exit for any more —
+    /// maki waited on its own background tasks and mailbox receipts, and pi's agent is a child process whose
+    /// death is the exit.
+    pub(crate) fn exit_when_done(&mut self) {
+        self.exit_on_done = true;
     }
 
     pub(crate) fn exits_on_done(&self) -> bool {
-        self.exit_on_done.is_some()
+        self.exit_on_done
     }
 
     pub(crate) fn clear_exit_request(&mut self) {
         self.exit_request = ExitRequest::None;
+    }
+
+    fn quit(&mut self) -> Vec<Action> {
+        self.quit_with(ExitRequest::Success)
+    }
+
+    /// A reload keeps the tab's in-memory session and rebuilds the UI around it.
+    fn reload(&mut self) -> Vec<Action> {
+        self.quit_with(ExitRequest::Reload)
+    }
+
+    /// `/new` swaps a fresh session under this tab.
+    fn start_new_session(&mut self) -> Vec<Action> {
+        self.reset_session();
+        vec![]
+    }
+
+    /// An exit the user asks for goes now, never held.
+    fn quit_with(&mut self, req: ExitRequest) -> Vec<Action> {
+        self.save_input_history();
+        self.exit_request = req;
+        self.exit_on_done = false;
+        vec![Action::ManualExit]
     }
 
     fn sending(&self, text: &str, has_images: bool) -> Sending {
@@ -1450,8 +1189,8 @@ impl App {
             Sending::AuthRetry | Sending::Nothing => vec![],
             Sending::Exit => self.quit(),
             Sending::Shell(prefix) => self.run_shell_line(prefix),
-            Sending::Message if self.is_main_chat() => self.submit_or_queue(sub.into()),
-            Sending::Message => self.queue_for_subagent(sub.into()),
+            // Only the main chat has an input box, see [`Self::chat_accepts_input`].
+            Sending::Message => self.submit_or_queue(sub.into()),
         }
     }
 
@@ -1498,7 +1237,8 @@ impl App {
 
     fn handle_subagent_cancel(&mut self) -> Vec<Action> {
         let id = self.active_task_id();
-        self.stop_task(&id).into_iter().collect()
+        let _ = self.stop_task(&id);
+        vec![]
     }
 
     /// `None` means the owner has no [`Overlay`] of its own, as for the queue
@@ -1509,7 +1249,6 @@ impl App {
             KeyboardOwner::Permission => &self.permission_prompt,
             KeyboardOwner::Help => &self.help_modal,
             KeyboardOwner::Usage => &self.usage_modal,
-            KeyboardOwner::Btw => &self.btw_modal,
             KeyboardOwner::Search => &self.search_modal,
             KeyboardOwner::FilePicker => &self.file_picker,
             KeyboardOwner::RewindPicker => &self.rewind_picker,
@@ -1525,7 +1264,6 @@ impl App {
             KeyboardOwner::Permission => &mut self.permission_prompt,
             KeyboardOwner::Help => &mut self.help_modal,
             KeyboardOwner::Usage => &mut self.usage_modal,
-            KeyboardOwner::Btw => &mut self.btw_modal,
             KeyboardOwner::Search => &mut self.search_modal,
             KeyboardOwner::FilePicker => &mut self.file_picker,
             KeyboardOwner::RewindPicker => &mut self.rewind_picker,
@@ -1595,11 +1333,11 @@ impl App {
             | self.tick_error_expiry()
             | self.poll_paste()
             | self.poll_mouse_paste()
-            | self.btw_modal.poll()
+
             | self.status_bar.poll_branch_update()
             | self.status_bar.clear_expired_hint()
             | self.model_picker.refresh()
-            | self.usage_modal.poll(&self.usage_slot)
+
             | Dirty::from(self.input_box.poll_decor())
             | self.tick_file_picker()
             | Dirty::any(self.chats.iter_mut().map(Chat::tick))
@@ -1679,7 +1417,6 @@ impl App {
                 false
             }
         });
-        self.forget_untasked_parts();
     }
 
     /// A paste walks the steps of [`Self::handle_key`] as the `<Paste>` key.
@@ -1692,11 +1429,7 @@ impl App {
     fn route_text_paste(&mut self, text: &str) {
         let text = &normalize_line_endings(text);
         match self.keyboard_owner() {
-            KeyboardOwner::Alert
-            | KeyboardOwner::Help
-            | KeyboardOwner::Usage
-            | KeyboardOwner::Btw
-            | KeyboardOwner::Queue => {}
+            KeyboardOwner::Alert | KeyboardOwner::Help | KeyboardOwner::Usage | KeyboardOwner::Queue => {}
             KeyboardOwner::Permission => self.permission_prompt.handle_paste(text),
             KeyboardOwner::Search => {
                 self.search_modal.handle_paste(text);

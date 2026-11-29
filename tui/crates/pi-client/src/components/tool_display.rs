@@ -21,7 +21,7 @@ use jiff::tz::TimeZone;
 use crate::markdown::{should_truncate, text_to_lines, truncate_output, truncation_notice};
 use crate::styled::{BufferSnapshot, SnapshotSpan, SpanColor, SpanStyle};
 use pi_agent::tools::is_timeout_annotation;
-use pi_agent::{InstructionBlock, ToolInput, ToolOutput};
+use pi_agent::{ToolInput, ToolOutput};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -53,8 +53,6 @@ pub(crate) const SPINNER_STYLE_PREFIX: &str = "spinner:";
 
 const CODE_OUTPUT_DIVIDER: &str = "────────────";
 const ANNOTATION_SEP: &str = " · ";
-/// Instruction blocks have no tool of their own, so they render under this name.
-const INSTRUCTIONS_TOOL: &str = "load";
 /// Stands in for a tool message whose role carries no name.
 const UNNAMED_TOOL: &str = "?";
 
@@ -187,17 +185,8 @@ impl HighlightRequest {
             return None;
         }
         let output = output.and_then(|o| match *o {
-            ToolOutput::ReadCode { .. }
-            | ToolOutput::WriteCode { .. }
-            | ToolOutput::Diff { .. }
-            | ToolOutput::GrepResult { .. }
-            | ToolOutput::Instructions { .. } => Some(o),
-            ToolOutput::Plain(_)
-            | ToolOutput::Markdown(_)
-            | ToolOutput::ReadDir(_)
-            | ToolOutput::TodoList(_)
-            | ToolOutput::Batch { .. }
-            | ToolOutput::Image { .. } => None,
+            ToolOutput::Diff { .. } => Some(o),
+            ToolOutput::Plain(_) | ToolOutput::Markdown(_) | ToolOutput::Image { .. } => None,
         });
         if input.is_none() && output.is_none() {
             return None;
@@ -497,34 +486,14 @@ impl ToolLineBuilder {
         }
     }
 
-    fn push_header(
-        &mut self,
-        tool_name: &str,
-        header: &str,
-        annotation: Option<&str>,
-        render_header: Option<&BufferSnapshot>,
-    ) {
-        let mut spans = vec![Span::styled(
-            header_prefix(tool_name, header),
-            theme::current().tool_prefix,
-        )];
-        if let Some(snapshot) = render_header {
-            if let Some(first_line) = snapshot.lines.first() {
-                let line_idx = self.lines.len();
-                let spinners = &mut self.spinner_lines;
-                bake_spans(
-                    &first_line.spans,
-                    &mut spans,
-                    spinner_str(0),
-                    self.indicator,
-                    |span_idx| {
-                        spinners.push((line_idx, span_idx));
-                    },
-                );
-            }
-        } else {
-            spans.push(Span::styled(header.to_owned(), theme::current().tool));
-        }
+    fn push_header(&mut self, tool_name: &str, header: &str, annotation: Option<&str>) {
+        let mut spans = vec![
+            Span::styled(
+                header_prefix(tool_name, header),
+                theme::current().tool_prefix,
+            ),
+            Span::styled(header.to_owned(), theme::current().tool),
+        ];
         if let Some(ann) = annotation {
             spans.push(Span::styled(
                 format!(" ({ann})"),
@@ -798,7 +767,7 @@ pub fn build_tool_lines(
     // a bash command, so you can still tell what runs. The rest of its text is
     // the receipt, which is meant for the model, not for you.
     if let Some(badge) = &msg.background {
-        b.push_header(tool_name, header, None, msg.render_header.as_ref());
+        b.push_header(tool_name, header, None);
         b.push_background_annotation(badge);
         if let Some(head) = msg
             .render_snapshot
@@ -810,12 +779,7 @@ pub fn build_tool_lines(
         return b.finish(rctx.started_at, None, None);
     }
     b.apply_output_format(msg.tool_output.as_deref());
-    b.push_header(
-        tool_name,
-        header,
-        msg.annotation.as_deref(),
-        msg.render_header.as_ref(),
-    );
+    b.push_header(tool_name, header, msg.annotation.as_deref());
     let has_snapshot = msg.render_snapshot.is_some();
     b.push_code_content(
         msg.tool_input.as_deref(),
@@ -894,8 +858,9 @@ pub fn search_text_for(msg: &DisplayMessage) -> String {
     {
         push_section(&mut out, code.trim_end());
     }
-    if let Some(text) = output.and_then(ToolOutput::structured_display_text) {
-        push_section(&mut out, &text);
+    if let Some(ToolOutput::Diff { path, diff, .. }) = output {
+        push_section(&mut out, path);
+        push_section(&mut out, diff);
     }
     if let Some(snapshot) = &msg.render_snapshot {
         push_section(&mut out, &snapshot.text());
@@ -906,17 +871,6 @@ pub fn search_text_for(msg: &DisplayMessage) -> String {
         .or(msg.live_output.as_deref())
     {
         push_section(&mut out, text);
-    }
-    out
-}
-
-/// An instruction segment sits beside its tool but draws its own blocks, so it
-/// searches on its own text.
-pub fn instructions_search_text(blocks: &[InstructionBlock]) -> String {
-    let (header, annotation) = instructions_header(blocks);
-    let mut out = header_search_text(INSTRUCTIONS_TOOL, header, annotation.as_deref());
-    for block in blocks {
-        push_section(&mut out, &block.content);
     }
     out
 }
@@ -947,10 +901,7 @@ fn push_section(out: &mut String, text: &str) {
 /// The untruncated output text, for the variants that carry one.
 fn plain_output_text(output: &ToolOutput) -> Option<&str> {
     match output {
-        ToolOutput::Plain(t) | ToolOutput::Markdown(t) | ToolOutput::ReadDir(t) => {
-            Some(t.text.as_str())
-        }
-        ToolOutput::Batch { text } => Some(text.as_str()),
+        ToolOutput::Plain(t) | ToolOutput::Markdown(t) => Some(t.text.as_str()),
         _ => None,
     }
 }
@@ -988,42 +939,6 @@ pub(crate) fn append_annotation(ann: &mut Option<String>, note: &str) {
     }
 }
 
-fn instructions_header(blocks: &[InstructionBlock]) -> (&str, Option<String>) {
-    let path = blocks.first().map_or("", |b| b.path.as_str());
-    let extra = (blocks.len() > 1).then(|| format!("+{}", blocks.len() - 1));
-    (path, extra)
-}
-
-pub fn build_instructions_lines(
-    blocks: &[InstructionBlock],
-    width: u16,
-    expanded: bool,
-) -> ToolLines {
-    let (header, annotation) = instructions_header(blocks);
-    let exp = SectionFlags {
-        script: false,
-        output: expanded,
-    };
-    let mut b = ToolLineBuilder::new(
-        width,
-        exp,
-        code_view::instruction_limit(expanded),
-        Indicator::Success,
-    );
-    b.push_header(INSTRUCTIONS_TOOL, header, annotation.as_deref(), None);
-
-    let start = b.lines.len();
-    let has_truncation =
-        code_view::render_instructions(blocks, &mut b.lines, b.limits.output, false);
-    b.truncation.output |= has_truncation;
-    b.content_range = (start, b.lines.len());
-
-    let output = Arc::new(ToolOutput::Instructions {
-        blocks: blocks.to_vec(),
-    });
-    b.finish(Instant::now(), None, Some(output))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1034,7 +949,7 @@ mod tests {
     use crate::styled::{DefaultColor, InlineStyle};
     use crate::styled::{SnapshotLine, SnapshotSpan};
     use pi_agent::tools::{BASH_TOOL_NAME, READ_TOOL_NAME, TASK_TOOL_NAME};
-    use pi_agent::{TextOutput, ToolInput, ToolOutput};
+    use pi_agent::{ToolInput, ToolOutput};
     use test_case::test_case;
 
     fn test_rctx(width: u16) -> RenderCtx<'static> {
@@ -1060,12 +975,11 @@ mod tests {
     }
 
     fn code_output() -> Option<ToolOutput> {
-        Some(ToolOutput::ReadCode {
+        Some(ToolOutput::Diff {
             path: "test.rs".into(),
-            start_line: 1,
-            lines: vec!["fn main() {}".into()],
-            total_lines: 1,
-            instructions: None,
+            diff: " 1 fn main() {}".into(),
+            patch: "--- a/test.rs\n+++ b/test.rs\n".into(),
+            first_changed_line: None,
         })
     }
 
@@ -1096,7 +1010,6 @@ mod tests {
             timestamp: None,
             turn_usage: None,
             render_snapshot: None,
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             images: Vec::new(),
@@ -1311,7 +1224,6 @@ mod tests {
             turn_usage: None,
             truncated_lines: 0,
             render_snapshot: None,
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             images: Vec::new(),
@@ -1412,7 +1324,6 @@ mod tests {
             turn_usage: None,
             truncated_lines: 0,
             render_snapshot: None,
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             images: Vec::new(),
@@ -1458,7 +1369,6 @@ mod tests {
             turn_usage: None,
             truncated_lines: 0,
             render_snapshot: Some(snapshot),
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             images: Vec::new(),
@@ -1535,34 +1445,6 @@ mod tests {
             SectionFlags::default(),
         );
         assert_eq!(tl.snapshot_base, None);
-    }
-
-    #[test]
-    fn header_spinner_span_bakes_and_shifts_with_indicator() {
-        let header = make_snapshot(vec![vec![
-            SnapshotSpan {
-                text: "3 tools ".into(),
-                style: SpanStyle::Default,
-            },
-            SnapshotSpan {
-                text: "· ".into(),
-                style: SpanStyle::Named(SPINNER_STYLE_NAME.into()),
-            },
-        ]]);
-        let msg = DisplayMessage {
-            render_header: Some(header),
-            render_snapshot: None,
-            ..snapshot_msg(make_snapshot(vec![]))
-        };
-        let tl = build_tool_lines(
-            &msg,
-            ToolStatus::InProgress,
-            &test_rctx(80),
-            SectionFlags::default(),
-        );
-        // `tool> ` prefix + "3 tools " sit before the header spinner.
-        assert_eq!(tl.spinner_lines, vec![(0, 2)]);
-        assert!(tl.gutter_spins);
     }
 
     #[test_case(ToolStatus::Success, theme::current().tool_success ; "success")]
@@ -1710,19 +1592,19 @@ mod tests {
         ; "empty_plain_resolves_to_none"
     )]
     #[test_case(
-        Some(ToolOutput::Batch { text: "legacy batch text".into() }),
-        None, "batch", true
-        ; "legacy_batch_falls_back_to_text"
+        Some(ToolOutput::Markdown("**bold**".into())),
+        None, "task", true
+        ; "markdown_uses_text_field"
     )]
     #[test_case(
-        Some(ToolOutput::ReadDir(TextOutput::from("dir listing"))),
-        None, "read", true
-        ; "readdir_uses_text_field"
-    )]
-    #[test_case(
-        Some(ToolOutput::ReadCode { path: "a.rs".into(), start_line: 1, lines: vec![], total_lines: 0, instructions: None }),
-        None, "read", false
-        ; "structured_output_resolves_to_none"
+        Some(ToolOutput::Diff {
+            path: "a.rs".into(),
+            diff: String::new(),
+            patch: String::new(),
+            first_changed_line: None,
+        }),
+        None, "edit", false
+        ; "a_diff_resolves_to_none"
     )]
     fn resolve_output_text_presence(
         output: Option<ToolOutput>,
@@ -1785,7 +1667,6 @@ mod tests {
             timestamp: None,
             turn_usage: None,
             render_snapshot: None,
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             images: Vec::new(),
@@ -1828,8 +1709,35 @@ mod tests {
         assert_eq!(text.contains("click to expand"), expect_expand_notice);
     }
 
+    /// pi's read returns its body as text, so a read row carries a plain output.
     fn read_output_msg(line_count: usize) -> DisplayMessage {
-        read_output_msg_with(line_count, "line", None)
+        let lines: Vec<String> = (0..line_count).map(|i| format!("line {i}")).collect();
+        DisplayMessage {
+            role: DisplayRole::Tool(Box::new(ToolRole {
+                id: "t1".into(),
+                status: ToolStatus::Success,
+                name: READ_TOOL_NAME.into(),
+            })),
+            text: "read /src/main.rs".into(),
+            tool_input: None,
+            tool_raw_input: None,
+            tool_output: Some(Arc::new(ToolOutput::Plain(lines.join("\n").into()))),
+            live_output: None,
+            annotation: None,
+            plan_path: None,
+            truncated_lines: 0,
+            timestamp: None,
+            turn_usage: None,
+            render_snapshot: None,
+            snapshot_theme_gen: 0,
+            thinking_expanded: false,
+            images: Vec::new(),
+            movable: false,
+            background: None,
+            detail: None,
+            detail_expanded: false,
+            task_end: None,
+        }
     }
 
     #[test_case(20, false, true,  true  ; "read_collapsed_truncates")]
@@ -1846,102 +1754,6 @@ mod tests {
         assert_eq!(tl.truncation.any(), expect_truncation);
         let text = lines_text(&tl);
         assert_eq!(text.contains("click to expand"), expect_expand_notice);
-    }
-
-    fn read_msg_with_instructions(code_lines: usize, instruction_lines: usize) -> DisplayMessage {
-        let inst_content: String = (0..instruction_lines)
-            .map(|i| format!("inst {i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        read_output_msg_with(
-            code_lines,
-            "code",
-            Some(vec![InstructionBlock {
-                path: "AGENTS.md".into(),
-                content: inst_content,
-            }]),
-        )
-    }
-
-    fn read_output_msg_with(
-        line_count: usize,
-        prefix: &str,
-        instructions: Option<Vec<InstructionBlock>>,
-    ) -> DisplayMessage {
-        let lines: Vec<String> = (0..line_count).map(|i| format!("{prefix} {i}")).collect();
-        DisplayMessage {
-            role: DisplayRole::Tool(Box::new(ToolRole {
-                id: "t1".into(),
-                status: ToolStatus::Success,
-                name: READ_TOOL_NAME.into(),
-            })),
-            text: "read /src/main.rs".into(),
-            tool_input: None,
-            tool_raw_input: None,
-            tool_output: Some(Arc::new(ToolOutput::ReadCode {
-                path: "main.rs".into(),
-                start_line: 1,
-                lines,
-                total_lines: line_count,
-                instructions,
-            })),
-            live_output: None,
-            annotation: None,
-            plan_path: None,
-            truncated_lines: 0,
-            timestamp: None,
-            turn_usage: None,
-            render_snapshot: None,
-            render_header: None,
-            snapshot_theme_gen: 0,
-            thinking_expanded: false,
-            images: Vec::new(),
-            movable: false,
-            background: None,
-            detail: None,
-            detail_expanded: false,
-            task_end: None,
-        }
-    }
-
-    #[test_case(false, true,  false ; "collapsed_truncates_instructions")]
-    #[test_case(true,  false, true  ; "expanded_shows_all_instructions")]
-    fn instructions_segment(expanded: bool, expect_truncation: bool, expect_all_visible: bool) {
-        let msg = read_msg_with_instructions(3, 30);
-        let output = msg.tool_output.as_deref().unwrap();
-        let blocks = output.instructions().unwrap();
-        let tl = build_instructions_lines(blocks, 80, expanded);
-        assert_eq!(tl.truncation.any(), expect_truncation);
-        let text = lines_text(&tl);
-        assert_eq!(text.contains("inst 29"), expect_all_visible);
-    }
-
-    #[test]
-    fn read_code_tool_lines_exclude_instructions() {
-        let msg = read_msg_with_instructions(3, 30);
-        let tl = build_tool_lines(
-            &msg,
-            ToolStatus::Success,
-            &test_rctx(80),
-            SectionFlags::default(),
-        );
-        let text = lines_text(&tl);
-        assert!(
-            !text.contains("inst 0"),
-            "instruction content should not appear in read tool lines"
-        );
-    }
-
-    #[test]
-    fn instructions_has_highlight_request() {
-        let blocks = vec![InstructionBlock {
-            path: "agents.md".into(),
-            content: "follow style guide".into(),
-        }];
-        let tl = build_instructions_lines(&blocks, 80, false);
-        assert!(tl.highlight.is_some());
-        let text = lines_text(&tl);
-        assert!(text.contains("follow style guide"));
     }
 
     #[test]
@@ -2008,7 +1820,6 @@ mod tests {
             turn_usage: None,
             truncated_lines: 0,
             render_snapshot: Some(snapshot),
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             images: Vec::new(),
@@ -2047,7 +1858,6 @@ mod tests {
             turn_usage: None,
             truncated_lines: 0,
             render_snapshot: Some(snapshot),
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             images: Vec::new(),
@@ -2083,7 +1893,6 @@ mod tests {
             turn_usage: None,
             truncated_lines: 0,
             render_snapshot: None,
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             images: Vec::new(),
@@ -2214,35 +2023,6 @@ mod tests {
         assert_eq!(tl.spinner_lines, vec![]);
         let body = tl.lines.get(1).expect("snapshot body line");
         let dot = body.spans.last().expect("baked dot span");
-        assert_eq!(dot.content.as_ref(), TOOL_INDICATOR);
-    }
-
-    #[test]
-    fn done_header_with_spinner_span_bakes_dot_and_records_no_spinner() {
-        let header = make_snapshot(vec![vec![
-            SnapshotSpan {
-                text: "3 tools ".into(),
-                style: SpanStyle::Default,
-            },
-            SnapshotSpan {
-                text: "· ".into(),
-                style: SpanStyle::Named(SPINNER_STYLE_NAME.into()),
-            },
-        ]]);
-        let msg = DisplayMessage {
-            render_header: Some(header),
-            render_snapshot: None,
-            ..snapshot_msg(make_snapshot(vec![]))
-        };
-        let tl = build_tool_lines(
-            &msg,
-            ToolStatus::Success,
-            &test_rctx(80),
-            SectionFlags::default(),
-        );
-        assert_eq!(tl.spinner_lines, vec![]);
-        let header_line = tl.lines.first().expect("header line");
-        let dot = header_line.spans.last().expect("baked dot span");
         assert_eq!(dot.content.as_ref(), TOOL_INDICATOR);
     }
 

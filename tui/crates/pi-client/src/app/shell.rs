@@ -7,11 +7,7 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
-use pi_agent::{
-    AgentConfig, CancelToken, CancelTrigger, ToolDoneEvent, ToolInput, ToolOutput, ToolStartEvent,
-};
-use pi_config::ShellPreference;
-use pi_providers::{Message, shell_command, strip_provider_keys};
+use pi_agent::{CancelToken, CancelTrigger, ToolDoneEvent, ToolInput, ToolOutput, ToolStartEvent};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -21,6 +17,11 @@ use super::App;
 
 const STREAM_FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 const SHELL_TIMEOUT: Duration = Duration::from_secs(300);
+/// What `!` keeps of a command's output, and how long a line the transcript stores. maki took these from
+/// its agent config; the client has no such table, and pi's own bash tool limits are the host's business, so
+/// the client's own shell keeps one fixed pair.
+const MAX_OUTPUT_LINES: usize = 2_000;
+const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShellPrefix {
@@ -75,7 +76,6 @@ pub(crate) enum ShellEvent {
 #[derive(Default)]
 pub(crate) struct ShellState {
     cancel_triggers: Vec<CancelTrigger>,
-    pending_results: Vec<Message>,
     id_counter: u64,
     active_ids: HashSet<String>,
 }
@@ -106,13 +106,6 @@ impl ShellState {
         }
     }
 
-    pub fn push_result(&mut self, msg: Message) {
-        self.pending_results.push(msg);
-    }
-
-    pub fn drain_results(&mut self) -> Vec<Message> {
-        std::mem::take(&mut self.pending_results)
-    }
 }
 
 impl App {
@@ -130,7 +123,6 @@ impl App {
                     }),
                     raw_input: None,
                     output: None,
-                    render_header: None,
                 });
             }
             ShellEvent::Output { id, content } => {
@@ -143,26 +135,24 @@ impl App {
                 is_error,
                 visible,
             } => {
-                let result_msg = if visible {
+                // A visible `!` result is the model's to answer for, so it goes into the queue as a prompt
+                // of its own: pi has no separate preamble channel, and the queue is where a message waits
+                // for the driver.
+                let result_msg = visible.then(|| {
                     let label = if is_error { "Error" } else { "Output" };
-                    Some(Message::user(format!(
-                        "I ran: $ {command}\n\n{label}:\n{output}"
-                    )))
-                } else {
-                    None
-                };
+                    format!("I ran: $ {command}\n\n{label}:\n{output}")
+                });
                 self.main_chat().shell_tool_done(ToolDoneEvent {
-                    call: None,
                     id: id.clone(),
                     tool: "bash".into(),
                     output: Arc::new(ToolOutput::Plain(output.into())),
                     is_error,
                     annotation: None,
                     written_path: None,
-                    backgrounded: false,
+                    duration_ms: 0,
                 });
-                if let Some(msg) = result_msg {
-                    self.shell.push_result(msg);
+                if let Some(text) = result_msg {
+                    self.queue_host_message(text);
                 }
                 self.shell.release_id(&id);
             }
@@ -176,7 +166,6 @@ pub(crate) fn spawn_shell(
     visible: bool,
     tx: UnboundedSender<ShellEvent>,
     cancel: CancelToken,
-    config: AgentConfig,
 ) {
     tokio::spawn(async move {
         let _ = tx.send(ShellEvent::Start {
@@ -184,16 +173,7 @@ pub(crate) fn spawn_shell(
             command: command.clone(),
         });
 
-        let result = run_command(
-            &command,
-            &id,
-            &tx,
-            &cancel,
-            config.max_output_lines,
-            config.max_output_bytes,
-            &config.shell,
-        )
-        .await;
+        let result = run_command(&command, &id, &tx, &cancel).await;
 
         let (output, is_error) = match result {
             Ok(out) => (out, false),
@@ -210,17 +190,33 @@ pub(crate) fn spawn_shell(
     });
 }
 
+/// The program a `!` command runs under. Unix always gets `bash -c`; Windows gets the platform shell, which
+/// is what maki's `ShellPreference::Auto` meant (the client has no shell setting of its own).
+fn shell_program(command: &str) -> std::process::Command {
+    #[cfg(unix)]
+    {
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg("-c").arg(command);
+        cmd
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.arg("/C").arg(command);
+        cmd
+    }
+}
+
 async fn run_command(
     command: &str,
     id: &str,
     tx: &UnboundedSender<ShellEvent>,
     cancel: &CancelToken,
-    max_output_lines: usize,
-    max_output_bytes: usize,
-    shell: &ShellPreference,
 ) -> Result<String, String> {
-    let mut std_cmd = shell_command(command, shell);
-    strip_provider_keys(&mut std_cmd).env("GIT_TERMINAL_PROMPT", "0");
+    let mut std_cmd = shell_program(command);
+    // A `!` command must never inherit a provider key: pi's own keys stay pi's, and a command that reads
+    // one would be echoing it into the transcript.
+    std_cmd.env("GIT_TERMINAL_PROMPT", "0");
 
     #[cfg(unix)]
     unsafe {
@@ -263,7 +259,7 @@ async fn run_command(
                     }
                     output.push_str(&line);
                     line_count += 1;
-                    if output.len() > max_output_bytes || line_count >= max_output_lines {
+                    if output.len() > MAX_OUTPUT_BYTES || line_count >= MAX_OUTPUT_LINES {
                         truncated = true;
                     }
                 }

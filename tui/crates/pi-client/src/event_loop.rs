@@ -8,68 +8,47 @@
 //! it wakes the moment any of them has something and never blocks a worker:
 //! it runs under `block_on` on the main thread.
 
-use std::collections::{BTreeMap, VecDeque};
 use std::future::{pending, ready};
-use std::mem;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use arc_swap::{ArcSwap, ArcSwapOption};
+use arc_swap::ArcSwapOption;
 use color_eyre::Result;
-use color_eyre::eyre::{Context, eyre};
+use color_eyre::eyre::{eyre, Context};
 
 use crossterm::event::{
     Event, KeyEventKind, MouseButton, MouseEvent as CtMouseEvent, MouseEventKind,
 };
 use futures::future::{LocalBoxFuture, select_all};
-use pi_agent::agent::SessionExport;
 use pi_agent::command::CustomCommand;
-use pi_agent::permissions::PermissionManager;
-use pi_agent::session::Resumed;
-use pi_agent::{
-    AgentConfig, AgentEvent, CancelToken, CompactReason, Envelope, HostPrompt, McpCommand,
-    McpConfigErrors, McpHandle, SessionMailbox, Transcript, UiWaker, mcp,
-};
+use pi_agent::{AgentEvent, CancelToken, Envelope};
 use pi_config::project::TrustState;
 use pi_config::{ModelPolicy, ProjectConfig, UiConfig};
-use pi_providers::Timeouts;
-use pi_providers::model_registry;
-use pi_providers::models_cache::{ModelList, fetch_all_models_cached};
-use pi_providers::provider::{Provider, from_model};
-use pi_providers::{Message, Model, ModelTier};
+use pi_providers::{Message, Model, ModelList, ModelTier};
 use pi_storage::StateDir;
-use pi_storage::blocking;
-use pi_storage::id::{MakiId, MakiIdParseError, SessionRef};
+use pi_storage::id::MakiId;
 use pi_storage::model::{persist_model, push_recent, read_expanded_providers, read_recents};
-use pi_storage::sessions::normalize_title;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::sync::Notify;
 use tokio::task::coop::unconstrained;
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::task::spawn_blocking;
 use tokio::time::timeout;
-use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use tracing::{info, warn};
+use tokio_util::task::TaskTracker;
 
-use crate::agent::model_slots::Landed;
-use crate::agent::{
-    AgentDeps, AgentHandles, ModelSlot, ModelSlots, Respawn,
-    shared_queue::{Compaction, QueueItem, QueuedInput},
-};
+use crate::agent::AgentHandles;
 use crate::app::shell::{ShellEvent, spawn_shell};
-use crate::app::tasks::TaskWatch;
 use crate::app::{App, Msg, Notification, turn_response};
 use crate::appearance::{self, Background};
 use crate::color_compat;
 use crate::components::input::Submission;
 use crate::components::keybindings::key;
 use crate::components::model_picker::PickerMemory;
-use crate::components::usage_modal::UsageFetchState;
 use crate::components::{Action, ExitRequest};
 use crate::decor_worker;
 use crate::input::InputReader;
 use crate::present::{Caret, present};
 use crate::repaint::{Dirty, IDLE_POLL};
-use crate::{AppSession, OpenSession};
+use crate::OpenSession;
 
 use crate::storage_writer::StorageWriter;
 use crate::terminal::{self, BlockedKind, ProgramState, ProgramStatusReporter, cursor_style};
@@ -77,9 +56,6 @@ use crate::terminal::{self, BlockedKind, ProgramState, ProgramStatusReporter, cu
 /// Max events handled per frame so a flood cannot starve rendering.
 const DRAIN_BUDGET: usize = 256;
 const AGENT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-const DELETE_FOCUSED_ERR: &str = "cannot delete the focused session";
-const NOT_LIVE_ERR: &str = "session not live";
-const UNKNOWN_MODE_ERR: &str = "unknown mode; expected \"build\" or \"plan\"";
 const FORKED_MSG: &str = "Forked, {key} to switch back";
 const CWD_GONE_FLASH: &str = "current directory no longer exists. /cd to move elsewhere";
 /// A `/reload` cannot ask the terminal: its input reader owns the tty.
@@ -96,15 +72,14 @@ pub(crate) struct ShutdownReport {
     /// after dropping the terminal guard, so the line is not lost with the
     /// alternate screen.
     pub unsaved: Vec<MakiId>,
-    /// A result that settled but no run drained yet lives only in its
-    /// session's mailbox. `/reload` carries these over so the next generation
-    /// finds it there instead of reporting the work lost.
-    pub mailboxes: Vec<SessionMailbox>,
 }
 
+/// What a UI generation needs from whoever started it. The provider, the model catalogue and the host
+/// process are not on this list: pi owns all three, so the loop is given what it renders with and asks for
+/// nothing else.
 pub struct EventLoopParams {
+    /// The model the first tab opens on, as `get_available_models`/`get_state` reported it.
     pub model: Model,
-    pub needs_login: bool,
     pub commands: Vec<CustomCommand>,
     pub sessions: Vec<OpenSession>,
     pub focused: usize,
@@ -113,24 +88,17 @@ pub struct EventLoopParams {
     /// Shown in a popup that stays up until dismissed, not a flash.
     pub startup_alert: Option<String>,
     pub storage: StateDir,
-    pub config: AgentConfig,
     pub ui_config: UiConfig,
     pub input_history_size: usize,
     /// Caps stderr.log, where the TUI sends fd 2.
     pub max_log_bytes: u64,
-    pub permissions: Arc<PermissionManager>,
-    pub timeouts: Timeouts,
     pub exit_on_done: bool,
-    /// How long `exit_on_done` waits for background work, `None` for not at all.
-    pub background_wait: Option<Duration>,
-    pub model_policy: Arc<ModelPolicy>,
     pub project_config: ProjectConfig,
-    /// What `/trust` would grant and what the `[restricted]` indicator reports.
+    /// What the `[restricted]` indicator reports and what the permission dialog says about saving an answer.
     pub trust: TrustState,
-    /// The mailboxes the generation before handed over, held until this one
-    /// registered its own.
-    pub handed_over: Vec<SessionMailbox>,
-    pub host_prompt: HostPrompt,
+    /// The catalogue `get_available_models` answered. Shared with every tab's picker, and read-only here:
+    /// the driver writes it when the host answers, and `ChangeModel` looks the picked spec up in it.
+    pub available_models: Arc<ArcSwapOption<ModelList>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -249,13 +217,8 @@ impl SessionStatus {
 
 }
 
-fn prepend_preamble(preamble: &mut Vec<Message>, mut leading: Vec<Message>) {
-    leading.append(preamble);
-    *preamble = leading;
-}
-
 fn is_current_top_level(current_run_id: u64, envelope: &Envelope) -> bool {
-    envelope.run_id == current_run_id && envelope.subagent.is_none()
+    envelope.run_id == current_run_id
 }
 
 fn select_notification(
@@ -377,14 +340,7 @@ struct SessionRuntime {
     shell_tx: UnboundedSender<ShellEvent>,
     shell_rx: UnboundedReceiver<ShellEvent>,
     last_status: SessionStatus,
-    last_title: String,
-    last_tasks: TaskWatch,
     notifications: RunNotificationState,
-    /// This session's model and provider, one cell per runtime and never
-    /// shared. The agent loop reads it at the start of every turn, and a
-    /// background tab must not get dragged onto the model another tab just
-    /// picked. Only `apply_model` writes it, on the UI thread.
-    slot: Arc<ArcSwap<ModelSlot>>,
 }
 
 impl SessionRuntime {
@@ -405,96 +361,50 @@ impl SessionRuntime {
         (state, None)
     }
 
-    /// New work cancels an `exit_on_done` exit still waiting on its drain.
-    fn reset_run_notifications(&mut self) {
-        if self.notifications.waiting_for_drain() {
-            self.app.clear_exit_request();
-        }
-        self.notifications.reset();
-    }
 }
 
 /// Everything needed to bring up a new session runtime after startup.
 struct SpawnCtx {
     storage: StateDir,
-    config: AgentConfig,
     ui_config: UiConfig,
     input_history_size: usize,
-    /// Prototype only: every runtime forks its own manager so session rules
-    /// stay per-session. `App::new` then restates the fork from the session's
-    /// meta, so a toggle the prototype never heard about still holds.
-    permissions: Arc<PermissionManager>,
-    timeouts: Timeouts,
     custom_commands: Arc<[CustomCommand]>,
-    mcp_handle: Option<McpHandle>,
-    mcp_config_errors: McpConfigErrors,
     available_models: Arc<ArcSwapOption<ModelList>>,
     picker_memory: Arc<PickerMemory>,
     storage_writer: Arc<StorageWriter>,
+    /// The client's own filter over the catalogue. pi's scoping is not on the wire, so a picker needs a
+    /// local rule; the client has no config table for it yet, so this is the default the type documents
+    /// (no allow-list, nothing excluded).
     model_policy: Arc<ModelPolicy>,
     trust: TrustState,
-    host_prompt: Arc<HostPrompt>,
 }
 
 impl SpawnCtx {
-    fn spawn_runtime(&self, open: OpenSession, slot: Arc<ModelSlot>) -> SessionRuntime {
-        let session = &open.session;
-        let resumed = !session.messages().is_empty();
-        let permissions = Arc::new(self.permissions.fork());
-        let cell = Arc::new(ArcSwap::from(Arc::clone(&slot)));
-        let handles = AgentHandles::spawn(
-            &cell,
-            Resumed {
-                id: SessionRef::from(session.id),
-                history: session.messages().to_vec(),
-                context_size: session.meta.context_size,
-                frame: session.frame().cloned(),
-                // The tab owns the session and persists it through
-                // `StorageWriter`, so the agent only gets the transcript and
-                // the frame it was sent under.
-                session: None,
-            },
-            self.config.clone(),
-            self.ui_config.tool_output_lines,
-            &permissions,
-            AgentDeps {
-                mcp_handle: self.mcp_handle.clone(),
-                mcp_config_errors: self.mcp_config_errors.clone(),
-                timeouts: self.timeouts,
-                model_policy: Arc::clone(&self.model_policy),
-                host_prompt: Arc::clone(&self.host_prompt),
-            },
-        );
+    fn spawn_runtime(&self, open: OpenSession, model: &Model) -> SessionRuntime {
+        let resumed = !open.session.messages().is_empty();
         let mut app = App::new(
-            &slot.model,
+            model,
             open,
             self.storage.clone(),
             Arc::clone(&self.available_models),
             Arc::clone(&self.picker_memory),
-            handles.mcp_reader(),
             Arc::clone(&self.storage_writer),
             self.ui_config.clone(),
             self.input_history_size,
-            permissions,
             Arc::clone(&self.custom_commands),
         );
         app.trust = self.trust.clone();
-        handles.apply_to_app(&mut app);
         if resumed {
             app.restore_resumed_session();
         }
         let (shell_tx, shell_rx) = unbounded_channel::<ShellEvent>();
-        let last_title = app.state.session.title.clone();
         SessionRuntime {
             app,
-            handles,
+            handles: AgentHandles::detached(),
             shell_tx,
             shell_rx,
             last_status: SessionStatus::Idle,
-            last_title,
-            last_tasks: TaskWatch::default(),
             notifications: RunNotificationState::default(),
-            slot: cell,
         }
     }
 }
@@ -503,111 +413,17 @@ pub(crate) struct EventLoop<'t> {
     terminal: &'t mut ratatui::DefaultTerminal,
     sessions: Vec<SessionRuntime>,
     focused: usize,
-    /// The `(session, task)` pair whose transcript was on screen last frame.
-    last_focus: Option<(MakiId, Arc<str>)>,
     focus: Focus,
     notifier: Option<terminal::TerminalNotifier>,
     program_status: Option<ProgramStatusReporter>,
     ctx: SpawnCtx,
-    slots: ModelSlots,
     input: InputReader,
     warn_rx: UnboundedReceiver<String>,
-    warn_tx: UnboundedSender<String>,
-    models_fetched: Arc<Notify>,
-    /// Picks waiting for a slot [`ModelSlots`] is building.
-    waiting: SlotWaiters,
     /// Writes to sessions no tab has open, which shutdown waits for like it
     /// waits for the storage writer.
     stored_writes: TaskTracker,
     /// Whether the cwd was gone last frame, so the flash shows once per loss.
     cwd_lost: bool,
-    _model_fetch_task: AbortOnDropHandle<()>,
-}
-
-/// A model picked for the tab focused at the time.
-struct Pick {
-    /// The tab's slot cell, which stays the same when `/new` gives the tab
-    /// another session while the build is out.
-    tab: Weak<ArcSwap<ModelSlot>>,
-    origin: PickOrigin,
-}
-
-/// Who hears how a pick went.
-enum PickOrigin {
-    /// The model picker or a login, which flash a failure.
-    Picker,
-}
-
-/// What a slot is wanted for.
-enum Wanted {
-    Pick(Pick),
-}
-
-struct Waiter {
-    spec: String,
-    built: Option<Result<Arc<ModelSlot>, String>>,
-    wanted: Wanted,
-}
-
-/// Everything waiting for a slot, in the order it asked. A session comes up
-/// as soon as its slot is there. A pick also waits for the picks made before
-/// it, so they apply in order and the last one wins.
-#[derive(Default)]
-struct SlotWaiters(VecDeque<Waiter>);
-
-impl SlotWaiters {
-    fn push(&mut self, slots: &mut ModelSlots, spec: String, wanted: Wanted) {
-        let built = slots.get(&spec).map(Ok);
-        if built.is_none() {
-            slots.request(&spec);
-        }
-        self.0.push_back(Waiter {
-            spec,
-            built,
-            wanted,
-        });
-    }
-
-    fn landed(&mut self, spec: &str, built: &Result<Arc<ModelSlot>, String>) {
-        for waiter in self.0.iter_mut().filter(|waiter| waiter.spec == spec) {
-            waiter.built.get_or_insert_with(|| built.clone());
-        }
-    }
-
-    /// After an invalidate nothing a waiter holds is current, so each asks
-    /// again.
-    fn restart(&mut self, slots: &mut ModelSlots) {
-        for waiter in &mut self.0 {
-            waiter.built = None;
-            slots.request(&waiter.spec);
-        }
-    }
-
-    fn take_ready(&mut self) -> Vec<(Waiter, Result<Arc<ModelSlot>, String>)> {
-        let mut ready = Vec::new();
-        let mut pick_ahead = false;
-        for mut waiter in mem::take(&mut self.0) {
-            let is_pick = matches!(waiter.wanted, Wanted::Pick(_));
-            match waiter.built.take_if(|_| !(is_pick && pick_ahead)) {
-                Some(built) => ready.push((waiter, built)),
-                None => {
-                    pick_ahead |= is_pick;
-                    self.0.push_back(waiter);
-                }
-            }
-        }
-        ready
-    }
-
-    /// The spec `tab` ends up on once its picks have settled: the last one
-    /// made for it.
-    fn pending_pick(&self, tab: &Arc<ArcSwap<ModelSlot>>) -> Option<&str> {
-        let tab = Arc::downgrade(tab);
-        self.0
-            .iter()
-            .rfind(|waiter| matches!(&waiter.wanted, Wanted::Pick(pick) if Weak::ptr_eq(&pick.tab, &tab)))
-            .map(|waiter| waiter.spec.as_str())
-    }
 }
 
 /// One item from any of the event loop's sources; `None` from `next_wake`
@@ -621,8 +437,6 @@ enum Wake {
     Agent(usize, Box<pi_agent::Envelope>),
     Shell(usize, ShellEvent),
     Warn(String),
-    ModelsDiscovered,
-    SlotBuilt(Landed),
 }
 
 /// A value from the channel, or never, once it is closed: a closed channel
@@ -634,17 +448,6 @@ async fn next_or_pending<T>(rx: &mut UnboundedReceiver<T>) -> T {
         Some(value) => value,
         None => pending().await,
     }
-}
-
-/// What a task answered, `None` when it panicked, or never, when none is
-/// running. Cleared only once it answered, like [`pack_done`].
-async fn answered<T>(task: &mut Option<AbortOnDropHandle<T>>) -> Option<T> {
-    let Some(handle) = task else {
-        return pending().await;
-    };
-    let answer = handle.await.ok();
-    *task = None;
-    answer
 }
 
 /// The first agent envelope or shell event from any session.
@@ -672,64 +475,13 @@ async fn session_wake(sessions: &mut [SessionRuntime]) -> Wake {
     select_all(waits).await.0
 }
 
-struct BackgroundModels {
-    available: Arc<ArcSwapOption<ModelList>>,
-    warn_rx: UnboundedReceiver<String>,
-    warn_tx: UnboundedSender<String>,
-    models_fetched: Arc<Notify>,
-    task: AbortOnDropHandle<()>,
-}
-
-/// The one way discovery starts, so startup and `/models refresh` cannot drift
-/// apart. It only reports that it finished and leaves rebuilding to the UI
-/// thread, over a `Notify` so the loop wakes on it instead of noticing at the
-/// next tick. It keeps one permit, which collapses overlapping fetches into a
-/// single rebuild.
-fn fetch_models(
-    available: Arc<ArcSwapOption<ModelList>>,
-    policy: Arc<ModelPolicy>,
-    warn_tx: UnboundedSender<String>,
-    models_fetched: Arc<Notify>,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        fetch_all_models_cached(&policy, |list, warning| {
-            if let Some(warning) = warning {
-                let _ = warn_tx.send(warning);
-            }
-            available.store(Some(Arc::new(list)));
-        })
-        .await;
-        models_fetched.notify_one();
-    })
-}
-
-fn spawn_model_fetch(policy: Arc<ModelPolicy>) -> BackgroundModels {
-    let available: Arc<ArcSwapOption<ModelList>> = Arc::new(ArcSwapOption::empty());
-    let (warn_tx, warn_rx) = unbounded_channel::<String>();
-    let models_fetched = Arc::new(Notify::new());
-    let task = AbortOnDropHandle::new(fetch_models(
-        Arc::clone(&available),
-        policy,
-        warn_tx.clone(),
-        Arc::clone(&models_fetched),
-    ));
-    BackgroundModels {
-        available,
-        warn_rx,
-        warn_tx,
-        models_fetched,
-        task,
-    }
-}
-
 impl<'t> EventLoop<'t> {
     pub(crate) async fn new(
         terminal: &'t mut ratatui::DefaultTerminal,
         params: EventLoopParams,
     ) -> Result<Self> {
         let EventLoopParams {
-            mut model,
-            needs_login,
+            model,
             commands,
             sessions,
             focused,
@@ -737,19 +489,15 @@ impl<'t> EventLoop<'t> {
             startup_notice,
             startup_alert,
             storage,
-            config,
             ui_config,
             input_history_size,
             max_log_bytes: _,
-            permissions,
-            timeouts,
             exit_on_done,
-            background_wait,
-            model_policy,
-            project_config,
+            // Read by the client's trust question, which pi-config answers for the folder; the loop itself
+            // has no MCP servers to start and no provider to configure from it.
+            project_config: _,
             trust,
-            handed_over,
-            host_prompt,
+            available_models,
         } = params;
         // Apply the config theme before the warmup thread spawns, or warmup
         // could bake the syntax palette from the old theme. It is not
@@ -772,26 +520,15 @@ impl<'t> EventLoop<'t> {
             crate::update::spawn_check();
         });
 
-        let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
-        let (mcp_handle, mcp_config_errors) = mcp::start(&cwd, project_config).await;
+        // MCP servers are pi's: it starts them for the tools that need them, and the client never holds a
+        // handle to one, so there is no `mcp::start` here and no process group to kill at exit.
 
-        let provider: Arc<dyn Provider> = if needs_login {
-            Arc::from(pi_providers::provider::from_model_fallback(
-                &mut model, timeouts,
-            ))
-        } else {
-            Arc::from(from_model(&mut model, timeouts).context("create provider")?)
-        };
-        let startup_slot = Arc::new(ModelSlot {
-            model: model.clone(),
-            provider,
-        });
-        let mut slots = ModelSlots::new(startup_slot, Arc::clone(&model_policy), timeouts);
-        let bg = spawn_model_fetch(Arc::clone(&model_policy));
-        let storage_writer = Arc::new(StorageWriter::new(storage.clone(), bg.warn_tx.clone()));
+        let (warn_tx, warn_rx) = unbounded_channel::<String>();
+        let storage_writer = Arc::new(StorageWriter::new(storage.clone(), warn_tx.clone()));
 
         let notifier = terminal::TerminalNotifier::new(ui_config.notifications).await;
         let program_status = ui_config.program_status.then(ProgramStatusReporter::new);
+        let model_policy = Arc::new(ModelPolicy::default());
         let recent_models = read_recents(&storage)
             .into_iter()
             .filter(|spec| model_policy.allows(spec))
@@ -799,48 +536,31 @@ impl<'t> EventLoop<'t> {
         let picker_memory = PickerMemory::new(recent_models, read_expanded_providers(&storage));
         let ctx = SpawnCtx {
             storage,
-            config,
             ui_config,
             input_history_size,
-            permissions,
-            timeouts,
             custom_commands: Arc::from(commands),
-            mcp_handle,
-            mcp_config_errors,
-            available_models: bg.available,
+            available_models,
             picker_memory: Arc::new(picker_memory),
             storage_writer,
             model_policy,
             trust,
-            host_prompt: Arc::new(host_prompt),
         };
 
         let mut runtimes: Vec<SessionRuntime> = sessions
             .into_iter()
             .map(|open| {
-                let (slot, reason) = slots.get_or_fallback(&open.session.model);
-                let mut rt = ctx.spawn_runtime(open, slot);
-                if let Some(reason) = reason {
-                    rt.app.flash(reason);
-                }
-                rt
+                // A restored session's stored spec is what the host will be asked for; until the catalogue
+                // names it (or the driver applies it with `set_model`), the tab draws the startup model.
+                ctx.spawn_runtime(open, &model)
             })
             .collect();
-        drop(handed_over);
         if runtimes.is_empty() {
             return Err(eyre!("event loop needs at least one session"));
         }
         let focused = focused.min(runtimes.len() - 1);
         let app = &mut runtimes[focused].app;
         if exit_on_done {
-            app.exit_when_done(background_wait);
-        }
-        if needs_login {
-            app.flash(crate::app::PROVIDER_LOGIN_HINT_MSG.to_owned());
-        }
-        if !ctx.mcp_config_errors.is_empty() {
-            let msg = format!("MCP config error: {}", ctx.mcp_config_errors);
-            app.queue_flash(msg);
+            app.exit_when_done();
         }
         if let Some(notice) = startup_notice {
             app.queue_flash(notice);
@@ -856,20 +576,14 @@ impl<'t> EventLoop<'t> {
             terminal,
             sessions: runtimes,
             focused,
-            last_focus: None,
             focus: Focus::default(),
             notifier,
             program_status,
             ctx,
-            slots,
             input: InputReader::new().context("watch terminal input")?,
-            warn_rx: bg.warn_rx,
-            warn_tx: bg.warn_tx,
-            models_fetched: bg.models_fetched,
-            waiting: SlotWaiters::default(),
+            warn_rx,
             stored_writes: TaskTracker::new(),
             cwd_lost: false,
-            _model_fetch_task: bg.task,
         })
     }
 
@@ -910,9 +624,6 @@ impl<'t> EventLoop<'t> {
                 Err(e) => break Err(e),
             }
             self.checkpoint_all();
-            for rt in &self.sessions {
-                rt.handles.publish_chat_settings(&rt.app);
-            }
             if dirty.take()
                 && let Err(e) = self.paint()
             {
@@ -920,16 +631,8 @@ impl<'t> EventLoop<'t> {
             }
 
             if let Some(i) = self.sessions.iter().position(|rt| {
-                rt.app.exit_request != ExitRequest::None
-                    && !rt.notifications.waiting_for_drain()
-                    && !rt.app.awaits_background(Instant::now())
+                rt.app.exit_request != ExitRequest::None && !rt.notifications.waiting_for_drain()
             }) {
-                // A result settling since the drain above both clears its
-                // receipt and wakes the session, so the wake is claimed after
-                // the read: its run goes first, and that run's drain exits.
-                if self.sessions[i].app.exits_on_done() {
-                    dirty |= self.start_woken_runs();
-                }
                 if self.sessions[i].app.exit_request != ExitRequest::None {
                     // A backgrounded session can finish an `exit_on_done` turn.
                     // Focus it so shutdown reports its exit code and id.
@@ -990,8 +693,6 @@ impl<'t> EventLoop<'t> {
             event = self.input.next() => event.map_or(Wake::InputGone, Wake::Input),
             () = decor_worker::wakes().woken() => Wake::Decor,
             Some(warning) = self.warn_rx.recv() => Wake::Warn(warning),
-            Some(landed) = self.slots.next_built() => Wake::SlotBuilt(landed),
-            () = self.models_fetched.notified() => Wake::ModelsDiscovered,
             wake = session_wake(&mut self.sessions) => wake,
         }
     }
@@ -1004,8 +705,6 @@ impl<'t> EventLoop<'t> {
             Wake::Agent(i, envelope) => self.handle_agent(i, envelope),
             Wake::Shell(i, event) => self.sessions[i].app.handle_shell_event(event),
             Wake::Warn(warning) => self.focused_app().flash(warning),
-            Wake::ModelsDiscovered => self.rebuild_models(),
-            Wake::SlotBuilt(landed) => self.land_slot(landed),
         }
         Ok(())
     }
@@ -1040,16 +739,6 @@ impl<'t> EventLoop<'t> {
     /// [`App::tick_background`].
     fn tick(&mut self) -> Dirty {
         let mut dirty = self.watch_cwd();
-        // A quit ends the whole process, so each session's double press
-        // counts the background tasks of all of them.
-        let running: usize = self
-            .sessions
-            .iter()
-            .map(|rt| rt.app.running_background_tasks().count())
-            .sum();
-        for rt in &mut self.sessions {
-            rt.app.background_elsewhere = running - rt.app.running_background_tasks().count();
-        }
         for (i, rt) in self.sessions.iter_mut().enumerate() {
             if i == self.focused {
                 dirty |= rt.app.tick();
@@ -1105,10 +794,6 @@ impl<'t> EventLoop<'t> {
             }
         }
 
-        dirty |= self.start_woken_runs();
-        for rt in &mut self.sessions {
-            rt.app.settle_stranded_parts();
-        }
         self.emit_notifications();
         self.emit_program_status();
         // An `exit_on_done` exit waits on `QueueDrained`; a dead agent loop
@@ -1176,49 +861,9 @@ impl<'t> EventLoop<'t> {
         }
     }
 
-    fn start_woken_runs(&mut self) -> Dirty {
-        let mut dirty = Dirty::NO;
-        for index in 0..self.sessions.len() {
-            if let Some(request) = self.sessions[index].app.take_requested_compact() {
-                self.sessions[index].app.mark_compacting();
-                self.queue_compact(index, request.instructions, CompactReason::Requested);
-                dirty = Dirty::YES;
-            }
-            let actions = self.sessions[index].app.start_woken_run();
-            dirty |= Dirty::from(!actions.is_empty());
-            self.dispatch(index, actions);
-        }
-        dirty
-    }
-
-    /// Pushes a compaction to the queue, so a mid-run request lands at the
-    /// run's next boundary instead of racing its history.
-    fn queue_compact(&mut self, idx: usize, instructions: Option<String>, reason: CompactReason) {
-        let rt = &mut self.sessions[idx];
-        rt.reset_run_notifications();
-        rt.handles.queue.push(QueueItem::Compact(Compaction {
-            run_id: rt.app.run_id,
-            instructions,
-            reason,
-            workflow: rt.app.state.workflow,
-        }));
-    }
-
     /// `List` replies from a background task (the scan can be slow); every
     /// other request is answered synchronously by the event loop, which owns
     /// the live runtimes.
-    /// The single place that removes a runtime: keeps `focused` pointing at
-    /// the same session afterwards. The focused runtime itself is never
-    /// removable, so `sessions` stays non-empty.
-    fn remove_runtime(&mut self, idx: usize) -> SessionRuntime {
-        debug_assert_ne!(idx, self.focused);
-        let rt = self.sessions.remove(idx);
-        if idx < self.focused {
-            self.focused -= 1;
-        }
-        rt
-    }
-
     /// The single place the focused tab changes. Keys held behind a key
     /// handler were typed at the keyboard, so they follow it to the new tab
     /// rather than replay into the one left behind. They keep waiting there:
@@ -1347,45 +992,16 @@ impl<'t> EventLoop<'t> {
         }
     }
 
-    /// The only writer of a runtime's model, so the cell the agent reads, the
-    /// app that draws and persists it and the per provider usage panel all move
-    /// together. Spread over callers, one of them always forgets a piece.
-    fn apply_model(&mut self, idx: usize, slot: Arc<ModelSlot>) {
-        let rt = &mut self.sessions[idx];
-        rt.app.state.update_model(&slot.model);
-        rt.app.usage_slot.store(None);
-        rt.slot.store(slot);
+    /// The one writer of a runtime's model. pi's host owns the request, so this moves the tab's own copy
+    /// (which is what the bar and the session file read) and leaves applying it to the driver.
+    fn apply_model(&mut self, idx: usize, model: &Model) {
+        self.sessions[idx].app.state.update_model(model);
     }
 
-    /// Discovery landed or a provider was re-authenticated. Invalidating alone
-    /// would leave the tabs on stale providers, so every session's spec builds
-    /// again, one build per spec, and [`Self::land_slot`] moves the tabs over.
-    fn rebuild_models(&mut self) {
-        self.slots.invalidate();
-        for rt in &self.sessions {
-            self.slots.request(&rt.app.state.model.spec());
-        }
-        self.waiting.restart(&mut self.slots);
-    }
-
-    fn respawn_agent(&mut self, idx: usize, history: Vec<Message>, reason: Respawn) {
-        let rt = &mut self.sessions[idx];
-        rt.reset_run_notifications();
-        rt.handles.respawn(
-            history,
-            &rt.slot,
-            self.ctx.config.clone(),
-            self.ctx.ui_config.tool_output_lines,
-            &mut rt.app,
-            reason,
-        );
-    }
-
-    /// The fork runs on the model of the session it came from, whose slot is
-    /// already built.
+    /// The fork runs on the model of the session it came from.
     fn open_fork(&mut self, idx: usize, open: OpenSession) {
-        let slot = self.sessions[idx].slot.load_full();
-        let fork = self.push_runtime(self.ctx.spawn_runtime(open, slot));
+        let model = self.sessions[idx].app.state.model.clone();
+        let fork = self.push_runtime(self.ctx.spawn_runtime(open, &model));
         self.set_focused(fork);
         let id = self.sessions[self.focused].id();
         pi_otel::emit::session_started(pi_otel::emit::START_FRESH, Some(&id.to_string()));
@@ -1395,48 +1011,17 @@ impl<'t> EventLoop<'t> {
 
     fn handle_action(&mut self, idx: usize, action: Action) {
         match action {
-            Action::SendMessage(input) => {
-                let rt = &mut self.sessions[idx];
-                rt.reset_run_notifications();
-                let mut input = *input;
-                prepend_preamble(&mut input.preamble, rt.app.shell.drain_results());
-                let run_id = rt.app.run_id;
-                rt.handles.queue.push(QueueItem::Message(QueuedInput {
-                    text: input.message.clone(),
-                    input,
-                    run_id,
-                    displayed: true,
-                }));
+            // Esc stopped the tab's own drawing in `App`, and the `abort` that stops the host belongs to the
+            // driver: it takes this run id and writes the command.
+            Action::CancelAgent { run_id: _ } => {
+                self.sessions[idx].notifications.reset();
             }
-            Action::CancelAgent { run_id } => {
-                let rt = &mut self.sessions[idx];
-                rt.notifications.reset();
-                rt.handles.cancel_run(run_id);
-            }
-            Action::CancelSubagent { tool_use_id } => {
-                self.sessions[idx]
-                    .handles
-                    .cancel_subagent(tool_use_id.clone());
-            }
-            Action::RestartAgent(history) => self.respawn_agent(idx, history, Respawn::Restart),
             Action::OpenFork(open) => self.open_fork(idx, *open),
-            Action::ChangeModel(spec) => self.change_model(spec, PickOrigin::Picker),
-            Action::RefreshProvider { slug } => self.refresh_provider(slug),
-            Action::AssignTier(spec, tier) => {
-                self.persist_tiers(model_registry::set(spec, tier));
-            }
-            Action::UnassignTier(spec, tier) => {
-                self.persist_tiers(model_registry::unset(&spec, tier));
-            }
-            Action::Compact(instructions) => {
-                self.queue_compact(idx, instructions, CompactReason::Manual);
-            }
-            Action::ToggleMcp(server_name, enabled) => {
-                self.sessions[idx].handles.send_mcp(McpCommand::Toggle {
-                    server: server_name,
-                    enabled,
-                });
-            }
+            Action::ChangeModel(spec) => self.change_model(spec),
+            Action::AssignTier(spec, tier) => self.set_tier(&spec, Some(tier)),
+            Action::UnassignTier(spec, _tier) => self.set_tier(&spec, None),
+            // `/compact` is one RPC command on the host's own history, which the driver writes.
+            Action::Compact(_instructions) => {}
             Action::ShellCommand {
                 id,
                 command,
@@ -1445,14 +1030,7 @@ impl<'t> EventLoop<'t> {
                 let rt = &mut self.sessions[idx];
                 let (trigger, cancel) = CancelToken::new();
                 rt.app.shell.add_trigger(trigger);
-                spawn_shell(
-                    command,
-                    id,
-                    visible,
-                    rt.shell_tx.clone(),
-                    cancel,
-                    self.ctx.config.clone(),
-                );
+                spawn_shell(command, id, visible, rt.shell_tx.clone(), cancel);
             }
             Action::OpenEditor(path) => {
                 self.open_editor(idx, &path);
@@ -1477,146 +1055,64 @@ impl<'t> EventLoop<'t> {
                     Err(e) => self.sessions[idx].app.flash(e),
                 }
             }
-            Action::Btw(question) => {
-                let slot = self.sessions[idx].slot.load_full();
-                self.sessions[idx].app.start_btw(
-                    question,
-                    Arc::clone(&slot.provider),
-                    slot.model.clone(),
-                );
-            }
             Action::Suspend => {
                 self.clear_program_status();
                 let _pause = self.input.pause();
                 terminal::suspend(self.terminal);
                 self.focus.on_resume();
             }
-            Action::RefreshModels => self.refresh_models(),
-            Action::RefreshUsage => self.refresh_usage(),
             Action::ManualExit => self.sessions[idx].notifications.on_manual_exit(),
         }
     }
 
-    fn wait_for_slot(&mut self, spec: String, wanted: Wanted) {
-        self.waiting.push(&mut self.slots, spec, wanted);
-        self.settle_waiters();
+    /// Hands a file to the user's editor and takes the terminal back afterwards. Only the plan goes here:
+    /// every other edit is the host's `edit` tool.
+    fn open_editor(&mut self, idx: usize, path: &std::path::Path) {
+        let result = {
+            let _pause = self.input.pause();
+            terminal::open_in_editor(path, self.terminal)
+        };
+        self.focus.on_resume();
+        if let Err(e) = result {
+            self.sessions[idx].app.flash(e);
+        }
     }
 
-    /// A slot that landed goes to whoever waits for it and to every tab on
-    /// its spec, which is how a rebuild reaches them. A tab that picked
-    /// another model in the meantime is on another spec and stays.
-    fn land_slot(&mut self, landed: Landed) {
-        let Some((spec, built)) = self.slots.land(landed) else {
+    /// A pick from the model picker. pi applies it with `set_model` — the driver's command — and the
+    /// client moves the tab in step so the bar, the session file and the next picker all agree.
+    fn change_model(&mut self, spec: String) {
+        let Some(model) = self
+            .ctx
+            .available_models
+            .load()
+            .as_ref()
+            .and_then(|list| list.find(&spec).cloned())
+        else {
+            // Nothing has told the client what this spec is: the catalogue arrives with the host's
+            // `get_available_models`, and a pick made before it lands has nothing to draw.
+            self.focused_app()
+                .flash(format!("unknown model: {spec} (no model list yet)"));
             return;
         };
-        let on_spec = |rt: &SessionRuntime| rt.app.state.model.spec() == spec;
-        match &built {
-            Ok(slot) => {
-                for idx in 0..self.sessions.len() {
-                    let rt = &self.sessions[idx];
-                    if on_spec(rt) && !Arc::ptr_eq(&rt.slot.load(), slot) {
-                        self.apply_model(idx, Arc::clone(slot));
-                    }
-                }
-            }
-            Err(error) if self.sessions.iter().any(on_spec) => {
-                warn!(%spec, %error, "keeping the previous model");
-            }
-            Err(_) => {}
-        }
-        self.waiting.landed(&spec, &built);
-        self.settle_waiters();
-    }
-
-    fn settle_waiters(&mut self) {
-        for (Waiter { spec, wanted, .. }, built) in self.waiting.take_ready() {
-            match (wanted, built) {
-                (Wanted::Pick(pick), Ok(slot)) => self.apply_pick(pick, spec, slot),
-                (Wanted::Pick(pick), Err(error)) => self.refuse_pick(pick.origin, error),
-            }
-        }
-        for rt in &mut self.sessions {
-            rt.app.picking = self.waiting.pending_pick(&rt.slot).map(str::to_owned);
-        }
-    }
-
-    fn change_model(&mut self, spec: String, origin: PickOrigin) {
-        let tab = Arc::downgrade(&self.sessions[self.focused].slot);
-        self.wait_for_slot(spec, Wanted::Pick(Pick { tab, origin }));
-    }
-
-    /// The one explicit pick, which is why it alone writes the last-used file.
-    /// Opening an old session must not change what the next `maki` starts on.
-    fn apply_pick(&mut self, pick: Pick, spec: String, slot: Arc<ModelSlot>) {
-        let Some(idx) = self
-            .sessions
-            .iter()
-            .position(|rt| Weak::ptr_eq(&Arc::downgrade(&rt.slot), &pick.tab))
-        else {
-            return self.refuse_pick(pick.origin, NOT_LIVE_ERR.to_owned());
-        };
-        let picked = slot.model.spec();
-        self.apply_model(idx, slot);
-        self.ctx
-            .picker_memory
-            .record_recent(&spec, &self.ctx.model_policy);
+        self.apply_model(self.focused, &model);
+        self.ctx.picker_memory.record_recent(&spec, &self.ctx.model_policy);
         self.ctx.storage_writer.persist(move |dir| {
-            persist_model(dir, &picked);
+            persist_model(dir, &spec);
             push_recent(dir, &spec);
         });
     }
 
-    fn refuse_pick(&mut self, origin: PickOrigin, error: String) {
-        match origin {
-            PickOrigin::Picker => self.focused_app().flash(error),
+    /// A model's role in the client's own picker. pi has no tiers on the wire, so this is memory only until
+    /// the client's config has a table to keep it in; the picker reads it back from the tab's model.
+    fn set_tier(&mut self, spec: &str, tier: Option<ModelTier>) {
+        let app = self.focused_app();
+        if app.state.model.spec() != spec {
+            return;
         }
-    }
-
-    fn refresh_models(&self) {
-        fetch_models(
-            Arc::clone(&self.ctx.available_models),
-            Arc::clone(&self.ctx.model_policy),
-            self.warn_tx.clone(),
-            Arc::clone(&self.models_fetched),
-        );
-    }
-
-    fn refresh_usage(&mut self) {
-        let rt = &self.sessions[self.focused];
-        let provider = Arc::clone(&rt.slot.load().provider);
-        let slot = Arc::clone(&rt.app.usage_slot);
-        slot.store(Some(Arc::new(UsageFetchState::Loading)));
-        tokio::spawn(async move {
-            let state = match provider.fetch_usage().await {
-                Ok(Some(usage)) => UsageFetchState::Ready(usage),
-                Ok(None) => UsageFetchState::Unsupported,
-                Err(e) => UsageFetchState::Error(e.user_message()),
-            };
-            slot.store(Some(Arc::new(state)));
-        });
-    }
-
-    /// Re-login rebuilds the provider for every tab on it, not just the focused
-    /// one. A tab the user has not looked at would otherwise keep using the
-    /// credentials that just failed.
-    fn refresh_provider(&mut self, slug: String) {
-        if self
-            .sessions
-            .iter()
-            .any(|rt| *rt.app.state.model.provider == *slug)
-        {
-            self.rebuild_models();
-        } else if let Some(default_model) =
-            pi_config::providers::builtin_provider(&slug).and_then(|b| b.default_model)
-        {
-            self.change_model(default_model.to_owned(), PickOrigin::Picker);
+        match tier {
+            Some(tier) => app.state.model.tier = tier,
+            None => app.state.model.tier = ModelTier::default(),
         }
-    }
-
-    fn persist_tiers(&self, overrides: BTreeMap<ModelTier, String>) {
-        self.ctx
-            .storage_writer
-            .persist(move |dir| model_registry::persist_overrides(dir, &overrides));
     }
 
     async fn shutdown(mut self) -> ShutdownReport {
@@ -1632,37 +1128,24 @@ impl<'t> EventLoop<'t> {
             self.clear_program_status();
         }
         let session_end_ms = lap();
-        if let Some(ref h) = self.ctx.mcp_handle {
-            mcp::kill_process_groups(&h.reader().load().pids);
-        }
-        for rt in &self.sessions {
-            rt.handles.cancel_all();
-        }
-        let kill_mcp_ms = lap();
         let mut tabs = Vec::with_capacity(self.sessions.len());
-        let mut mailboxes = Vec::with_capacity(self.sessions.len());
         let mut agent_tasks = Vec::with_capacity(self.sessions.len());
         for rt in self.sessions.drain(..) {
             let SessionRuntime {
                 mut app, handles, ..
             } = rt;
             app.checkpoint_now();
-            // `app` drops at the end of this iteration, closing the
-            // channels the agent loop waits on, so `join_all` can finish.
+            // `app` drops at the end of this iteration, closing the channels the driver's task will wait on,
+            // so `join_all` can finish.
             tabs.push(OpenSession {
                 session: Arc::unwrap_or_clone(app.state.session),
                 claim: app.state.claim,
             });
-            mailboxes.push(handles.mailbox().clone());
             agent_tasks.push(handles.into_task());
         }
         let save_sessions_ms = lap();
         crate::agent::join_all(agent_tasks, AGENT_SHUTDOWN_TIMEOUT).await;
         let join_agents_ms = lap();
-        if let Some(ref h) = self.ctx.mcp_handle {
-            h.shutdown().await;
-        }
-        let mcp_shutdown_ms = lap();
         let unsaved = match Arc::try_unwrap(self.ctx.storage_writer) {
             Ok(writer) => writer.shutdown(AGENT_SHUTDOWN_TIMEOUT).await,
             Err(_) => {
@@ -1680,10 +1163,8 @@ impl<'t> EventLoop<'t> {
         let storage_drain_ms = lap();
         info!(
             session_end_ms,
-            kill_mcp_ms,
             save_sessions_ms,
             join_agents_ms,
-            mcp_shutdown_ms,
             storage_drain_ms,
             total_ms = started.elapsed().as_millis() as u64,
             "ui shutdown phases"
@@ -1693,7 +1174,6 @@ impl<'t> EventLoop<'t> {
             tabs,
             focused: self.focused,
             unsaved,
-            mailboxes,
         }
     }
 }

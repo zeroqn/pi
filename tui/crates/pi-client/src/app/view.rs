@@ -17,7 +17,6 @@ use ratatui::widgets::{Block, Borders, Widget};
 
 use super::{App, KeyboardOwner};
 
-const PICKING_ARROW: &str = " → ";
 
 /// A tab without an input box, a finished task's or a moved call's, has
 /// only this hint to say how to get out and where to stop it.
@@ -60,11 +59,9 @@ impl App {
             | KeyboardOwner::RewindPicker
             | KeyboardOwner::ThemePicker
             | KeyboardOwner::ModelPicker => picker,
-            KeyboardOwner::Alert
-            | KeyboardOwner::Help
-            | KeyboardOwner::Usage
-            | KeyboardOwner::Btw
-            | KeyboardOwner::Queue => None,
+            KeyboardOwner::Alert | KeyboardOwner::Help | KeyboardOwner::Usage | KeyboardOwner::Queue => {
+                None
+            }
         }
     }
 
@@ -279,10 +276,6 @@ impl App {
         mut overlay_rect: Rect,
     ) -> Rect {
         let full = frame.area();
-        let r = self.btw_modal.view(frame, full);
-        if r.width > 0 {
-            overlay_rect = r;
-        }
         let r = self.help_modal.view(frame, full);
         if r.width > 0 {
             overlay_rect = r;
@@ -294,8 +287,6 @@ impl App {
                 total_list_cost: self.state.subsidised_list_cost,
                 by_model: self.state.session.usage_by_model(),
                 model: &self.state.model,
-                fast: self.state.fast,
-                clock_format: self.ui_config.clock_format,
             };
             let r = self.usage_modal.view(frame, full, &ctx);
             if r.width > 0 {
@@ -312,43 +303,41 @@ impl App {
     fn render_status_bar(&mut self, frame: &mut Frame, status_area: Rect, render_chat: usize) {
         let chat = &self.chats[render_chat];
         let chat_name = (self.chats.len() > 1).then_some(chat.name.as_str());
-        // Only the session's model is at hand here, and a subagent may run on
-        // another, so a subagent's options are shown as stored.
+        // Only the session's model is at hand here, and a stored subagent's tab may name another, so a
+        // subagent's options are shown as stored.
         let opts = chat.opts.unwrap_or(RequestOptions {
             thinking: self.state.thinking.shown(&self.state.model),
-            fast: self.state.fast,
         });
         let (mode_label, mode_style) = self.mode_label();
-        let picking = self
-            .picking
-            .as_ref()
-            .filter(|_| chat.model_id.is_none())
-            .map(|picked| format!("{}{PICKING_ARROW}{picked}", self.state.session.model));
         let ctx = StatusBarContext {
             status: &self.status,
             motion: self.status_motion(),
             mode_label,
             mode_style,
-            model_id: picking
-                .as_deref()
-                .or(chat.model_id.as_deref())
-                .unwrap_or(&self.state.session.model),
+            model_id: chat.model_id.as_deref().unwrap_or(&self.state.session.model),
             stats: UsageStats {
                 global_cost: self.state.cost,
                 context_size: chat.context_size,
                 cost: chat.cost,
                 list_cost: chat.list_cost,
-                subsidy_source: self.state.model.subsidised_by.clone(),
+                // pi sends one price per model and no subsidy source, so there is no reference figure to
+                // attribute; a flat-subscription turn arrives priced at zero instead.
+                subsidy_source: None,
                 context_window: self.state.model.context_window,
                 show_global: self.chats.len() > 1,
             },
             auto_scroll: chat.auto_scroll(),
             chat_name,
-            thinking_label: opts.thinking.status_label(),
-            fast: opts.fast,
-            workflow: self.state.workflow,
+            thinking_label: opts
+                .thinking
+                .status_label()
+                .map(std::borrow::Cow::Owned),
+            // Fast mode and workflow mode were maki's agent asking for a different request shape and tool
+            // set; pi's wire has neither, so the bar never advertises them.
+            fast: false,
+            workflow: false,
             restricted: self.trust.question().is_some(),
-            yolo: self.permissions.is_yolo(),
+            yolo: false,
         };
         self.status_bar.view(frame, status_area, &ctx);
     }

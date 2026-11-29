@@ -1,13 +1,10 @@
 //! A bench links this crate from outside, so the few private items it needs
 //! to build an `App` and drive its input get a public door here.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pi_agent::McpSnapshotReader;
-use pi_agent::permissions::PermissionManager;
-use pi_config::{PermissionsConfig, ProjectConfig, UiConfig};
-use pi_providers::{Model, ModelTier};
+use pi_config::UiConfig;
+use pi_providers::{Model, ModelPricing, ModelTier};
 use pi_storage::StateDir;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -29,34 +26,43 @@ const GHOST: &str = "ghost";
 const STYLE: &str = "bold";
 const LANG: &str = "rust";
 const INSTANT_REVEAL: u64 = 0;
+const MODEL_ID: &str = "bench-model";
+const CONTEXT_WINDOW: u32 = 200_000;
+const MAX_TOKENS: u32 = 8_192;
 
-/// No MCP and no agent, so the numbers are the UI's own work. The
-/// model is a tier default rather than a named one, so the bench keeps
-/// building after the catalogue drops a model. {storage} should be a scratch
-/// dir, because the fresh session takes a claim in it.
+/// No host and no driver, so the numbers are the UI's own work. The model is a stand-in with the wire's
+/// shape — the bench renders, it never asks the host what a model costs. {storage} should be a scratch dir,
+/// because the fresh session takes a claim in it.
 pub fn app(storage: StateDir) -> App {
-    let model = Model::from_tier(PROVIDER, ModelTier::Medium).expect("provider has a default");
+    let model = bench_model();
     let tab = OpenSession::fresh(&model.spec(), CWD, &storage);
     let writer = Arc::new(StorageWriter::new(storage.clone(), unbounded_channel().0));
-    let permissions = Arc::new(PermissionManager::new(
-        PermissionsConfig::default(),
-        PathBuf::from(CWD),
-        ProjectConfig::discover(Path::new(CWD)),
-        Arc::default(),
-    ));
     App::new(
         &model,
         tab,
         storage,
         Arc::default(),
         Arc::default(),
-        McpSnapshotReader::empty(),
         writer,
         UiConfig::default(),
         INPUT_HISTORY_SIZE,
-        permissions,
         Arc::from([]),
     )
+}
+
+fn bench_model() -> Model {
+    Model {
+        provider: PROVIDER.into(),
+        id: MODEL_ID.into(),
+        name: MODEL_ID.into(),
+        api: None,
+        context_window: CONTEXT_WINDOW,
+        max_tokens: MAX_TOKENS,
+        pricing: ModelPricing::default(),
+        input: vec![pi_providers::model::InputModality::Text],
+        reasoning: false,
+        tier: ModelTier::Medium,
+    }
 }
 
 pub fn input_value(app: &App) -> &str {

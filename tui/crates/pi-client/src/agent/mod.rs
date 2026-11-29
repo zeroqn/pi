@@ -1,239 +1,64 @@
-mod agent_loop;
-pub(crate) mod model_slots;
-mod run_cancels;
-pub(crate) mod shared_queue;
+//! The client half of the driver boundary.
+//!
+//! A tab does not run an agent. pi's agent is a child process spoken to over `pi --mode rpc`, so what the
+//! render side needs from it is one channel pair plus a task handle: envelopes arrive on `agent_rx`, the
+//! driver writes on `agent_tx`, and [`join_all`] waits the tasks out at shutdown.
+//!
+//! **The task that writes into `agent_tx` does not exist yet.** It is the RPC driver — one host process per
+//! tab, its JSONL framing, its translation into [`Envelope`] — and until it lands nothing writes there, so
+//! a tab today shows its stored transcript and streams nothing. [`AgentHandles::detached`] is what stands a
+//! tab up in that meantime; `agent_rx` is the channel the driver's events will arrive on, and `agent_tx` is
+//! the sender it will be handed.
+//!
+//! What is deliberately absent, and must not be added back: maki's agent loop, its seed and params, the
+//! shared queue the loop drained, the model slots it was respawned onto, its session mailbox and its run
+//! cancels. All of them were the in-process agent, and pi answers every one of them either on the wire
+//! (`prompt`/`steer`/`follow_up`, `abort`, `set_model`) or not at all.
 
-use std::mem;
-use std::sync::Arc;
 use std::time::Duration;
 
-use arc_swap::ArcSwap;
-use pi_agent::mcp::McpSession;
-use pi_agent::permissions::PermissionManager;
-use pi_agent::session::Resumed;
-use pi_agent::{
-    AgentConfig, AgentSeed, CancelMap, Envelope, HistorySnapshot, HostPrompt, McpCommand,
-    McpConfigErrors, McpHandle, McpSnapshotReader, SessionMailbox, SharedMessages, ToolOutputLines,
-};
-use pi_config::ModelPolicy;
-use pi_storage::id::SessionRef;
-use tokio::sync::mpsc::UnboundedReceiver;
-use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::mpsc::unbounded_channel;
-
-use self::run_cancels::RunCancels;
-use pi_providers::{Message, Timeouts};
+use pi_agent::Envelope;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::task::AbortOnDropHandle;
 use tracing::{info, warn};
 
-use crate::app::App;
-
-use self::agent_loop::{AgentLoop, LoopEnds};
-pub(crate) use self::model_slots::ModelSlots;
-pub(crate) use self::shared_queue::{QueueSender, QueuedMessage};
-pub(crate) use pi_agent::ModelSlot;
-
-/// Why a tab's agent loop is replaced.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Respawn {
-    /// The tab's own session moved on (rewind, `/new`). Its meta lags behind
-    /// the mailbox then, so the receipts it lists are not lost work.
-    Restart,
-    /// A stored session was loaded into the tab. The receipts it left
-    /// unanswered come back as lost notices, ahead of its restored queue.
-    Load,
-}
-
-/// What every loop a tab spawns shares: MCP is started once by the event
-/// loop and shut down at exit, so a respawn hands these on as they are.
-#[derive(Clone)]
-pub(crate) struct AgentDeps {
-    pub(crate) mcp_handle: Option<McpHandle>,
-    pub(crate) mcp_config_errors: McpConfigErrors,
-    pub(crate) timeouts: Timeouts,
-    pub(crate) model_policy: Arc<ModelPolicy>,
-    /// Main agent only, so it stays off [`AgentSeed`], which subagents see.
-    pub(crate) host_prompt: Arc<HostPrompt>,
-}
-
-impl AgentDeps {
-    fn seed(
-        &self,
-        resumed: &Resumed,
-        model_slot: &Arc<ArcSwap<ModelSlot>>,
-        config: AgentConfig,
-        tool_output_lines: ToolOutputLines,
-        permissions: &Arc<PermissionManager>,
-    ) -> AgentSeed {
-        let mcp = self
-            .mcp_handle
-            .clone()
-            .map(|handle| McpSession::new(handle, &resumed.history));
-        AgentSeed::new(
-            resumed.id.clone(),
-            Arc::clone(model_slot),
-            config,
-            tool_output_lines,
-            Arc::clone(permissions),
-            mcp,
-            self.timeouts,
-            Arc::clone(&self.model_policy),
-        )
-    }
-}
-
-/// Input channels (`answer_tx`, `queue`) are per-agent, so an old loop can
-/// never steal new input. The output channel (`agent_tx`/`agent_rx`) is
-/// per-tab: `respawn` reuses it, so anyone still holding a sender (a Lua
-/// restore reply, a click, an old agent winding down) can always deliver.
-/// Stale events are filtered by `run_id`, not by killing the channel.
+/// One tab's event channel and the task behind it.
+///
+/// The output channel is per-tab and survives whatever serves it, so anyone still holding a sender can
+/// always deliver; stale events are filtered by `run_id`, not by closing the channel.
 pub(crate) struct AgentHandles {
     pub(crate) agent_rx: UnboundedReceiver<Envelope>,
     pub(crate) agent_tx: UnboundedSender<Envelope>,
-    pub(crate) answer_tx: UnboundedSender<String>,
-    pub(crate) history: SharedMessages,
-    pub(crate) deps: AgentDeps,
-    pub(crate) queue: QueueSender,
-    cancels: Arc<RunCancels>,
-    subagent_cancels: Arc<CancelMap<String>>,
-    mailbox: SessionMailbox,
     task: AbortOnDropHandle<()>,
 }
 
 impl AgentHandles {
-    /// Only the agent loop task lives here, see [`AgentDeps`].
-    pub(crate) fn spawn(
-        model_slot: &Arc<ArcSwap<ModelSlot>>,
-        resumed: Resumed,
-        config: AgentConfig,
-        tool_output_lines: ToolOutputLines,
-        permissions: &Arc<PermissionManager>,
-        deps: AgentDeps,
-    ) -> Self {
-        let seed = deps.seed(&resumed, model_slot, config, tool_output_lines, permissions);
-        spawn_agent_internal(unbounded_channel(), seed, resumed, deps, false)
-    }
-
-    pub(crate) fn mcp_reader(&self) -> McpSnapshotReader {
-        self.deps
-            .mcp_handle
-            .as_ref()
-            .map(McpHandle::reader)
-            .unwrap_or_else(McpSnapshotReader::empty)
-    }
-
-    pub(crate) fn apply_to_app(&self, app: &mut App) {
-        app.answer_tx = Some(self.answer_tx.clone());
-        app.mailbox = Some(self.mailbox.clone());
-        app.shared_history = Some(Arc::clone(&self.history));
-        app.queue.set_shared(self.queue.clone());
-        self.publish_chat_settings(app);
-    }
-
-    /// Background subagents read the chat's mode and thinking from the seed. A
-    /// fresh loop gets them right away, before any monitor can look. The event
-    /// loop then sends them again on every pass, so code that changes a
-    /// setting never has to remember to.
-    pub(crate) fn publish_chat_settings(&self, app: &App) {
-        if let Some(seed) = self.mailbox.seed() {
-            seed.set_chat_settings(app.request_options(), &app.agent_mode());
+    /// A tab with no driver behind it yet.
+    ///
+    /// The channels are real, so `agent_rx` can be polled and `agent_tx` handed to the driver when it
+    /// exists; the task is already finished, so shutdown has nothing to wait for and nothing to kill.
+    pub(crate) fn detached() -> Self {
+        let (agent_tx, agent_rx) = unbounded_channel();
+        Self {
+            agent_rx,
+            agent_tx,
+            task: AbortOnDropHandle::new(tokio::spawn(async {})),
         }
-    }
-
-    /// Esc: stops {run_id} and everything queued behind it.
-    pub(crate) fn cancel_run(&self, run_id: u64) {
-        self.cancels.cancel(run_id);
-    }
-
-    pub(crate) fn cancel_subagent(&self, tool_use_id: String) {
-        self.subagent_cancels.cancel(tool_use_id);
-    }
-
-    /// Respawn or shutdown: this loop is done, whatever it was in the middle of.
-    pub(crate) fn cancel_all(&self) {
-        self.cancels.cancel_all();
-        self.subagent_cancels.cancel_all();
-    }
-
-    pub(crate) fn send_mcp(&self, cmd: McpCommand) {
-        if let Some(ref h) = self.deps.mcp_handle {
-            h.send(cmd);
-        }
-    }
-
-    pub(crate) fn mailbox(&self) -> &SessionMailbox {
-        &self.mailbox
-    }
-
-    /// The new loop runs under the app's permissions and Lua handle.
-    pub(crate) fn respawn(
-        &mut self,
-        history: Vec<Message>,
-        model_slot: &Arc<ArcSwap<ModelSlot>>,
-        config: AgentConfig,
-        tool_output_lines: ToolOutputLines,
-        app: &mut App,
-        reason: Respawn,
-    ) {
-        // The output channel survives the respawn, so this bump is the only
-        // thing that makes the old loop's in-flight envelopes stale. It lives
-        // here so no caller can respawn without it.
-        app.run_id += 1;
-        let resumed = Resumed {
-            id: SessionRef::from(app.state.session.id),
-            history,
-            // A respawn carries the app's last reported count across, so
-            // the next request is not left guessing at its own prompt.
-            context_size: app.state.context_size,
-            frame: app.state.session.frame().cloned(),
-            session: None,
-        };
-        let seed = self.deps.seed(
-            &resumed,
-            model_slot,
-            config,
-            tool_output_lines,
-            &app.permissions,
-        );
-        let new = spawn_agent_internal(
-            (
-                self.agent_tx.clone(),
-                mem::replace(&mut self.agent_rx, unbounded_channel().1),
-            ),
-            seed,
-            resumed,
-            self.deps.clone(),
-            true,
-        );
-        let old = mem::replace(self, new);
-        // Repoint the app at the new queue before dropping `old`, otherwise the app keeps
-        // the last old `QueueSender` alive and the old loop parks on its notify receiver forever.
-        self.apply_to_app(app);
-        // The first restored prompt can start a run at once, and that run
-        // has to drain the lost notices with it.
-        if reason == Respawn::Load {
-            app.restore_lost_background();
-        }
-        app.flush_restored_queue();
-        old.cancel_all();
     }
 
     pub(crate) fn is_finished(&self) -> bool {
         self.task.is_finished()
     }
 
-    /// Hand back the agent task, dropping every channel so the loop can
-    /// wind down. The caller sends `CancelAll` first and then awaits all
-    /// tabs at once via [`join_all`] instead of paying a serial timeout
-    /// per tab.
+    /// Hand back the task, dropping every channel so the loop can wind down. The caller awaits all tabs at
+    /// once via [`join_all`] instead of paying a serial timeout per tab.
     pub(crate) fn into_task(self) -> AbortOnDropHandle<()> {
         self.task
     }
 }
 
-/// Wait for every agent task under one shared timeout, not one per task. A
-/// task that panicked was logged when it did, and the shutdown after this
-/// still has to run, so it only ends its own wait.
+/// Wait for every agent task under one shared timeout, not one per task. A task that panicked was logged
+/// when it did, and the shutdown after this still has to run, so it only ends its own wait.
 pub(crate) async fn join_all(tasks: Vec<AbortOnDropHandle<()>>, timeout: Duration) {
     info!(
         count = tasks.len(),
@@ -251,62 +76,3 @@ pub(crate) async fn join_all(tasks: Vec<AbortOnDropHandle<()>>, timeout: Duratio
         warn!("agents did not finish within {timeout:?}, forcing shutdown");
     }
 }
-
-fn spawn_agent_internal(
-    (agent_tx, agent_rx): (UnboundedSender<Envelope>, UnboundedReceiver<Envelope>),
-    seed: AgentSeed,
-    resumed: Resumed,
-    deps: AgentDeps,
-    reload_auth: bool,
-) -> AgentHandles {
-    let (answer_tx, answer_rx) = unbounded_channel::<String>();
-    let (queue_tx, queue_rx, notify_rx) = shared_queue::queue();
-    // Seeded empty because `AgentLoop::new` below publishes the real snapshot
-    // synchronously, before any handle escapes.
-    let shared_history: SharedMessages =
-        Arc::new(ArcSwap::from_pointee(HistorySnapshot::default()));
-    pi_agent::agent::publish_live_history(resumed.id.id(), &shared_history);
-    let cancels = RunCancels::new();
-    let subagent_cancels: Arc<CancelMap<String>> = Arc::new(CancelMap::new());
-    let mailbox = SessionMailbox::register(resumed.id.id());
-
-    let provider = Arc::clone(&seed.model_slot.load().provider);
-
-    let agent_loop = AgentLoop::new(
-        seed,
-        resumed,
-        LoopEnds {
-            shared_history: Arc::clone(&shared_history),
-            agent_tx: agent_tx.clone(),
-            answer_rx,
-            queue: Arc::new(queue_rx),
-            notify_rx,
-            cancels: Arc::clone(&cancels),
-            mailbox: mailbox.clone(),
-            subagent_cancels: Arc::clone(&subagent_cancels),
-        },
-        Arc::clone(&deps.host_prompt),
-    );
-    let task = AbortOnDropHandle::new(tokio::spawn(async move {
-        // A loop respawned after a login runs on the new credentials from
-        // its first request on.
-        if reload_auth && let Err(e) = provider.reload_auth().await {
-            warn!(error = %e, "failed to reload auth, continuing with existing credentials");
-        }
-        agent_loop.run().await;
-    }));
-
-    AgentHandles {
-        agent_rx,
-        agent_tx,
-        answer_tx,
-        history: shared_history,
-        deps,
-        queue: queue_tx,
-        cancels,
-        subagent_cancels,
-        mailbox,
-        task,
-    }
-}
-

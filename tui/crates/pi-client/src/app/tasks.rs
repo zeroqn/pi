@@ -8,7 +8,6 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pi_agent::SessionMailbox;
 use pi_agent::tools::MAIN_TASK_ID;
 use pi_storage::id::MakiId;
 use serde::Serialize;
@@ -16,7 +15,7 @@ use strum::IntoStaticStr;
 
 use crate::app::{App, MAIN_CHAT};
 use crate::chat::{CANCELLED_TEXT, Chat, DONE_TEXT, ERROR_TEXT, LOST_TEXT};
-use crate::components::{Action, BackgroundOutcome, DisplayRole};
+use crate::components::{BackgroundOutcome, DisplayRole};
 
 /// Nothing can be moved off a turn any more: a move asked the plugin host
 /// for a hook, and the plugin seam is gone.
@@ -219,40 +218,6 @@ pub(crate) fn count_phrase(count: usize, one: &str, many_suffix: &str) -> String
 }
 
 impl App {
-    /// A subagent whose call moved on becomes a task of {plugin}. Off the
-    /// turn's `chat_index`, neither the turn's end nor Esc in the main chat
-    /// sweeps it, and it keeps working. A chat that has an owner keeps it, so
-    /// the receipt and the subagent's first plugin event adopt in either
-    /// order.
-    ///
-    /// A move racing Esc is adopted after the turn's sweep ended the chat and
-    /// let go of it. Its own result waits for the adoption, see `deliver`, so
-    /// an ending on a chat the turn no longer holds is the sweep's alone, and
-    /// it is taken back.
-    pub(super) fn adopt_subagent(&mut self, idx: usize, plugin: &Arc<str>) {
-        let chat = &mut self.chats[idx];
-        if idx == MAIN_CHAT || chat.plugin.is_some() {
-            return;
-        }
-        chat.plugin = Some(Arc::clone(plugin));
-        let on_turn = chat
-            .task_id()
-            .is_some_and(|id| self.chat_index.remove(&**id).is_some());
-        if !on_turn {
-            chat.reopen();
-        }
-    }
-
-    /// The plugin a task answers to, for an event that came the run's way.
-    /// A subagent still on the turn is in `chat_index`, which spares the walk.
-    pub(super) fn task_plugin(&self, id: &str) -> Option<Arc<str>> {
-        if self.chat_index.contains_key(id) {
-            return None;
-        }
-        let idx = self.chat_of_task(id).ok()?;
-        self.chats[idx].plugin.clone()
-    }
-
     /// The tasks quitting, `/new` or a rewind would end, as opposed to the
     /// tool tasks a turn owns. Counted the way `/tasks` lists them.
     pub(crate) fn running_background_tasks(&self) -> impl Iterator<Item = &Chat> {
@@ -261,24 +226,6 @@ impl App {
                 && chat.task_status() == TaskStatus::Working
                 && !self.is_wrapper(chat)
         })
-    }
-
-    /// What the agent still waits on, counted the way `/tasks` lists it. Only
-    /// receipts the model holds count, since a plugin's own sessions wake
-    /// nobody. A moved batch is its running parts, and a receipt with no tab,
-    /// like a moved `bash`, is still one.
-    pub(crate) fn awaited_tasks(&self) -> usize {
-        self.live_mailbox()
-            .map(SessionMailbox::outstanding_receipts)
-            .unwrap_or_default()
-            .iter()
-            .map(|receipt| {
-                self.running_background_tasks()
-                    .filter(|task| task.receipt().is_some_and(|call| **call == **receipt))
-                    .count()
-                    .max(1)
-            })
-            .sum()
     }
 
     /// One rule decides what `/tasks` lists and what every count counts, so
@@ -347,27 +294,19 @@ impl App {
         Ok(())
     }
 
-    /// A tool task can be stopped only while its turn still routes to it. A
-    /// plugin task can be stopped any time it is alive, idle included.
-    pub(crate) fn stop_task(&mut self, id: &str) -> Result<Action, String> {
+    /// Stops a task's tab: the transcript is marked cancelled and nothing is left waiting on it. A live
+    /// run of the task belongs to its own pi session, so the abort that stops it there is the driver's
+    /// command; this side only stops drawing it as working.
+    pub(crate) fn stop_task(&mut self, id: &str) -> Result<(), String> {
         let idx = self.chat_of_task(id)?;
         if idx == 0 {
             return Err(MAIN_STOP_ERR.to_owned());
         }
-        let chat = &mut self.chats[idx];
-        let live = !chat.is_finished();
-        let action = match &chat.plugin {
-            Some(plugin) if live => Action::CancelPluginTask {
-                id: id.to_owned(),
-                plugin: Arc::clone(plugin),
-            },
-            None if live && self.chat_index.get(id) == Some(&idx) => Action::CancelSubagent {
-                tool_use_id: id.to_owned(),
-            },
-            _ => return Err(format!("{NOT_RUNNING_ERR}{id}")),
-        };
+        if self.chats[idx].is_finished() {
+            return Err(format!("{NOT_RUNNING_ERR}{id}"));
+        }
         self.end_task(id, BackgroundOutcome::Cancelled);
-        Ok(action)
+        Ok(())
     }
 
     /// Ends task `id` before its final result, if one ever comes. The user or
@@ -392,11 +331,7 @@ impl App {
     /// The picker sends the session its row came from. By the time the stop
     /// lands the user may have switched to another session, where the same
     /// task id can name a different task.
-    pub(crate) fn stop_task_in_session(
-        &mut self,
-        id: &str,
-        session: &str,
-    ) -> Result<Action, String> {
+    pub(crate) fn stop_task_in_session(&mut self, id: &str, session: &str) -> Result<(), String> {
         if self.state.session.id.to_string() != session {
             return Err(format!("{SESSION_CHANGED_ERR}{session}"));
         }

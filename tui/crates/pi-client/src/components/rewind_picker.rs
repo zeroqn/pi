@@ -97,10 +97,15 @@ impl RewindPicker {
                 continue;
             }
             let sent_from = updates_from.take().unwrap_or(msg_idx);
-            if !matches!(msg.role, Role::User) || msg.is_from_host() {
+            if !matches!(msg.role, Role::User) || msg.is_observation() || msg.is_context_update() {
                 continue;
             }
-            let Some(full_text) = msg.user_text() else {
+            // The prompt a rewind puts back is what the user typed, not what the model was handed when the
+            // two differ; `Some("")` marks a message the transcript never shows.
+            if msg.display_text.as_deref() == Some("") {
+                continue;
+            }
+            let Some(full_text) = msg.display_text.as_deref().or_else(|| msg.user_text()) else {
                 continue;
             };
             turn_num += 1;
@@ -226,7 +231,7 @@ mod tests {
     use crate::components::buffer_text;
     use crossterm::event::KeyModifiers;
     use pi_agent::USER_CANCEL_MARKER;
-    use pi_providers::ContentBlock;
+    use pi_providers::{ContentBlock, MessageKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use test_case::test_case;
@@ -323,7 +328,10 @@ mod tests {
     }
 
     fn context_update() -> Message {
-        Message::context_update("plan mode".into(), Default::default())
+        Message {
+            kind: MessageKind::ContextUpdate,
+            ..Message::user("plan mode".into())
+        }
     }
 
     /// Left behind, an update would sit in front of whatever is sent next,

@@ -1062,7 +1062,7 @@ impl Driver {
             .push_back((version, self.buffer.value().to_owned(), self.atoms.clone()));
         for (old, text, _) in &self.history {
             let changes = self.buffer.changes_since(*old).expect("a recent version");
-            let Some(edit) = edit_since(changes.iter()) else {
+            let Some(edit) = edit_since(changes) else {
                 continue;
             };
             let now = self.buffer.value();

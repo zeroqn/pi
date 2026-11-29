@@ -5,67 +5,28 @@ use pi_storage::input_history::InputHistory;
 use pi_storage::paths;
 
 use super::{
-    AGENT_BUSY_MSG, App, BTW_USAGE_MSG, COMMAND_DEPTH_MSG, EXIT_COMMAND, FAST_OFF_MSG, FAST_ON_MSG,
-    FAST_PENDING_MSG, MAX_COMMAND_DEPTH, MCP_CONFIG_HINT_MSG, PROVIDER_LOGIN_HINT_MSG, QueuedMessage,
-    UNKNOWN_COMMAND_PREFIX, WORKFLOW_OFF_MSG, WORKFLOW_ON_MSG, YOLO_OFF_MSG, YOLO_ON_MSG,
+    App, EXIT_COMMAND, FAST_HINT_MSG, MCP_CONFIG_HINT_MSG, PROVIDER_LOGIN_HINT_MSG, QueuedMessage,
+    UNKNOWN_COMMAND_PREFIX, YOLO_HINT_MSG,
 };
 use crate::components::command::ParsedCommand;
 use crate::components::command::BuiltinAction;
-use crate::components::{Action, Status};
+use crate::components::Action;
 
 impl App {
-    /// Splits a command line into the name and args the input bar would hand
-    /// over, leading slash optional. `Err` means nothing ran at all.
-    pub(crate) fn run_cmdline(&mut self, cmdline: &str, depth: u8) -> Result<Vec<Action>, String> {
-        if depth > MAX_COMMAND_DEPTH {
-            return Err(COMMAND_DEPTH_MSG.to_string());
-        }
-        let trimmed = cmdline.trim();
-        let (name, args) = trimmed
-            .split_once(char::is_whitespace)
-            .unwrap_or((trimmed, ""));
-        Ok(self.execute_command(
-            ParsedCommand {
-                name: format!("/{}", name.trim_start_matches('/')),
-                args: args.trim().to_string(),
-                bang: false,
-            },
-            depth,
-        ))
-    }
-
-    /// {depth} is the `maki.api.run_command` hop count, forwarded to a Lua
-    /// handler so an alias cycle keeps counting. 0 when the user typed it.
-    pub(super) fn execute_command(&mut self, cmd: ParsedCommand, depth: u8) -> Vec<Action> {
+    pub(super) fn execute_command(&mut self, cmd: ParsedCommand) -> Vec<Action> {
         match cmd.name.as_str() {
             "/compact" => {
                 let instructions = (!cmd.args.is_empty()).then(|| cmd.args.clone());
-                if self.status == Status::Streaming {
-                    self.queue_compact(instructions);
-                    return vec![];
-                }
-                self.mark_compacting();
+                // Compaction rewrites the host's history, so the request is an RPC command (`compact`) and
+                // the action names it; the status stays idle because no turn runs until the host answers.
                 vec![Action::Compact(instructions)]
             }
             "/help" => self.run_builtin(BuiltinAction::Help),
             "/usage" => {
                 self.toggle_prompt(self.usage_modal.is_open(), |app| app.usage_modal.toggle());
-                if self.usage_modal.is_open() {
-                    vec![Action::RefreshUsage]
-                } else {
-                    vec![]
-                }
+                vec![]
             }
-            "/btw" => {
-                let question = cmd.args.trim().to_string();
-                if question.is_empty() {
-                    self.flash(BTW_USAGE_MSG.into());
-                    vec![]
-                } else {
-                    vec![Action::Btw(question)]
-                }
-            }
-            "/new" => self.start_new_session(cmd.bang),
+            "/new" => self.start_new_session(),
             "/fork" => self.fork_session(),
             "/queue" => {
                 self.queue.set_focus();
@@ -85,84 +46,23 @@ impl App {
                 vec![]
             }
             "/cd" => self.cmd_cd(&cmd.args),
+            // Both toggles were maki's own agent asking for a different request or a different tool set.
+            // pi's wire carries neither, so the commands keep their names as an answer rather than
+            // vanishing from the palette.
             "/yolo" => {
-                let enabled = self.permissions.toggle_yolo();
-                let msg = if enabled { YOLO_ON_MSG } else { YOLO_OFF_MSG };
-                self.flash(msg.into());
+                self.flash(YOLO_HINT_MSG.into());
                 vec![]
             }
             "/fast" => {
-                match self.set_fast(!self.state.fast_intent()) {
-                    Ok(()) => self.flash(
-                        if self.state.pending_fast {
-                            FAST_PENDING_MSG
-                        } else if self.state.fast {
-                            FAST_ON_MSG
-                        } else {
-                            FAST_OFF_MSG
-                        }
-                        .into(),
-                    ),
-                    Err(msg) => self.flash(msg),
-                }
-                vec![]
-            }
-            "/workflow" => {
-                self.state.workflow = !self.state.workflow;
-                self.flash(
-                    if self.state.workflow {
-                        WORKFLOW_ON_MSG
-                    } else {
-                        WORKFLOW_OFF_MSG
-                    }
-                    .into(),
-                );
+                self.flash(FAST_HINT_MSG.into());
                 vec![]
             }
             EXIT_COMMAND => self.quit(),
-            "/reload" => self.reload(cmd.bang),
-            // Typing `/trust` is the consent, exactly like `maki trust add
-            // --yes`, so there is no second question to ask here.
-            "/trust" => self.trust_folder(),
+            "/reload" => self.reload(),
             name if name.starts_with("/project:") || name.starts_with("/user:") => {
                 self.execute_custom_command(name, &cmd.args)
             }
-            name if self.command_palette.find_mcp_prompt(name).is_some() => {
-                self.execute_mcp_prompt(name, &cmd.args)
-            }
             _ => vec![],
-        }
-    }
-
-    fn execute_mcp_prompt(&mut self, name: &str, args: &str) -> Vec<Action> {
-        let resolved = self
-            .command_palette
-            .find_mcp_prompt(name)
-            .unwrap()
-            .resolve(args);
-        let prompt_ref = match resolved {
-            Ok(prompt_ref) => prompt_ref,
-            Err(usage) => {
-                self.flash(usage);
-                return vec![];
-            }
-        };
-        let display_text = if args.trim().is_empty() {
-            name.to_string()
-        } else {
-            format!("{name} {args}")
-        };
-        let mut input = self.build_agent_input(&QueuedMessage {
-            text: display_text.clone(),
-            images: Vec::new(),
-        });
-        input.prompt = Some(Box::new(prompt_ref));
-
-        if self.status == Status::Streaming {
-            self.flash(AGENT_BUSY_MSG.into());
-            vec![]
-        } else {
-            self.start_run(input, display_text)
         }
     }
 
@@ -173,7 +73,7 @@ impl App {
         };
         self.submit_or_queue(QueuedMessage {
             text: cmd.render(args),
-            images: Vec::new(),
+            ..QueuedMessage::default()
         })
     }
 

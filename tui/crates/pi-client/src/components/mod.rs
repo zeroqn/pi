@@ -1,5 +1,4 @@
 pub(crate) mod alert_modal;
-pub(crate) mod btw_modal;
 pub(crate) mod code_view;
 pub mod command;
 pub(crate) mod file_picker;
@@ -29,9 +28,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pi_agent::AgentInput;
-use pi_agent::{TaskEnd, ToolDoneEvent, ToolInput, ToolOutput};
-use pi_providers::{ImageSource, Message, ModelTier};
+use pi_agent::{TaskEnd, ToolInput, ToolOutput};
+use pi_providers::{ImageSource, ModelTier};
 use ratatui::Frame;
 use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::{Position, Rect};
@@ -279,45 +277,29 @@ impl ModalScroll {
 use std::path::PathBuf;
 
 pub enum Action {
-    SendMessage(Box<AgentInput>),
     ManualExit,
     ShellCommand {
         id: String,
         command: String,
         visible: bool,
     },
+    /// Esc: the tab has already stopped drawing the run, and this names the `abort` the driver sends.
     CancelAgent {
         run_id: u64,
     },
-    CancelSubagent {
-        tool_use_id: String,
-    },
-    /// Esc in a plugin task's tab: closes the plugin session behind it.
-    CancelPluginTask {
-        id: String,
-        /// Read at the stop: a rewind drops the tab before this runs.
-        plugin: Arc<str>,
-    },
-    /// The history under this runtime changed (reset, load, rewind), so the
-    /// agent has to be respawned on it.
-    RestartAgent(Vec<Message>),
     /// A copy of this session, to run beside it and take the focus.
     OpenFork(Box<OpenSession>),
+    /// `set_model`, by `provider/id`. The host applies it; the client moves its own tab in step.
     ChangeModel(String),
-    RefreshProvider {
-        slug: String,
-    },
+    /// The client's own role for a model in its picker. pi has no tiers, so this is client state.
     AssignTier(String, ModelTier),
     UnassignTier(String, ModelTier),
-    RefreshModels,
-    RefreshUsage,
+    /// `/compact`: the host rewrites its own history, so the request is a `compact` command.
     Compact(Option<String>),
-    ToggleMcp(String, bool),
     OpenEditor(PathBuf),
     /// A URL to open in the user's browser, e.g. a provider's keys page.
     OpenUrl(String),
     EditInputInEditor,
-    Btw(String),
     Suspend,
 }
 
@@ -400,7 +382,6 @@ pub struct DisplayMessage {
     pub turn_usage: Option<String>,
     pub truncated_lines: usize,
     pub render_snapshot: Option<BufferSnapshot>,
-    pub render_header: Option<BufferSnapshot>,
     pub snapshot_theme_gen: u64,
     /// Only a click sets it, so thinking starts the way `ui.thinking_lines`
     /// says however the message got here.
@@ -431,19 +412,6 @@ pub struct BackgroundBadge {
     /// `None` after a restore: the row shows a neutral marker.
     pub started_at: Option<Instant>,
     pub outcome: Option<BackgroundOutcome>,
-}
-
-impl BackgroundBadge {
-    /// The badge {receipt} puts on its row. It counts from the call's start,
-    /// as the call's own marks do, not from the move.
-    pub fn moved(receipt: &ToolDoneEvent) -> Self {
-        let now = Instant::now();
-        Self {
-            id: receipt.id.clone(),
-            started_at: Some(now.checked_sub(receipt.ran_for()).unwrap_or(now)),
-            outcome: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -482,7 +450,6 @@ impl DisplayMessage {
             turn_usage: None,
             truncated_lines: 0,
             render_snapshot: None,
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             movable: false,
@@ -520,7 +487,6 @@ impl DisplayMessage {
             turn_usage: None,
             truncated_lines: 0,
             render_snapshot: None,
-            render_header: None,
             snapshot_theme_gen: 0,
             thinking_expanded: false,
             movable: false,
@@ -571,35 +537,41 @@ impl DisplayRole {
 }
 
 #[cfg(test)]
-use pi_providers::{FactSources, ModelPricing};
+use pi_providers::ModelPricing;
 
 #[cfg(test)]
 pub(crate) const TEST_CONTEXT_WINDOW: u32 = 200_000;
 
+/// `get_available_models`-shaped pricing: dollars per million, standard rates, with the cache columns pi
+/// sends alongside.
 #[cfg(test)]
 pub(crate) fn test_pricing() -> ModelPricing {
-    ModelPricing::per_million(3.0, 15.0, 3.75, 0.30)
+    ModelPricing {
+        input: 3.0,
+        output: 15.0,
+        cache_read: 0.30,
+        cache_write: 3.75,
+    }
 }
 
+/// A model as `get_available_models` reports one. Every field is the wire's, so a test that renders from it
+/// exercises the same shape the host sends.
 #[cfg(test)]
 pub(crate) fn test_model() -> pi_providers::Model {
     pi_providers::Model {
+        provider: "anthropic".into(),
         id: "test-model".into(),
-        provider: std::sync::Arc::<str>::from("anthropic"),
-        tier: pi_providers::ModelTier::Medium,
-        family: pi_providers::ModelFamily::Claude,
-        supports_tool_examples_override: None,
-        thinking_override: None,
-        supports_vision_override: Some(true),
-        supports_fast_override: None,
-        pricing: test_pricing(),
-        subsidised_by: None,
-        discovered_free: false,
-        max_output_tokens: Some(8192),
-        turn_output_tokens: None,
-        sources: FactSources::default(),
+        name: "Test Model".into(),
+        api: None,
         context_window: TEST_CONTEXT_WINDOW,
-        thinking_fields: None,
+        max_tokens: 8192,
+        pricing: test_pricing(),
+        input: vec![
+            pi_providers::model::InputModality::Text,
+            pi_providers::model::InputModality::Image,
+        ],
+        reasoning: true,
+        tier: pi_providers::ModelTier::Medium,
     }
 }
 

@@ -8,11 +8,8 @@ use ratatui::layout::{Position, Rect};
 
 use pi_config::ModelPolicy;
 use pi_providers::Model;
+use pi_providers::ModelList;
 use pi_providers::ModelTier;
-use pi_providers::model_registry;
-use pi_providers::models_cache::ModelList;
-use pi_providers::provider::ProviderStatus;
-use pi_providers::spec::{Build, ProviderRegistry};
 use pi_storage::model::with_recent;
 
 use crate::components::Overlay;
@@ -21,14 +18,10 @@ use crate::repaint::{Cadence, Dirty, Watch};
 
 const TITLE: &str = " Models ";
 const RECENT_SECTION: &str = "Recent";
-const FREE_LABEL: &str = "Free";
 const FREE_PREFIX: &str = "Free · ";
 const PRICE_SEPARATOR: &str = " · ";
 const PRICE_WIDTH: usize = 7;
 const LOADING_NOTICE: &str = "loading models...";
-const NO_KEY_LABEL: &str = "no key";
-const OFFLINE_LABEL: &str = "offline";
-const FALLBACK_LABEL: &str = "fallback";
 const CURRENT_MARK: &str = "● ";
 const FOOTER: &[(&str, &str)] = &[
     ("Enter", "select"),
@@ -62,32 +55,20 @@ fn tier_for_shortcut(key: KeyEvent) -> Option<ModelTier> {
 }
 
 /// A provider's one row, which its models hide behind while it is folded. It
-/// says how many it has, and what discovery said when that needs fixing.
-fn provider_row(
-    slug: String,
-    display: String,
-    count: usize,
-    status: Option<&ProviderStatus>,
-) -> ModelEntry {
-    let (status, needs_setup) = match status {
-        Some(ProviderStatus::MissingKey) => (Some(NO_KEY_LABEL), true),
-        Some(ProviderStatus::Failed(_)) if count == 0 => (Some(OFFLINE_LABEL), true),
-        Some(ProviderStatus::Failed(_)) => (Some(FALLBACK_LABEL), false),
-        Some(ProviderStatus::Live) | None => (None, false),
-    };
+/// says how many it has.
+fn provider_row(slug: String, display: String, count: usize) -> ModelEntry {
     let plural = if count == 1 { "model" } else { "models" };
     ModelEntry {
         spec: slug.clone(),
         id: display.clone(),
         provider: slug,
         provider_display: display,
-        suffix: status.map(str::to_string),
+        suffix: None,
         detail: format!("{count} {plural}"),
-        override_tiers: Vec::new(),
+        tier: None,
         free: false,
         is_provider: true,
         hidden: false,
-        needs_setup,
     }
 }
 
@@ -99,8 +80,6 @@ pub enum ModelPickerAction {
     /// The unfolded set changed. The picker has no state dir, so the caller
     /// saves [`ModelPicker::expanded_providers`].
     Folded,
-    /// Enter on a provider that cannot serve models until it is set up.
-    Login(String),
     Close,
 }
 
@@ -112,12 +91,13 @@ struct ModelEntry {
     provider_display: String,
     suffix: Option<String>,
     detail: String,
-    override_tiers: Vec<ModelTier>,
+    /// The client's own role for this model, which [`Model`] carries. `None` on
+    /// a provider row, which is not a model.
+    tier: Option<ModelTier>,
     free: bool,
     is_provider: bool,
     /// A model of a folded provider, listed only while searching.
     hidden: bool,
-    needs_setup: bool,
 }
 
 impl ModelEntry {
@@ -141,10 +121,6 @@ impl PickerItem for ModelEntry {
 
     fn section(&self) -> Option<&str> {
         Some(self.provider_display.as_str())
-    }
-
-    fn is_highlighted(&self) -> bool {
-        !self.override_tiers.is_empty()
     }
 
     fn is_section_row(&self) -> bool {
@@ -236,9 +212,9 @@ impl ModelPicker {
         }
     }
 
-    /// Providers fetch their model lists in the background and drop them into
-    /// a shared slot, which wakes nothing. An open picker has to notice on its
-    /// own, so `App::tick` polls this instead of [`Self::view`] reading the
+    /// The host's answer to `get_available_models` lands in a shared slot the
+    /// driver fills, and that wakes nothing. An open picker has to notice on
+    /// its own, so `App::tick` polls this instead of [`Self::view`] reading the
     /// slot mid render.
     pub fn refresh(&mut self) -> Dirty {
         if !self.picker.is_open() {
@@ -261,61 +237,38 @@ impl ModelPicker {
         Dirty::YES
     }
 
-    /// A slow provider leaves a short list that looks final without this.
+    /// A host that has not answered `get_available_models` yet leaves a short
+    /// list that looks final without this.
     fn show_loading(&mut self) {
-        let loading = self.available.get().is_some_and(|list| list.loading);
+        let loading = self.available.get().is_none();
         self.picker.set_notice(loading.then_some(LOADING_NOTICE));
     }
 
     fn load_entries(&self) -> Vec<ModelEntry> {
         let list = self.available.get();
-        // A model the provider has retired must not linger in Recent. Only a
-        // provider that answered live can say it is gone: a failed probe falls
-        // back to a short static list, and snapshots taken while discovery is
-        // still running are missing the providers that have yet to answer.
-        let retired = |spec: &String| {
-            list.is_some_and(|l| {
-                !l.loading
-                    && !l.specs.contains(spec)
-                    && spec.split_once('/').is_some_and(|(provider, _)| {
-                        l.providers.get(provider) == Some(&ProviderStatus::Live)
-                    })
-            })
-        };
+        // `get_available_models` is the whole answer, so a recent the list does
+        // not carry is a model the host no longer offers. A picker that has not
+        // heard from the host yet knows nothing, and keeps every recent: they
+        // are all there is to show.
+        let retired = |spec: &String| list.is_some_and(|l| l.find(spec).is_none());
         let mut entries = Vec::new();
         for spec in self.memory.recents.load().iter() {
             if retired(spec) {
                 continue;
             }
-            if let Some(mut e) = parse_model_entry(spec) {
-                e.suffix = Some(std::mem::take(&mut e.provider_display));
-                e.provider_display = RECENT_SECTION.to_string();
-                entries.push(e);
-            }
+            entries.extend(recent_entry(spec, list));
         }
         // Keyed by display name, then slug: the order the providers list in.
         let mut groups: BTreeMap<(String, String), Vec<ModelEntry>> = BTreeMap::new();
-        for entry in list
-            .iter()
-            .flat_map(|l| &l.specs)
-            .filter_map(|spec| parse_model_entry(spec))
-        {
+        for model in list.iter().flat_map(|l| &l.models) {
+            let entry = model_entry(model);
             let key = (entry.provider_display.clone(), entry.provider.clone());
             groups.entry(key).or_default().push(entry);
         }
-        // A provider with nothing to pick still lists when it needs fixing.
-        for (slug, status) in list.iter().flat_map(|l| &l.providers) {
-            if *status != ProviderStatus::Live
-                && let Some(display) = provider_display(slug)
-            {
-                groups.entry((display, slug.clone())).or_default();
-            }
-        }
         let expanded = self.memory.expanded.load();
         for ((display, slug), mut models) in groups {
-            let status = list.and_then(|l| l.providers.get(&slug));
             let hidden = !expanded.contains(&slug);
-            entries.push(provider_row(slug, display, models.len(), status));
+            entries.push(provider_row(slug, display, models.len()));
             models.sort_by(|a, b| b.free.cmp(&a.free).then_with(|| a.id.cmp(&b.id)));
             entries.extend(
                 models
@@ -404,9 +357,8 @@ impl ModelPicker {
             self.available
                 .get()
                 .iter()
-                .flat_map(|l| &l.specs)
-                .filter_map(|spec| spec.split_once('/'))
-                .map(|(slug, _)| slug.to_owned())
+                .flat_map(|l| &l.models)
+                .map(|model| model.provider.clone())
                 .collect()
         } else {
             BTreeSet::new()
@@ -433,11 +385,7 @@ impl ModelPicker {
             let Some(entry) = selected else {
                 return ModelPickerAction::Consumed;
             };
-            let slug = entry.provider.clone();
-            if key.code == KeyCode::Enter && entry.needs_setup {
-                return ModelPickerAction::Login(slug);
-            }
-            return self.toggle_fold(slug);
+            return self.toggle_fold(entry.provider.clone());
         }
         if let Some(tier) = tier_for_shortcut(key)
             && let Some(entry) = self.picker.selected_item()
@@ -447,7 +395,7 @@ impl ModelPicker {
             }
             let spec = entry.spec.clone();
             self.needs_rebuild = true;
-            if entry.override_tiers.contains(&tier) {
+            if entry.tier == Some(tier) {
                 ModelPickerAction::UnassignTier(spec, tier)
             } else {
                 ModelPickerAction::AssignTier(spec, tier)
@@ -487,7 +435,7 @@ impl Overlay for ModelPicker {
 
 fn format_pricing(model: &Model) -> Option<String> {
     let pricing = &model.pricing;
-    (model.subsidised_by.is_none() && !pricing.is_zero()).then(|| {
+    (!pricing.is_zero()).then(|| {
         format!(
             "{:>PRICE_WIDTH$}/{:<PRICE_WIDTH$}",
             format!("${:.2}", pricing.input),
@@ -496,78 +444,72 @@ fn format_pricing(model: &Model) -> Option<String> {
     })
 }
 
-/// A catalog-backed provider like `opencode-go` takes the name models.dev
-/// gives it.
-fn provider_display(slug: &str) -> Option<String> {
-    if let Some(spec) = ProviderRegistry::get(slug).filter(|s| !matches!(s.build, Build::Catalog)) {
-        Some(spec.display_name.to_string())
-    } else if let Some(info) = pi_providers::catalog_provider_if_available(slug) {
-        Some(info.display_name.clone())
-    } else if let Some(builtin) = pi_config::providers::builtin_provider(slug) {
-        Some(builtin.display_name.to_string())
+/// The row's second line: the client's role for the model and what it charges.
+/// pi's `get_available_models` carries no tiers, so the role is whatever the
+/// client's own config stamped on the model, and the price is the one the host
+/// reports for it.
+fn model_detail(model: &Model) -> String {
+    let tier = model.tier.to_string();
+    let tier = if model.is_free() {
+        format!("{FREE_PREFIX}{tier}")
     } else {
-        let config = pi_config::providers::ProvidersConfig::load();
-        let def = config.get(slug)?;
-        Some(pi_config::providers::resolve_display_name(
-            slug,
-            Some(def),
-        ))
+        tier
+    };
+    match format_pricing(model) {
+        Some(price) => format!("{tier}{PRICE_SEPARATOR}{price}"),
+        None => tier,
     }
 }
 
-fn parse_model_entry(spec: &str) -> Option<ModelEntry> {
-    let (provider_str, model_id) = spec.split_once('/')?;
-    let provider_display = provider_display(provider_str)?;
-
-    let override_tiers = model_registry::override_tiers(spec);
-    let (tier, free, price) = match Model::from_spec(spec) {
-        Ok(m) => (m.tier.to_string(), m.is_free(), format_pricing(&m)),
-        Err(_) => (String::new(), false, None),
-    };
-    let tier = if override_tiers.is_empty() {
-        tier
-    } else {
-        override_tiers
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("/")
-    };
-    let tier = match (free, tier.is_empty()) {
-        (true, true) => FREE_LABEL.to_string(),
-        (true, false) => format!("{FREE_PREFIX}{tier}"),
-        (false, _) => tier,
-    };
-    let detail = match price {
-        Some(price) if !tier.is_empty() => format!("{tier}{PRICE_SEPARATOR}{price}"),
-        Some(price) => price,
-        None => tier,
-    };
-    let id = model_id.to_string();
-    Some(ModelEntry {
-        spec: spec.to_string(),
-        id,
-        provider: provider_str.to_string(),
-        provider_display,
+/// One model of the list, as the row that offers it.
+fn model_entry(model: &Model) -> ModelEntry {
+    ModelEntry {
+        spec: model.spec(),
+        id: model.id.clone(),
+        provider: model.provider.clone(),
+        provider_display: model.provider_display_name(),
         suffix: None,
-        detail,
-        override_tiers,
-        free,
+        detail: model_detail(model),
+        tier: Some(model.tier),
+        free: model.is_free(),
         is_provider: false,
         hidden: false,
-        needs_setup: false,
-    })
+    }
+}
+
+/// A recent's row, in the Recent section. Before the list arrives no [`Model`]
+/// stands behind the spec, and `provider/id` is still the whole row: the spec is
+/// what picking it hands back, and only the detail line goes missing.
+fn recent_entry(spec: &str, list: Option<&ModelList>) -> Option<ModelEntry> {
+    let mut entry = match list.and_then(|l| l.find(spec)) {
+        Some(model) => model_entry(model),
+        None => {
+            let (provider, id) = Model::split_spec(spec)?;
+            ModelEntry {
+                spec: spec.to_string(),
+                id: id.to_string(),
+                provider: provider.to_string(),
+                provider_display: provider.to_string(),
+                suffix: None,
+                detail: String::new(),
+                tier: None,
+                free: false,
+                is_provider: false,
+                hidden: false,
+            }
+        }
+    };
+    entry.suffix = Some(std::mem::take(&mut entry.provider_display));
+    entry.provider_display = RECENT_SECTION.to_string();
+    Some(entry)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
     use crate::components::keybindings::key as kb;
     use crate::components::{buffer_text, key};
     use crossterm::event::{KeyCode, KeyEvent};
-    use pi_providers::ModelInfo;
     use pi_providers::ModelPricing;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -577,6 +519,52 @@ mod tests {
     const SWAPPED_SPEC: &str = "zai/glm-5";
     const RETIRED_SPEC: &str = "anthropic/claude-retired";
     const GLM_FILTER: &str = "glm";
+    const PROVIDER: &str = "anthropic";
+    const ZAI: &str = "zai";
+    const SONNET_SPEC: &str = "anthropic/claude-sonnet-4-20250514";
+    const OPUS_SPEC: &str = "anthropic/claude-opus-4-6-20260101";
+    const FOLD_SPEC: &str = SONNET_SPEC;
+    const KEPT_OPEN: &str = "the fold is not a choice, so the picker stays up";
+    const SHARED_BY_TABS: &str = "every tab's picker lists the one set of recents and folds";
+    const OX_SPEC: &str = "ollama/stealth/ox-alpha";
+    const PAID_ID: &str = "vendor/paid-model";
+    const PAID_PRICING: ModelPricing = ModelPricing {
+        input: 3.0,
+        output: 15.0,
+        cache_read: 0.0,
+        cache_write: 0.0,
+    };
+    const PAID_PRICE_LABEL: &str = "  $3.00/$15.00 ";
+
+    /// One model as `get_available_models` reports it: priced, and holding the
+    /// client's default role.
+    fn model(spec: &str) -> Model {
+        priced(spec, PAID_PRICING)
+    }
+
+    fn priced(spec: &str, pricing: ModelPricing) -> Model {
+        let (provider, id) = Model::split_spec(spec).expect("a provider/model spec");
+        Model {
+            provider: provider.to_string(),
+            id: id.to_string(),
+            name: id.to_string(),
+            api: None,
+            context_window: 200_000,
+            max_tokens: 8192,
+            pricing,
+            input: Vec::new(),
+            reasoning: true,
+            tier: ModelTier::Medium,
+        }
+    }
+
+    fn listed(models: Vec<Model>) -> Arc<ModelList> {
+        Arc::new(ModelList { models })
+    }
+
+    fn loaded(specs: &[&str]) -> Arc<ModelList> {
+        listed(specs.iter().map(|spec| model(spec)).collect())
+    }
 
     /// A provider that republishes the same number of specs has still changed
     /// the list. Comparing lengths calls that no change, and the picker goes on
@@ -584,33 +572,18 @@ mod tests {
     #[test]
     fn a_same_sized_model_list_owes_a_frame() {
         let models = Arc::new(ArcSwapOption::empty());
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ])));
+        models.store(Some(loaded(&[SONNET_SPEC])));
         let mut p = unfolded(Arc::clone(&models));
         p.open("");
         assert_eq!(p.refresh(), Dirty::NO);
 
-        models.store(Some(loaded(vec![SWAPPED_SPEC.into()])));
+        models.store(Some(loaded(&[SWAPPED_SPEC])));
         assert_eq!(p.refresh(), Dirty::YES, "{SAME_SIZED_LIST}");
         assert_eq!(
             p.picker.selected_item().map(|e| e.spec.as_str()),
             Some(SWAPPED_SPEC),
             "{SAME_SIZED_LIST}"
         );
-    }
-
-    fn loaded(specs: Vec<String>) -> Arc<ModelList> {
-        let providers = specs
-            .iter()
-            .filter_map(|spec| spec.split_once('/'))
-            .map(|(provider, _)| (provider.to_string(), ProviderStatus::Live))
-            .collect();
-        Arc::new(ModelList {
-            specs,
-            providers,
-            loading: false,
-        })
     }
 
     /// A picker with every test provider unfolded, for tests about which model
@@ -626,39 +599,27 @@ mod tests {
         buffer_text(terminal.backend().buffer())
     }
 
-    /// A slow provider must not look like a finished, short list.
+    /// A host that has not answered yet must not look like a finished, short
+    /// list.
     #[test]
-    fn loading_row_shows_until_discovery_finishes() {
+    fn loading_row_shows_until_the_host_answers() {
         let models = Arc::new(ArcSwapOption::empty());
-        models.store(Some(Arc::new(ModelList {
-            specs: vec![SWAPPED_SPEC.into()],
-            providers: HashMap::new(),
-            loading: true,
-        })));
         let mut p = ModelPicker::new(Arc::clone(&models));
         p.open("");
         assert!(rendered(&mut p).contains(LOADING_NOTICE));
 
-        models.store(Some(loaded(vec![SWAPPED_SPEC.into()])));
+        models.store(Some(loaded(&[SWAPPED_SPEC])));
         assert_eq!(p.refresh(), Dirty::YES);
         assert!(!rendered(&mut p).contains(LOADING_NOTICE));
     }
 
     fn test_models() -> Arc<ArcSwapOption<ModelList>> {
-        let models = Arc::new(ArcSwapOption::empty());
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-            "anthropic/claude-opus-4-6-20260101".into(),
-            "zai/glm-5".into(),
-        ])));
-        models
+        Arc::new(ArcSwapOption::from(Some(loaded(&[
+            SONNET_SPEC,
+            OPUS_SPEC,
+            SWAPPED_SPEC,
+        ]))))
     }
-
-    const FOLD_SPEC: &str = "anthropic/claude-sonnet-4-20250514";
-    const KEPT_OPEN: &str = "the fold is not a choice, so the picker stays up";
-    const SHARED_BY_TABS: &str = "every tab's picker lists the one set of recents and folds";
-    const PROVIDER: &str = "anthropic";
-    const ZAI: &str = "zai";
 
     fn lists_models_of(p: &ModelPicker, slug: &str) -> bool {
         p.load_entries()
@@ -778,42 +739,11 @@ mod tests {
         assert!(lists_change(&second), "{SHARED_BY_TABS}");
     }
 
-    fn reported(specs: &[&str], status: ProviderStatus) -> Arc<ArcSwapOption<ModelList>> {
-        Arc::new(ArcSwapOption::from_pointee(ModelList {
-            specs: specs.iter().map(ToString::to_string).collect(),
-            providers: HashMap::from([(PROVIDER.to_owned(), status)]),
-            loading: false,
-        }))
-    }
-
-    #[test_case(ProviderStatus::MissingKey,          &[],        Some(NO_KEY_LABEL),   true  ; "no_key")]
-    #[test_case(ProviderStatus::Failed(String::new()), &[],        Some(OFFLINE_LABEL),  true  ; "offline")]
-    #[test_case(ProviderStatus::Failed(String::new()), &[FOLD_SPEC], Some(FALLBACK_LABEL), false ; "fallback")]
-    #[test_case(ProviderStatus::Live,                &[FOLD_SPEC], None,                 false ; "live")]
-    fn a_provider_row_shows_what_discovery_said(
-        status: ProviderStatus,
-        specs: &[&str],
-        label: Option<&str>,
-        opens_setup: bool,
-    ) {
-        let mut p = ModelPicker::new(reported(specs, status));
-        p.open("");
-        select_provider(&mut p, PROVIDER);
-        assert_eq!(p.picker.selected_item().unwrap().suffix(), label);
-
-        let action = p.handle_key(key(KeyCode::Enter));
-        if opens_setup {
-            assert!(matches!(action, ModelPickerAction::Login(ref slug) if slug == PROVIDER));
-        } else {
-            assert!(matches!(action, ModelPickerAction::Folded));
-        }
-    }
-
-    /// An allow-list can leave a provider that answered with nothing to pick,
-    /// and a row for it would only be noise.
+    /// A provider that exposes no model has nothing to pick, and a row for it
+    /// would only be noise.
     #[test]
-    fn a_live_provider_with_no_models_has_no_row() {
-        let mut p = ModelPicker::new(reported(&[], ProviderStatus::Live));
+    fn a_provider_with_no_models_has_no_row() {
+        let mut p = ModelPicker::new(Arc::new(ArcSwapOption::from(Some(listed(Vec::new())))));
         p.open("");
         assert!(p.load_entries().is_empty());
     }
@@ -849,18 +779,13 @@ mod tests {
     #[test]
     fn refresh_updates_items_and_preserves_search() {
         let models = Arc::new(ArcSwapOption::empty());
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ])));
+        models.store(Some(loaded(&[SONNET_SPEC])));
         let mut p = ModelPicker::new(models.clone());
         p.open("");
 
         p.handle_paste("opus");
 
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-            "anthropic/claude-opus-4-6-20260101".into(),
-        ])));
+        models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC])));
         let _ = p.refresh();
 
         let action = p.handle_key(key(KeyCode::Enter));
@@ -873,33 +798,46 @@ mod tests {
     #[test]
     fn open_preselects_current_model() {
         let mut p = unfolded(test_models());
-        p.open("anthropic/claude-opus-4-6-20260101");
+        p.open(OPUS_SPEC);
         let action = p.handle_key(key(KeyCode::Enter));
-        assert!(
-            matches!(action, ModelPickerAction::Select(ref s) if s == "anthropic/claude-opus-4-6-20260101")
-        );
+        assert!(matches!(action, ModelPickerAction::Select(ref s) if s == OPUS_SPEC));
     }
 
     #[test]
-    fn parse_model_entry_valid() {
-        let entry = parse_model_entry("anthropic/claude-sonnet-4-20250514").unwrap();
+    fn model_entry_names_the_model_and_its_provider() {
+        let entry = model_entry(&model(SONNET_SPEC));
+        assert_eq!(entry.spec, SONNET_SPEC);
         assert_eq!(entry.id, "claude-sonnet-4-20250514");
-        assert_eq!(entry.provider_display, "Anthropic");
+        assert_eq!(entry.provider, PROVIDER);
+        assert_eq!(entry.provider_display, PROVIDER);
         assert!(!entry.detail.is_empty());
     }
 
     #[test]
-    fn parse_model_entry_paid_model_not_marked_free() {
-        let entry = parse_model_entry("anthropic/claude-sonnet-4-20250514").unwrap();
+    fn a_paid_model_is_not_marked_free() {
+        let entry = model_entry(&model(SONNET_SPEC));
         assert!(
             !entry.detail.starts_with(FREE_PREFIX),
             "paid anthropic model must not be marked free"
         );
+        assert!(
+            entry.detail.contains(PRICE_SEPARATOR),
+            "a paid model's row carries its price: {}",
+            entry.detail
+        );
     }
 
+    /// Before the host answers there is no [`Model`] behind a recent, and the
+    /// spec alone still makes the row.
     #[test]
-    fn parse_model_entry_no_slash() {
-        assert!(parse_model_entry("no-slash").is_none());
+    fn a_recent_with_no_model_behind_it_is_still_a_row() {
+        let entry = recent_entry(SWAPPED_SPEC, None).expect("a two-part spec is a row");
+        assert_eq!(entry.spec, SWAPPED_SPEC);
+        assert_eq!(entry.provider, ZAI);
+        assert_eq!(entry.provider_display, "Recent");
+        assert_eq!(entry.suffix.as_deref(), Some(ZAI));
+        assert_eq!(entry.tier, None);
+        assert!(recent_entry("no-slash", None).is_none());
     }
 
     #[test_case(key(KeyCode::Char('!')),           ModelTier::Strong     ; "legacy_bang_strong")]
@@ -907,32 +845,45 @@ mod tests {
     #[test_case(key(KeyCode::Char('€')),           ModelTier::Compaction ; "legacy_euro_compaction")]
     fn tier_shortcut_assigns_and_keeps_picker_open(k: KeyEvent, want: ModelTier) {
         let mut p = unfolded(test_models());
-        p.open("anthropic/claude-sonnet-4-20250514");
+        p.open(SONNET_SPEC);
         let action = p.handle_key(k);
         assert!(
-            matches!(&action, ModelPickerAction::AssignTier(s, t)
-                if s == "anthropic/claude-sonnet-4-20250514" && *t == want),
+            matches!(&action, ModelPickerAction::AssignTier(s, t) if s == SONNET_SPEC && *t == want),
             "expected AssignTier(claude-sonnet, {want:?}), got something else",
         );
         assert!(p.is_open());
+    }
+
+    /// The model carries the client's own role, so a key for the role it
+    /// already holds takes it away instead of assigning it twice.
+    #[test]
+    fn tier_shortcut_takes_away_the_role_the_model_carries() {
+        let strong = Model {
+            tier: ModelTier::Strong,
+            ..model(SONNET_SPEC)
+        };
+        let models = Arc::new(ArcSwapOption::from(Some(listed(vec![strong]))));
+        let mut p = unfolded(models);
+        p.open(SONNET_SPEC);
+        let action = p.handle_key(key(KeyCode::Char('!')));
+        assert!(matches!(
+            &action,
+            ModelPickerAction::UnassignTier(s, ModelTier::Strong) if s == SONNET_SPEC
+        ));
     }
 
     #[test]
     fn refresh_preserves_selection_for_current_model() {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = unfolded(models.clone());
-        p.open("anthropic/claude-opus-4-6-20260101");
+        p.open(OPUS_SPEC);
 
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-            "anthropic/claude-opus-4-6-20260101".into(),
-            "zai/glm-5".into(),
-        ])));
+        models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
         let _ = p.refresh();
 
         let action = p.handle_key(key(KeyCode::Enter));
         assert!(
-            matches!(action, ModelPickerAction::Select(ref s) if s == "anthropic/claude-opus-4-6-20260101"),
+            matches!(action, ModelPickerAction::Select(ref s) if s == OPUS_SPEC),
             "after async model arrival, current model should still be selected"
         );
     }
@@ -941,28 +892,22 @@ mod tests {
     fn recents_include_current_model_preselected() {
         let models = test_models();
         let mut p = unfolded(models);
-        p.set_recents(vec![
-            "zai/glm-5".into(),
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ]);
-        p.open("anthropic/claude-opus-4-6-20260101");
+        p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
+        p.open(OPUS_SPEC);
 
         p.picker.select(0);
         let action = p.handle_key(key(KeyCode::Enter));
         assert!(
-            matches!(action, ModelPickerAction::Select(ref s) if s == "zai/glm-5"),
+            matches!(action, ModelPickerAction::Select(ref s) if s == SWAPPED_SPEC),
             "first entry should be the most recent model",
         );
 
-        p.set_recents(vec![
-            "zai/glm-5".into(),
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ]);
-        p.open("zai/glm-5");
+        p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
+        p.open(SWAPPED_SPEC);
         let action = p.handle_key(key(KeyCode::Enter));
         assert!(
-            matches!(action, ModelPickerAction::Select(ref s) if s == "zai/glm-5"),
-            "current model should be preselected in its provider section",
+            matches!(action, ModelPickerAction::Select(ref s) if s == SWAPPED_SPEC),
+            "current model should be preselected in its provider section,",
         );
     }
 
@@ -970,27 +915,24 @@ mod tests {
     fn reopen_preselects_current_model_in_provider_section() {
         let models = test_models();
         let mut p = unfolded(models);
-        p.set_recents(vec![
-            "zai/glm-5".into(),
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ]);
-        p.open("anthropic/claude-sonnet-4-20250514");
+        p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
+        p.open(SONNET_SPEC);
         // Past the Z.AI row.
         p.handle_key(key(KeyCode::Down));
         p.handle_key(key(KeyCode::Down));
         let action = p.handle_key(key(KeyCode::Enter));
         assert!(
-            matches!(action, ModelPickerAction::Select(ref s) if s == "zai/glm-5"),
+            matches!(action, ModelPickerAction::Select(ref s) if s == SWAPPED_SPEC),
             "selecting the provider entry should return its spec",
         );
 
-        p.open("zai/glm-5");
+        p.open(SWAPPED_SPEC);
 
         let entry = p.picker.selected_item().expect("selection on reopen");
-        assert_eq!(entry.spec, "zai/glm-5");
+        assert_eq!(entry.spec, SWAPPED_SPEC);
         assert_eq!(
             entry.section(),
-            Some("Z.AI"),
+            Some(ZAI),
             "selection should land on the provider entry, not the Recent copy",
         );
     }
@@ -999,11 +941,8 @@ mod tests {
     fn refresh_keeps_selection_on_provider_entry() {
         let models = test_models();
         let mut p = unfolded(models);
-        p.set_recents(vec![
-            "zai/glm-5".into(),
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ]);
-        p.open("anthropic/claude-sonnet-4-20250514");
+        p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
+        p.open(SONNET_SPEC);
         p.handle_key(key(KeyCode::Down));
         p.handle_key(key(KeyCode::Down));
         p.handle_key(key(KeyCode::Char('!')));
@@ -1011,10 +950,10 @@ mod tests {
         let _ = p.refresh();
 
         let entry = p.picker.selected_item().expect("selection after refresh");
-        assert_eq!(entry.spec, "zai/glm-5");
+        assert_eq!(entry.spec, SWAPPED_SPEC);
         assert_eq!(
             entry.section(),
-            Some("Z.AI"),
+            Some(ZAI),
             "selection should stay on the provider entry, not jump to Recent",
         );
     }
@@ -1023,30 +962,23 @@ mod tests {
     fn refresh_after_collapse_anchors_to_provider_entry() {
         let models = test_models();
         let mut p = unfolded(models.clone());
-        p.set_recents(vec![
-            "zai/glm-5".into(),
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ]);
-        p.open("anthropic/claude-sonnet-4-20250514");
+        p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
+        p.open(SONNET_SPEC);
 
         models.store(None);
         let _ = p.refresh();
         let entry = p.picker.selected_item().expect("selection during collapse");
-        assert_eq!(entry.spec, "anthropic/claude-sonnet-4-20250514");
+        assert_eq!(entry.spec, SONNET_SPEC);
         assert_eq!(entry.section(), Some("Recent"));
 
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-            "anthropic/claude-opus-4-6-20260101".into(),
-            "zai/glm-5".into(),
-        ])));
+        models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
         let _ = p.refresh();
 
         let entry = p.picker.selected_item().expect("selection after arrival");
-        assert_eq!(entry.spec, "anthropic/claude-sonnet-4-20250514");
+        assert_eq!(entry.spec, SONNET_SPEC);
         assert_eq!(
             entry.section(),
-            Some("Anthropic"),
+            Some(PROVIDER),
             "cursor should migrate to the provider entry once it arrives",
         );
     }
@@ -1055,28 +987,21 @@ mod tests {
     fn arrival_keeps_the_entry_preselected_at_open() {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = unfolded(models.clone());
-        p.set_recents(vec![
-            "zai/glm-5".into(),
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ]);
-        p.open("anthropic/claude-sonnet-4-20250514");
+        p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
+        p.open(SONNET_SPEC);
 
         let entry = p.picker.selected_item().expect("selection on open");
         assert_eq!(
             entry.section(),
             Some("Recent"),
-            "only recents are listed before the background fetch finishes",
+            "only recents are listed before the host answers",
         );
 
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-            "anthropic/claude-opus-4-6-20260101".into(),
-            "zai/glm-5".into(),
-        ])));
+        models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
         let _ = p.refresh();
 
         let entry = p.picker.selected_item().expect("selection after arrival");
-        assert_eq!(entry.spec, "anthropic/claude-sonnet-4-20250514");
+        assert_eq!(entry.spec, SONNET_SPEC);
         assert_eq!(
             entry.section(),
             Some("Recent"),
@@ -1088,65 +1013,24 @@ mod tests {
     fn arrival_selects_current_model_missing_from_recents() {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = unfolded(models.clone());
-        p.set_recents(vec!["zai/glm-5".into()]);
-        p.open("anthropic/claude-opus-4-6-20260101");
+        p.set_recents(vec![SWAPPED_SPEC.into()]);
+        p.open(OPUS_SPEC);
 
-        models.store(Some(loaded(vec![
-            "anthropic/claude-opus-4-6-20260101".into(),
-            "zai/glm-5".into(),
-        ])));
+        models.store(Some(loaded(&[OPUS_SPEC, SWAPPED_SPEC])));
         let _ = p.refresh();
 
         let entry = p.picker.selected_item().expect("selection after arrival");
-        assert_eq!(entry.spec, "anthropic/claude-opus-4-6-20260101");
-    }
-
-    /// Discovery publishes a snapshot per batch, so the preselected entry
-    /// has to survive every intermediate list, not just the finished one.
-    #[test]
-    fn progressive_arrival_keeps_the_entry_preselected_at_open() {
-        let models = Arc::new(ArcSwapOption::empty());
-        let mut p = unfolded(models.clone());
-        p.set_recents(vec!["anthropic/claude-sonnet-4-20250514".into()]);
-        p.open("anthropic/claude-sonnet-4-20250514");
-
-        for specs in [
-            vec!["anthropic/claude-sonnet-4-20250514".to_string()],
-            vec![
-                "anthropic/claude-sonnet-4-20250514".to_string(),
-                "zai/glm-5".to_string(),
-            ],
-        ] {
-            models.store(Some(Arc::new(ModelList {
-                specs,
-                providers: HashMap::new(),
-                loading: true,
-            })));
-            let _ = p.refresh();
-            let entry = p.picker.selected_item().expect("selection after a batch");
-            assert_eq!(
-                entry.section(),
-                Some("Recent"),
-                "an intermediate snapshot must not move the cursor to the provider entry",
-            );
-        }
+        assert_eq!(entry.spec, OPUS_SPEC);
     }
 
     #[test]
-    fn recents_drop_models_the_provider_no_longer_lists() {
+    fn recents_drop_models_the_host_no_longer_lists() {
         let models = Arc::new(ArcSwapOption::empty());
         let mut p = unfolded(models.clone());
         p.set_recents(vec![RETIRED_SPEC.into(), SWAPPED_SPEC.into()]);
         p.open(SWAPPED_SPEC);
 
-        models.store(Some(Arc::new(ModelList {
-            specs: vec![SWAPPED_SPEC.into()],
-            providers: HashMap::from([
-                ("anthropic".into(), ProviderStatus::Live),
-                ("zai".into(), ProviderStatus::Live),
-            ]),
-            loading: false,
-        })));
+        models.store(Some(loaded(&[SWAPPED_SPEC])));
         let _ = p.refresh();
 
         let entries = p.load_entries();
@@ -1154,62 +1038,21 @@ mod tests {
         assert!(entries.iter().any(|e| e.spec == SWAPPED_SPEC));
     }
 
-    /// A failed probe falls back to the provider's static specs, so a recent
-    /// outside that short list is missing without being retired.
-    #[test]
-    fn recents_survive_a_failed_probe() {
-        let models = Arc::new(ArcSwapOption::empty());
-        let mut p = unfolded(models.clone());
-        p.set_recents(vec![RETIRED_SPEC.into()]);
-        p.open(RETIRED_SPEC);
-
-        models.store(Some(loaded(vec![SWAPPED_SPEC.into()])));
-        let _ = p.refresh();
-
-        assert!(p.load_entries().iter().any(|e| e.spec == RETIRED_SPEC));
-    }
-
-    /// A snapshot from a discovery still in flight is missing providers, so a
-    /// recent absent from it may simply not have answered yet.
-    #[test]
-    fn recents_survive_an_incomplete_list() {
-        let models = Arc::new(ArcSwapOption::empty());
-        let mut p = unfolded(models.clone());
-        p.set_recents(vec![RETIRED_SPEC.into()]);
-        p.open(RETIRED_SPEC);
-
-        models.store(Some(Arc::new(ModelList {
-            specs: vec![SWAPPED_SPEC.into()],
-            providers: HashMap::new(),
-            loading: true,
-        })));
-        let _ = p.refresh();
-
-        assert!(p.load_entries().iter().any(|e| e.spec == RETIRED_SPEC));
-    }
-
     #[test]
     fn refresh_preserves_navigation_to_recent_entry() {
         let models = test_models();
         let mut p = unfolded(models.clone());
-        p.set_recents(vec![
-            "zai/glm-5".into(),
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ]);
-        p.open("anthropic/claude-sonnet-4-20250514");
+        p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
+        p.open(SONNET_SPEC);
         models.store(None);
         let _ = p.refresh();
         p.handle_key(key(KeyCode::Down));
 
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-            "anthropic/claude-opus-4-6-20260101".into(),
-            "zai/glm-5".into(),
-        ])));
+        models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
         let _ = p.refresh();
 
         let entry = p.picker.selected_item().expect("selection after arrival");
-        assert_eq!(entry.spec, "zai/glm-5");
+        assert_eq!(entry.spec, SWAPPED_SPEC);
         assert_eq!(
             entry.section(),
             Some("Recent"),
@@ -1229,83 +1072,52 @@ mod tests {
     fn refresh_preserves_selection_with_active_search(filter: fn(&mut ModelPicker)) {
         let models = test_models();
         let mut p = unfolded(models.clone());
-        p.set_recents(vec![
-            "zai/glm-5".into(),
-            "anthropic/claude-sonnet-4-20250514".into(),
-        ]);
-        p.open("anthropic/claude-sonnet-4-20250514");
+        p.set_recents(vec![SWAPPED_SPEC.into(), SONNET_SPEC.into()]);
+        p.open(SONNET_SPEC);
         filter(&mut p);
 
         models.store(None);
         let _ = p.refresh();
-        models.store(Some(loaded(vec![
-            "anthropic/claude-sonnet-4-20250514".into(),
-            "anthropic/claude-opus-4-6-20260101".into(),
-            "zai/glm-5".into(),
-        ])));
+        models.store(Some(loaded(&[SONNET_SPEC, OPUS_SPEC, SWAPPED_SPEC])));
         let _ = p.refresh();
 
         let entry = p.picker.selected_item().expect("selection after refresh");
-        assert_eq!(entry.spec, "zai/glm-5");
-        assert_eq!(entry.section(), Some("Z.AI"));
-    }
-
-    fn discovered(id: &str, pricing: ModelPricing) -> ModelInfo {
-        ModelInfo {
-            pricing: Some(pricing),
-            ..ModelInfo::id_only(id.into())
-        }
-    }
-
-    const OX_SPEC: &str = "ollama/stealth/ox-alpha";
-    const PAID_ID: &str = "vendor/paid-model";
-    const PAID_PRICING: ModelPricing = ModelPricing::per_million(3.0, 15.0, 0.0, 0.0);
-    const PAID_PRICE_LABEL: &str = "  $3.00/$15.00 ";
-
-    fn register_discovered_models() {
-        model_registry::set_known_models(
-            "ollama",
-            vec![
-                discovered("stealth/ox-alpha", ModelPricing::ZERO),
-                discovered(PAID_ID, PAID_PRICING),
-            ],
-        );
+        assert_eq!(entry.spec, SWAPPED_SPEC);
+        assert_eq!(entry.section(), Some(ZAI));
     }
 
     #[test]
-    fn zero_priced_discovery_marks_entry_free() {
-        register_discovered_models();
-        let entry = parse_model_entry(OX_SPEC).unwrap();
+    fn a_zero_priced_model_is_marked_free() {
+        let entry = model_entry(&priced(OX_SPEC, ModelPricing::default()));
         assert!(
             entry.detail.starts_with(FREE_PREFIX),
-            "zero-priced discovery must mark the entry free"
+            "a zero-priced model must mark the entry free"
         );
+        assert!(entry.free);
     }
 
     #[test]
-    fn paid_discovery_not_marked_free() {
-        register_discovered_models();
-        let entry = parse_model_entry(&format!("ollama/{PAID_ID}")).unwrap();
+    fn a_priced_model_shows_its_price() {
+        let entry = model_entry(&priced(&format!("ollama/{PAID_ID}"), PAID_PRICING));
         assert!(
             !entry.detail.starts_with(FREE_PREFIX),
-            "paid discovery must not mark the entry free"
+            "a priced model must not mark the entry free"
         );
         assert!(
             entry
                 .detail
                 .ends_with(&format!("{PRICE_SEPARATOR}{PAID_PRICE_LABEL}")),
-            "paid discovery must show its price"
+            "a priced model must show its price: {}",
+            entry.detail
         );
     }
 
     #[test]
     fn free_models_sort_before_paid_within_a_provider() {
-        register_discovered_models();
-        let models = Arc::new(ArcSwapOption::empty());
-        models.store(Some(loaded(vec![
-            format!("ollama/{PAID_ID}"),
-            OX_SPEC.into(),
-        ])));
+        let models = Arc::new(ArcSwapOption::from(Some(listed(vec![
+            priced(&format!("ollama/{PAID_ID}"), PAID_PRICING),
+            priced(OX_SPEC, ModelPricing::default()),
+        ]))));
         let mut p = unfolded(models);
         p.open("");
         let entries = p.load_entries();

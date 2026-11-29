@@ -1,25 +1,20 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use crate::app::tasks::{TaskClock, TaskOutcome, tab_ending};
+use crate::app::tasks::{TaskClock, TaskOutcome};
 use crate::chat::{Chat, DONE_TEXT, history_to_display};
 use crate::components::rewind_picker::{RewindEntry, drops_receipt};
-use crate::components::{Action, BackgroundBadge, BackgroundOutcome};
-use pi_agent::agent::SessionExport;
-use pi_agent::session::SessionHeader;
-use pi_agent::{CompactRequest, SessionMailbox, TaskEnd, Transcript};
-use pi_providers::{Message, Model, RequestOptions, TokenUsage, estimate_message_tokens};
+use crate::components::Action;
+use pi_providers::{Model, RequestOptions, TokenUsage, estimate_message_tokens};
 use pi_storage::id::MakiId;
-use pi_storage::sessions::{
-    SessionClaim, SessionMeta, StoredMode, StoredSubagent, StoredWriters,
-};
+use pi_storage::sessions::{SessionClaim, SessionMeta, StoredMode, StoredSubagent};
 
 use crate::{AppSession, OpenSession};
 
-use super::session_state::{SessionState, rules_to_stored, stored_to_rules};
+use super::session_state::SessionState;
 use super::{App, MAIN_CHAT, Mode, PlanState, Status};
 
 /// The shortest gap between two writes that carry only UI state.
@@ -58,43 +53,14 @@ fn truncate_to_turn(session: &mut AppSession, turn_index: usize, context_size: u
     // Subtract only what we drop, or the gauge collapses until the next
     // turn measures it again. An emptied history is a fresh session though,
     // baseline included.
-    let baseline = context_size.saturating_sub(estimate_message_tokens(session.messages()));
+    let estimate = |messages: &[pi_providers::Message]| {
+        estimate_message_tokens(messages).min(u64::from(u32::MAX)) as u32
+    };
+    let baseline = context_size.saturating_sub(estimate(session.messages()));
     session.truncate_messages(turn_index);
     session.prune_orphans(|m| m.tool_uses().map(|(id, _, _)| id.to_owned()).collect());
-    let kept = estimate_message_tokens(session.messages());
+    let kept = estimate(session.messages());
     if kept == 0 { 0 } else { baseline + kept }
-}
-
-/// How each call in {messages} that moved to the background ended. A receipt
-/// says a call moved and the notice that settled it how it ended. One
-/// {pending} still waits on ends as the answer {queued_end} still holds for
-/// it says, since the model reads that answer next. With none it is lost. A
-/// receipt nothing else answered was cancelled: the model's `task_stop` took
-/// its output.
-fn moved_outcomes(
-    messages: &[Message],
-    pending: &[String],
-    queued_end: impl Fn(&str) -> Option<TaskEnd>,
-) -> Vec<(String, BackgroundOutcome)> {
-    let mut outcomes = HashMap::new();
-    for message in messages {
-        if let Some(settled) = message.settles() {
-            outcomes.insert(settled.task.as_str(), settled.end.into());
-        }
-        for id in &message.receipts {
-            outcomes
-                .entry(id.as_str())
-                .or_insert(BackgroundOutcome::Cancelled);
-        }
-    }
-    for id in pending {
-        let end = queued_end(id).unwrap_or(TaskEnd::Lost);
-        outcomes.insert(id, end.into());
-    }
-    outcomes
-        .into_iter()
-        .map(|(id, outcome)| (id.to_owned(), outcome))
-        .collect()
 }
 
 impl App {
@@ -127,15 +93,11 @@ impl App {
 
     pub(super) fn checkpoint_with(&mut self, soft_delay: Duration) {
         self.sync_subagents();
-        let snapshot = self.shared_history.as_ref().map(|h| h.load_full());
         let meta = self.build_meta();
-        AppSession::checkpoint(
-            &mut self.state.session,
-            snapshot.as_deref(),
-            meta,
-            self.state.token_usage,
-            |m| m.tool_uses().map(|(id, _, _)| id.to_owned()).collect(),
-        );
+        let usage = self.state.token_usage;
+        let session = self.state.session_mut();
+        session.set_meta(meta);
+        session.set_token_usage(usage);
 
         if !session_has_content(&self.state.session) {
             // A rewind to the first prompt empties a session already on disk,
@@ -186,7 +148,9 @@ impl App {
             mode: Some(state.mode.into()),
             plan_path: state.plan.path().map(|p| p.to_string_lossy().into_owned()),
             plan_written: state.plan.is_ready(),
-            session_rules: rules_to_stored(&self.permissions.session_rules_snapshot()),
+            // pi owns the rules and enforces them; this client has no rule engine and no `--yolo`, so the
+            // two stored fields keep their empty answers rather than describing a policy nobody applies.
+            session_rules: Vec::new(),
             context_size: state.context_size,
             input_draft_writers: None,
             input_draft: has_draft.then_some(draft),
@@ -196,13 +160,13 @@ impl App {
                 self.recoverable_queue.clone()
             },
             thinking: Some(state.thinking_intent().into()),
-            fast: state.fast_intent(),
+            // The client has no fast mode: pi's `get_available_models` carries no fast pricing and no
+            // request flag, so the stored bit is written as off rather than remembered as a wish. `yolo` is
+            // absent for the same reason: pi owns the rules and its own permission flag.
+            fast: false,
             workflow: state.workflow,
-            yolo: self.permissions.persisted_yolo(),
-            pending_background: self.live_mailbox().map_or_else(
-                || state.session.meta.pending_background.clone(),
-                SessionMailbox::unsettled,
-            ),
+            yolo: None,
+            pending_background: state.session.meta.pending_background.clone(),
         }
     }
 
@@ -215,15 +179,14 @@ impl App {
         let subagents = self
             .chats
             .iter()
-            // A part only mirrors its call, so it has nothing of its own to keep.
-            .filter(|chat| chat.part_of().is_none())
             .filter_map(|chat| {
                 Some(StoredSubagent {
                     tool_use_id: chat.task_id()?.to_string(),
                     name: chat.name.clone(),
                     model: chat.model_id.clone(),
                     thinking: chat.opts.map(|o| o.thinking.into()),
-                    fast: chat.opts.is_some_and(|o| o.fast),
+                    // The client has no fast mode, so no subagent ran with it; the stored flag stays false.
+                    fast: false,
                     plugin: chat.plugin.clone(),
                     cost: chat.cost,
                     started_at: chat.clock.as_ref().and_then(TaskClock::started_at),
@@ -274,8 +237,6 @@ impl App {
         self.status_bar.clear_flash();
         self.last_esc = None;
         self.last_quit = None;
-        self.early_finals.clear();
-        self.forget_untasked_parts();
         self.restoring = Arc::new(AtomicBool::new(false));
     }
 
@@ -334,7 +295,6 @@ impl App {
             chat.model_id = sa.model;
             chat.opts = sa.thinking.map(|thinking| RequestOptions {
                 thinking: thinking.into(),
-                fast: sa.fast,
             });
             chat.load_messages(display);
             // The session file keeps the transcript but never how it ended,
@@ -350,117 +310,16 @@ impl App {
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// The one funnel from a session's meta to the manager that enforces it,
-    /// `App::new` included. A tab keeps one manager while sessions come and go
-    /// under it, and a new tab forks the prototype the process started with, so
-    /// whoever takes a session has to state its answer in full, rules and yolo
-    /// both, or it runs on what the last one was granted. A session that stored
-    /// no yolo falls back to `--yolo` and `always_yolo`.
-    pub(super) fn apply_stored_permissions(&self, meta: &SessionMeta) {
-        self.permissions
-            .load_session_rules(stored_to_rules(&meta.session_rules));
-        self.permissions.set_session_yolo(meta.yolo);
-    }
-
     /// Resume at process start, or a stored session loaded, forked or handed
     /// over by `/reload` into a new tab: the agent was already spawned with
     /// this history, so no respawn follows and the restored queue must be
     /// flushed here.
     pub(crate) fn restore_resumed_session(&mut self) {
-        self.restore_lost_background();
         self.restore_display();
-        self.rebadge_moves();
         self.flush_restored_queue();
         for w in self.state.warnings.drain(..) {
             self.status_bar.flash(w);
         }
-    }
-
-    /// Receipts the stored session left unanswered come back as lost notices,
-    /// so the model stops waiting for them. Only for a session installed from
-    /// its stored copy: anywhere else the ids are this process's own. The
-    /// mailbox skips ids it still tracks, such as those a `/reload` already
-    /// reported lost when it shut the old Lua host down.
-    pub(crate) fn restore_lost_background(&self) {
-        if let Some(mailbox) = self.live_mailbox() {
-            let session = &self.state.session;
-            mailbox.restore_lost(&session.meta.pending_background, session.messages());
-        }
-    }
-
-    /// A history read back from disk shows every receipt as a success, so
-    /// each moved row and any tab it left get their ending back from the
-    /// history they came from and the answers the mailbox still queues, see
-    /// [`moved_outcomes`]. A `/reload` hands the mailbox over, so a result
-    /// that came in before it is still there. Only the main chat's receipts
-    /// are in the stored meta. A task still live here has no ending yet.
-    fn rebadge_moves(&mut self) {
-        let session = &self.state.session;
-        let mailbox = self.live_mailbox();
-        let queued_end = |id: &str| mailbox.and_then(|mailbox| mailbox.queued_end(id));
-        let mut badges = Vec::new();
-        for (idx, chat) in self.chats.iter().enumerate() {
-            let (messages, pending) = if idx == MAIN_CHAT {
-                (session.messages(), &session.meta.pending_background[..])
-            } else {
-                match chat
-                    .task_id()
-                    .and_then(|id| session.subagent_messages().get(&**id))
-                {
-                    Some(messages) => (&messages[..], &[][..]),
-                    None => continue,
-                }
-            };
-            badges.extend(
-                moved_outcomes(messages, pending, queued_end)
-                    .into_iter()
-                    .map(|(id, outcome)| (idx, id, outcome)),
-            );
-        }
-        for (idx, id, outcome) in badges {
-            let outcome = match self.chat_of_task(&id) {
-                Ok(tab) if !self.chats[tab].is_finished() => None,
-                Ok(tab) => {
-                    let (ending, text) = tab_ending(outcome);
-                    self.chats[tab].mark_finished(ending, text);
-                    Some(outcome)
-                }
-                Err(_) => Some(outcome),
-            };
-            let badge = BackgroundBadge {
-                id: id.clone(),
-                started_at: None,
-                outcome,
-            };
-            self.chats[idx].set_tool_background(&id, badge);
-        }
-    }
-
-    /// The mailbox of the session on screen. `None` until an agent serves it,
-    /// which includes the gap between a session swap and its respawn, so no
-    /// session reads another's receipts.
-    pub(super) fn live_mailbox(&self) -> Option<&SessionMailbox> {
-        self.mailbox
-            .as_ref()
-            .filter(|mailbox| mailbox.session_id() == self.state.session.id)
-    }
-
-    /// Takes a plugin's compaction request, but only at quiescence: a live
-    /// run claims it before its next request, and one taker wins.
-    pub(crate) fn take_requested_compact(&self) -> Option<CompactRequest> {
-        if !self.takes_wake() {
-            return None;
-        }
-        self.live_mailbox()?.take_compact()
-    }
-
-    /// The one funnel for handing a history over. When the UI installs one the
-    /// agent did not give it (rewind, load, new session), the mirror handle
-    /// goes away in the same breath, so no later checkpoint can bring the
-    /// agent's stale copy back. Only `respawn_agent` hands a live mirror in.
-    fn install_local_history(&mut self) -> Vec<Message> {
-        self.shared_history = None;
-        self.state.session.messages().to_vec()
     }
 
     /// `/new` swaps a fresh session under this tab, `Ctrl-N` spawns a new tab
@@ -478,7 +337,7 @@ impl App {
         open.session.meta = SessionMeta {
             mode: Some(self.state.mode.into()),
             thinking: Some(self.state.thinking_intent().into()),
-            fast: self.state.fast_intent(),
+            fast: false,
             workflow: self.state.workflow,
             plan_path: None,
             plan_written: false,
@@ -487,49 +346,15 @@ impl App {
             input_draft: None,
             input_draft_writers: None,
             queued_messages: Vec::new(),
-            yolo: self.permissions.persisted_yolo(),
+            yolo: None,
             pending_background: Vec::new(),
         };
         open
     }
 
-    /// `maki.session.new` lays its document over [`Self::blank_session`], so
-    /// a plugin's session starts where `Ctrl-N` would.
-    pub(crate) fn session_from(&self, transcript: Transcript) -> Result<OpenSession, String> {
-        let OpenSession { session, claim } = self.blank_session();
-        let session = transcript
-            .into_session(session)
-            .map_err(|e| e.to_string())?;
-        Ok(OpenSession { session, claim })
-    }
-
-    /// Settings come from live state rather than the session, because a
-    /// plugin can change one and export in the same drain, before the next
-    /// checkpoint syncs them. The agent's mirror runs ahead of what the tab
-    /// last saved and is shared, not copied. A tab whose agent never started
-    /// shares the session's own.
-    pub(crate) fn export(&self) -> SessionExport {
-        let state = &self.state;
-        let session = &state.session;
-        let header = SessionHeader {
-            mode: Some(state.mode.into()),
-            thinking: Some(state.thinking_intent().into()),
-            fast: state.fast_intent(),
-            usage: state.token_usage,
-            context_size: state.context_size,
-            ..SessionHeader::of(session)
-        };
-        match &self.shared_history {
-            Some(mirror) => SessionExport::live(header, &mirror.load()),
-            None => SessionExport {
-                header,
-                messages: Arc::clone(session.shared_messages()),
-                frame: session.frame().cloned(),
-            },
-        }
-    }
-
-    pub(super) fn reset_session(&mut self) -> Vec<Action> {
+    /// The tab starts a fresh session. Nothing has to be restarted behind it: the driver that will serve the
+    /// new session is spawned with it, and there is no in-process agent to respawn.
+    pub(super) fn reset_session(&mut self) {
         self.checkpoint_now();
         self.state.token_usage = TokenUsage::default();
         self.state.cost = None;
@@ -541,7 +366,6 @@ impl App {
         // Swapping the claim is what gives the old session back: the snapshot
         // `checkpoint_now` just queued holds its own clone until it lands.
         let OpenSession { session, claim } = self.blank_session();
-        self.apply_stored_permissions(&session.meta);
         self.state.session = Arc::new(session);
         self.state.claim = claim;
         self.reset_ui_chrome();
@@ -549,7 +373,6 @@ impl App {
             pi_otel::emit::START_FRESH,
             Some(&self.state.session.id.to_string()),
         );
-        vec![Action::RestartAgent(self.install_local_history())]
     }
 
     /// `/fork` copies the session under a fresh id. The event loop opens the
@@ -631,13 +454,6 @@ impl App {
     /// all, and its receipt row in the rebuilt main chat keeps its badge.
     pub(super) fn rewind_to(&mut self, entry: RewindEntry) -> Vec<Action> {
         let messages = self.state.session.messages();
-        if let Some(mailbox) = self.live_mailbox() {
-            for id in mailbox.unsettled() {
-                if drops_receipt(messages, entry.turn_index, &id) {
-                    mailbox.forget(&id);
-                }
-            }
-        }
         let dropped: HashSet<Arc<str>> = self
             .chats
             .iter()
@@ -645,10 +461,10 @@ impl App {
             .filter(|id| drops_receipt(messages, entry.turn_index, id))
             .cloned()
             .collect();
-        let mut actions: Vec<Action> = dropped
-            .iter()
-            .filter_map(|id| self.stop_task(id).ok())
-            .collect();
+        for id in &dropped {
+            let _ = self.stop_task(id);
+        }
+        let mut actions: Vec<Action> = Vec::new();
         let badges = self.chats[MAIN_CHAT].background_badges();
         let deleted = mem::take(&mut self.deleted_tasks);
 
@@ -676,7 +492,6 @@ impl App {
 
         self.restore_input(&entry.prompt_text);
 
-        actions.push(Action::RestartAgent(self.install_local_history()));
         actions
     }
 
@@ -686,24 +501,15 @@ impl App {
         self.input_box.buffer.move_to_end();
     }
 
-    /// The event loop owns the policy and the providers, so it resolves the
-    /// model and this only adopts it.
-    pub(crate) fn apply_loaded_session(
-        &mut self,
-        open: OpenSession,
-        model: &Model,
-    ) -> Vec<Message> {
-        let previous = self.state.session.id;
+    /// The session the tab shows is swapped for {open}; the stored spec decides the model unless the
+    /// catalogue names it, so `model` is only a fallback for a spec nothing lists yet.
+    pub(crate) fn apply_loaded_session(&mut self, open: OpenSession, model: &Model) {
         self.checkpoint_now();
-        self.apply_stored_permissions(&open.session.meta);
         self.state = SessionState::from_session(open, model, &self.storage);
         for w in self.state.warnings.drain(..) {
             self.status_bar.flash(w);
         }
         self.reset_ui_chrome();
         self.restore_display();
-        self.rebadge_moves();
-
-        self.install_local_history()
     }
 }

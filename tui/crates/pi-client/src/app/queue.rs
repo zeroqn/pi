@@ -1,61 +1,93 @@
-//! Queue for messages typed while the agent is busy, and the subagent
-//! inbox a message typed in a subagent's chat goes to instead.
+//! The client's own queue of messages typed while the host is busy.
+//!
+//! This is client state and nothing else. maki's queue was a shared object the in-process agent drained: it
+//! carried an `AgentInput`, a run id and a batch key, and the loop merged a burst into one turn. pi's agent is
+//! the host, so delivering a queued message is an RPC command (`prompt`, `steer`, `follow_up`) and belongs to
+//! the driver ticket. Until that exists the queue holds what the user typed and shows it in the panel above
+//! the input box; nothing drains it, so a message stays listed as pending rather than being drawn as if it
+//! had been sent.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 
-use pi_agent::{
-    AgentInput, AgentMode, CompactReason, Delivery, ImageSource, InputSource, SessionMailbox,
-};
+use pi_providers::{ImageSource, ThinkingConfig};
 
 use super::{Action, App, Status};
-
-use crate::agent::shared_queue::{Compaction, QueueItem, QueueSender, QueuedInput};
+use crate::components::input::Submission;
 use crate::components::queue_panel::QueueEntry;
 use crate::theme;
 
-pub(crate) use crate::agent::shared_queue::QueuedMessage;
-
 pub(crate) const EMPTY_PROMPT_ERR: &str = "prompt is empty";
-pub(crate) const NO_QUEUE_ERR: &str = "session cannot queue messages";
-pub(crate) const SUBAGENT_REFUSED_PREFIX: &str = "Message not delivered, subagent ";
 
 pub(crate) enum SubmitOutcome {
-    Started(Vec<Action>),
     Queued,
     Rejected(&'static str),
 }
 
+/// One message waiting for the host.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct QueuedMessage {
+    pub(crate) text: String,
+    pub(crate) images: Vec<ImageSource>,
+    /// The thinking level the message is queued with. pi takes it per session rather than per prompt, so
+    /// the driver applies it with `set_thinking_level` before it delivers.
+    pub(crate) thinking: ThinkingConfig,
+}
+
+impl From<Submission> for QueuedMessage {
+    fn from(sub: Submission) -> Self {
+        Self {
+            text: sub.text,
+            images: sub.images,
+            thinking: ThinkingConfig::default(),
+        }
+    }
+}
+
+impl QueuedMessage {
+    fn as_entry(&self) -> QueueEntry<'static> {
+        QueueEntry {
+            text: Cow::Owned(self.text.clone()),
+            color: theme::current().foreground,
+        }
+    }
+}
+
+/// The queue and which of its rows the keyboard is on.
 #[derive(Default)]
 pub(crate) struct MessageQueue {
-    shared: Option<QueueSender>,
+    entries: VecDeque<QueuedMessage>,
     focus: Option<usize>,
 }
 
 impl MessageQueue {
-    pub(crate) fn set_shared(&mut self, shared: QueueSender) {
-        self.shared = Some(shared);
+    fn push(&mut self, msg: QueuedMessage) {
+        self.entries.push_back(msg);
+    }
+
+    pub(crate) fn pop_front(&mut self) -> Option<QueuedMessage> {
+        let popped = self.entries.pop_front();
+        self.clamp_focus();
+        popped
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.shared.as_ref().is_none_or(|s| s.is_empty())
+        self.entries.is_empty()
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.shared.as_ref().map_or(0, |s| s.len())
+        self.entries.len()
     }
 
     pub(crate) fn remove(&mut self, index: usize) {
-        if let Some(ref shared) = self.shared
-            && shared.remove(index).is_some()
-        {
+        if index < self.entries.len() {
+            self.entries.remove(index);
             self.clamp_focus();
         }
     }
 
     pub(crate) fn clear(&mut self) {
-        if let Some(ref shared) = self.shared {
-            shared.clear();
-        }
+        self.entries.clear();
         self.focus = None;
     }
 
@@ -80,11 +112,10 @@ impl MessageQueue {
     }
 
     pub(crate) fn move_focus_down(&mut self) {
-        if let Some(sel) = self.focus {
-            let len = self.len();
-            if sel + 1 < len {
-                self.focus = Some(sel + 1);
-            }
+        if let Some(sel) = self.focus
+            && sel + 1 < self.len()
+        {
+            self.focus = Some(sel + 1);
         }
     }
 
@@ -95,15 +126,24 @@ impl MessageQueue {
     }
 
     pub(crate) fn panel_len(&self) -> usize {
-        self.shared.as_ref().map_or(0, |s| s.panel_len())
+        self.entries.len()
     }
 
     pub(crate) fn panel_entries(&self) -> Vec<QueueEntry<'static>> {
-        self.shared.as_ref().map_or(vec![], |s| s.panel_entries())
+        self.entries.iter().map(QueuedMessage::as_entry).collect()
     }
 
     pub(crate) fn text_messages(&self) -> Vec<String> {
-        self.shared.as_ref().map_or(vec![], |s| s.text_messages())
+        self.entries
+            .iter()
+            .map(|msg| msg.text.clone())
+            .collect()
+    }
+
+    fn set_focus_at(&mut self, index: usize) {
+        if index < self.len() {
+            self.focus = Some(index);
+        }
     }
 
     fn clamp_focus(&mut self) {
@@ -114,38 +154,26 @@ impl MessageQueue {
             other => other,
         };
     }
-
-    pub(crate) fn set_focus_at(&mut self, index: usize) {
-        if index < self.len() {
-            self.focus = Some(index);
-        }
-    }
 }
 
 impl App {
-    /// The one queue-or-start decision, shared by the keyboard and Lua
-    /// paths so they cannot drift. Expects raw text: interpretation (slash
-    /// commands, `exit`, `!`) is the caller's job, or skipped on purpose.
-    pub(crate) fn submit_prompt(&mut self, msg: QueuedMessage) -> SubmitOutcome {
+    /// The one queue-or-reject decision, shared by the keyboard and the slash-command paths so they cannot
+    /// drift. Expects raw text: interpretation (slash commands, `exit`, `!`) is the caller's job, or skipped
+    /// on purpose.
+    pub(crate) fn submit_prompt(&mut self, mut msg: QueuedMessage) -> SubmitOutcome {
         if msg.text.trim().is_empty() && msg.images.is_empty() {
             return SubmitOutcome::Rejected(EMPTY_PROMPT_ERR);
         }
-        if self.status == Status::Streaming {
-            if self.queue_and_notify(msg) {
-                SubmitOutcome::Queued
-            } else {
-                SubmitOutcome::Rejected(NO_QUEUE_ERR)
-            }
-        } else {
-            SubmitOutcome::Started(self.start_from_queue(&msg))
-        }
+        // Stamped here rather than at every construction site, so a message queued through any path carries
+        // the level the tab is on when the user sent it.
+        msg.thinking = self.state.thinking;
+        self.queue.push(msg);
+        SubmitOutcome::Queued
     }
 
-    /// Keyboard path: nobody is around to receive an `Err`, so
-    /// rejections flash on screen instead.
+    /// Keyboard path: nobody is around to receive an `Err`, so a rejection flashes on screen instead.
     pub(super) fn submit_or_queue(&mut self, msg: QueuedMessage) -> Vec<Action> {
         match self.submit_prompt(msg) {
-            SubmitOutcome::Started(actions) => actions,
             SubmitOutcome::Queued => vec![],
             SubmitOutcome::Rejected(e) => {
                 self.flash(e.into());
@@ -154,188 +182,63 @@ impl App {
         }
     }
 
-    /// A message typed in a subagent's chat is for that subagent: it waits in
-    /// the subagent's inbox until its loop reaches a turn boundary, and the
-    /// `QueueItemConsumed` relayed from there draws it in this chat. The
-    /// subagent runs its own settings, so the input carries them. A chat
-    /// without an inbox shows no input box, see `App::chat_accepts_input`.
-    /// A session can end before its chat hears about it, so a refused message
-    /// flashes the reason instead of vanishing.
-    pub(super) fn queue_for_subagent(&mut self, msg: QueuedMessage) -> Vec<Action> {
-        let chat = &self.chats[self.active_chat];
-        let Some(control) = chat.control.as_ref() else {
-            return vec![];
-        };
-        let (thinking, fast) = chat
-            .opts
-            .map_or((self.state.thinking, self.state.fast), |o| {
-                (o.thinking, o.fast)
-            });
-        let sent = control.send(
-            AgentInput {
-                message: msg.text,
-                mode: AgentMode::Build,
-                images: msg.images,
-                preamble: Vec::new(),
-                earlier: Vec::new(),
-                thinking,
-                fast,
-                workflow: false,
-                prompt: None,
-                source: InputSource::Tui,
-            },
-            Delivery::NextTurn,
-        );
-        if let Err(reason) = sent {
-            self.flash(format!("{SUBAGENT_REFUSED_PREFIX}{reason}"));
-        }
-        vec![]
-    }
-
-    /// The panel above the input shows the queue of the chat in front: the
-    /// session's for the main chat, the subagent's inbox otherwise.
+    /// The panel above the input shows the queue of the chat in front. Only the main chat has one: a task tab
+    /// restored from a stored session is a transcript, and pi's subagents report to their own tab.
     pub(super) fn active_queue_len(&self) -> usize {
         if self.is_main_chat() {
-            return self.queue.panel_len();
+            self.queue.panel_len()
+        } else {
+            0
         }
-        self.chats[self.active_chat]
-            .control
-            .as_ref()
-            .map_or(0, |control| control.len())
     }
 
     pub(super) fn active_queue_entries(&self) -> Vec<QueueEntry<'static>> {
         if self.is_main_chat() {
-            return self.queue.panel_entries();
+            self.queue.panel_entries()
+        } else {
+            Vec::new()
         }
-        let color = theme::current().foreground;
-        self.chats[self.active_chat]
-            .control
-            .as_ref()
-            .map_or_else(Vec::new, |control| control.texts())
-            .into_iter()
-            .map(|text| QueueEntry {
-                text: Cow::Owned(text),
-                color,
-            })
-            .collect()
     }
 
     pub(super) fn pop_active_queue(&mut self) {
         if self.is_main_chat() {
-            return self.queue.remove(0);
-        }
-        if let Some(ref control) = self.chats[self.active_chat].control {
-            control.remove(0);
+            self.queue.pop_front();
         }
     }
 
-    /// Deferred path: the agent is busy, so park the message and let
-    /// `QueueItemConsumed` draw it once the agent picks it up. Returns
-    /// false when there is no shared queue, meaning the message was dropped.
-    pub(super) fn queue_and_notify(&mut self, msg: QueuedMessage) -> bool {
-        let Some(ref shared) = self.queue.shared else {
-            return false;
-        };
-        let input = self.build_agent_input(&msg);
-        shared.push(QueueItem::Message(QueuedInput {
-            text: msg.text,
-            input,
-            run_id: self.run_id,
-            displayed: false,
-        }));
-        true
-    }
-
-    /// Push restored queue items only here, never in `restore_display`: on
-    /// load/rewind the display is restored before `respawn` swaps the shared
-    /// queue, so pushing earlier would fill a queue that is about to die.
-    pub(crate) fn flush_restored_queue(&mut self) {
-        // The live queue owns the text from here on, so the recovery
-        // snapshot must stop overriding it on save.
-        self.recoverable_queue.clear();
-        // Read, not taken: the live queue is what the next checkpoint mirrors
-        // back into the session, so emptying it here changes nothing on disk.
-        for text in self.state.session.meta.queued_messages.clone() {
-            self.queue_and_notify(QueuedMessage {
-                text,
-                images: Vec::new(),
-            });
-        }
-    }
-
-    /// A queued compaction looks like running work to Esc and the status bar.
-    pub(crate) fn mark_compacting(&mut self) {
-        self.status = Status::Streaming;
-    }
-
-    pub(super) fn queue_compact(&mut self, instructions: Option<String>) {
-        let Some(ref shared) = self.queue.shared else {
-            return;
-        };
-        shared.push(QueueItem::Compact(Compaction {
-            run_id: self.run_id,
-            instructions,
-            reason: CompactReason::Manual,
-            workflow: self.state.workflow,
-        }));
-    }
-
-    /// Agent reached a deferred message: time to draw the bubble. Restored
-    /// queue items start runs without `start_run`, so this is where the app
-    /// learns the agent is busy. Immediate-dispatch items skip this event,
-    /// so no dedup needed.
+    /// The host took the front of its queue: time to draw the bubble. `QueueItemConsumed` is that
+    /// acknowledgement, so the entry leaves here and the transcript takes over. A restored queue item starts
+    /// a run without the client drawing anything, and this is where the app learns the host is busy.
     pub(super) fn on_queue_item_consumed(&mut self, text: String, images: Vec<ImageSource>) {
         self.status = Status::Streaming;
+        self.queue.pop_front();
         self.main_chat().show_user_message(text, images);
     }
 
-    /// Immediate path: kick off the agent and draw the bubble in the same
-    /// frame, so the user sees their message land where it will stay.
-    pub(super) fn start_from_queue(&mut self, msg: &QueuedMessage) -> Vec<Action> {
-        let input = self.build_agent_input(msg);
-        self.start_run(input, msg.text.clone())
-    }
-
-    pub(crate) fn start_woken_run(&mut self) -> Vec<Action> {
-        if !self.takes_wake() {
-            return Vec::new();
-        }
-        let preamble = self
-            .live_mailbox()
-            .map(SessionMailbox::claim_wake)
-            .unwrap_or_default();
-        if preamble.is_empty() {
-            return Vec::new();
-        }
-        self.start_mailbox_run(preamble)
-    }
-
-    pub(super) fn start_mailbox_run(
-        &mut self,
-        preamble: Vec<pi_providers::Message>,
-    ) -> Vec<Action> {
-        let mut input = self.build_agent_input(&QueuedMessage {
-            text: String::new(),
-            images: Vec::new(),
+    /// A message the client itself produces for the host: the digest of a `!` command's output, which the
+    /// model answers for on the next turn. It takes the path a typed message takes, so a client with no
+    /// driver yet keeps it visible as pending instead of claiming it was sent.
+    pub(crate) fn queue_host_message(&mut self, text: String) {
+        let thinking = self.state.thinking;
+        self.queue.push(QueuedMessage {
+            text,
+            thinking,
+            ..QueuedMessage::default()
         });
-        input.preamble = preamble;
-        self.start_run(input, String::new())
     }
 
-    /// The one place a fresh run starts: every path that emits
-    /// `Action::SendMessage` must go through here so `run_id` bumps exactly
-    /// once per run.
-    pub(super) fn start_run(&mut self, input: AgentInput, display: String) -> Vec<Action> {
-        self.run_id += 1;
-        self.clear_exit_request();
-        // New work supersedes text held for recovery after an agent error.
+    /// Push restored queue items on load. The queue is the only place a pending message lives now, so a
+    /// restored one has to land here or the user's unsent text disappears with the session swap.
+    pub(crate) fn flush_restored_queue(&mut self) {
+        // The live queue owns the text from here on, so the recovery snapshot must stop overriding it on save.
         self.recoverable_queue.clear();
-        self.status = Status::Streaming;
-        if !display.is_empty() || !input.images.is_empty() {
-            self.main_chat()
-                .show_user_message(display, input.images.clone());
+        let thinking = self.state.thinking;
+        for text in self.state.session.meta.queued_messages.clone() {
+            self.queue.push(QueuedMessage {
+                text,
+                images: Vec::new(),
+                thinking,
+            });
         }
-        vec![Action::SendMessage(Box::new(input))]
     }
 }

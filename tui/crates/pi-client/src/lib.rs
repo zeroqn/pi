@@ -1,7 +1,6 @@
-//! Single-threaded ratatui event loop; the agent runs on tokio tasks off the UI thread.
-//! `AgentHandles` bundles all channels to the agent. `dispatch()` processes
-//! `Action`s returned by `App::update()`. Scroll and drag events are coalesced from
-//! the queue to avoid jank.
+//! Single-threaded ratatui event loop; the driver that speaks to `pi --mode rpc` runs on a tokio task off
+//! the UI thread. `AgentHandles` carries that task's envelope channel, `dispatch()` processes the `Action`s
+//! `App::update()` returns, and scroll and drag events are coalesced from the queue to avoid jank.
 
 pub mod animation;
 pub mod app;
@@ -47,7 +46,6 @@ mod terminal_image;
 use std::time::Instant;
 
 use color_eyre::Result;
-use pi_agent::SessionMailbox;
 use pi_agent::session::{StoreError, save_new};
 use pi_storage::StateDir;
 use pi_storage::blocking;
@@ -115,10 +113,9 @@ pub fn terminal_width() -> Option<u16> {
 
 pub use event_loop::EventLoopParams;
 
-/// How a UI generation ended. On `Reload`, each tab carries its in-memory
-/// session so the caller reopens everything without re-reading from disk, and
-/// its claim, so no other process can take the session while the UI rebuilds,
-/// and their mailboxes, which go back in as `EventLoopParams::handed_over`.
+/// How a UI generation ended. On `Reload`, each tab carries its in-memory session so the caller reopens
+/// everything without re-reading from disk, and its claim, so no other process can take the session while
+/// the UI rebuilds.
 pub enum RunOutcome {
     Exit {
         session_id: Option<MakiId>,
@@ -127,7 +124,6 @@ pub enum RunOutcome {
     Reload {
         tabs: Vec<OpenSession>,
         focused: usize,
-        mailboxes: Vec<SessionMailbox>,
     },
 }
 
@@ -147,17 +143,12 @@ pub async fn run(params: EventLoopParams, initial_prompt: Option<String>) -> Res
         tabs,
         focused,
         unsaved,
-        mailboxes,
     } = report;
     for id in unsaved {
         eprintln!("{SAVE_FAILED}{id}");
     }
     Ok(match exit {
-        components::ExitRequest::Reload => RunOutcome::Reload {
-            tabs,
-            focused,
-            mailboxes,
-        },
+        components::ExitRequest::Reload => RunOutcome::Reload { tabs, focused },
         exit => {
             let session_id = tabs
                 .get(focused)
