@@ -21,11 +21,12 @@
 //!   `store_new`. In the fork the tab owns the session and persists it through
 //!   its own storage writer, so a turn that writes on drop would be a second
 //!   writer of the same file.
-//! - [`Resumed`]'s prompt-cache `frame` (`Arc<StoredFrame>`, the prefix the last
-//!   request was sent under so the next one extends the cache) and the stored
-//!   session it carried. pi's host holds the provider conversation, so a client
-//!   resuming a transcript hands over the id, the messages and the measured
-//!   size, and nothing else.
+//! - The prompt-cache `frame`, which [`Resumed`] carried and the stored session
+//!   carried beside its messages: the prefix the last request was sent under, so
+//!   the next one could extend the cache. maki's agent replayed that prefix;
+//!   pi's host holds the provider conversation, so nothing here fills a frame
+//!   and a session is the id, the messages and the measured size. Do not put one
+//!   back: there is nobody to hand the prefix to.
 //! - `HistorySnapshot`, `set_history` and `checkpoint`. In maki a producer ran
 //!   beside the session and each frame handed its snapshot over; in the fork the
 //!   tab *is* the producer, so it appends to the session it owns. `checkpoint`
@@ -44,7 +45,6 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use pi_providers::{Message, TokenUsage};
 use pi_storage::StateDir;
@@ -53,37 +53,17 @@ use pi_storage::id::{MakiId, SessionRef};
 use pi_storage::now_epoch;
 use pi_storage::plans::new_plan_path;
 use pi_storage::sessions::{
-    CURSOR_AHEAD, FRAME_DROPPED, LoadedSession, SESSIONS_DIR, SealedBy, SessionClaim,
-    SessionDocument, SessionError, SessionHeader as StoredSessionHeader, SessionMeta,
-    SessionMetaRecord, SessionRecord, StoredMode, StoredSubagent, StoredThinking, StoredTokenUsage,
-    WriteCursor, jsonl_path, load_session, next_epoch, normalize_title, on_disk_messages,
-    remove_session, title_from,
+    CURSOR_AHEAD, LoadedSession, SESSIONS_DIR, SealedBy, SessionClaim, SessionDocument,
+    SessionError, SessionHeader as StoredSessionHeader, SessionMeta, SessionMetaRecord,
+    SessionRecord, StoredMode, StoredSubagent, StoredThinking, StoredTokenUsage, WriteCursor,
+    jsonl_path, load_session, next_epoch, normalize_title, on_disk_messages, remove_session,
+    title_from,
 };
 use serde_json::Value;
 
 use crate::ToolOutput;
 
 pub const NOTHING_TO_STORE: &str = "session has no messages, nothing to store";
-
-/// One prefix the messages were sent under, as pi's wire spelled it.
-///
-/// Opaque to this crate: nothing here reads inside a frame, it only has to hand
-/// the same prefix back so the next request extends the provider's cache. maki
-/// had a struct here because its own agent built the request; pi's host builds
-/// it, so what the client holds is the JSON it was given.
-pub type StoredFrame = Value;
-
-/// Tags one prefix frame for the log's cursor, which needs a token that answers
-/// "the same frame as last time?" in one comparison.
-///
-/// A pointer would do, and a freed one can be handed straight back to the next
-/// allocation, which would let a *different* frame claim the tag the log already
-/// holds and cost it the record that replaces the prefix. A counter cannot.
-static FRAME_TAGS: AtomicU64 = AtomicU64::new(1);
-
-fn next_frame_tag() -> String {
-    format!("frame-{}", FRAME_TAGS.fetch_add(1, Ordering::Relaxed))
-}
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -145,12 +125,6 @@ pub struct StoredSession {
     /// queue, thinking. Handed over whole through [`Self::set_meta`], never
     /// written field by field, so a checkpoint cannot save a half-swept meta.
     pub meta: SessionMeta,
-    /// The prefix the messages were sent under. They are only valid together,
-    /// so the frame travels with them.
-    frame: Option<Arc<StoredFrame>>,
-    /// The tag [`Self::cursor`] reports for `frame`, minted whenever the frame
-    /// changes. Not derived from the pointer, see [`FRAME_TAGS`].
-    frame_tag: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
     /// Bumped by every mutation, so a checkpoint knows if there is anything to
@@ -191,8 +165,6 @@ impl StoredSession {
                 mode: Some(StoredMode::Build),
                 ..SessionMeta::default()
             },
-            frame: None,
-            frame_tag: None,
             created_at: now,
             updated_at: now,
             revision: 0,
@@ -234,10 +206,6 @@ impl StoredSession {
 
     pub fn subagents(&self) -> &[StoredSubagent] {
         &self.subagents
-    }
-
-    pub fn frame(&self) -> Option<&Arc<StoredFrame>> {
-        self.frame.as_ref()
     }
 
     pub fn revision(&self) -> u64 {
@@ -442,17 +410,6 @@ impl StoredSession {
         self.touch();
     }
 
-    /// For owners that write whole frames instead of mirroring a stream: a new
-    /// prefix replaces the old one, so this is an append, not a rewrite.
-    pub fn set_frame(&mut self, frame: Option<Arc<StoredFrame>>) {
-        if self.frame == frame {
-            return;
-        }
-        self.frame_tag = frame.as_ref().map(|_| next_frame_tag());
-        self.frame = frame;
-        self.touch();
-    }
-
     pub fn set_title(&mut self, title: String) {
         if self.title == title {
             return;
@@ -576,7 +533,6 @@ impl StoredSession {
             .into_iter()
             .map(|(sub, values)| Ok((sub, Arc::new(deserialize_all(values)?))))
             .collect::<Result<HashMap<_, _>, SessionError>>()?;
-        let frame = loaded.frame.map(Arc::new);
         let meta = loaded.meta;
         Ok(Self {
             id,
@@ -590,8 +546,6 @@ impl StoredSession {
             subagents: meta.subagents,
             usage_by_model: meta.usage_by_model,
             meta: meta.meta,
-            frame_tag: frame.as_ref().map(|_| next_frame_tag()),
-            frame,
             created_at: loaded.header.created_at,
             updated_at: meta.updated_at,
             revision: 0,
@@ -663,7 +617,9 @@ impl SessionDocument for StoredSession {
                 .iter()
                 .map(|(sub, messages)| (sub.clone(), messages.len()))
                 .collect(),
-            frame: self.frame_tag.clone(),
+            // Storage's field, and nothing in this client fills it: the
+            // prompt-cache frame is maki's, see the module doc.
+            frame: None,
         }
     }
 
@@ -689,12 +645,6 @@ impl SessionDocument for StoredSession {
                     d: to_json(message)?,
                 });
             }
-        }
-        if let Some(tag) = &self.frame_tag
-            && seen.frame.as_ref() != Some(tag)
-            && let Some(frame) = &self.frame
-        {
-            records.push(SessionRecord::Frame(to_json(frame.as_ref())?));
         }
         Ok(records)
     }
@@ -749,11 +699,6 @@ impl StoredSession {
         });
         if behind {
             return Err(ahead());
-        }
-        if self.frame.is_none() && seen.frame.is_some() {
-            return Err(SessionError::LogDiverged {
-                reason: FRAME_DROPPED,
-            });
         }
         Ok(())
     }
@@ -878,7 +823,6 @@ mod tests {
     const MODEL_SPEC: &str = "anthropic/claude-test";
     const CONTEXT_SIZE: u32 = 42_000;
     const TITLE: &str = "a titled session";
-    const FRAME: &str = "the prefix";
     const MSG_LINE: &str = "\"t\":\"msg\"";
     const META_LINE: &str = "\"t\":\"meta\"";
     const TOOL_OUTPUT: &str = "the result";
@@ -990,7 +934,6 @@ mod tests {
             vec![Message::user("inside the task".into())],
             |_| Vec::new(),
         );
-        session.set_frame(Some(Arc::new(Value::from(FRAME))));
         session.set_title(TITLE.into());
         session.meta.context_size = CONTEXT_SIZE;
         session
@@ -1005,10 +948,6 @@ mod tests {
         assert_eq!(loaded.cwd, CWD);
         assert_eq!(loaded.model, MODEL_SPEC);
         assert_eq!(loaded.meta.context_size, CONTEXT_SIZE);
-        assert_eq!(
-            loaded.frame().map(|frame| frame.as_ref()),
-            Some(&Value::from(FRAME))
-        );
         assert_eq!(loaded.tool_outputs().len(), 1);
         assert_eq!(
             loaded.subagent_messages()["task-1"].as_slice(),
@@ -1102,26 +1041,6 @@ mod tests {
         assert_eq!(windows.len(), 1, "the dropped turn must not be lost");
         assert_eq!(windows[0].sealed_by, SealedBy::Rewind);
         assert_eq!(on_disk_messages(&dir.log(claim.id())).len(), 1);
-    }
-
-    /// A frame the log holds and the session does not is the other thing no
-    /// append can say: the messages were sent under a prefix that is gone.
-    #[test]
-    fn a_dropped_frame_diverges_the_log() {
-        let mut session = StoredSession::new(MODEL_SPEC, CWD);
-        session.push_message(Message::user("first".into()));
-        session.set_frame(Some(Arc::new(Value::from(FRAME))));
-        let cursor = session.cursor();
-
-        session.set_frame(None);
-
-        let error = session
-            .appended(&cursor)
-            .expect_err("the log holds a frame the session dropped");
-        assert!(
-            matches!(error, SessionError::LogDiverged { reason } if reason == FRAME_DROPPED),
-            "got: {error}"
-        );
     }
 
     /// A title set only when the session still carries the default one: a
