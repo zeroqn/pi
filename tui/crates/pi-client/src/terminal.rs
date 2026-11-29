@@ -25,7 +25,7 @@ use crossterm::terminal::{
     self, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use pi_config::NotificationMethod;
-use crate::plugin_types::{CursorShape, CursorStyle};
+use crate::plugin_types::CursorStyle;
 use ratatui_image::picker::ProtocolType;
 use tokio::process::Command as ProcessCommand;
 use tokio::time::timeout;
@@ -583,6 +583,17 @@ static CURSOR_STYLED: AtomicBool = AtomicBool::new(false);
 /// cursor is sent none.
 pub(crate) fn mark_cursor_styled() {
     CURSOR_STYLED.store(true, Ordering::Relaxed);
+}
+
+/// The cursor shapes a terminal can be asked for (`maki-lua/src/api/keymap.rs:76`
+/// at maki `cdef2f59`). `Default` is whatever the user configured their
+/// terminal to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CursorShape {
+    Default,
+    Block,
+    Bar,
+    Underline,
 }
 
 pub(crate) fn cursor_style(style: CursorStyle) -> SetCursorStyle {

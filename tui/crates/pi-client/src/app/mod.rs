@@ -62,7 +62,7 @@ use pi_agent::{
 };
 use pi_config::UiConfig;
 use pi_config::project::{self, GatedFile, TrustState};
-use crate::plugin_types::BuiltinAction;
+use crate::components::command::BuiltinAction;
 use pi_providers::models_cache::ModelList;
 use pi_providers::{ContentBlock, Message, Model, ThinkingConfig};
 use pi_storage::StateDir;

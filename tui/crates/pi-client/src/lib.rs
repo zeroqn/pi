@@ -14,7 +14,7 @@ mod clock;
 mod color_compat;
 mod components;
 mod decor_worker;
-pub use components::command::{BUILTIN_COMMANDS, BuiltinCommand};
+pub use components::command::{BUILTIN_COMMANDS, BuiltinAction, BuiltinCommand};
 pub use components::keybindings;
 mod highlight;
 pub use highlight::highlight_ansi;

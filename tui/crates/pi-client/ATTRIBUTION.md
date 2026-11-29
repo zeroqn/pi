@@ -187,6 +187,8 @@ tree-sitter syntax rules, and the input decoration supply. It is not stubbed, mi
 
 What survived is the composer's own machinery, re-homed as plain Rust because the buffer still speaks it:
 `TextEdit`, `InputMarks` (and the `Mark`/`Decoration`/`Reveal`/`VirtTextPos` vocabulary they carry),
-`SyntaxInput` (always empty now), the chunked mark store, the `!shell` rule set, and the input mode. Their
-provenance is `maki-lua/src/api/util/command.rs`, `api/ui/syntax.rs`, `api/ui/marks.rs`, `api/keymap.rs`
-and `maki-lua/src/chunks.rs` at the pin above; the module doc comments name the file each came from.
+`SyntaxInput` (always empty now), the chunked mark store, the `!shell` rule set, the input mode, and the
+cursor style's `CursorStyle` half — its `CursorShape` half stayed the terminal's own, in `terminal.rs`,
+because the shape is what the terminal draws rather than a vocabulary the composer shares. Their provenance
+is `maki-lua/src/api/util/command.rs`, `api/ui/syntax.rs`, `api/ui/marks.rs`, `api/keymap.rs` and
+`maki-lua/src/chunks.rs` at the pin above; the module doc comments name the file each came from.

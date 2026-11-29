@@ -12,41 +12,15 @@
 //!   seam, so the client only ever holds the empty value of this type.
 //! - `Axis`, `Split`: `maki-lua/src/api/util/command.rs` (`:306`, `:293`) —
 //!   the direction vocabulary of a carved window.
-//! - `CursorStyle`, `CursorShape`: `maki-lua/src/api/keymap.rs` (`:94`, `:76`)
-//!   — the shape the terminal draws the caret with.
-//! - `BuiltinAction`: `maki-lua/src/api/util/command.rs` (`:744`) — the
-//!   vocabulary a keybinding or `/command` runs, minus `background`, which
-//!   asked the plugin host for a task hook.
+//! - `CursorStyle`: `maki-lua/src/api/keymap.rs` (`:94`) — the shape the
+//!   terminal draws the caret with. Its `CursorShape` half is the terminal's
+//!   own and lives in `crate::terminal`.
 //!
 //! The Lua-only halves are not carried: the offset guards, the permission
 //! checks, the `maki.` table parsing and the template matcher of a plugin
 //! rule all died with their caller.
 
 use crate::text_buffer::Mark;
-
-/// The actions a key or `/command` can run. Lua saw these through
-/// `maki.ui.action` as the snake_case variant names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::VariantNames)]
-#[strum(serialize_all = "snake_case")]
-pub enum BuiltinAction {
-    FilePicker,
-    Search,
-    Help,
-    PlanToggle,
-    PlanEditor,
-    EditInput,
-    PopQueue,
-    PrevChat,
-    NextChat,
-    ModelPicker,
-    InputRaw,
-    Undo,
-    Redo,
-    HistoryPrev,
-    HistoryNext,
-    Newline,
-}
-
 
 /// Offsets are flat byte counts into the whole input, newlines counted as one
 /// byte each.
@@ -143,32 +117,25 @@ impl Split {
     pub const ALL: [Split; 4] = [Split::Left, Split::Right, Split::Above, Split::Below];
 }
 
-/// `Default` is whatever the user configured their terminal to draw.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CursorShape {
-    Default,
-    Block,
-    Bar,
-    Underline,
-}
-
 /// `blink` means nothing for `Default`, which keeps the terminal's own blink.
+/// [`CursorShape`] itself is the terminal's (`crate::terminal`): the shape is
+/// what the terminal draws, not a vocabulary the composer shares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CursorStyle {
-    pub shape: CursorShape,
+    pub shape: crate::terminal::CursorShape,
     pub blink: bool,
 }
 
 impl CursorStyle {
     pub const DEFAULT: Self = Self {
-        shape: CursorShape::Default,
+        shape: crate::terminal::CursorShape::Default,
         blink: false,
     };
 
-    pub fn new(shape: CursorShape, blink: bool) -> Self {
+    pub fn new(shape: crate::terminal::CursorShape, blink: bool) -> Self {
         Self {
             shape,
-            blink: blink && shape != CursorShape::Default,
+            blink: blink && shape != crate::terminal::CursorShape::Default,
         }
     }
 }

@@ -18,6 +18,32 @@ use crate::theme;
 
 const TICK_TIMEOUT_MS: u64 = 10;
 
+/// The actions a key or `/command` can run. Carried from
+/// `maki-lua/src/api/util/command.rs:744` at maki `cdef2f59` (MIT,
+/// (c) Tony Solomonik), where Lua saw them through `maki.ui.action` as the
+/// snake_case variant names; `background` is not here, because moving a call
+/// off its turn asked the plugin host for a task hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::VariantNames)]
+#[strum(serialize_all = "snake_case")]
+pub enum BuiltinAction {
+    FilePicker,
+    Search,
+    Help,
+    PlanToggle,
+    PlanEditor,
+    EditInput,
+    PopQueue,
+    PrevChat,
+    NextChat,
+    ModelPicker,
+    InputRaw,
+    Undo,
+    Redo,
+    HistoryPrev,
+    HistoryNext,
+    Newline,
+}
+
 pub struct BuiltinCommand {
     pub name: &'static str,
     pub description: &'static str,

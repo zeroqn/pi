@@ -10,7 +10,7 @@ use super::{
     UNKNOWN_COMMAND_PREFIX, WORKFLOW_OFF_MSG, WORKFLOW_ON_MSG, YOLO_OFF_MSG, YOLO_ON_MSG,
 };
 use crate::components::command::ParsedCommand;
-use crate::plugin_types::BuiltinAction;
+use crate::components::command::BuiltinAction;
 use crate::components::{Action, Status};
 
 impl App {
