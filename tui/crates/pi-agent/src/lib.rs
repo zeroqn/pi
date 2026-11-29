@@ -24,7 +24,7 @@ pub mod session;
 pub mod tools;
 pub mod types;
 
-pub use diff::{DiffHunk, DiffLine, DiffSpan, parse_display_diff};
+pub use diff::{DiffHunk, DiffLine, DiffSpan, parse_display_diff, parse_unified_patch};
 pub use file_index::{
     FILE_MATCH_CONFIG, FileIndex, FileMatch, FileQuery, FileReader, Ranked, WalkEnd, byte_highlights,
     cancel_walks, file_haystack_owned, file_index, file_pattern,
