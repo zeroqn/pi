@@ -2,7 +2,7 @@ use crate::highlight::{fallback_span, highlight_line};
 use crate::markdown::{should_truncate, truncation_notice};
 use crate::theme;
 
-use pi_agent::diff::{DiffLine, DiffSpan, parse_unified_patch};
+use pi_agent::diff::{DiffLine, DiffSpan, parse_display_diff};
 use pi_agent::{ToolInput, ToolOutput};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -81,14 +81,15 @@ fn render_code(
     (lines, has_truncation)
 }
 
-/// The edit body: pi's unified patch, one shown line per line.
+/// The edit body: pi's display diff, one shown line per line.
 ///
-/// It renders `details.patch` rather than `details.diff`, because the patch's `@@` header is what numbers a
-/// change: the display form restarts its line numbers after every `...` gap and cannot say where the hunk
-/// resumed. The host sends no file content with either form, so a line is highlighted on its own instead of
-/// inheriting the parser state of everything above it.
-fn render_diff(syntax: Option<&'static SyntaxReference>, patch: &str) -> Vec<Line<'static>> {
-    let hunks = parse_unified_patch(patch);
+/// It renders `details.diff` rather than `details.patch`, because the display form numbers every line it
+/// shows, which is exactly what this gutter draws: a `@@` header only numbers a hunk's own start, and a
+/// patch's `---`/`+++` file lines are not shown lines at all. `patch` stays for "copy as patch". The host
+/// sends no file content with either form, so a line is highlighted on its own instead of inheriting the
+/// parser state of everything above it.
+fn render_diff(syntax: Option<&'static SyntaxReference>, diff: &str) -> Vec<Line<'static>> {
+    let hunks = parse_display_diff(diff);
     let Some(last) = hunks.last() else {
         return Vec::new();
     };
@@ -169,7 +170,7 @@ fn diff_line_text(ds: &[DiffSpan]) -> String {
     ds.iter().map(|s| s.text.as_str()).collect()
 }
 
-/// Highlights one line on its own, from a fresh parser: a patch carries no file content above a hunk.
+/// Highlights one line on its own, from a fresh parser: a display diff carries no file above it.
 fn line_spans(syntax: Option<&'static SyntaxReference>, text: &str) -> Option<Vec<Span<'static>>> {
     syntax.map(|syntax| highlight_spans(&mut pi_highlight::Highlighter::for_syntax(syntax), text))
 }
@@ -272,8 +273,8 @@ pub fn render_tool_content(
     }
     // Only a diff has a body the code view draws; plain text and an image are the tool row's.
     let (output_lines, output_trunc) = match output {
-        Some(ToolOutput::Diff { path, patch, .. }) => (
-            render_diff(highlight.then(|| pi_highlight::syntax_for_path(path)), patch),
+        Some(ToolOutput::Diff { path, diff, .. }) => (
+            render_diff(highlight.then(|| pi_highlight::syntax_for_path(path)), diff),
             false,
         ),
         _ => (Vec::new(), false),
@@ -456,10 +457,7 @@ diff_new_line_nr = { fg = "new_nr" }
     fn render_diff_wires_dedicated_sign_and_line_nr_styles() {
         theme::set(theme::Theme::from_toml(DIFF_GUTTER_TEST_THEME).expect("theme must parse"));
 
-        let lines = render_diff(
-            None,
-            "--- a/e.txt\n+++ b/e.txt\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n",
-        );
+        let lines = render_diff(None, " 1 keep\n-2 old\n+2 new");
 
         let old_sign_fg = Some(Color::Rgb(0x11, 0x11, 0x11));
         let old_nr_fg = Some(Color::Rgb(0x33, 0x33, 0x33));
