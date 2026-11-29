@@ -11,7 +11,6 @@ pub mod messages;
 pub(crate) mod modal;
 pub(crate) mod model_picker;
 pub(crate) mod permission_prompt;
-pub(crate) mod progress_bar;
 pub mod queue_panel;
 pub(crate) mod rewind_picker;
 pub(crate) mod scrollbar;
