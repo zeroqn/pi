@@ -1,6 +1,7 @@
 pub(crate) mod alert_modal;
 pub(crate) mod code_view;
 pub mod command;
+pub(crate) mod extension_widgets;
 pub(crate) mod file_picker;
 pub(crate) mod form;
 pub(crate) mod help_modal;
@@ -19,6 +20,7 @@ pub(crate) mod session_picker;
 pub(crate) mod split_layout;
 pub mod status_bar;
 pub(crate) mod streaming_content;
+pub(crate) mod text_prompt;
 pub(crate) mod theme_picker;
 pub(crate) mod thinking;
 pub(crate) mod tool_display;
@@ -293,6 +295,12 @@ pub enum Action {
     AnswerUi {
         id: String,
         allow: bool,
+    },
+    /// A text dialog's answer (`input`/`editor`): `Some` is the `value` the extension's `await` resolves
+    /// with, `None` the cancellation Esc and Ctrl-C send.
+    AnswerText {
+        id: String,
+        value: Option<String>,
     },
     /// A copy of this session, to run beside it and take the focus.
     OpenFork(Box<OpenSession>),

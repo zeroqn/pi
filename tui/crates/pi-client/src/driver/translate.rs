@@ -153,17 +153,16 @@ impl Translator {
         }
     }
 
-    /// pi's `extension_ui_request`: the dialogs become a permission ask or a notice, and the rest of the
-    /// nine methods have no carried row yet.
-    pub(crate) fn ui_request(&mut self, value: &Value) -> UiOutcome {
+    /// pi's `extension_ui_request`, all nine methods of the wire spec, each onto the surface the client
+    /// already has: `select`/`confirm` onto the permission prompt and the dialogs it answers, `input`/
+    /// `editor` onto one text prompt, `notify` onto a notice, and `setStatus`/`setWidget`/`setTitle`/
+    /// `set_editor_text` onto the chrome they name. Only a method the spec does not list produces nothing.
+    pub(crate) fn ui_request(&mut self, value: &Value) -> Vec<AgentEvent> {
         let method = value.get("method").and_then(Value::as_str).unwrap_or("");
         let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
         let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
         match method {
-            "notify" => UiOutcome {
-                events: vec![AgentEvent::Notice { text: text("message") }],
-                answer: None,
-            },
+            "notify" => vec![AgentEvent::Notice { text: text("message") }],
             // A generic dialog is the only shape a host-side permission extension has: it asks with
             // `select`/`confirm` and waits for `{value}`/`{confirmed}`. Mapped as ticket 03 decided, with
             // the tool taken from the title (pi sends no tool name) and the options shown as the scopes,
@@ -180,31 +179,45 @@ impl Translator {
                 let reason = value.get("message").and_then(Value::as_str).map(str::to_string);
                 let tool = pi_config::ToolKey::parse(&title)
                     .unwrap_or_else(|_| pi_config::ToolKey::native("extension"));
-                UiOutcome {
-                    events: vec![AgentEvent::PermissionRequest {
-                        id: id.to_string(),
-                        tool,
-                        scopes,
-                        reason: Some(reason.unwrap_or(title)),
-                    }],
-                    answer: None,
-                }
+                vec![AgentEvent::PermissionRequest {
+                    id: id.to_string(),
+                    tool,
+                    scopes,
+                    reason: Some(reason.unwrap_or(title)),
+                }]
             }
-            // A text dialog has no carried widget: the composer is the user's, and borrowing it for the
-            // host would lose the draft. Refused immediately so the extension's `await` resolves and its
-            // fallback runs, with one notice so the refusal is not silent.
-            "input" | "editor" => UiOutcome {
-                events: vec![AgentEvent::Notice {
-                    text: format!(
-                        "the host asked for text ({}) and this client has no dialog for it",
-                        text("title")
-                    ),
-                }],
-                answer: (id.is_empty() == false).then(|| (id.to_string(), super::command::UiAnswer::Cancelled)),
-            },
-            // setStatus/setWidget/setTitle/set_editor_text are drawn by maki's chrome in no place this
-            // client carries yet (map: "pi's screen surfaces onto maki's layout" is unspecified).
-            _ => UiOutcome::default(),
+            // The two text dialogs block an extension exactly as `select` does, so the client draws them
+            // and answers through the same `UiAnswer` path. `input` is one line and carries a grey
+            // placeholder; `editor` is many and calls its starting text `prefill` on the wire, which this
+            // client also accepts as `value` because the doc words it that way.
+            "input" | "editor" => vec![AgentEvent::TextPrompt {
+                id: id.to_string(),
+                title: text("title"),
+                placeholder: optional_text(value, "placeholder"),
+                prefill: optional_text(value, "prefill").or_else(|| optional_text(value, "value")),
+                multiline: method == "editor",
+            }],
+            // `statusText: undefined` (an omitted key, on the wire) clears the entry for that key, which
+            // is how an extension takes its own status down.
+            "setStatus" => vec![AgentEvent::ExtensionStatus {
+                key: text("statusKey"),
+                text: optional_text(value, "statusText"),
+            }],
+            // Only string lines exist in RPC mode: a component factory cannot cross the wire, so
+            // `widgetLines` is an array of strings or absent, and absent clears the key.
+            "setWidget" => vec![AgentEvent::ExtensionWidget {
+                key: text("widgetKey"),
+                lines: value.get("widgetLines").and_then(Value::as_array).map(|lines| {
+                    lines.iter().filter_map(Value::as_str).map(str::to_string).collect()
+                }),
+                below: text("widgetPlacement") == "belowEditor",
+            }],
+            "setTitle" => vec![AgentEvent::ExtensionTitle { title: text("title") }],
+            // RPC mode's `pasteToEditor()` delegates here, so this is the whole paste path.
+            "set_editor_text" => vec![AgentEvent::EditorText { text: text("text") }],
+            // A method this client has no surface for. It needs no answer, so silence is the whole
+            // handling; the driver reports nothing because nothing is broken.
+            _ => Vec::new(),
         }
     }
 
@@ -537,12 +550,10 @@ impl Translator {
     }
 }
 
-/// What one `extension_ui_request` produced: events for the screen, and an answer the pump must write
-/// when the client cannot draw the dialog itself.
-#[derive(Debug, Default)]
-pub(crate) struct UiOutcome {
-    pub(crate) events: Vec<AgentEvent>,
-    pub(crate) answer: Option<(String, super::command::UiAnswer)>,
+/// A string field, or `None` when it is absent/null (pi sends `undefined` as an omitted key). An empty
+/// string is a value on purpose: `setStatus`'s clear is the absent key, not the empty text.
+fn optional_text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 /// A tool result's typed body, where pi's `details` is rich enough to have one.
@@ -963,50 +974,137 @@ mod tests {
     #[test]
     fn a_select_dialog_becomes_a_permission_ask() {
         let mut translator = translator();
-        let outcome = translator.ui_request(&json!({
+        let events = translator.ui_request(&json!({
             "type":"extension_ui_request","id":"d1","method":"select",
             "title":"bash","message":"Run rm -rf build?","options":["Allow once","Always","Deny"]
         }));
-        let AgentEvent::PermissionRequest { id, tool, scopes, reason } = &outcome.events[0] else {
-            panic!("expected a permission ask, got {:?}", outcome.events)
+        assert_eq!(events.len(), 1, "one ask and no answer from here: {events:?}");
+        let AgentEvent::PermissionRequest { id, tool, scopes, reason } = &events[0] else {
+            panic!("expected a permission ask, got {:?}", events)
         };
         assert_eq!(id, "d1");
         assert_eq!(tool.to_string(), "bash");
         assert_eq!(scopes.len(), 3);
         assert_eq!(reason.as_deref(), Some("Run rm -rf build?"));
-        assert!(outcome.answer.is_none(), "the ask is answered by the client, not refused");
+    }
+
+    /// The wire spec's own `input` example: one line, a grey placeholder, no value, and the dialog is
+    /// answered by the client rather than refused here.
+    #[test]
+    fn an_input_dialog_opens_a_one_line_prompt() {
+        let mut translator = translator();
+        let events = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-3","method":"input",
+            "title":"Enter a value","placeholder":"type something..."
+        }));
+        assert_eq!(events.len(), 1, "the dialog is the client's to answer: {events:?}");
+        let AgentEvent::TextPrompt { id, title, placeholder, prefill, multiline } = &events[0] else {
+            panic!("expected a text prompt, got {:?}", events)
+        };
+        assert_eq!(id, "uuid-3");
+        assert_eq!(title, "Enter a value");
+        assert_eq!(placeholder.as_deref(), Some("type something..."));
+        assert_eq!(prefill, &None);
+        assert!(!multiline);
+    }
+
+    /// `editor` words its starting text `prefill`, and a host that says `value` instead is understood
+    /// rather than dropped: the rest of the wire calls a dialog's text `value`.
+    #[test]
+    fn an_editor_dialog_takes_its_prefill_from_either_spelling() {
+        let mut translator = translator();
+        let events = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-4","method":"editor",
+            "title":"Edit some text","prefill":"Line 1\nLine 2\nLine 3"
+        }));
+        let AgentEvent::TextPrompt { prefill, multiline, placeholder, .. } = &events[0] else {
+            panic!("expected a text prompt, got {:?}", events)
+        };
+        assert_eq!(prefill.as_deref(), Some("Line 1\nLine 2\nLine 3"));
+        assert!(multiline);
+        assert_eq!(placeholder, &None);
+
+        let valued = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-4b","method":"editor","title":"t","value":"typed"
+        }));
+        assert!(matches!(&valued[0], AgentEvent::TextPrompt { prefill: Some(text), .. } if text == "typed"));
     }
 
     #[test]
-    fn a_text_dialog_is_refused_so_the_extension_gets_an_answer() {
+    fn set_status_sets_a_key_and_an_absent_text_clears_it() {
         let mut translator = translator();
-        let outcome = translator.ui_request(&json!({
-            "type":"extension_ui_request","id":"d2","method":"input","title":"Name?"
+        let set = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-6","method":"setStatus",
+            "statusKey":"my-ext","statusText":"Turn 3 running..."
         }));
-        assert!(matches!(&outcome.events[0], AgentEvent::Notice { .. }));
-        assert!(matches!(outcome.answer, Some((ref id, super::super::command::UiAnswer::Cancelled)) if id == "d2"));
+        assert!(matches!(&set[0], AgentEvent::ExtensionStatus { key, text: Some(text) }
+            if key == "my-ext" && text == "Turn 3 running..."));
+
+        // `statusText: undefined` is the clear, and JSON drops the key for it.
+        let clear = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-6b","method":"setStatus","statusKey":"my-ext"
+        }));
+        assert!(matches!(&clear[0], AgentEvent::ExtensionStatus { key, text: None } if key == "my-ext"));
+    }
+
+    #[test]
+    fn set_widget_carries_lines_and_an_absent_array_clears_it() {
+        let mut translator = translator();
+        let set = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-7","method":"setWidget","widgetKey":"my-ext",
+            "widgetLines":["--- My Widget ---","Line 1","Line 2"],"widgetPlacement":"aboveEditor"
+        }));
+        let AgentEvent::ExtensionWidget { key, lines, below } = &set[0] else {
+            panic!("expected a widget, got {:?}", set)
+        };
+        assert_eq!(key, "my-ext");
+        assert_eq!(lines.as_ref().map(Vec::len), Some(3));
+        assert!(!below);
+
+        let below_it = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-7b","method":"setWidget","widgetKey":"w",
+            "widgetLines":["x"],"widgetPlacement":"belowEditor"
+        }));
+        assert!(matches!(&below_it[0], AgentEvent::ExtensionWidget { below: true, .. }));
+
+        let clear = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-7c","method":"setWidget","widgetKey":"my-ext"
+        }));
+        assert!(matches!(&clear[0], AgentEvent::ExtensionWidget { key, lines: None, .. } if key == "my-ext"));
+    }
+
+    #[test]
+    fn set_title_and_set_editor_text_are_two_fire_and_forget_events() {
+        let mut translator = translator();
+        let title = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-8","method":"setTitle","title":"pi - my project"
+        }));
+        assert!(matches!(&title[0], AgentEvent::ExtensionTitle { title } if title == "pi - my project"));
+        let text = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"uuid-9","method":"set_editor_text",
+            "text":"prefilled text for the user"
+        }));
+        assert!(matches!(&text[0], AgentEvent::EditorText { text } if text == "prefilled text for the user"));
     }
 
     #[test]
     fn a_notification_is_a_notice_and_needs_no_answer() {
         let mut translator = translator();
-        let outcome = translator.ui_request(&json!({
+        let events = translator.ui_request(&json!({
             "type":"extension_ui_request","id":"d3","method":"notify","message":"done"
         }));
-        assert!(matches!(&outcome.events[0], AgentEvent::Notice { text } if text == "done"));
-        assert!(outcome.answer.is_none());
+        assert!(matches!(&events[0], AgentEvent::Notice { text } if text == "done"));
     }
 
+    /// A method pi adds later, or one RPC mode degrades to a no-op, must not cost a row or an answer:
+    /// `custom` and the editor-shape setters are refused on pi's own side, so nothing arrives for them.
     #[test]
-    fn the_state_methods_produce_no_row() {
+    fn an_unknown_fire_and_forget_method_produces_no_row() {
         let mut translator = translator();
-        for method in ["setStatus", "setWidget", "setTitle", "set_editor_text"] {
-            let outcome = translator.ui_request(&json!({
-                "type":"extension_ui_request","id":"d","method":method,"title":"t","text":"x"
-            }));
-            assert!(outcome.events.is_empty(), "{method} produced {:?}", outcome.events);
-            assert!(outcome.answer.is_none(), "{method} needs no answer");
-        }
+        let events = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"d","method":"setFooter"
+        }));
+        assert!(events.is_empty(), "{:?}", events);
     }
 
     #[test]

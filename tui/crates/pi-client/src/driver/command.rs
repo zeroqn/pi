@@ -112,6 +112,15 @@ pub(crate) enum UiAnswer {
 }
 
 impl UiAnswer {
+    /// What a text dialog answers with: the text `Enter` submitted, or the cancellation `Esc` sent. One
+    /// constructor so the two shapes are decided here, next to [`Self::encode`], rather than in the pump.
+    pub(crate) fn text(value: Option<String>) -> Self {
+        match value {
+            Some(text) => Self::Value(text),
+            None => Self::Cancelled,
+        }
+    }
+
     /// The JSON a dialog answer is: pi reads exactly one of `value`, `confirmed` or `cancelled`.
     pub(crate) fn encode(&self, id: &str) -> Value {
         match self {
@@ -307,6 +316,26 @@ mod tests {
         assert_eq!(
             UiAnswer::Cancelled.encode("d1"),
             json!({ "type": "extension_ui_response", "id": "d1", "cancelled": true })
+        );
+    }
+
+    #[test]
+    fn a_text_dialog_answers_with_its_value_or_a_cancellation() {
+        let answered = Command::ExtensionUi {
+            id: "uuid-3".into(),
+            answer: UiAnswer::text(Some("hello from the client".into())),
+        };
+        assert_eq!(
+            answered.encode("ignored"),
+            json!({ "type": "extension_ui_response", "id": "uuid-3", "value": "hello from the client" })
+        );
+        let cancelled = Command::ExtensionUi {
+            id: "uuid-3".into(),
+            answer: UiAnswer::text(None),
+        };
+        assert_eq!(
+            cancelled.encode("ignored"),
+            json!({ "type": "extension_ui_response", "id": "uuid-3", "cancelled": true })
         );
     }
 

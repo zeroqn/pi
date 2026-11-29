@@ -155,6 +155,36 @@ impl App {
                         .push(id, tool, scopes, None, project_answers, reason);
                 });
             }
+            // The host blocked an extension's `await` on this, so it opens a dialog and the answer
+            // leaves as `Action::AnswerText`.
+            AgentEvent::TextPrompt {
+                id,
+                title,
+                placeholder,
+                prefill,
+                multiline,
+            } => {
+                self.open_prompt(|app| {
+                    app.text_prompt.push(id, title, placeholder, prefill, multiline);
+                });
+            }
+            AgentEvent::ExtensionStatus { key, text } => {
+                self.status_bar.set_status(&key, text.as_deref());
+            }
+            AgentEvent::ExtensionWidget { key, lines, below } => {
+                self.widgets.set(&key, lines, below);
+            }
+            // OSC 2 and the program status' title are the same fact, so both read this one field: the
+            // event loop writes the sequence from it.
+            AgentEvent::ExtensionTitle { title } => {
+                self.extension_title = Some(title);
+            }
+            // `set_editor_text`, which is what RPC mode's `pasteToEditor()` delegates to: the user's draft
+            // is replaced by the extension's text, at the same place `/resume`'s restore lands.
+            AgentEvent::EditorText { text } => {
+                let text = crate::text_buffer::normalize_line_endings(&text);
+                self.input_box.rewrite_input(&text);
+            }
             event => return Some(event),
         }
         None

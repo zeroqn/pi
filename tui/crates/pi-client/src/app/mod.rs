@@ -37,12 +37,14 @@ use crate::components::help_modal::HelpModal;
 use crate::components::input::{InputAction, InputBox, Placeholder, Submission};
 use crate::components::keybindings::key;
 use crate::components::model_picker::{ModelPicker, ModelPickerAction, PickerMemory};
+use crate::components::extension_widgets::ExtensionWidgets;
 use crate::components::permission_prompt::PermissionPrompt;
 use crate::components::rewind_picker::{RewindPicker, RewindPickerAction};
 use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
 use crate::components::session_picker::{SessionPicker, SessionPickerAction};
 use crate::components::status_bar::{Motion, StatusBar};
+use crate::components::text_prompt::{PromptAction, TextPrompt};
 use crate::components::theme_picker::{ThemePicker, ThemePickerAction};
 use crate::components::usage_modal::UsageModal;
 use crate::components::{
@@ -123,6 +125,9 @@ enum KeyboardOwner {
     /// A tool is blocked on it and it owns the bottom panel, so it goes before
     /// every picker.
     Permission,
+    /// A text dialog the host is blocked on (`input`/`editor`). It is a modal over everything, and one
+    /// nobody answers leaves an extension's `await` hanging, so it answers before any picker.
+    TextPrompt,
     Help,
     Usage,
     Search,
@@ -292,6 +297,13 @@ pub struct App {
     pub(super) search_modal: SearchModal,
     pub(super) file_picker: FilePickerModal,
     pub(super) permission_prompt: PermissionPrompt,
+    /// The host's `input`/`editor` dialogs, oldest on screen.
+    pub(super) text_prompt: TextPrompt,
+    /// Extension widgets pinned above and below the composer (`setWidget`).
+    pub(super) widgets: ExtensionWidgets,
+    /// The window title an extension set (`setTitle`), which the program status reports and OSC 2 writes.
+    /// `None` means the session's own name is still the title.
+    pub(super) extension_title: Option<String>,
     pub(super) status_bar: StatusBar,
     pub status: Status,
     pub(crate) state: session_state::SessionState,
@@ -367,6 +379,9 @@ impl App {
             search_modal: SearchModal::new(),
             file_picker: FilePickerModal::new(),
             permission_prompt: PermissionPrompt::new(),
+            text_prompt: TextPrompt::new(),
+            widgets: ExtensionWidgets::new(),
+            extension_title: None,
             status_bar: StatusBar::new(flash),
             status: Status::Idle,
             state,
@@ -729,6 +744,12 @@ impl App {
                 }]),
                 None => Some(vec![]),
             },
+            // The host is blocked on this dialog, so Enter answers it and Esc cancels it here rather than
+            // reaching anything behind it. The answer leaves as a command, `extension_ui_response`.
+            KeyboardOwner::TextPrompt => Some(match self.text_prompt.handle_key(key) {
+                PromptAction::Answer { id, value } => vec![Action::AnswerText { id, value }],
+                PromptAction::Consumed => vec![],
+            }),
             KeyboardOwner::Help => {
                 self.help_modal.handle_key(key);
                 Some(vec![])
@@ -1270,6 +1291,7 @@ impl App {
         Some(match owner {
             KeyboardOwner::Alert => &self.alert_modal,
             KeyboardOwner::Permission => &self.permission_prompt,
+            KeyboardOwner::TextPrompt => &self.text_prompt,
             KeyboardOwner::Help => &self.help_modal,
             KeyboardOwner::Usage => &self.usage_modal,
             KeyboardOwner::Search => &self.search_modal,
@@ -1286,6 +1308,7 @@ impl App {
         Some(match owner {
             KeyboardOwner::Alert => &mut self.alert_modal,
             KeyboardOwner::Permission => &mut self.permission_prompt,
+            KeyboardOwner::TextPrompt => &mut self.text_prompt,
             KeyboardOwner::Help => &mut self.help_modal,
             KeyboardOwner::Usage => &mut self.usage_modal,
             KeyboardOwner::Search => &mut self.search_modal,
@@ -1309,7 +1332,7 @@ impl App {
     /// True when the agent is parked on user input. Drives the `needs_input`
     /// session status.
     pub(crate) fn awaiting_input(&self) -> bool {
-        self.permission_prompt.is_open() || self.turn_awaits_auth()
+        self.permission_prompt.is_open() || self.text_prompt.is_open() || self.turn_awaits_auth()
     }
 
     pub(crate) fn attention(&self) -> Option<Notification> {
@@ -1318,6 +1341,11 @@ impl App {
                 .then(|| normalize_preview(&tool.to_string()))
                 .flatten();
             return Some(Notification::PermissionRequested { tool });
+        }
+        // An extension's `input`/`editor` blocks until the user types, exactly as a permission ask blocks
+        // until they answer: both ring while the user is away, and both say so in the program status.
+        if self.text_prompt.is_open() {
+            return Some(Notification::QuestionRequested);
         }
         if self.turn_awaits_auth() {
             return Some(Notification::AuthenticationRequired);
@@ -1456,6 +1484,7 @@ impl App {
         match self.keyboard_owner() {
             KeyboardOwner::Alert | KeyboardOwner::Help | KeyboardOwner::Usage | KeyboardOwner::Queue => {}
             KeyboardOwner::Permission => self.permission_prompt.handle_paste(text),
+            KeyboardOwner::TextPrompt => self.text_prompt.handle_paste(text),
             KeyboardOwner::Search => {
                 self.search_modal.handle_paste(text);
                 self.refresh_search_matches();

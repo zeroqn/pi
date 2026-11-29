@@ -12,8 +12,9 @@ use crate::plugin_types::CursorStyle;
 use pi_providers::RequestOptions;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Widget};
+use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
 use super::{App, KeyboardOwner};
 
@@ -22,12 +23,31 @@ use super::{App, KeyboardOwner};
 /// only this hint to say how to get out and where to stop it.
 pub(super) const NO_INPUT_TAB_HINT: &str = " esc back · ctrl+x tasks ";
 
+/// One widget block: each line a row, indented one cell the way pi's own widgets are, clipped rather
+/// than wrapped so a widget can never take more rows than the layout gave it.
+fn render_widget_rows(frame: &mut Frame, area: Rect, rows: &[&str]) {
+    if area.height == 0 {
+        return;
+    }
+    let style = Style::new().fg(theme::current().foreground);
+    let lines: Vec<Line> = rows
+        .iter()
+        .take(usize::from(area.height))
+        .map(|row| Line::from(vec![Span::raw(" "), Span::styled((*row).to_string(), style)]))
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
 struct ViewLayout {
     msg_area: Rect,
-    bottom_area: Rect,
     status_area: Rect,
     queue_area: Rect,
     panel_windows: Vec<(usize, Rect)>,
+    /// The composer's own rows, or the permission prompt's / the hint's when one takes the panel.
+    editor_area: Rect,
+    /// Extension widget rows pinned above and below the composer (`setWidget`).
+    widgets_above: Rect,
+    widgets_below: Rect,
     input_area: Rect,
     bottom_takeover: bool,
 }
@@ -50,10 +70,12 @@ impl App {
         input: Option<Position>,
         prompt: Option<Position>,
         picker: Option<Position>,
+        dialog: Option<Position>,
     ) -> Option<Position> {
         match owner {
             KeyboardOwner::Chat => input,
             KeyboardOwner::Permission => prompt,
+            KeyboardOwner::TextPrompt => dialog,
             KeyboardOwner::Search
             | KeyboardOwner::FilePicker
             | KeyboardOwner::RewindPicker
@@ -89,18 +111,19 @@ impl App {
         let render_chat = self.active_chat;
         let owner = self.keyboard_owner();
 
-        let ((overlay_rect, caret, prompt_caret, picker_caret), thumbs) = Thumbs::record(|| {
+        let ((overlay_rect, caret, prompt_caret, picker_caret, dialog_caret), thumbs) = Thumbs::record(|| {
             self.render_background(frame);
             self.render_messages(frame, &layout, render_chat);
+            self.render_widgets(frame, &layout);
             let (caret, prompt_caret) = self.render_bottom_panel(frame, &layout);
             let (overlay_rect, picker_caret) = self.render_picker_overlays(frame, &layout, owner);
             self.render_status_bar(frame, layout.status_area, render_chat);
-            let overlay_rect = self.render_top_modals(frame, overlay_rect);
-            (overlay_rect, caret, prompt_caret, picker_caret)
+            let (overlay_rect, dialog_caret) = self.render_top_modals(frame, overlay_rect);
+            (overlay_rect, caret, prompt_caret, picker_caret, dialog_caret)
         });
         self.register_zones(&layout, overlay_rect);
         self.apply_selection(frame, render_chat, &thumbs);
-        self.keyboard_caret(owner, caret, prompt_caret, picker_caret)
+        self.keyboard_caret(owner, caret, prompt_caret, picker_caret, dialog_caret)
     }
 
     /// Whether the terminal draws the caret. Only the chat input stopped
@@ -117,25 +140,38 @@ impl App {
 
     fn compute_layout(&self, area: Rect) -> ViewLayout {
         // The full-width status bar comes first, so the panel below only ever
-        // deals with the content region above it.
+        // deals with the content region above it. Extension statuses get the row
+        // under the bar, which is where pi's own footer draws them.
+        let status_height = if self.status_bar.has_statuses() { 2 } else { 1 };
         let [content, status_area] =
-            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+            Layout::vertical([Constraint::Min(1), Constraint::Length(status_height)]).areas(area);
 
         let bottom_takeover = self.form_visible();
-        let max_bottom = content.height.saturating_sub(MIN_CHAT_ROWS);
-        let bottom_height = if self.permission_prompt.is_open() {
-            self.permission_prompt.height(content.width).min(max_bottom)
+        let composer_height = if self.permission_prompt.is_open() {
+            self.permission_prompt.height(content.width)
         } else if self.form_visible() {
-            self.input_box.height(content.width).min(max_bottom)
+            self.input_box.height(content.width)
         } else if self.chat_accepts_input() {
-            queue_panel::height(self.active_queue_len())
-                + self.input_box.height(content.width).min(max_bottom)
+            queue_panel::height(self.active_queue_len()) + self.input_box.height(content.width)
         } else {
             1
         };
 
+        // The composer keeps its rows before a widget gets any: a widget is decoration, and the box the
+        // user types into is not. Both then yield to the chat's own minimum window.
+        let max_bottom = content.height.saturating_sub(MIN_CHAT_ROWS);
+        let composer_height = composer_height.min(max_bottom);
+        let room = max_bottom - composer_height;
+        let above_height = self.widgets.height(false).min(room);
+        let below_height = self.widgets.height(true).min(room - above_height);
+        let bottom_height = above_height + composer_height + below_height;
+
         let [msg_area, bottom_area] =
             Layout::vertical([Constraint::Min(1), Constraint::Length(bottom_height)]).areas(content);
+        let [widgets_above, rest] =
+            Layout::vertical([Constraint::Length(above_height), Constraint::Min(0)]).areas(bottom_area);
+        let [editor_area, widgets_below] =
+            Layout::vertical([Constraint::Length(composer_height), Constraint::Min(0)]).areas(rest);
 
         let queue_height = if bottom_takeover {
             0
@@ -145,19 +181,31 @@ impl App {
 
         let constraints = [Constraint::Length(queue_height), Constraint::Min(1)];
 
-        let areas = Layout::vertical(constraints).split(bottom_area);
+        let areas = Layout::vertical(constraints).split(editor_area);
         let queue_area = areas[0];
         let input_area = areas[areas.len() - 1];
 
         ViewLayout {
             msg_area,
-            bottom_area,
             status_area,
             queue_area,
             panel_windows: Vec::new(),
+            editor_area,
+            widgets_above,
+            widgets_below,
             input_area,
             bottom_takeover,
         }
+    }
+
+    /// Extension widgets (`setWidget`): plain lines above and below the composer, in key order. They are
+    /// not selectable and take no focus — an extension pins text here, it does not get a widget.
+    fn render_widgets(&self, frame: &mut Frame, layout: &ViewLayout) {
+        if self.widgets.is_empty() {
+            return;
+        }
+        render_widget_rows(frame, layout.widgets_above, &self.widgets.rows(false));
+        render_widget_rows(frame, layout.widgets_below, &self.widgets.rows(true));
     }
 
     fn render_background(&self, frame: &mut Frame) {
@@ -190,7 +238,7 @@ impl App {
         layout: &ViewLayout,
     ) -> (Option<Position>, Option<Position>) {
         if self.permission_prompt.is_open() {
-            let prompt_caret = self.permission_prompt.view(frame, layout.bottom_area);
+            let prompt_caret = self.permission_prompt.view(frame, layout.editor_area);
             return (None, prompt_caret);
         } else if !self.chat_accepts_input() {
             let hint = Line::from(Span::styled(NO_INPUT_TAB_HINT, theme::current().tool_dim));
@@ -198,8 +246,8 @@ impl App {
                 .borders(Borders::TOP)
                 .border_style(self.separator_style())
                 .title_top(hint.right_aligned());
-            frame.render_widget(sep, layout.bottom_area);
-        } else if layout.bottom_area.height > 0 {
+            frame.render_widget(sep, layout.editor_area);
+        } else if layout.editor_area.height > 0 {
             let queue_entries = self.active_queue_entries();
             let focus = self.queue.focus().filter(|_| self.is_main_chat());
             queue_panel::view(frame, layout.queue_area, &queue_entries, focus);
@@ -281,7 +329,7 @@ impl App {
         &mut self,
         frame: &mut Frame,
         mut overlay_rect: Rect,
-    ) -> Rect {
+    ) -> (Rect, Option<Position>) {
         let full = frame.area();
         let r = self.help_modal.view(frame, full);
         if r.width > 0 {
@@ -302,7 +350,12 @@ impl App {
         if r.width > 0 {
             overlay_rect = r;
         }
-        overlay_rect
+        // The host's text dialog is drawn last: it is the one thing on screen the host is blocked on.
+        let (r, caret) = self.text_prompt.view(frame, full);
+        if r.width > 0 {
+            overlay_rect = r;
+        }
+        (overlay_rect, caret)
     }
 
     fn render_status_bar(&mut self, frame: &mut Frame, status_area: Rect, render_chat: usize) {
@@ -372,7 +425,7 @@ impl App {
         self.zones.push_overlay(layout.status_area);
 
         if self.form_visible() || !self.chat_accepts_input() {
-            self.zones.push_overlay(layout.bottom_area);
+            self.zones.push_overlay(layout.editor_area);
         }
 
         for &(_, rect) in &layout.panel_windows {

@@ -35,7 +35,7 @@ use tokio::time::timeout;
 use tracing::{info, warn};
 use tokio_util::task::TaskTracker;
 
-use crate::driver::command::{Command, Delivery, Outgoing};
+use crate::driver::command::{Command, Delivery, Outgoing, UiAnswer};
 use crate::driver::{AgentHandles, Connected};
 use crate::app::shell::{ShellEvent, spawn_shell};
 use crate::app::{App, Msg, Notification, turn_response};
@@ -480,6 +480,9 @@ pub(crate) struct EventLoop<'t> {
     stored_writes: TaskTracker,
     /// Whether the cwd was gone last frame, so the flash shows once per loss.
     cwd_lost: bool,
+    /// The extension title OSC 2 carries, so the sequence goes out once per change rather than once per
+    /// frame. `None` means the window is showing the session's own name.
+    window_title: Option<String>,
 }
 
 /// One item from any of the event loop's sources; `None` from `next_wake`
@@ -660,6 +663,7 @@ impl<'t> EventLoop<'t> {
             adopt_rx,
             stored_writes: TaskTracker::new(),
             cwd_lost: false,
+            window_title: None,
         })
     }
 
@@ -1021,17 +1025,27 @@ impl<'t> EventLoop<'t> {
     }
 
     fn emit_program_status(&mut self) {
+        // An extension's `setTitle` names the window, and the program status carries the same string: the
+        // two are one fact, so they are written from one read of the tab. OSC 2 is written even with the
+        // program-status reporter off, because it is the title itself rather than a hint about it.
+        let focused = self.focused;
+        let extension_title = self
+            .sessions
+            .get(focused)
+            .and_then(|rt| rt.app.extension_title.clone());
+        self.emit_window_title(extension_title.as_deref());
+
         let Some(reporter) = &mut self.program_status else {
             return;
         };
-        let focused = self.focused;
         let candidates = self.sessions.iter().enumerate().map(|(i, rt)| {
             let (state, msg) = rt.program_state();
-            (
-                state,
-                i == focused,
-                (rt.app.state.session.title.as_str(), msg),
-            )
+            let title = rt
+                .app
+                .extension_title
+                .as_deref()
+                .unwrap_or(rt.app.state.session.title.as_str());
+            (state, i == focused, (title, msg))
         });
         let Some((state, (title, msg))) = select_program_status(candidates) else {
             return;
@@ -1040,6 +1054,24 @@ impl<'t> EventLoop<'t> {
             warn!(%error, "program status reporting disabled after write failure");
             self.program_status = None;
         }
+    }
+
+    /// OSC 2, once per change: an extension sets the window title, and a tab switch with no extension
+    /// title hands the window back whatever the session is called.
+    fn emit_window_title(&mut self, extension_title: Option<&str>) {
+        let wanted = extension_title.map(str::to_owned);
+        if wanted == self.window_title {
+            return;
+        }
+        let title = wanted.clone().unwrap_or_else(|| {
+            self.sessions
+                .get(self.focused)
+                .map_or_else(String::new, |rt| rt.app.state.session.title.clone())
+        });
+        if let Err(error) = terminal::set_window_title(&title) {
+            warn!(%error, "failed to set the window title");
+        }
+        self.window_title = wanted;
     }
 
     /// `List` replies from a background task (the scan can be slow); every
@@ -1261,6 +1293,17 @@ impl<'t> EventLoop<'t> {
             }
             Action::AnswerUi { id, allow } => {
                 self.send_command(idx, Command::AnswerDialog { id, allow });
+            }
+            // A text dialog's answer takes the `UiAnswer` path itself: `value` for the text Enter
+            // submitted, `cancelled` for the Esc that dismissed it.
+            Action::AnswerText { id, value } => {
+                self.send_command(
+                    idx,
+                    Command::ExtensionUi {
+                        id,
+                        answer: UiAnswer::text(value),
+                    },
+                );
             }
             Action::OpenFork(open) => self.open_fork(idx, *open),
             // `/resume`'s pick: the tab takes that session, and the host follows it to the pi file the

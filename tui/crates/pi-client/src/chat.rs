@@ -231,7 +231,14 @@ impl Chat {
             // The App takes these before they reach a chat.
             AgentEvent::QueueItemConsumed { .. }
             | AgentEvent::PermissionRequest { .. }
-            | AgentEvent::Retry { .. } => {}
+            | AgentEvent::Retry { .. }
+            // So do the extension chrome events: a dialog, a status line, a widget, the window title and
+            // the composer's text are the App's, and none of them is a row in a transcript.
+            | AgentEvent::TextPrompt { .. }
+            | AgentEvent::ExtensionStatus { .. }
+            | AgentEvent::ExtensionWidget { .. }
+            | AgentEvent::ExtensionTitle { .. }
+            | AgentEvent::EditorText { .. } => {}
             AgentEvent::QueueDrained => {}
             AgentEvent::Done { .. } => {
                 self.messages_panel.flush();

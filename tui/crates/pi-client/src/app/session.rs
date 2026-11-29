@@ -9,6 +9,7 @@ use crate::components::session_picker::{SessionRow, epoch_now};
 use crate::chat::{Chat, DONE_TEXT, history_to_display};
 use crate::components::rewind_picker::{RewindEntry, drops_receipt};
 use crate::components::Action;
+use crate::components::extension_widgets::ExtensionWidgets;
 use pi_providers::{Model, RequestOptions, TokenUsage, estimate_message_tokens};
 use pi_storage::id::MakiId;
 use pi_storage::sessions::{SESSIONS_DIR, SessionClaim, SessionMeta, StoredMode, StoredSubagent, scan_sessions};
@@ -238,6 +239,12 @@ impl App {
         self.recoverable_queue.clear();
         self.close_all_overlays();
         self.status_bar.clear_flash();
+        // Extension chrome names the session that set it, so none of it travels to a session whose
+        // extensions never did: pi's own TUI resets statuses, widgets and the footer on a switch for the
+        // same reason.
+        self.status_bar.clear_statuses();
+        self.widgets = ExtensionWidgets::new();
+        self.extension_title = None;
         self.last_esc = None;
         self.last_quit = None;
         self.restoring = Arc::new(AtomicBool::new(false));

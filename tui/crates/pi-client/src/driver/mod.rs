@@ -414,13 +414,13 @@ impl Pump {
             "response" => {
                 self.route_response(&value);
             }
+            // Every one of the nine methods has a surface in this client now, so a request becomes
+            // events and nothing is answered from here: a dialog's answer is the UI's, which sends
+            // `ExtensionUi` on the command channel once the user types it.
             "extension_ui_request" => {
                 self.remember_dialog(&value);
-                let outcome = self.translator.ui_request(&value);
-                self.emit(outcome.events);
-                if let Some((id, answer)) = outcome.answer {
-                    self.host.send(Command::ExtensionUi { id, answer }.encode(""));
-                }
+                let events = self.translator.ui_request(&value);
+                self.emit(events);
             }
             _ => {
                 // The transcript the host says it has, kept current for the model picker, the title and the
@@ -663,6 +663,11 @@ fn event_name(event: &AgentEvent) -> &'static str {
         AgentEvent::Retry { .. } => "retry",
         AgentEvent::Error { .. } => "error",
         AgentEvent::PermissionRequest { .. } => "permission_request",
+        AgentEvent::TextPrompt { .. } => "text_prompt",
+        AgentEvent::ExtensionStatus { .. } => "extension_status",
+        AgentEvent::ExtensionWidget { .. } => "extension_widget",
+        AgentEvent::ExtensionTitle { .. } => "extension_title",
+        AgentEvent::EditorText { .. } => "editor_text",
         AgentEvent::Notice { .. } => "notice",
         AgentEvent::StreamClosed => "stream_closed",
     }

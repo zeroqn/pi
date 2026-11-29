@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::env;
 use std::path::Path;
 use std::sync::Arc;
@@ -77,6 +77,11 @@ pub struct StatusBarContext<'a> {
 
 pub struct StatusBar {
     flash: Option<(String, Instant)>,
+    /// Extension statuses by key, rendered on their own row under the bar, as pi's footer does.
+    ///
+    /// Sorted by key when drawn (pi's own footer sorts with `localeCompare`), which makes the row's
+    /// order independent of which extension reported first.
+    statuses: BTreeMap<String, String>,
     /// Messages waiting for the line, oldest first.
     queued: VecDeque<String>,
     started_at: Instant,
@@ -94,6 +99,7 @@ impl StatusBar {
         let (branch_update_rx, branch_watcher) = watch_branch().unzip();
         Self {
             flash: None,
+            statuses: BTreeMap::new(),
             queued: VecDeque::new(),
             started_at: Instant::now(),
             cwd_branch: cwd_branch_label(),
@@ -162,6 +168,53 @@ impl StatusBar {
         Dirty::YES
     }
 
+    /// `setStatus`: an extension's own line under the bar. `None` clears that key, which is the clear pi
+    /// sends as an absent `statusText`, and the row goes when the last key does.
+    ///
+    /// An empty text clears too: a key with nothing in it would draw an empty row that looks like a bug.
+    pub fn set_status(&mut self, key: &str, text: Option<&str>) {
+        if key.is_empty() {
+            return;
+        }
+        match text.map(sanitize_status) {
+            Some(text) if !text.is_empty() => {
+                self.statuses.insert(key.to_string(), text);
+            }
+            _ => {
+                self.statuses.remove(key);
+            }
+        }
+    }
+
+    /// Every extension status goes at once, for the one event that makes them all stale: the tab taking a
+    /// different session, whose extensions are not the ones that set them.
+    pub fn clear_statuses(&mut self) {
+        self.statuses.clear();
+    }
+
+    /// Whether the bar owes a third row.
+    pub fn has_statuses(&self) -> bool {
+        !self.statuses.is_empty()
+    }
+
+    /// The third row: every key's text in key order, joined by a space, cut to {width} with an ellipsis.
+    /// pi's own footer draws extension statuses on exactly this row, sorted by key.
+    fn status_row(&self, width: u16) -> Option<Line<'static>> {
+        if self.statuses.is_empty() {
+            return None;
+        }
+        let joined = self
+            .statuses
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let text = truncate_head(&joined, usize::from(width));
+        (!text.is_empty()).then(|| {
+            Line::from(Span::styled(text.into_owned(), theme::current().status_dim))
+        })
+    }
+
     /// The one way a message leaves the line, so none can leave it without
     /// handing it to the next.
     fn show_next(&mut self) {
@@ -178,6 +231,10 @@ impl StatusBar {
     }
 
     pub fn view(&self, frame: &mut Frame, area: Rect, ctx: &StatusBarContext) {
+        // The bar is one row; extension statuses get the row under it, which is where pi's own footer
+        // puts them. `area` is two rows only when there is a status to draw.
+        let [area, status_area] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
         let mut left_spans = Vec::new();
 
         if ctx.motion.working {
@@ -344,6 +401,9 @@ impl StatusBar {
             Paragraph::new(Line::from(right_spans)).alignment(Alignment::Right),
             right_area,
         );
+        if let Some(row) = self.status_row(status_area.width) {
+            frame.render_widget(Paragraph::new(row), status_area);
+        }
     }
 }
 
@@ -363,6 +423,36 @@ fn truncate_tail(s: &str, max_width: usize) -> Cow<'_, str> {
         start = i;
     }
     Cow::Owned(format!("{TRUNCATE_PREFIX}{}", &s[start..]))
+}
+
+/// pi's own footer's sanitizer: newlines, tabs and carriage returns become spaces and runs collapse, so a
+/// multi-line status cannot break the row or the layout under it.
+fn sanitize_status(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// {s} cut to {max_width} cells, with `...` where it was cut. Unlike [`truncate_tail`] the head is what a
+/// status keeps, because its first words are the ones naming the work.
+fn truncate_head(s: &str, max_width: usize) -> Cow<'_, str> {
+    if s.width() <= max_width {
+        return Cow::Borrowed(s);
+    }
+    let ellipsis = "...";
+    if max_width <= ellipsis.width() {
+        return Cow::Borrowed("");
+    }
+    let budget = max_width - ellipsis.width();
+    let mut used = 0;
+    let mut end = 0;
+    for (i, c) in s.char_indices() {
+        let w = c.width().unwrap_or(0);
+        if used + w > budget {
+            break;
+        }
+        used += w;
+        end = i + c.len_utf8();
+    }
+    Cow::Owned(format!("{}{ellipsis}", &s[..end]))
 }
 
 fn collapse_home(path: &str) -> String {
@@ -536,6 +626,75 @@ mod tests {
             restricted: false,
             yolo,
         }
+    }
+
+    /// Every cell of one row, so a test can assert on the bar's own line and the status row separately.
+    fn row_text(buf: &ratatui::buffer::Buffer, y: u16) -> String {
+        (0..buf.area.width)
+            .map(|x| {
+                buf.cell(ratatui::layout::Position::new(x, y))
+                    .map_or(' ', |cell| cell.symbol().chars().next().unwrap_or(' '))
+            })
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    /// The bar in a two-row terminal: its own line, then the row extension statuses get.
+    fn draw_rows(bar: &StatusBar, ctx: &StatusBarContext<'_>) -> [String; 2] {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(BAR_WIDTH, 2)).unwrap();
+        terminal.draw(|f| bar.view(f, f.area(), ctx)).unwrap();
+        let buf = terminal.backend().buffer();
+        [row_text(buf, 0), row_text(buf, 1)]
+    }
+
+    /// pi draws extension statuses on the footer's third row, under the bar's own line. The row is the
+    /// last key's to remove: a clear that empties the map takes the row away rather than leaving it blank.
+    #[test]
+    fn an_extension_status_gets_the_third_row_and_clearing_it_removes_the_row() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        let ctx = context(&Status::Idle, None, false, false);
+        let rows = draw_rows(&bar, &ctx);
+        assert!(rows[0].contains(MODEL_ID), "the bar keeps its own line: {rows:?}");
+        assert_eq!(rows[1], "", "no status means no third row: {rows:?}");
+
+        bar.set_status("my-ext", Some("Turn 3 running..."));
+        let rows = draw_rows(&bar, &ctx);
+        assert_eq!(rows[1], "Turn 3 running...", "{rows:?}");
+
+        bar.set_status("my-ext", None);
+        let rows = draw_rows(&bar, &ctx);
+        assert_eq!(rows[1], "", "clearing the last key removes the row: {rows:?}");
+
+        // Two keys are joined in key order, not in the order they were set.
+        bar.set_status("zeta", Some("last"));
+        bar.set_status("alpha", Some("first"));
+        let rows = draw_rows(&bar, &ctx);
+        assert_eq!(rows[1], "first last", "{rows:?}");
+    }
+
+    /// A status is one line: what an extension puts in it cannot break the row or the layout under it.
+    #[test]
+    fn a_multi_line_status_collapses_onto_the_one_row() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        bar.set_status("ext", Some("line one\nline\ttwo"));
+        let rows = draw_rows(&bar, &context(&Status::Idle, None, false, false));
+        assert_eq!(rows[1], "line one line two", "{rows:?}");
+    }
+
+    /// A long status keeps its first words and says where it was cut, and a too-narrow terminal draws
+    /// nothing rather than a bare ellipsis.
+    #[test_case(&["a very long status that will not fit the bar at all"], BAR_WIDTH
+        => "a very long status that will not fit the bar at all" ; "it_fits_untouched")]
+    #[test_case(&["abcdefghij"], 6 => "abc..." ; "the_head_survives")]
+    #[test_case(&["abcdefghij"], 3 => "" ; "no_room_for_words")]
+    fn a_status_row_is_cut_at_the_width(statuses: &[&str], width: u16) -> String {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        for (i, status) in statuses.iter().enumerate() {
+            bar.set_status(&format!("k{i}"), Some(status));
+        }
+        bar.status_row(width).map(|line| line.to_string()).unwrap_or_default()
     }
 
     /// A restricted folder says so for the whole session: the startup card is

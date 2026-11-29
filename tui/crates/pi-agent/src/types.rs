@@ -345,6 +345,42 @@ pub enum AgentEvent {
         scopes: Vec<String>,
         reason: Option<String>,
     },
+    /// A text dialog the host is blocking an extension's `await` on: `input` (one line) or
+    /// `editor` (many). The client draws it and answers with the dialog id; pi names no value in
+    /// `input`, and `editor` calls its prefill `prefill` on the wire while this client also accepts
+    /// `value` for it.
+    TextPrompt {
+        id: String,
+        title: String,
+        /// `input`'s grey hint, never a value.
+        placeholder: Option<String>,
+        /// `editor`'s starting text, and `input`'s when a host volunteers one.
+        prefill: Option<String>,
+        /// `editor`: a newline key types a newline instead of submitting.
+        multiline: bool,
+    },
+    /// One extension status entry, by key. `None` is the clear pi sends as an absent `statusText`.
+    ExtensionStatus {
+        key: String,
+        text: Option<String>,
+    },
+    /// One extension widget, a block of plain lines. `None` clears that key, wherever it was.
+    ExtensionWidget {
+        key: String,
+        lines: Option<Vec<String>>,
+        /// `widgetPlacement == "belowEditor"`; pi's default is above.
+        below: bool,
+    },
+    /// The window title an extension asked for (`setTitle`), which is OSC 2 and the program status'
+    /// own title.
+    ExtensionTitle {
+        title: String,
+    },
+    /// Text an extension put in the composer (`set_editor_text`), which is what `pasteToEditor()`
+    /// delegates to in RPC mode.
+    EditorText {
+        text: String,
+    },
     /// One line for the user about something the host did that the transcript will not show.
     Notice {
         text: String,
