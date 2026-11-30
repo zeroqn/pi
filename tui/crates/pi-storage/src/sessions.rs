@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -395,6 +395,47 @@ fn lock_path(dir: &Path, id: MakiId) -> PathBuf {
 /// lists sessions and a writer that appends to one cannot disagree.
 pub fn jsonl_path(dir: &Path, id: MakiId) -> PathBuf {
     dir.join(format!("{id}.jsonl"))
+}
+
+/// The first user message's text, read from the head of the file and no further.
+///
+/// A session's header carries its title, and a title is only written when something names it — so a file
+/// written before anything did still says "New session" (or whatever the default is) in its header, while
+/// its very first record after the header is the prompt that would name it. A picker that shows the default
+/// for every old session is useless, and reading whole transcripts to fix that is not affordable for a list
+/// of a hundred files, so this reads at most `limit` bytes and stops at the first user message.
+pub fn first_user_text_head(path: &Path, limit: usize) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file.take(limit as u64));
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => return None,
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+        let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if record.get("t").and_then(Value::as_str) != Some("msg") {
+            continue;
+        }
+        let Some(message) = record.get("d") else { continue };
+        if message.get("role").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        return match message.get("content") {
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(Value::Array(blocks)) => blocks.iter().find_map(|block| {
+                block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            }),
+            _ => None,
+        };
+    }
 }
 
 fn locate_session_file(dir: &Path, id: MakiId) -> Option<PathBuf> {
@@ -1636,6 +1677,24 @@ struct MsgLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn the_first_user_text_is_read_from_the_head_and_no_further() {
+        let dir = temp_dir();
+        let path = dir.join("head.jsonl");
+        let mut lines = String::new();
+        lines.push_str("{\"t\":\"header\",\"v\":3,\"id\":\"abc\",\"model\":\"m\",\"cwd\":\"/w\",\"created_at\":1}\n");
+        lines.push_str("{\"t\":\"msg\",\"d\":{\"role\":\"user\",\"content\":[{\"text\":\"name me\",\"type\":\"text\"}]}}\n");
+        fs::write(&path, &lines).unwrap();
+
+        assert_eq!(first_user_text_head(&path, 64 * 1024).as_deref(), Some("name me"));
+
+        // A head that stops inside the header finds nothing rather than guessing.
+        assert_eq!(first_user_text_head(&path, 10), None);
+        // A file that is not there is not an error.
+        assert_eq!(first_user_text_head(&dir.join("absent.jsonl"), 1024), None);
+    }
 
     fn temp_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

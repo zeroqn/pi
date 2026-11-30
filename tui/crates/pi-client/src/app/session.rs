@@ -12,7 +12,10 @@ use crate::components::Action;
 use crate::components::extension_widgets::ExtensionWidgets;
 use pi_providers::{Model, RequestOptions, TokenUsage, estimate_message_tokens};
 use pi_storage::id::MakiId;
-use pi_storage::sessions::{SESSIONS_DIR, SessionClaim, SessionMeta, StoredMode, StoredSubagent, scan_sessions};
+use pi_storage::sessions::{
+    SESSIONS_DIR, SessionClaim, SessionMeta, StoredMode, StoredSubagent, first_user_text_head, jsonl_path,
+    scan_sessions, title_from,
+};
 
 use crate::{AppSession, OpenSession};
 
@@ -24,6 +27,10 @@ const SOFT_SAVE_DELAY: Duration = Duration::from_millis(1000);
 
 pub(super) const FORK_TITLE_PREFIX: &str = "fork of ";
 const NO_SESSIONS_MSG: &str = "No saved sessions yet";
+
+/// How much of a file `first_user_text_head` may read. The first prompt is the first record after the
+/// header in every file this writer produces, so this is generous by an order of magnitude.
+const FIRST_PROMPT_HEAD: usize = 64 * 1024;
 pub(super) const FORK_EMPTY_MSG: &str = "Nothing to fork, the copy would be empty";
 const FORK_FAILED_MSG: &str = "Fork failed";
 
@@ -556,7 +563,16 @@ impl App {
         let current = self.state.session.id;
         let rows = summaries
             .into_iter()
-            .map(|summary| {
+            .map(|mut summary| {
+                // A file written before anything named it still carries the default in its header, so a
+                // picker of such files would read "New session" for every row. The prompt that would have
+                // named it is the first record after the header, so one bounded head read recovers it.
+                if summary.title == title_from(None) {
+                    let path = jsonl_path(&dir, summary.id);
+                    if let Some(text) = first_user_text_head(&path, FIRST_PROMPT_HEAD) {
+                        summary.title = title_from(Some(&text));
+                    }
+                }
                 let current = summary.id == current;
                 SessionRow::new(summary, now, current)
             })
