@@ -154,38 +154,36 @@ impl Translator {
     }
 
     /// pi's `extension_ui_request`, all nine methods of the wire spec, each onto the surface the client
-    /// already has: `select`/`confirm` onto the permission prompt and the dialogs it answers, `input`/
-    /// `editor` onto one text prompt, `notify` onto a notice, and `setStatus`/`setWidget`/`setTitle`/
-    /// `set_editor_text` onto the chrome they name. Only a method the spec does not list produces nothing.
+    /// already has: `select` onto an option dialog, `confirm` onto a yes/no one, `input`/`editor` onto one
+    /// text prompt, `notify` onto a notice, and `setStatus`/`setWidget`/`setTitle`/`set_editor_text` onto
+    /// the chrome they name. Only a method the spec does not list produces nothing.
     pub(crate) fn ui_request(&mut self, value: &Value) -> Vec<AgentEvent> {
         let method = value.get("method").and_then(Value::as_str).unwrap_or("");
         let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
         let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
         match method {
             "notify" => vec![AgentEvent::Notice { text: text("message") }],
-            // A generic dialog is the only shape a host-side permission extension has: it asks with
-            // `select`/`confirm` and waits for `{value}`/`{confirmed}`. Mapped as ticket 03 decided, with
-            // the tool taken from the title (pi sends no tool name) and the options shown as the scopes,
-            // so the user reads what they are answering.
-            "select" | "confirm" => {
-                let scopes: Vec<String> = value
+            // A list of options, in the host's order and nothing else: pi's wire has no permission
+            // concept, so an option is a string the extension will look at again, not a verdict. The
+            // answer is that string back, verbatim.
+            "select" => vec![AgentEvent::SelectOptions {
+                id: id.to_string(),
+                title: text("title"),
+                options: value
                     .get("options")
                     .and_then(Value::as_array)
                     .map(|options| {
                         options.iter().filter_map(Value::as_str).map(str::to_string).collect()
                     })
-                    .unwrap_or_default();
-                let title = text("title");
-                let reason = value.get("message").and_then(Value::as_str).map(str::to_string);
-                let tool = pi_config::ToolKey::parse(&title)
-                    .unwrap_or_else(|_| pi_config::ToolKey::native("extension"));
-                vec![AgentEvent::PermissionRequest {
-                    id: id.to_string(),
-                    tool,
-                    scopes,
-                    reason: Some(reason.unwrap_or(title)),
-                }]
-            }
+                    .unwrap_or_default(),
+            }],
+            // Yes or no, and pi puts the explanation in `message` when it has one. The answer is
+            // `confirmed`, never one of the options a permission card would have invented.
+            "confirm" => vec![AgentEvent::Confirmation {
+                id: id.to_string(),
+                title: text("title"),
+                message: optional_text(value, "message"),
+            }],
             // The two text dialogs block an extension exactly as `select` does, so the client draws them
             // and answers through the same `UiAnswer` path. `input` is one line and carries a grey
             // placeholder; `editor` is many and calls its starting text `prefill` on the wire, which this
@@ -971,21 +969,62 @@ mod tests {
         assert_eq!(events.len(), 1);
     }
 
+    /// A `select` is an option list, not a permission ask: the title is the frame's, the options keep the
+    /// host's order, and nothing here decides what the answer means. The strings are the ones the live
+    /// `ask_user_question` run put on the wire.
     #[test]
-    fn a_select_dialog_becomes_a_permission_ask() {
+    fn a_select_dialog_carries_its_options_in_order() {
         let mut translator = translator();
         let events = translator.ui_request(&json!({
-            "type":"extension_ui_request","id":"d1","method":"select",
-            "title":"bash","message":"Run rm -rf build?","options":["Allow once","Always","Deny"]
+            "type":"extension_ui_request","id":"d1","method":"select","title":"[H] Pick one",
+            "options":["1. Alpha — a","2. Beta — b","3. Type something."]
         }));
-        assert_eq!(events.len(), 1, "one ask and no answer from here: {events:?}");
-        let AgentEvent::PermissionRequest { id, tool, scopes, reason } = &events[0] else {
-            panic!("expected a permission ask, got {:?}", events)
+        assert_eq!(events.len(), 1, "one dialog and no answer from here: {events:?}");
+        let AgentEvent::SelectOptions { id, title, options } = &events[0] else {
+            panic!("expected an option dialog, got {:?}", events)
         };
         assert_eq!(id, "d1");
-        assert_eq!(tool.to_string(), "bash");
-        assert_eq!(scopes.len(), 3);
-        assert_eq!(reason.as_deref(), Some("Run rm -rf build?"));
+        assert_eq!(title, "[H] Pick one");
+        assert_eq!(
+            options,
+            &vec![
+                "1. Alpha — a".to_string(),
+                "2. Beta — b".to_string(),
+                "3. Type something.".to_string()
+            ]
+        );
+    }
+
+    /// A `select` with no `options` key opens an empty dialog rather than inventing a row: `options` is
+    /// the only thing the answer may name.
+    #[test]
+    fn a_select_without_options_is_an_empty_list() {
+        let mut translator = translator();
+        let events = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"d2","method":"select","title":"Nothing"
+        }));
+        assert!(matches!(&events[0], AgentEvent::SelectOptions { options, .. } if options.is_empty()));
+    }
+
+    /// `confirm` carries its `message`, and a host that sends none leaves it absent rather than blank.
+    #[test]
+    fn a_confirm_dialog_carries_its_message_when_it_has_one() {
+        let mut translator = translator();
+        let events = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"d3","method":"confirm",
+            "title":"Clear session?","message":"All messages will be lost."
+        }));
+        let AgentEvent::Confirmation { id, title, message } = &events[0] else {
+            panic!("expected a confirm dialog, got {:?}", events)
+        };
+        assert_eq!(id, "d3");
+        assert_eq!(title, "Clear session?");
+        assert_eq!(message.as_deref(), Some("All messages will be lost."));
+
+        let bare = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"d4","method":"confirm","title":"Continue?"
+        }));
+        assert!(matches!(&bare[0], AgentEvent::Confirmation { message: None, .. }));
     }
 
     /// The wire spec's own `input` example: one line, a grey placeholder, no value, and the dialog is

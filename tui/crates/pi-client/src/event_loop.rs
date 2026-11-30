@@ -42,6 +42,7 @@ use crate::app::{App, Msg, Notification, turn_response};
 use crate::appearance::{self, Background};
 use crate::color_compat;
 use crate::components::Status;
+use crate::components::choice_prompt::ChoiceAnswer;
 use crate::components::input::Submission;
 use crate::components::keybindings::key;
 use crate::components::model_picker::PickerMemory;
@@ -252,7 +253,7 @@ fn blocked_kind(attention: Option<&Notification>) -> BlockedKind {
     match attention {
         Some(Notification::AuthenticationRequired) => BlockedKind::Auth,
         Some(Notification::QuestionRequested) => BlockedKind::Question,
-        _ => BlockedKind::Permission,
+        _ => BlockedKind::Question,
     }
 }
 
@@ -1298,8 +1299,15 @@ impl<'t> EventLoop<'t> {
                 self.send_command(idx, Command::ClearQueue);
                 self.send_command(idx, Command::Abort);
             }
-            Action::AnswerUi { id, allow } => {
-                self.send_command(idx, Command::AnswerDialog { id, allow });
+            // A `select`/`confirm` answer states the wire's own field: the picked option's string for a
+            // list, `confirmed` for a yes/no, `cancelled` when the user dismissed it.
+            Action::AnswerChoice { id, answer } => {
+                let answer = match answer {
+                    ChoiceAnswer::Option(value) => UiAnswer::Value(value),
+                    ChoiceAnswer::Confirmed(confirmed) => UiAnswer::Confirmed(confirmed),
+                    ChoiceAnswer::Cancelled => UiAnswer::Cancelled,
+                };
+                self.send_command(idx, Command::ExtensionUi { id, answer });
             }
             // A text dialog's answer takes the `UiAnswer` path itself: `value` for the text Enter
             // submitted, `cancelled` for the Esc that dismissed it.

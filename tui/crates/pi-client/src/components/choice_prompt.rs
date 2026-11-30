@@ -1,0 +1,608 @@
+//! The host's choice dialogs, `select` and `confirm`, drawn on the carried form frame.
+//!
+//! pi's RPC mode asks with four dialog methods and blocks an extension's `await` on each: `input`/`editor`
+//! are the text dialogs ([`crate::components::text_prompt`]), and these two are the choices. `select` is a
+//! titled list of option strings and answers with the one the user picked, **verbatim** — an extension may
+//! parse it back (`ask-user-question`'s RPC fallback reads the index out of `"1. Alpha — a"`). `confirm` is
+//! yes/no and answers `confirmed`. Neither carries a tool or a rule: pi's wire has no permission concept at
+//! all, and this frame used to answer one.
+//!
+//! Frame: the bottom band, exactly where the permission card drew (`render_form`, title in the border,
+//! rows, hints on the last line), because that is where pi's own TUI puts an extension's select
+//! (`interactive-mode.ts` mounts `ExtensionSelectorComponent` in the editor's container). `list_picker` was
+//! the other candidate and is the wrong frame for a dialog: its search row takes every letter key, so one
+//! stray keystroke filters the options away and Enter answers nothing.
+//!
+//! Key contract:
+//!
+//! | key | `select` | `confirm` |
+//! |---|---|---|
+//! | `Up`/`k`, `Down`/`j` | move the selection | nothing |
+//! | `Home`/`End` | first / last option | nothing |
+//! | `Enter` | answer with the selected option, verbatim | answer `confirmed: true` |
+//! | `y`/`Y`, `n`/`N` | nothing | answer `true` / `false` |
+//! | `Esc`, `Ctrl-C` | cancel | cancel |
+//!
+//! One request is on the keyboard at a time; the rest wait counted on a queue line, as the text dialogs do.
+
+use std::collections::VecDeque;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Frame;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use crate::components::form::{FORM_WRAP, render_form, selected_prefix};
+use crate::components::{Overlay, hint_line, is_ctrl};
+use crate::theme;
+
+/// Option rows a `select` shows before the list scrolls under the selection.
+pub(crate) const OPTION_ROWS: usize = 10;
+const SELECT_TITLE: &str = "Select";
+const CONFIRM_TITLE: &str = "Confirm";
+const WAITING_ONE: &str = "1 more request waiting";
+const WAITING_MANY: &str = "more requests waiting";
+const SELECT_HINTS: &[(&str, &str)] = &[("Enter", "Select"), ("Esc", "Cancel")];
+const CONFIRM_HINTS: &[(&str, &str)] = &[("Enter / y", "Yes"), ("n", "No"), ("Esc", "Cancel")];
+
+/// One dialog the host is blocked on.
+#[derive(Debug, Clone)]
+pub(crate) enum Ask {
+    /// `select`: pick one of `options`, in the order the host sent them.
+    Select {
+        id: String,
+        title: String,
+        options: Vec<String>,
+    },
+    /// `confirm`: yes or no, with the host's explanation when it sent one.
+    Confirm {
+        id: String,
+        title: String,
+        message: Option<String>,
+    },
+}
+
+impl Ask {
+    fn id(&self) -> &str {
+        match self {
+            Self::Select { id, .. } | Self::Confirm { id, .. } => id,
+        }
+    }
+
+    fn title(&self) -> &str {
+        match self {
+            Self::Select { title, .. } | Self::Confirm { title, .. } => title,
+        }
+    }
+}
+
+/// What the client sends back for a dialog: the wire has one field per kind, and the driver encodes it.
+///
+/// `pub` only because [`crate::components::Action`] carries it and that enum is `pub` inside a private
+/// module; nothing outside this crate sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChoiceAnswer {
+    /// `select`'s `value`: the option string exactly as the host sent it.
+    Option(String),
+    /// `confirm`'s `confirmed`.
+    Confirmed(bool),
+    /// `Esc`/`Ctrl-C`: the extension's `await` resolves to `undefined`/`false` and its fallback runs.
+    Cancelled,
+}
+
+/// What a key did. `Answer` carries the dialog it settles and what to write for it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ChoiceAction {
+    /// The key went to the dialog, or did nothing.
+    Consumed,
+    Answer { id: String, answer: ChoiceAnswer },
+}
+
+pub(crate) struct ChoicePrompt {
+    /// Front first: the one on screen. `selected`/`top` belong to it and reset when it leaves.
+    queue: VecDeque<Ask>,
+    /// The option row the selection is on, for a `select`.
+    selected: usize,
+    /// First option row drawn, so a long list keeps the selection in view.
+    top: usize,
+}
+
+impl Overlay for ChoicePrompt {
+    fn is_prompting(&self) -> bool {
+        self.is_open()
+    }
+
+    fn is_open(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    /// A dialog answers a single key, so it is a prompt; it draws in the bottom panel rather than over the
+    /// transcript, so a click behind it is still a click the wheel may take.
+    fn is_modal(&self) -> bool {
+        false
+    }
+
+    /// Only reached by a cancel or a session reset, and the dialog takes every key while it holds a
+    /// request, so neither runs over one. The host's `await` is left unanswered, which pi resolves when the
+    /// extension's own `timeout` fires or the run it belonged to is torn down.
+    fn close(&mut self) {
+        self.queue.clear();
+        self.reset_entry();
+    }
+}
+
+impl ChoicePrompt {
+    pub(crate) fn new() -> Self {
+        Self {
+            queue: VecDeque::new(),
+            selected: 0,
+            top: 0,
+        }
+    }
+
+    /// A request arrives. One already on screen keeps the keyboard; the new one waits behind it.
+    pub(crate) fn push(&mut self, ask: Ask) {
+        self.queue.push_back(ask);
+        self.reset_entry();
+    }
+
+    /// How many dialogs the host is waiting on, the one on screen included.
+    pub(crate) fn waiting(&self) -> usize {
+        self.queue.len()
+    }
+
+    fn reset_entry(&mut self) {
+        self.selected = 0;
+        self.top = 0;
+    }
+
+    /// One key: the selection moves, Enter answers, `Esc`/`Ctrl-C` cancel.
+    pub(crate) fn handle_key(&mut self, key: KeyEvent) -> ChoiceAction {
+        let Some(ask) = self.queue.front() else {
+            return ChoiceAction::Consumed;
+        };
+        if key.code == KeyCode::Esc || (is_ctrl(&key) && key.code == KeyCode::Char('c')) {
+            return self.answer(ChoiceAnswer::Cancelled);
+        }
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return ChoiceAction::Consumed;
+        }
+        match ask {
+            Ask::Select { .. } => self.key_select(key),
+            Ask::Confirm { .. } => self.key_confirm(key),
+        }
+    }
+
+    fn key_select(&mut self, key: KeyEvent) -> ChoiceAction {
+        let Some(Ask::Select { options, .. }) = self.queue.front() else {
+            return ChoiceAction::Consumed;
+        };
+        let count = options.len();
+        match key.code {
+            KeyCode::Enter => {
+                let Some(option) = options.get(self.selected).cloned() else {
+                    return ChoiceAction::Consumed;
+                };
+                // Verbatim: an extension parses the index back out of the string it was given.
+                self.answer(ChoiceAnswer::Option(option))
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.selected = if self.selected == 0 {
+                    count.saturating_sub(1)
+                } else {
+                    self.selected - 1
+                };
+                self.keep_in_window(count);
+                ChoiceAction::Consumed
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.selected = if count == 0 {
+                    0
+                } else {
+                    (self.selected + 1) % count
+                };
+                self.keep_in_window(count);
+                ChoiceAction::Consumed
+            }
+            KeyCode::Home => {
+                self.selected = 0;
+                self.keep_in_window(count);
+                ChoiceAction::Consumed
+            }
+            KeyCode::End => {
+                self.selected = count.saturating_sub(1);
+                self.keep_in_window(count);
+                ChoiceAction::Consumed
+            }
+            _ => ChoiceAction::Consumed,
+        }
+    }
+
+    fn key_confirm(&mut self, key: KeyEvent) -> ChoiceAction {
+        match key.code {
+            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+                self.answer(ChoiceAnswer::Confirmed(true))
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') => self.answer(ChoiceAnswer::Confirmed(false)),
+            _ => ChoiceAction::Consumed,
+        }
+    }
+
+    /// Hands back the front dialog's answer and gives the panel to the next one.
+    fn answer(&mut self, answer: ChoiceAnswer) -> ChoiceAction {
+        let Some(ask) = self.queue.pop_front() else {
+            return ChoiceAction::Consumed;
+        };
+        self.reset_entry();
+        ChoiceAction::Answer {
+            id: ask.id().to_string(),
+            answer,
+        }
+    }
+
+    /// Keeps the selected row inside the [`OPTION_ROWS`] window the form draws.
+    fn keep_in_window(&mut self, count: usize) {
+        let rows = visible_rows(count);
+        if self.selected < self.top {
+            self.top = self.selected;
+        }
+        if self.selected >= self.top + rows {
+            self.top = self.selected + 1 - rows;
+        }
+        self.top = self.top.min(count.saturating_sub(rows));
+    }
+
+    fn build_lines(&self) -> Vec<Line<'static>> {
+        let Some(ask) = self.queue.front() else {
+            return vec![];
+        };
+        let t = theme::current();
+        let mut lines = vec![Line::raw("")];
+        match ask {
+            Ask::Select { options, .. } => {
+                let end = (self.top + visible_rows(options.len())).min(options.len());
+                for (i, option) in options.iter().enumerate().take(end).skip(self.top) {
+                    let selected = i == self.selected;
+                    let (prefix, _) = selected_prefix(&t, selected);
+                    let style = if selected { t.item_selected } else { t.item };
+                    lines.push(Line::from(vec![
+                        Span::raw("  "),
+                        Span::styled(prefix, style),
+                        Span::styled(option.clone(), style),
+                    ]));
+                }
+            }
+            Ask::Confirm { message, .. } => {
+                let message = message.as_deref().unwrap_or_default();
+                for line in message.lines().filter(|line| !line.trim().is_empty()) {
+                    lines.push(Line::from(vec![
+                        Span::raw("  "),
+                        Span::styled(line.to_string(), Style::new().fg(t.foreground)),
+                    ]));
+                }
+            }
+        }
+        // The dialog on screen is not waiting; the ones behind it are.
+        let waiting = self.waiting() - 1;
+        if waiting > 0 {
+            let suffix = if waiting == 1 {
+                WAITING_ONE.to_string()
+            } else {
+                format!("{waiting} {WAITING_MANY}")
+            };
+            lines.push(Line::from(vec![
+                Span::styled("  queue ", t.tool_dim),
+                Span::styled(suffix, t.item_desc),
+            ]));
+        }
+        lines.push(Line::raw(""));
+        lines.push(hint_line(if matches!(ask, Ask::Select { .. }) {
+            SELECT_HINTS
+        } else {
+            CONFIRM_HINTS
+        }));
+        lines.push(Line::raw(""));
+        lines
+    }
+
+    /// Draws the dialog in the bottom band. A choice has no text field, so there is never a caret cell even
+    /// though the panel's own hook asks for one.
+    pub(crate) fn view(&self, frame: &mut Frame, area: Rect) -> Option<Position> {
+        if !self.is_open() {
+            return None;
+        }
+        let title = modal_title(self.queue.front());
+        let t = theme::current();
+        render_form(&t, &title, frame, area, self.build_lines(), (0, 0));
+        None
+    }
+
+    pub(crate) fn height(&self, width: u16) -> u16 {
+        let inner_width = width.saturating_sub(2);
+        let para = Paragraph::new(self.build_lines()).wrap(FORM_WRAP);
+        para.line_count(inner_width) as u16 + 2
+    }
+}
+
+/// Rows the list draws: at least one (so an empty `select` still has a body), at most [`OPTION_ROWS`].
+fn visible_rows(count: usize) -> usize {
+    count.clamp(1, OPTION_ROWS)
+}
+
+/// The frame's title: the host's own, or what kind of dialog it is when the host named none.
+fn modal_title(ask: Option<&Ask>) -> String {
+    match ask {
+        Some(ask) if !ask.title().trim().is_empty() => format!(" {} ", ask.title().trim()),
+        Some(Ask::Select { .. }) | None => format!(" {SELECT_TITLE} "),
+        Some(Ask::Confirm { .. }) => format!(" {CONFIRM_TITLE} "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    use super::*;
+
+    const ID: &str = "uuid-1";
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn ctrl_c() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
+    }
+
+    /// The real ask this client failed: the ask-user-question fallback sends option strings it parses the
+    /// index back out of, so the answer must be the host's own string and nothing else.
+    fn select_prompt() -> ChoicePrompt {
+        let mut prompt = ChoicePrompt::new();
+        prompt.push(Ask::Select {
+            id: ID.into(),
+            title: "[H] Pick one".into(),
+            options: vec![
+                "1. Alpha — a".into(),
+                "2. Beta — b".into(),
+                "3. Type something.".into(),
+            ],
+        });
+        prompt
+    }
+
+    fn confirm_prompt() -> ChoicePrompt {
+        let mut prompt = ChoicePrompt::new();
+        prompt.push(Ask::Confirm {
+            id: ID.into(),
+            title: "Clear session?".into(),
+            message: Some("All messages will be lost.".into()),
+        });
+        prompt
+    }
+
+    fn answered(action: ChoiceAction) -> (String, ChoiceAnswer) {
+        match action {
+            ChoiceAction::Answer { id, answer } => (id, answer),
+            ChoiceAction::Consumed => panic!("expected an answer"),
+        }
+    }
+
+    fn rendered(prompt: &ChoicePrompt) -> String {
+        prompt
+            .build_lines()
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn enter_answers_with_the_first_option_verbatim() {
+        let mut prompt = select_prompt();
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Enter))),
+            (ID.to_string(), ChoiceAnswer::Option("1. Alpha — a".into()))
+        );
+        assert!(!prompt.is_open(), "the answer closes the dialog");
+    }
+
+    #[test]
+    fn the_selection_moves_with_the_arrows_and_with_j_and_k() {
+        let mut prompt = select_prompt();
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(key(KeyCode::Char('j')));
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Enter))),
+            (ID.to_string(), ChoiceAnswer::Option("3. Type something.".into()))
+        );
+
+        let mut other = select_prompt();
+        other.handle_key(key(KeyCode::End));
+        other.handle_key(key(KeyCode::Up));
+        assert_eq!(
+            answered(other.handle_key(key(KeyCode::Enter))),
+            (ID.to_string(), ChoiceAnswer::Option("2. Beta — b".into()))
+        );
+
+        let mut wrapped = select_prompt();
+        wrapped.handle_key(key(KeyCode::Up));
+        assert_eq!(
+            answered(wrapped.handle_key(key(KeyCode::Enter))),
+            (ID.to_string(), ChoiceAnswer::Option("3. Type something.".into())),
+            "up from the first row wraps to the last"
+        );
+    }
+
+    #[test]
+    fn esc_and_ctrl_c_cancel() {
+        let mut prompt = select_prompt();
+        prompt.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Esc))),
+            (ID.to_string(), ChoiceAnswer::Cancelled)
+        );
+        let mut other = select_prompt();
+        assert_eq!(
+            answered(other.handle_key(ctrl_c())),
+            (ID.to_string(), ChoiceAnswer::Cancelled)
+        );
+    }
+
+    #[test]
+    fn the_option_rows_are_the_hosts_strings_in_the_order_it_sent_them() {
+        let prompt = select_prompt();
+        let text = rendered(&prompt);
+        let alpha = text.find("1. Alpha — a").expect("the first option is drawn");
+        let beta = text.find("2. Beta — b").expect("the second option is drawn");
+        let other = text.find("3. Type something.").expect("the third option is drawn");
+        assert!(alpha < beta && beta < other, "sent order kept: {text}");
+        assert_eq!(
+            modal_title(prompt.queue.front()),
+            " [H] Pick one ",
+            "the host's title is the frame's"
+        );
+        assert!(!text.contains("Permission"), "no permission card: {text}");
+    }
+
+    /// Both dialog kinds share one queue, so a `confirm` asks only after the `select` on screen is
+    /// answered, and the second dialog never inherits the first one's selection.
+    #[test]
+    fn the_two_kinds_queue_behind_one_another() {
+        let mut prompt = select_prompt();
+        prompt.push(Ask::Confirm {
+            id: "uuid-2".into(),
+            title: "Proceed?".into(),
+            message: None,
+        });
+        assert_eq!(prompt.waiting(), 2);
+        assert!(rendered(&prompt).contains(WAITING_ONE));
+
+        prompt.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Enter))),
+            (ID.to_string(), ChoiceAnswer::Option("2. Beta — b".into()))
+        );
+
+        assert!(prompt.is_open(), "the confirm takes the panel");
+        let text = rendered(&prompt);
+        assert_eq!(modal_title(prompt.queue.front()), " Proceed? ", "its own title");
+        assert!(!text.contains(WAITING_ONE), "nothing waits behind it: {text}");
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Char('n')))),
+            ("uuid-2".to_string(), ChoiceAnswer::Confirmed(false))
+        );
+        assert!(!prompt.is_open());
+    }
+
+    /// `confirm` answers the `confirmed` field, one key each way, and cancels on Esc.
+    #[test]
+    fn confirm_answers_yes_and_no_and_cancels() {
+        for yes in [KeyCode::Enter, KeyCode::Char('y'), KeyCode::Char('Y')] {
+            let mut prompt = confirm_prompt();
+            assert_eq!(
+                answered(prompt.handle_key(key(yes))),
+                (ID.to_string(), ChoiceAnswer::Confirmed(true))
+            );
+        }
+        for no in [KeyCode::Char('n'), KeyCode::Char('N')] {
+            let mut prompt = confirm_prompt();
+            assert_eq!(
+                answered(prompt.handle_key(key(no))),
+                (ID.to_string(), ChoiceAnswer::Confirmed(false))
+            );
+        }
+        let mut prompt = confirm_prompt();
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Esc))),
+            (ID.to_string(), ChoiceAnswer::Cancelled)
+        );
+    }
+
+    /// A `confirm`'s message is the host's explanation and is drawn above the hints; a bare one is just
+    /// the question.
+    #[test]
+    fn a_confirm_draws_its_message_when_it_has_one() {
+        let prompt = confirm_prompt();
+        let text = rendered(&prompt);
+        assert_eq!(modal_title(prompt.queue.front()), " Clear session? ");
+        assert!(text.contains("All messages will be lost."), "{text}");
+        assert!(text.contains("Yes"), "the hints say what the keys do: {text}");
+
+        let mut bare = ChoicePrompt::new();
+        bare.push(Ask::Confirm {
+            id: "c2".into(),
+            title: "Continue?".into(),
+            message: None,
+        });
+        assert!(!rendered(&bare).contains("lost"), "nothing invented");
+    }
+
+    /// A list longer than the window scrolls with the selection instead of drawing an unbounded card.
+    #[test]
+    fn a_long_list_keeps_the_selected_row_in_its_window() {
+        let mut prompt = ChoicePrompt::new();
+        let options: Vec<String> = (0..25).map(|i| format!("option {i}")).collect();
+        prompt.push(Ask::Select {
+            id: ID.into(),
+            title: "Many".into(),
+            options: options.clone(),
+        });
+        for _ in 0..20 {
+            prompt.handle_key(key(KeyCode::Down));
+        }
+        assert_eq!(prompt.selected, 20);
+        assert!(prompt.top <= 20 && prompt.top + OPTION_ROWS > 20, "top {}", prompt.top);
+        let text = rendered(&prompt);
+        assert!(text.contains("option 20"), "{text}");
+        assert!(text.contains("option 11"), "the window ends on the selection: {text}");
+        assert!(!text.contains("option 5"), "the window starts late: {text}");
+        assert!(!text.contains("option 21"), "and stops at the selection: {text}");
+        assert_eq!(prompt.handle_key(key(KeyCode::Enter)), ChoiceAction::Answer {
+            id: ID.into(),
+            answer: ChoiceAnswer::Option(options[20].clone()),
+        });
+    }
+
+    /// A `select` with no options answers nothing: there is no string to send, and a fabricated one would
+    /// resolve the extension's `await` with a value it never offered.
+    #[test]
+    fn an_empty_select_answers_nothing_until_it_is_cancelled() {
+        let mut prompt = ChoicePrompt::new();
+        prompt.push(Ask::Select {
+            id: ID.into(),
+            title: "Nothing to pick".into(),
+            options: vec![],
+        });
+        assert_eq!(prompt.handle_key(key(KeyCode::Enter)), ChoiceAction::Consumed);
+        assert_eq!(prompt.handle_key(key(KeyCode::Down)), ChoiceAction::Consumed);
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Esc))),
+            (ID.to_string(), ChoiceAnswer::Cancelled)
+        );
+    }
+
+    /// The frame title is the host's own; a dialog the host left untitled is named by its kind, so the card
+    /// never reads as a blank box.
+    #[test]
+    fn an_untitled_dialog_is_named_by_its_kind() {
+        assert_eq!(modal_title(Some(&Ask::Select { id: "a".into(), title: "  ".into(), options: vec![] })), " Select ");
+        assert_eq!(
+            modal_title(Some(&Ask::Confirm { id: "b".into(), title: String::new(), message: None })),
+            " Confirm "
+        );
+        assert_eq!(modal_title(None), " Select ");
+    }
+
+    #[test]
+    fn a_closed_prompt_draws_nothing() {
+        let prompt = ChoicePrompt::new();
+        assert!(!prompt.is_open());
+        assert_eq!(prompt.waiting(), 0);
+        assert!(prompt.build_lines().is_empty());
+    }
+}

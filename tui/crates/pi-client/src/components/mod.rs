@@ -1,4 +1,5 @@
 pub(crate) mod alert_modal;
+pub(crate) mod choice_prompt;
 pub(crate) mod code_view;
 pub mod command;
 pub(crate) mod extension_widgets;
@@ -11,7 +12,6 @@ pub(crate) mod list_picker;
 pub mod messages;
 pub(crate) mod modal;
 pub(crate) mod model_picker;
-pub(crate) mod permission_prompt;
 pub mod queue_panel;
 pub(crate) mod rewind_picker;
 pub(crate) mod scrollbar;
@@ -289,12 +289,12 @@ pub enum Action {
     CancelAgent {
         run_id: u64,
     },
-    /// The user answered a host dialog (`extension_ui_request`): the driver writes the
-    /// `extension_ui_response`. `allow` is the permission prompt's own yes/no, because the carried dialog
-    /// speaks answers rather than a specific wire method.
-    AnswerUi {
+    /// The user answered a `select`/`confirm` dialog (`extension_ui_request`): the driver writes the
+    /// `extension_ui_response`, and the answer names the wire's own field — `value` for a picked option,
+    /// `confirmed` for a yes/no, `cancelled` for a dismissal.
+    AnswerChoice {
         id: String,
-        allow: bool,
+        answer: choice_prompt::ChoiceAnswer,
     },
     /// A text dialog's answer (`input`/`editor`): `Some` is the `value` the extension's `await` resolves
     /// with, `None` the cancellation Esc and Ctrl-C send.

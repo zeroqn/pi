@@ -7,7 +7,7 @@ use pi_storage::sessions::StoredTokenUsage;
 use super::{App, ERROR_BUBBLE_MAX_CHARS, MAIN_CHAT, MISSING_TOOL_COMPLETION, Mode, PlanTrigger};
 use crate::app::tasks::TaskOutcome;
 use crate::chat::{ChatEventResult, DONE_TEXT, ERROR_TEXT};
-use crate::components::permission_prompt::ProjectAnswers;
+use crate::components::choice_prompt::Ask;
 use crate::components::{DisplayMessage, DisplayRole, ExitRequest, RetryInfo, Status};
 use crate::markdown::TRUNCATION_PREFIX;
 
@@ -141,18 +141,17 @@ impl App {
                     self.chats[chat_idx].show_user_message(text, images);
                 }
             }
-            AgentEvent::PermissionRequest {
-                id,
-                tool,
-                scopes,
-                reason,
-            } => {
-                // pi asks through an extension's `extension_ui_request`, so the ask names no subagent: the
-                // extension lives in the host, and the host answers with one dialog at a time.
-                let project_answers = ProjectAnswers::new(self.project_is_trusted(), &self.trust);
+            // `select` and `confirm` are pi's own dialogs, not a permission ask: the host blocked an
+            // extension's `await` on a list of options or a yes/no, and the answer is that option or that
+            // yes. They queue together, one on the keyboard at a time.
+            AgentEvent::SelectOptions { id, title, options } => {
                 self.open_prompt(|app| {
-                    app.permission_prompt
-                        .push(id, tool, scopes, None, project_answers, reason);
+                    app.choice_prompt.push(Ask::Select { id, title, options });
+                });
+            }
+            AgentEvent::Confirmation { id, title, message } => {
+                self.open_prompt(|app| {
+                    app.choice_prompt.push(Ask::Confirm { id, title, message });
                 });
             }
             // The host blocked an extension's `await` on this, so it opens a dialog and the answer

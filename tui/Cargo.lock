@@ -1861,7 +1861,6 @@ dependencies = [
  "getrandom 0.4.3",
  "ignore",
  "nucleo-matcher",
- "pi-config",
  "pi-providers",
  "pi-storage",
  "serde",

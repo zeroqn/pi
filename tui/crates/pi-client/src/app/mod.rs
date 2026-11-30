@@ -38,7 +38,7 @@ use crate::components::input::{InputAction, InputBox, Placeholder, Submission};
 use crate::components::keybindings::key;
 use crate::components::model_picker::{ModelPicker, ModelPickerAction, PickerMemory};
 use crate::components::extension_widgets::ExtensionWidgets;
-use crate::components::permission_prompt::PermissionPrompt;
+use crate::components::choice_prompt::{ChoiceAction, ChoicePrompt};
 use crate::components::rewind_picker::{RewindPicker, RewindPickerAction};
 use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
@@ -116,15 +116,15 @@ const ERROR_BUBBLE_MAX_CHARS: usize = 2_000;
 /// drifted apart. So a new overlay goes in here, where it answers keys, and the
 /// compiler points at every `match` that has to place it.
 ///
-/// This is not the paint order: the permission prompt sits in the bottom
-/// panel under every modal and picker, yet answers before them.
+/// This is not the paint order: a host dialog sits in the bottom panel under
+/// every modal and picker, yet answers before them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
 enum KeyboardOwner {
     /// Drawn above everything else, so it answers keys before anything else.
     Alert,
-    /// A tool is blocked on it and it owns the bottom panel, so it goes before
-    /// every picker.
-    Permission,
+    /// A host dialog (`select`/`confirm`) is blocked on it and it owns the
+    /// bottom panel, so it goes before every picker.
+    Choice,
     /// A text dialog the host is blocked on (`input`/`editor`). It is a modal over everything, and one
     /// nobody answers leaves an extension's `await` hanging, so it answers before any picker.
     TextPrompt,
@@ -192,7 +192,6 @@ impl Sending {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Notification {
     TurnComplete { response: Option<String> },
-    PermissionRequested { tool: Option<String> },
     AuthenticationRequired,
     QuestionRequested,
     PlanReady,
@@ -207,7 +206,6 @@ impl Notification {
     pub(crate) fn reason(&self) -> &'static str {
         match self {
             Self::TurnComplete { .. } => "Turn complete",
-            Self::PermissionRequested { .. } => "Permission requested",
             Self::AuthenticationRequired => "Authentication required",
             Self::QuestionRequested => "Question requested",
             Self::PlanReady => "Plan ready",
@@ -220,10 +218,6 @@ impl Notification {
             Self::TurnComplete { response } => response
                 .clone()
                 .unwrap_or_else(|| "Agent turn complete".into()),
-            Self::PermissionRequested { tool: Some(tool) } => {
-                format!("Permission requested: {tool}")
-            }
-            Self::PermissionRequested { tool: None } => "Permission requested".into(),
             Self::AuthenticationRequired => "Authentication required".into(),
             Self::QuestionRequested => "Question requested".into(),
             Self::PlanReady => "Plan ready".into(),
@@ -251,10 +245,6 @@ fn notification_preview<'a>(chunks: impl Iterator<Item = &'a str>) -> Option<Str
         preview.pop();
     }
     (!preview.is_empty()).then_some(preview)
-}
-
-fn normalize_preview(text: &str) -> Option<String> {
-    notification_preview(std::iter::once(text))
 }
 
 pub(crate) fn turn_response(message: &Message) -> Option<String> {
@@ -296,7 +286,8 @@ pub struct App {
     pub(super) usage_modal: UsageModal,
     pub(super) search_modal: SearchModal,
     pub(super) file_picker: FilePickerModal,
-    pub(super) permission_prompt: PermissionPrompt,
+    /// The host's `select`/`confirm` dialogs, oldest on screen.
+    pub(super) choice_prompt: ChoicePrompt,
     /// The host's `input`/`editor` dialogs, oldest on screen.
     pub(super) text_prompt: TextPrompt,
     /// Extension widgets pinned above and below the composer (`setWidget`).
@@ -378,7 +369,7 @@ impl App {
             usage_modal: UsageModal::new(),
             search_modal: SearchModal::new(),
             file_picker: FilePickerModal::new(),
-            permission_prompt: PermissionPrompt::new(),
+            choice_prompt: ChoicePrompt::new(),
             text_prompt: TextPrompt::new(),
             widgets: ExtensionWidgets::new(),
             extension_title: None,
@@ -537,12 +528,6 @@ impl App {
         self.storage_writer
             .persist(move |dir| persist_thinking(dir, stored));
         Ok(self.state.thinking)
-    }
-
-    /// Whether this folder's gated files are already granted, which is what decides whether an "always"
-    /// answer could be saved: the prompt says so, and pi-config answers for the folder rather than a manager.
-    fn project_is_trusted(&self) -> bool {
-        matches!(self.trust, TrustState::Inert | TrustState::Trusted)
     }
 
     pub(crate) fn flash(&mut self, msg: String) {
@@ -733,17 +718,12 @@ impl App {
                 self.alert_modal.handle_key(key);
                 Some(vec![])
             }
-            // Ctrl+B passes it by, so the user hears why the parked call stays.
-            // The answer belongs to the host now: pi asks through `extension_ui_request` and reads the
-            // reply from `extension_ui_response`, which the driver writes. What the client keeps is the
-            // queue and the wording, so an ask still blocks the panel until it is answered.
-            KeyboardOwner::Permission => match self.permission_prompt.handle_key(key) {
-                Some(answered) => Some(vec![Action::AnswerUi {
-                    id: answered.id,
-                    allow: answered.answer.is_allow(),
-                }]),
-                None => Some(vec![]),
-            },
+            // The host is blocked on this dialog, so the selection keys and Enter answer it here rather
+            // than reaching anything behind it. The answer leaves as a command, `extension_ui_response`.
+            KeyboardOwner::Choice => Some(match self.choice_prompt.handle_key(key) {
+                ChoiceAction::Answer { id, answer } => vec![Action::AnswerChoice { id, answer }],
+                ChoiceAction::Consumed => vec![],
+            }),
             // The host is blocked on this dialog, so Enter answers it and Esc cancels it here rather than
             // reaching anything behind it. The answer leaves as a command, `extension_ui_response`.
             KeyboardOwner::TextPrompt => Some(match self.text_prompt.handle_key(key) {
@@ -989,8 +969,7 @@ impl App {
     ///
     /// 1. `<C-z>` suspends right here. `Ctrl+C` is answered by the input box
     ///    and by [`Self::handle_ctrl`], so a modal or a prompt that owns the
-    ///    keyboard sees it first, and a permission prompt can always be
-    ///    denied.
+    ///    keyboard sees it first, and a host dialog can always be cancelled.
     /// 2. [`Self::dispatch_overlay`]: the holder of the keyboard, in
     ///    [`KeyboardOwner`] order, which for the chat includes the `/` command
     ///    list and `<C-t>` on a ready plan.
@@ -1290,7 +1269,7 @@ impl App {
     fn overlay(&self, owner: KeyboardOwner) -> Option<&dyn Overlay> {
         Some(match owner {
             KeyboardOwner::Alert => &self.alert_modal,
-            KeyboardOwner::Permission => &self.permission_prompt,
+            KeyboardOwner::Choice => &self.choice_prompt,
             KeyboardOwner::TextPrompt => &self.text_prompt,
             KeyboardOwner::Help => &self.help_modal,
             KeyboardOwner::Usage => &self.usage_modal,
@@ -1307,7 +1286,7 @@ impl App {
     fn overlay_mut(&mut self, owner: KeyboardOwner) -> Option<&mut dyn Overlay> {
         Some(match owner {
             KeyboardOwner::Alert => &mut self.alert_modal,
-            KeyboardOwner::Permission => &mut self.permission_prompt,
+            KeyboardOwner::Choice => &mut self.choice_prompt,
             KeyboardOwner::TextPrompt => &mut self.text_prompt,
             KeyboardOwner::Help => &mut self.help_modal,
             KeyboardOwner::Usage => &mut self.usage_modal,
@@ -1332,19 +1311,14 @@ impl App {
     /// True when the agent is parked on user input. Drives the `needs_input`
     /// session status.
     pub(crate) fn awaiting_input(&self) -> bool {
-        self.permission_prompt.is_open() || self.text_prompt.is_open() || self.turn_awaits_auth()
+        self.choice_prompt.is_open() || self.text_prompt.is_open() || self.turn_awaits_auth()
     }
 
     pub(crate) fn attention(&self) -> Option<Notification> {
-        if let Some(tool) = self.permission_prompt.tool() {
-            let tool = (!matches!(tool, pi_config::ToolKey::Wildcard))
-                .then(|| normalize_preview(&tool.to_string()))
-                .flatten();
-            return Some(Notification::PermissionRequested { tool });
-        }
-        // An extension's `input`/`editor` blocks until the user types, exactly as a permission ask blocks
-        // until they answer: both ring while the user is away, and both say so in the program status.
-        if self.text_prompt.is_open() {
+        // Any of the host's four dialog methods blocks until the user answers, so each one rings while the
+        // user is away and says so in the program status. None of them names a tool: pi's wire has no
+        // permission to request.
+        if self.choice_prompt.is_open() || self.text_prompt.is_open() {
             return Some(Notification::QuestionRequested);
         }
         if self.turn_awaits_auth() {
@@ -1482,8 +1456,11 @@ impl App {
     fn route_text_paste(&mut self, text: &str) {
         let text = &normalize_line_endings(text);
         match self.keyboard_owner() {
-            KeyboardOwner::Alert | KeyboardOwner::Help | KeyboardOwner::Usage | KeyboardOwner::Queue => {}
-            KeyboardOwner::Permission => self.permission_prompt.handle_paste(text),
+            KeyboardOwner::Alert
+            | KeyboardOwner::Choice
+            | KeyboardOwner::Help
+            | KeyboardOwner::Usage
+            | KeyboardOwner::Queue => {}
             KeyboardOwner::TextPrompt => self.text_prompt.handle_paste(text),
             KeyboardOwner::Search => {
                 self.search_modal.handle_paste(text);

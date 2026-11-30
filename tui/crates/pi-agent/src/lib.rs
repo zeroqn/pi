@@ -19,7 +19,6 @@ pub mod child_guard;
 pub mod command;
 pub mod diff;
 pub mod file_index;
-pub mod permissions;
 pub mod session;
 pub mod tools;
 pub mod types;
@@ -29,7 +28,6 @@ pub use file_index::{
     FILE_MATCH_CONFIG, FileIndex, FileMatch, FileQuery, FileReader, Ranked, WalkEnd, byte_highlights,
     cancel_walks, file_haystack_owned, file_index, file_pattern,
 };
-pub use permissions::{PermissionAnswer, TaggedAnswer};
 pub use child_guard::ChildGuard;
 pub use cancel::{CancelMap, CancelToken, CancelTrigger};
 pub use session::{Resumed, SessionHeader, StoreError, StoredSession, save_new};

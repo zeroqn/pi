@@ -47,7 +47,7 @@ pub mod host;
 pub mod state;
 pub mod translate;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -300,17 +300,6 @@ struct Pump {
     seq: u64,
     /// Set once the failure model has emitted its `StreamClosed`, so nothing follows it.
     closed: bool,
-    /// The dialogs the host asked with `select`/`confirm`, by id, so a yes/no answer can be shaped into the
-    /// method the host is waiting on.
-    dialogs: HashMap<String, DialogShape>,
-}
-
-/// What an open host dialog expects back.
-enum DialogShape {
-    /// `confirm`: `{confirmed: bool}`.
-    Confirmed,
-    /// `select`: `{value}` naming one of the options, which is what an "allow" has to choose.
-    Options(Vec<String>),
 }
 
 impl Pump {
@@ -333,7 +322,6 @@ impl Pump {
             run_id: 0,
             seq: 0,
             closed: false,
-            dialogs: HashMap::new(),
         }
     }
 
@@ -416,9 +404,8 @@ impl Pump {
             }
             // Every one of the nine methods has a surface in this client now, so a request becomes
             // events and nothing is answered from here: a dialog's answer is the UI's, which sends
-            // `ExtensionUi` on the command channel once the user types it.
+            // `ExtensionUi` on the command channel once the user picks, types or dismisses it.
             "extension_ui_request" => {
-                self.remember_dialog(&value);
                 let events = self.translator.ui_request(&value);
                 self.emit(events);
             }
@@ -440,13 +427,7 @@ impl Pump {
     }
 
     fn on_command(&mut self, outgoing: Outgoing) {
-        let command = match outgoing.command {
-            Command::AnswerDialog { id, allow } => Command::ExtensionUi {
-                answer: self.shape_answer(&id, allow),
-                id,
-            },
-            command => command,
-        };
+        let command = outgoing.command;
         let name = command.name();
         if !command.expects_answer() {
             self.host.send(command.encode(""));
@@ -461,45 +442,6 @@ impl Pump {
         });
         self.host.send(command.encode(&id));
         self.sweep_pending();
-    }
-
-    fn remember_dialog(&mut self, value: &Value) {
-        let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
-        if id.is_empty() {
-            return;
-        }
-        let shape = match value.get("method").and_then(Value::as_str) {
-            Some("confirm") => Some(DialogShape::Confirmed),
-            Some("select") => Some(DialogShape::Options(
-                value
-                    .get("options")
-                    .and_then(Value::as_array)
-                    .map(|options| {
-                        options.iter().filter_map(Value::as_str).map(str::to_string).collect()
-                    })
-                    .unwrap_or_default(),
-            )),
-            _ => None,
-        };
-        if let Some(shape) = shape {
-            self.dialogs.insert(id.to_string(), shape);
-        }
-    }
-
-    /// The carried dialog answers yes or no; the host is waiting on one specific method.
-    ///
-    /// A refusal is `cancelled` for both methods, which is what an extension's `await` reads as "the user said
-    /// no" and what unblocks its fallback. An approval for a `select` picks its first option: pi sends the
-    /// options and no other ranking, so the first one is the only defensible guess, and a permission
-    /// extension lists its allow rows before its denials.
-    fn shape_answer(&mut self, id: &str, allow: bool) -> command::UiAnswer {
-        match self.dialogs.remove(id) {
-            Some(DialogShape::Confirmed) => command::UiAnswer::Confirmed(allow),
-            Some(DialogShape::Options(options)) if allow => command::UiAnswer::Value(
-                options.first().cloned().unwrap_or_default(),
-            ),
-            _ => command::UiAnswer::Cancelled,
-        }
     }
 
     /// A response line: apply what it says to the session, and tell whoever is waiting.
@@ -662,7 +604,8 @@ fn event_name(event: &AgentEvent) -> &'static str {
         AgentEvent::CompactionDone { .. } => "compaction_done",
         AgentEvent::Retry { .. } => "retry",
         AgentEvent::Error { .. } => "error",
-        AgentEvent::PermissionRequest { .. } => "permission_request",
+        AgentEvent::SelectOptions { .. } => "select_options",
+        AgentEvent::Confirmation { .. } => "confirmation",
         AgentEvent::TextPrompt { .. } => "text_prompt",
         AgentEvent::ExtensionStatus { .. } => "extension_status",
         AgentEvent::ExtensionWidget { .. } => "extension_widget",

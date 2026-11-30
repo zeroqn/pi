@@ -20,7 +20,8 @@
 //! | `Done` | `agent_end` + `agent_settled` (`usage`, `willRetry`, `aborted`) |
 //! | `AutoCompacting`, `CompactionStarted`, `CompactionDone` | `compaction_start` / `compaction_end` |
 //! | `Retry` | `auto_retry_start` (`attempt`, `delayMs`, `errorMessage`) |
-//! | `PermissionRequest` | `extension_ui_request` (`select`/`confirm` asking about a tool call) |
+//! | `SelectOptions` | `extension_ui_request`'s `select` |
+//! | `Confirmation` | `extension_ui_request`'s `confirm` |
 //! | `Notice` | `extension_ui_request`'s `notify`, or the client's own message |
 //! | `Error` | synthesised: `message_update`'s `error` delta, `response{success:false}`, `auto_retry_end.finalError` |
 //! | `StreamClosed` | the host's stdout reached EOF |
@@ -337,13 +338,19 @@ pub enum AgentEvent {
         auth: bool,
         totals: RunTotals,
     },
-    /// A tool call wants the user's yes. pi asks through `extension_ui_request`, so what arrives is a
-    /// question with options, and the client answers with a dialog id.
-    PermissionRequest {
+    /// `extension_ui_request`'s `select`: a titled list of options, in the host's order. The client draws
+    /// them and answers with the one the user picked, its string untouched — an extension parses it back
+    /// (`ask-user-question`'s RPC fallback reads the index out of `"1. Alpha — a"`).
+    SelectOptions {
         id: String,
-        tool: pi_config::ToolKey,
-        scopes: Vec<String>,
-        reason: Option<String>,
+        title: String,
+        options: Vec<String>,
+    },
+    /// `extension_ui_request`'s `confirm`: yes or no, with the host's explanation when it sent one.
+    Confirmation {
+        id: String,
+        title: String,
+        message: Option<String>,
     },
     /// A text dialog the host is blocking an extension's `await` on: `input` (one line) or
     /// `editor` (many). The client draws it and answers with the dialog id; pi names no value in

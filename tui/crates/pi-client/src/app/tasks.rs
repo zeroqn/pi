@@ -322,7 +322,6 @@ impl App {
             let started_by_it =
                 matches!(&chat.parent, Some(TaskParent::Started(call)) if **call == *id);
             if (**task == *id || started_by_it) && !chat.is_finished() {
-                self.permission_prompt.drop_subagent(task);
                 chat.end_early(ending, text);
             }
         }

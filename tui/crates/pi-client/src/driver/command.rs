@@ -95,9 +95,6 @@ pub(crate) enum Command {
     SessionStats,
     /// The answer to an `extension_ui_request`, which is the only command with no response of its own.
     ExtensionUi { id: String, answer: UiAnswer },
-    /// The carried dialog's answer, before the driver shapes it for the wire: the permission prompt answers
-    /// yes or no, and the pump knows whether the host asked with `confirm` or `select`.
-    AnswerDialog { id: String, allow: bool },
 }
 
 /// What a client wrote in answer to a host dialog.
@@ -113,7 +110,7 @@ pub(crate) enum UiAnswer {
 
 impl UiAnswer {
     /// What a text dialog answers with: the text `Enter` submitted, or the cancellation `Esc` sent. One
-    /// constructor so the two shapes are decided here, next to [`Self::encode`], rather than in the pump.
+    /// constructor so the two shapes are decided here, next to [`Self::encode`], rather than in the app.
     pub(crate) fn text(value: Option<String>) -> Self {
         match value {
             Some(text) => Self::Value(text),
@@ -155,13 +152,13 @@ impl Command {
             Self::GetTree => "get_tree",
             Self::Fork { .. } => "fork",
             Self::SessionStats => "get_session_stats",
-            Self::ExtensionUi { .. } | Self::AnswerDialog { .. } => "extension_ui_response",
+            Self::ExtensionUi { .. } => "extension_ui_response",
         }
     }
 
     /// Whether the host answers this command with a `response` line. A UI answer does not.
     pub(crate) fn expects_answer(&self) -> bool {
-        !matches!(self, Self::ExtensionUi { .. } | Self::AnswerDialog { .. })
+        !matches!(self, Self::ExtensionUi { .. })
     }
 
     /// The command as one JSON line. `id` is the request's own, which the host echoes.
@@ -216,10 +213,6 @@ impl Command {
             // The dialog id is the request's own, and the host's answer to it is the extension's promise
             // resolving rather than a `response` line.
             Self::ExtensionUi { id: dialog, answer } => answer.encode(dialog),
-            // Never encoded here: the pump turns this into an `ExtensionUi` once it has looked up which
-            // method the host asked with. `encode` returning the cancellation is the safe fallback for a
-            // caller that skipped that step.
-            Self::AnswerDialog { id: dialog, .. } => UiAnswer::Cancelled.encode(dialog),
         };
         if self.expects_answer() {
             // `id` is what correlates a response; every command above already carries it, but a future

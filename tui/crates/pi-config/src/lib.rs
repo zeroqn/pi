@@ -6,8 +6,6 @@
 //!
 //! - [`ui`] (re-exported flat) is the renderer's settings: theme, thinking-collapse depth, per-tool
 //!   output length, notification method, clock format — plus [`UiConfig::load`], the TOML reader.
-//! - [`permissions`] is the vocabulary of an approval prompt: [`ToolKey`] (pi's own tool names,
-//!   `mcp__server__tool` included), [`Effect`], [`PermissionRule`], [`PermissionsConfig`].
 //! - [`models`] is [`ModelPolicy`]: the specs this client will offer in its picker.
 //! - [`project`] is folder trust: which protected resources pose the question, the question's words, the
 //!   three answers and the state the UI reads.
@@ -30,14 +28,10 @@
 //!   to generate and a macro would be more code than the whole crate.
 
 pub mod models;
-pub mod permissions;
 pub mod project;
 pub mod ui;
 
 pub use models::{ConfigError, ModelPolicy};
-pub use permissions::{
-    DefaultEffect, Effect, PermissionRule, PermissionsConfig, ToolKey, ToolKeyParseError,
-};
 pub use project::ProjectConfig;
 pub use ui::{
     BackgroundChoice, ClockFormat, NotificationMethod, ShellPreference, ThemePair, ThinkingLines,

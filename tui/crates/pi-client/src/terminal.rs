@@ -276,7 +276,6 @@ pub(crate) enum ProgramState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlockedKind {
-    Permission,
     Question,
     Auth,
 }
@@ -286,7 +285,6 @@ impl ProgramState {
         match self {
             Self::Idle => "state=idle",
             Self::Working => "state=working",
-            Self::Blocked(BlockedKind::Permission) => "state=blocked:kind=permission",
             Self::Blocked(BlockedKind::Question) => "state=blocked:kind=question",
             Self::Blocked(BlockedKind::Auth) => "state=blocked:kind=auth",
             Self::Done => "state=done",

@@ -43,7 +43,7 @@ struct ViewLayout {
     status_area: Rect,
     queue_area: Rect,
     panel_windows: Vec<(usize, Rect)>,
-    /// The composer's own rows, or the permission prompt's / the hint's when one takes the panel.
+    /// The composer's own rows, or a host dialog's / the hint's when one takes the panel.
     editor_area: Rect,
     /// Extension widget rows pinned above and below the composer (`setWidget`).
     widgets_above: Rect,
@@ -54,7 +54,7 @@ struct ViewLayout {
 
 impl App {
     fn prompt_open(&self) -> bool {
-        self.permission_prompt.is_open()
+        self.choice_prompt.is_open()
     }
 
     pub(super) fn form_visible(&self) -> bool {
@@ -62,8 +62,8 @@ impl App {
     }
 
     /// The caret of {owner}, the holder of the keyboard: the input box's
-    /// {input}, the permission prompt's {prompt}, the focused window's own, or
-    /// the {picker} one for a picker. None for an owner with no text field.
+    /// {input}, a host dialog's {prompt}, the focused window's own, or the
+    /// {picker} one for a picker. None for an owner with no text field.
     fn keyboard_caret(
         &self,
         owner: KeyboardOwner,
@@ -74,7 +74,7 @@ impl App {
     ) -> Option<Position> {
         match owner {
             KeyboardOwner::Chat => input,
-            KeyboardOwner::Permission => prompt,
+            KeyboardOwner::Choice => prompt,
             KeyboardOwner::TextPrompt => dialog,
             KeyboardOwner::Search
             | KeyboardOwner::FilePicker
@@ -147,8 +147,8 @@ impl App {
             Layout::vertical([Constraint::Min(1), Constraint::Length(status_height)]).areas(area);
 
         let bottom_takeover = self.form_visible();
-        let composer_height = if self.permission_prompt.is_open() {
-            self.permission_prompt.height(content.width)
+        let composer_height = if self.choice_prompt.is_open() {
+            self.choice_prompt.height(content.width)
         } else if self.form_visible() {
             self.input_box.height(content.width)
         } else if self.chat_accepts_input() {
@@ -228,8 +228,8 @@ impl App {
         );
     }
 
-    /// Returns the cell the input box drew its caret in and the cell the
-    /// permission prompt drew its deny field's in, when they drew one at all.
+    /// Returns the cell the input box drew its caret in and the cell a host
+    /// dialog drew its field's in, when they drew one at all.
     /// A prompt or a chat that takes no messages takes the box off screen, and
     /// a box scrolled off its own viewport draws without a caret. A running
     /// subagent's chat keeps the box, so a message can be queued for that
@@ -239,8 +239,8 @@ impl App {
         frame: &mut Frame,
         layout: &ViewLayout,
     ) -> (Option<Position>, Option<Position>) {
-        if self.permission_prompt.is_open() {
-            let prompt_caret = self.permission_prompt.view(frame, layout.editor_area);
+        if self.choice_prompt.is_open() {
+            let prompt_caret = self.choice_prompt.view(frame, layout.editor_area);
             return (None, prompt_caret);
         } else if !self.chat_accepts_input() {
             let hint = Line::from(Span::styled(NO_INPUT_TAB_HINT, theme::current().tool_dim));
