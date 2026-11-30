@@ -146,14 +146,30 @@
             # `_exit(1)` — which takes the whole pi process with it the first time an embedding runs.
             ${embeddingExports}
 
+            # A per-shell TMPDIR is a cold cache every time. `nix develop` makes
+            # `$XDG_CACHE_HOME/tmp/nix-shell.XXXXXX`, and the host's extension loader compiles TypeScript
+            # through caches under TMPDIR — so a fresh shell re-compiles them: measured 56.3 s to answer
+            # `get_state` on a cold shell against 11.6 s with the cache the previous shell left. One stable
+            # directory keeps the caches across shells; it is ours, not the build's, so nothing else
+            # depends on it.
+            export TMPDIR="''${PI_TUI_TMPDIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/rpi}"
+            mkdir -p "$TMPDIR"
+
             # The pi tree the host is built from: this checkout's sibling, or set PI_REPO first.
             export PI_REPO="''${PI_REPO:-$(cd "$PWD/../../pi" 2>/dev/null && pwd || true)}"
             # The extensions repository this flake's `tui/` sits in — what `onnxruntime-check` reads the
             # vendored member and the Magic Context chunk from.
             export PI_TUI_EXTENSIONS="''${PI_TUI_EXTENSIONS:-$(cd "$PWD/.." 2>/dev/null && pwd || true)}"
             export PI_TUI_OUT="''${PI_TUI_OUT:-$PWD/results/pi}"
-            # Every client in this shell drives the host this shell builds, not whatever `pi` is on PATH.
-            export PI_TUI_HOST="''${PI_TUI_HOST:-$PI_TUI_OUT/pi}"
+            # Every client in this shell drives the host this shell builds, not whatever `pi` is on PATH —
+            # but only once that host exists. Pointing at a file nothing has built made `rpi` die at startup
+            # with "could not start the host (…): No such file or directory", so an unbuilt host leaves the
+            # variable unset and the client falls back to the `pi` on PATH.
+            if [ -x "$PI_TUI_OUT/pi" ]; then
+              export PI_TUI_HOST="''${PI_TUI_HOST:-$PI_TUI_OUT/pi}"
+            else
+              unset PI_TUI_HOST 2>/dev/null || true
+            fi
 
             # No CARGO_TARGET_DIR override: `cargo build --release` writes `./target` where it is run, which
             # is extensions/tui per this README, and the `rpi` launcher looks there (and one and two
@@ -163,10 +179,11 @@
             echo "pi-tui: bun $("$PI_TUI_RUNTIME" --version), node $(node --version)"
             echo "pi-tui: PI_REPO=''${PI_REPO:-<unset>} PI_TUI_OUT=$PI_TUI_OUT"
             echo "pi-tui: rpi -> the client cargo builds here (cargo build --release)"
-            if [ ! -x "$PI_TUI_HOST" ]; then
-              # The shell points PI_TUI_HOST at the host it builds, so a client run before `aot-host` fails
-              # on a missing file. Say so here rather than letting the client report it.
-              echo "pi-tui: no AOT host yet at $PI_TUI_HOST — run aot-host (or set PI_TUI_HOST to another pi)"
+            if [ -x "$PI_TUI_OUT/pi" ]; then
+              echo "pi-tui: PI_TUI_HOST=$PI_TUI_HOST"
+            else
+              # No host built yet: the client uses `pi` on PATH, and `aot-host` builds this one.
+              echo "pi-tui: no AOT host at $PI_TUI_OUT/pi yet — rpi will use $(command -v pi || echo 'pi on PATH')"
             fi
             echo "pi-tui: aot-host | aot-release | tui-release | aot-smoke | onnxruntime-check | bun-pin-update | cargo build"
 
