@@ -256,6 +256,18 @@ pub async fn run(params: EventLoopParams, initial_prompt: Option<String>) -> Res
             params.ui_config.theme.as_ref(),
             params.ui_config.band_opacity < 100,
         );
+        // A blend with nothing to mix against leaves the theme's colour, which looks exactly like the
+        // setting being ignored. Say so instead of letting the user wonder.
+        let mut params = params;
+        if params.ui_config.band_opacity < 100
+            && theme::background() == ratatui::style::Color::Reset
+            && appearance::background_rgb().is_none()
+        {
+            params.startup_warnings.push(
+                "ui.band_opacity: the terminal did not report its background, so bands keep the theme's colour"
+                    .to_owned(),
+            );
+        }
         let el = event_loop::EventLoop::new(&mut terminal, params).await?;
         el.run(initial_prompt).await?
     };
