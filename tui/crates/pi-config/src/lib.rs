@@ -40,6 +40,6 @@ pub use permissions::{
 };
 pub use project::ProjectConfig;
 pub use ui::{
-    ClockFormat, NotificationMethod, ShellPreference, ThemePair, ThinkingLines, ToolOutputLines,
-    UiConfig,
+    BackgroundChoice, ClockFormat, NotificationMethod, ShellPreference, ThemePair, ThinkingLines,
+    ToolOutputLines, UiConfig,
 };

@@ -44,6 +44,65 @@ const THINKING_LINES_RANGE: &str =
 /// names, plus the ones a fork or an extension has used.
 const FILE_WRITE_TOOLS: &[&str] = &["write", "edit", "multiedit", "edit_lines", "insert_lines"];
 
+/// `ui.background`: what the window's own cells are painted with.
+///
+/// The client used to paint every cell with the theme's palette background, which is a rectangle the
+/// terminal cannot see through and cannot blend, blur or tint. pi's own TUI paints none, so the default
+/// here is [`Self::Auto`]: the terminal's own background, unless a theme names one for itself.
+///
+/// `auto` (default) / `theme` / a colour. A colour is whatever a theme may say — `#rrggbb`, a palette
+/// index, a name — plus `terminal`, `default` and `transparent` for "no paint at all", the same words a
+/// theme file can use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+// Written the way it is read: one string, whether the file says a keyword or a colour.
+#[serde(into = "String")]
+pub enum BackgroundChoice {
+    /// The terminal's own, unless the theme's `[ui] background` names a colour.
+    #[default]
+    Auto,
+    /// The theme's palette background, painted — what this client did before the setting existed.
+    Theme,
+    /// One colour, whatever the theme says.
+    Color(String),
+}
+
+impl BackgroundChoice {
+    const AUTO_NAMES: &'static [&'static str] = &["", "auto", "terminal", "default", "transparent"];
+}
+
+impl From<String> for BackgroundChoice {
+    /// One string decides it, because that is what a TOML value is: a keyword, or the colour itself.
+    fn from(spec: String) -> Self {
+        let spec = spec.trim();
+        if Self::AUTO_NAMES
+            .iter()
+            .any(|name| spec.eq_ignore_ascii_case(name))
+        {
+            Self::Auto
+        } else if spec.eq_ignore_ascii_case("theme") {
+            Self::Theme
+        } else {
+            Self::Color(spec.to_owned())
+        }
+    }
+}
+
+impl From<BackgroundChoice> for String {
+    fn from(choice: BackgroundChoice) -> Self {
+        match choice {
+            BackgroundChoice::Auto => "auto".to_owned(),
+            BackgroundChoice::Theme => "theme".to_owned(),
+            BackgroundChoice::Color(spec) => spec,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for BackgroundChoice {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
 /// `ui.theme`: one theme for each terminal background.
 ///
 /// A single name is shorthand for the same theme on both, so a user who does not care about light
@@ -263,6 +322,8 @@ pub struct UiConfig {
     /// `None` keeps the theme the client starts with; a pair here hands the choice to the terminal's
     /// background.
     pub theme: Option<ThemePair>,
+    /// What the window's own cells are painted with, see [`BackgroundChoice`].
+    pub background: BackgroundChoice,
     pub tool_output_lines: ToolOutputLines,
     /// The program a bare `!` line runs under. `auto` is the platform default (the same shell pi's own bash
     /// tool uses), and a path is a shell the user chose because theirs is none of those.
@@ -284,6 +345,7 @@ impl Default for UiConfig {
             thinking_lines: ThinkingLines::Tail(DEFAULT_THINKING_LINES),
             clock_format: ClockFormat::default(),
             theme: None,
+            background: BackgroundChoice::default(),
             tool_output_lines: ToolOutputLines::DEFAULT,
             shell: ShellPreference::default(),
         }
@@ -363,6 +425,7 @@ impl UiConfig {
                 "thinking_lines" => apply(value, &mut config.thinking_lines, key, &mut warnings),
                 "clock_format" => apply(value, &mut config.clock_format, key, &mut warnings),
                 "theme" => apply(value, &mut config.theme, key, &mut warnings),
+                "background" => apply(value, &mut config.background, key, &mut warnings),
                 "tool_output_lines" => {
                     apply(value, &mut config.tool_output_lines, key, &mut warnings);
                 }
@@ -444,6 +507,29 @@ mod tests {
         assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
+    /// `ui.background` is one string: a keyword, or the colour itself. The default is the terminal's own
+    /// background, which is what makes the client transparent like pi's own TUI.
+    #[test]
+    fn the_background_setting_is_a_keyword_or_a_colour() {
+        assert_eq!(UiConfig::default().background, BackgroundChoice::Auto);
+        let load = |value: &str| {
+            let path = written("background", &format!("[ui]\nbackground = \"{value}\"\n"));
+            let (config, warnings) = UiConfig::load(&path);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            config.background
+        };
+        assert_eq!(load("auto"), BackgroundChoice::Auto);
+        for spelling in ["terminal", "default", "transparent"] {
+            assert_eq!(load(spelling), BackgroundChoice::Auto, "{spelling}");
+        }
+        assert_eq!(load("theme"), BackgroundChoice::Theme);
+        assert_eq!(
+            load("#0d1017"),
+            BackgroundChoice::Color("#0d1017".into())
+        );
+        assert_eq!(load("238"), BackgroundChoice::Color("238".into()));
+    }
+
     #[test]
     fn a_missing_file_is_silence_and_defaults() {
         let path = std::env::temp_dir().join("pi-config-no-such-file/config.toml");
@@ -470,6 +556,7 @@ max_input_lines = 8
 thinking_lines = -1
 clock_format = "12h"
 theme = "dracula"
+background = "theme"
 
 [ui.tool_output_lines]
 bash = 10
@@ -494,6 +581,7 @@ read = 4
         assert_eq!(theme.name(true), "dracula");
         assert_eq!(theme.name(false), "dracula");
         assert!(!theme.follows_background());
+        assert_eq!(config.background, BackgroundChoice::Theme);
         // Keys absent from the nested table keep their own defaults, not the struct's.
         assert_eq!(config.tool_output_lines.bash, 10);
         assert_eq!(config.tool_output_lines.read, 4);

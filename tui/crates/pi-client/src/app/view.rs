@@ -208,9 +208,11 @@ impl App {
         render_widget_rows(frame, layout.widgets_below, &self.widgets.rows(true));
     }
 
+    /// The window's own background, which is the terminal's unless the config or the theme says
+    /// otherwise ([`crate::theme::background`]): painting a theme's colour over every cell is what made
+    /// the client opaque next to pi's own TUI.
     fn render_background(&self, frame: &mut Frame) {
-        let bg =
-            Block::default().style(ratatui::style::Style::new().bg(theme::current().background));
+        let bg = Block::default().style(ratatui::style::Style::new().bg(theme::background()));
         bg.render(frame.area(), frame.buffer_mut());
     }
 

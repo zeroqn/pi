@@ -296,6 +296,54 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)
 }
 
+/// What the window's own cells are painted with, which is the `[ui] background` setting: a TUI that
+/// paints its own rectangle is a TUI whose transparency, blur and palette are not the user's any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum WindowBackground {
+    /// The terminal's own background, unless the theme names one of its own. The default, and what pi's
+    /// TUI does.
+    #[default]
+    Auto,
+    /// The theme's palette background, painted: what this client did before the knob existed, and what a
+    /// theme that depends on its own colour wants.
+    Theme,
+    /// One colour, whatever the theme says.
+    Color(Color),
+}
+
+static WINDOW_BACKGROUND: LazyLock<ArcSwap<WindowBackground>> =
+    LazyLock::new(|| ArcSwap::from_pointee(WindowBackground::Auto));
+
+/// The colour the window's own cells fall back to. Read where the root is painted and inside the panels
+/// that would otherwise carry a theme's rectangle over it.
+pub fn background() -> Color {
+    match **WINDOW_BACKGROUND.load() {
+        WindowBackground::Auto => current().window_background(),
+        WindowBackground::Theme => current().background,
+        WindowBackground::Color(color) => color,
+    }
+}
+
+/// Applies the user's `[ui] background`, returning the line to show when it is a colour nothing can read.
+/// A theme switch later in the session does not undo it: this is the user's choice, not the theme's.
+pub(crate) fn set_window_background(choice: &pi_config::BackgroundChoice) -> Option<String> {
+    let (window, warning) = match choice {
+        pi_config::BackgroundChoice::Auto => (WindowBackground::Auto, None),
+        pi_config::BackgroundChoice::Theme => (WindowBackground::Theme, None),
+        pi_config::BackgroundChoice::Color(spec) => match parse_color(spec) {
+            Some(color) => (WindowBackground::Color(color), None),
+            None => (
+                WindowBackground::Auto,
+                Some(format!(
+                    "ui.background: `{spec}` is not a colour (a hex value, a palette index, a name or `terminal`)"
+                )),
+            ),
+        },
+    };
+    WINDOW_BACKGROUND.store(Arc::new(window));
+    warning
+}
+
 pub fn load_by_name(name: &str) -> Result<Theme, String> {
     load_from(user_themes_dir().as_deref(), name)
 }
@@ -419,7 +467,7 @@ named_styles!(t => {
     "item_match" | "match" => t.item_match,
     "item_match_selected" | "match_selected" => t.item_match_selected,
     "cursor" => t.cursor,
-    "background" => Style::new().bg(t.background),
+    "background" => Style::new().bg(background()),
     "foreground" => Style::new().fg(t.foreground),
     "accent" => t.accent,
     "shell_prefix" => t.shell_prefix,
@@ -436,7 +484,14 @@ named_styles!(t => {
 #[derive(Debug)]
 pub struct Theme {
     name: String,
+    /// The theme's own window colour: `[ui] background` when it names one, else the palette's
+    /// `background`. What is *painted* is [`background`], which lets the user's config and the terminal
+    /// have the last word.
     pub background: Color,
+    /// The theme named that colour itself (`[ui] background`), rather than inheriting the palette entry
+    /// every theme carries for blending. A theme that says so wants its window painted; one that does not
+    /// leaves the terminal's own background alone, which is what pi's TUI does.
+    pub declares_background: bool,
     pub foreground: Color,
 
     pub user: Style,
@@ -533,7 +588,17 @@ fn helix_to_textmate_scope(key: &str) -> &str {
     key
 }
 
+/// The names that ask for the terminal's own colour rather than a paint. `default` is pi's and helix's
+/// spelling and the one a theme file should use; the other two are what people reach for, and refusing
+/// them would be pedantry about a word that cannot be confused with a palette name.
+const TRANSPARENT_NAMES: &[&str] = &["default", "transparent", "terminal"];
+
 fn parse_color(s: &str) -> Option<Color> {
+    if TRANSPARENT_NAMES.contains(&s) {
+        // The one place `default` becomes a ratatui colour: everything downstream (`Color::Reset`) means
+        // "whatever the terminal already has", which is what a transparent window is.
+        return Some(Color::Reset);
+    }
     SegmentColor::parse(s).map(to_color)
 }
 
@@ -758,6 +823,17 @@ fn build_syntax_theme(
 }
 
 impl Theme {
+    /// The window colour this theme asks for when nobody overrides it: the one it named itself, else the
+    /// terminal's own. A theme carrying only a palette `background` asked for a blending colour, not for a
+    /// rectangle around every cell.
+    pub fn window_background(&self) -> Color {
+        if self.declares_background {
+            self.background
+        } else {
+            Color::Reset
+        }
+    }
+
     pub(crate) fn from_toml(toml_str: &str) -> Result<Self, String> {
         let full_table: toml::Table = toml::from_str(toml_str).map_err(|e| e.to_string())?;
 
@@ -824,6 +900,15 @@ impl Theme {
 
         let color = |key: &str| -> Color { palette.get(key).copied().unwrap_or(Color::Reset) };
 
+        // A theme's window is its own to name, and `[ui] background` is how it says so: `bg = "default"`
+        // is a window it leaves to the terminal. Without it the palette's `background` is the window
+        // colour every theme carries (it is also what code blocks blend toward), so the theme is taken to
+        // want it painted — a `[palette] background` alone is a colour, not a decision about the window.
+        let declared = ui
+            .get("background")
+            .and_then(|def| def.bg.as_ref())
+            .and_then(|name| resolve_color(name, &palette));
+
         let bold_style = derived_style(
             "bold",
             &["markup.bold", "variable.parameter"],
@@ -839,7 +924,8 @@ impl Theme {
 
         Ok(Self {
             name: String::new(),
-            background: color("background"),
+            background: declared.unwrap_or_else(|| color("background")),
+            declares_background: declared.is_some(),
             foreground: color("foreground"),
 
             user: style("user"),
@@ -1608,6 +1694,73 @@ diff_new_line_nr = { fg = "red" }
     #[test_case("256"; "index out of range")]
     fn theme_rejects_sloppy_spellings(input: &str) {
         assert_eq!(parse_color(input), None);
+    }
+
+    /// A theme (or a style inside one) can ask for the terminal's own colour, in pi's spelling or in either
+    /// of the two people reach for. `Color::Reset` is what the terminal answers with, so it has to survive
+    /// the trip through a theme unchanged.
+    #[test_case("default"; "pi_spelling")]
+    #[test_case("transparent"; "the_word_the_setting_uses")]
+    #[test_case("terminal"; "the_other_word")]
+    fn a_transparent_colour_name_resolves_to_reset(input: &str) {
+        assert_eq!(parse_color(input), Some(Color::Reset));
+    }
+
+    #[test]
+    fn a_transparent_root_background_survives_a_theme_round_trip() {
+        let toml = r##"
+[palette]
+foreground = "white"
+
+[ui]
+background = { bg = "transparent" }
+user = { fg = "white", bg = "default" }
+"##;
+        let t = Theme::from_toml(toml).expect("a theme with no colour of its own");
+        assert_eq!(t.background, Color::Reset);
+        assert!(t.declares_background, "the theme said it wants a painted window");
+        assert_eq!(t.window_background(), Color::Reset);
+        assert_eq!(t.user.bg, Some(Color::Reset));
+        assert_eq!(t.foreground, Color::White);
+
+        // And a palette `background` alone is a colour, not a request to paint the window.
+        let t = Theme::from_toml("[palette]\nbackground = \"#0d1017\"").expect("ayu's window colour");
+        assert_eq!(t.background, Color::Rgb(0x0d, 0x10, 0x17));
+        assert!(!t.declares_background);
+        assert_eq!(t.window_background(), Color::Reset);
+    }
+
+    /// The three choices the setting offers, on a theme that paints its own window and on one that does
+    /// not. `Auto` is the default: the terminal's, unless the theme named a colour itself.
+    #[test]
+    fn the_window_background_follows_the_setting_and_the_theme() {
+        let painted = Theme::from_toml(
+            "[palette]\nbackground = \"#0d1017\"\n[ui]\nbackground = { bg = \"#0d1017\" }",
+        )
+        .expect("a theme with a window of its own");
+        set(painted);
+        assert_eq!(background(), Color::Rgb(0x0d, 0x10, 0x17), "auto honours the theme");
+
+        set(dracula());
+        assert_eq!(background(), Color::Reset, "auto leaves a quiet theme to the terminal");
+
+        set_window_background(&pi_config::BackgroundChoice::Color("black".into()));
+        assert_eq!(background(), Color::Black, "a colour the user named wins");
+        set_window_background(&pi_config::BackgroundChoice::Theme);
+        assert_eq!(
+            background(),
+            dracula().background,
+            "`theme` paints the palette colour again"
+        );
+        assert_eq!(
+            set_window_background(&pi_config::BackgroundChoice::Color("not a colour".into())),
+            Some(
+                "ui.background: `not a colour` is not a colour (a hex value, a palette index, a name or `terminal`)"
+                    .to_string()
+            )
+        );
+        set_window_background(&pi_config::BackgroundChoice::Auto);
+        assert_eq!(background(), Color::Reset, "and the default is restored");
     }
 
     #[test]

@@ -655,7 +655,7 @@ impl CommandPalette {
 
         frame.render_widget(Clear, popup);
         frame.render_widget(
-            Paragraph::new(lines).style(Style::new().bg(t.background)),
+            Paragraph::new(lines).style(Style::new().bg(theme::background())),
             popup,
         );
 

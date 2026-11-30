@@ -69,7 +69,8 @@ impl Modal<'_> {
             .border_style(theme::current().panel_border)
             .title(self.title)
             .title_style(theme::current().panel_title)
-            .style(Style::new().bg(theme::current().background));
+            // The window's background, not the theme's: a modal is a frame drawn over the same window.
+            .style(Style::new().bg(theme::background()));
         if let Some(footer) = footer {
             block = block.title_bottom(footer);
         }

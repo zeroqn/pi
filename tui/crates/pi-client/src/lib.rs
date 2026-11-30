@@ -239,6 +239,11 @@ pub async fn run(params: EventLoopParams, initial_prompt: Option<String>) -> Res
             .startup_warnings
             .push(format!("no config directory, using defaults: {error}")),
     }
+    // What the window's own cells are painted with. Applied with the rest of the config rather than with
+    // the theme, because it outlives a theme switch: the theme picker changes the colours, not this.
+    if let Some(warning) = theme::set_window_background(&params.ui_config.background) {
+        params.startup_warnings.push(warning);
+    }
     let params = params;
     let report = {
         let (_guard, mut terminal) = terminal::TerminalGuard::init(params.max_log_bytes)?;
