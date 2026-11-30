@@ -35,8 +35,9 @@ use tokio::time::timeout;
 use tracing::{info, warn};
 use tokio_util::task::TaskTracker;
 
+use crate::connect::{self, PendingConnection};
 use crate::driver::command::{Command, Delivery, Outgoing, UiAnswer};
-use crate::driver::{AgentHandles, Connected};
+use crate::driver::{AgentHandles, ConnectResult, Connected};
 use crate::app::shell::{ShellEvent, spawn_shell};
 use crate::app::{App, Msg, Notification, turn_response};
 use crate::appearance::{self, Background};
@@ -110,8 +111,13 @@ pub struct EventLoopParams {
     /// the driver writes it when the host answers, and `ChangeModel` looks the picked spec up in it.
     pub available_models: Arc<ArcSwapOption<ModelList>>,
     /// The focused tab's connected `pi --mode rpc` host, and the channel its commands go out on. `None` is a
-    /// tab with no driver: it shows its stored transcript and streams nothing.
+    /// tab with no driver: it shows its stored transcript and streams nothing — or, when `connecting` is set,
+    /// a host that is on its way and will be adopted onto the focused tab.
     pub driver: Option<Connected>,
+    /// A connection being made *off the render path*: the driver task is already spawned and the UI is
+    /// painting without it. The answer lands on the focused tab through the same slots a resumed session
+    /// fills, and until it does the footer's third row says it is connecting.
+    pub connecting: Option<PendingConnection>,
     /// `--resume` with no path: the session list opens over the first frame instead of a guessed session.
     pub open_picker: bool,
 }
@@ -484,6 +490,9 @@ pub(crate) struct EventLoop<'t> {
     /// The extension title OSC 2 carries, so the sequence goes out once per change rather than once per
     /// frame. `None` means the window is showing the session's own name.
     window_title: Option<String>,
+    /// The host this generation is still waiting for, and the status row it owns. `None` once it answered
+    /// (or when the generation started with a driver already connected).
+    connecting: Option<PendingConnection>,
 }
 
 /// One item from any of the event loop's sources; `None` from `next_wake`
@@ -499,6 +508,8 @@ enum Wake {
     Warn(String),
     /// A session the user picked, loaded off the render thread.
     Adopt(MakiId, Result<OpenSession, String>),
+    /// The background connection finished, or failed. Adopted onto the focused tab.
+    Connect(ConnectResult),
 }
 
 /// A value from the channel, or never, once it is closed: a closed channel
@@ -561,6 +572,7 @@ impl<'t> EventLoop<'t> {
             trust,
             available_models,
             driver,
+            connecting,
             open_picker,
         } = params;
         // Apply the config theme before the warmup thread spawns, or warmup
@@ -631,6 +643,9 @@ impl<'t> EventLoop<'t> {
                 runtimes[focused].commands = Some(connected.commands);
                 runtimes[focused].host_session = Some(connected.session);
             }
+            // A host on its way is not a tab without one: the connecting row says what is happening, and
+            // the answer replaces these handles before anything can be sent to them.
+            None if connecting.is_some() => {}
             None => startup_warnings.push(NO_HOST_MSG.to_string()),
         }
         let app = &mut runtimes[focused].app;
@@ -665,6 +680,7 @@ impl<'t> EventLoop<'t> {
             stored_writes: TaskTracker::new(),
             cwd_lost: false,
             window_title: None,
+            connecting,
         })
     }
 
@@ -776,6 +792,7 @@ impl<'t> EventLoop<'t> {
             () = decor_worker::wakes().woken() => Wake::Decor,
             Some(warning) = self.warn_rx.recv() => Wake::Warn(warning),
             Some((id, outcome)) = self.adopt_rx.recv() => Wake::Adopt(id, outcome),
+            answer = connect::next_answer(&mut self.connecting) => Wake::Connect(answer),
             wake = session_wake(&mut self.sessions) => wake,
         }
     }
@@ -789,6 +806,7 @@ impl<'t> EventLoop<'t> {
             Wake::Shell(i, event) => self.sessions[i].app.handle_shell_event(event),
             Wake::Warn(warning) => self.focused_app().flash(warning),
             Wake::Adopt(id, outcome) => self.adopt_session(id, outcome),
+            Wake::Connect(answer) => self.adopt_connection(answer),
         }
         Ok(())
     }
@@ -924,7 +942,7 @@ impl<'t> EventLoop<'t> {
     /// another is an event, and events always repaint. The rest get
     /// [`App::tick_background`].
     fn tick(&mut self) -> Dirty {
-        let mut dirty = self.watch_cwd();
+        let mut dirty = self.watch_cwd() | self.tick_connecting();
         for (i, rt) in self.sessions.iter_mut().enumerate() {
             if i == self.focused {
                 dirty |= rt.app.tick();
@@ -1265,6 +1283,97 @@ impl<'t> EventLoop<'t> {
                 self.sessions[idx].app.flash(SESSION_WITHOUT_HOST.into());
             }
         }
+    }
+
+    /// The connecting row, as the clock moves it: the footer's third row, the one extension statuses use,
+    /// so the wait costs no new chrome and `setStatus`'s own clear removes it again. A frame is owed only
+    /// when the text actually changed — the loop wakes ten times a second whatever it draws.
+    fn tick_connecting(&mut self) -> Dirty {
+        let Some(connecting) = self.connecting.as_mut() else {
+            return Dirty::NO;
+        };
+        let Some(text) = connecting.changed(Instant::now()) else {
+            return Dirty::NO;
+        };
+        self.sessions[self.focused]
+            .app
+            .status_bar
+            .set_status(connect::STATUS_KEY, Some(&text));
+        Dirty::YES
+    }
+
+    /// The host answered, long after the UI was already on screen.
+    ///
+    /// Everything the startup path used to do with a `ConnectInfo` happens here instead, onto the tab that
+    /// was painting while the host booted: its channels, its conversation, its model, the palette's
+    /// commands and the session file the next checkpoint records. Two endings, and neither exits:
+    ///
+    /// - **adopted** — the row stops saying it is connecting, which is the one thing that tells the user the
+    ///   wait is over, and what the handshake complained about is queued as flashes;
+    /// - **failed** — the row is cleared and the reason becomes a notice in the transcript, so the screen
+    ///   says why nothing can be sent instead of the process dying with the alternate screen up.
+    ///
+    /// It cannot race the pump: both ends of the connection were built by the task before it sent them, so
+    /// adopting only files channels that are already running, and `self.connecting.take()` means an answer
+    /// is adopted once.
+    fn adopt_connection(&mut self, answer: ConnectResult) {
+        let Some(pending) = self.connecting.take() else {
+            return;
+        };
+        let idx = self.focused;
+        match answer {
+            Ok((connected, info)) => {
+                let model = info.model();
+                let commands: Arc<[CustomCommand]> = Arc::from(info.commands);
+                {
+                    let rt = &mut self.sessions[idx];
+                    rt.handles = connected.handles;
+                    rt.commands = Some(connected.commands);
+                    rt.host_session = Some(connected.session);
+                    // A host that opened a session of its own names a file this tab has not offered a
+                    // title to yet, so the offer is open again.
+                    rt.title_pushed = false;
+                    // Only into a tab that still has nothing: a session picked from the `--resume` picker
+                    // while the host was booting is already the tab's, and the host's conversation is not
+                    // the one on screen.
+                    if pending.seeds() && rt.app.state.session.messages().is_empty() {
+                        rt.app.adopt_host_history(&info.messages);
+                        if let Some(name) = info.session.name.clone() {
+                            rt.app.state.session_mut().set_title(name);
+                        }
+                    }
+                    rt.app.set_commands(Arc::clone(&commands));
+                    rt.app.status_bar.set_status(connect::STATUS_KEY, None);
+                }
+                self.apply_model(idx, &model);
+                self.ctx.custom_commands = commands;
+                for warning in info.warnings {
+                    self.sessions[idx].app.queue_flash(warning);
+                }
+                self.sessions[idx]
+                    .app
+                    .queue_flash(format!("host: {}", info.host_kind));
+                if let Some(label) = info.session.label() {
+                    self.sessions[idx].app.queue_flash(label);
+                }
+            }
+            Err(reason) => {
+                let text = connect::failure_notice(&reason, pending.host_env());
+                self.sessions[idx].app.status_bar.set_status(connect::STATUS_KEY, None);
+                self.notice(idx, text);
+            }
+        }
+    }
+
+    /// A line the client says itself, in the transcript: the same `Notice` event a host's `notify` takes,
+    /// so it is drawn, wrapped, logged and scrolled by the code that already does that for one.
+    fn notice(&mut self, idx: usize, text: String) {
+        let run_id = self.sessions[idx].app.run_id;
+        let envelope = Envelope {
+            run_id,
+            event: AgentEvent::Notice { text },
+        };
+        self.sessions[idx].app.update(Msg::Agent(Box::new(envelope)));
     }
 
     /// The model a reopened session runs on: its stored spec when the catalogue names it, else the one

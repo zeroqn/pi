@@ -3,12 +3,17 @@
 //! This is the v2 binary: maki's carried widget layer renders, and every turn comes from a real host
 //! process. What it does, in order, because the order is the contract:
 //!
-//! 1. **Connect before drawing.** `pi --mode rpc` is spawned, and `get_state` / `get_available_models` /
-//!    `get_messages` / `get_commands` are answered before the first frame, so the model in the footer, the
-//!    `/` palette and a seeded transcript are all something the host said.
+//! 1. **Draw first, connect in the background.** A live `pi --mode rpc` answers `get_state` thirteen
+//!    seconds after it is spawned — every extension loads before it says anything — so the client paints the
+//!    chrome it already knows (splash, composer, footer) and spawns the driver as a task. `get_state` /
+//!    `get_available_models` / `get_messages` / `get_commands` are adopted onto the focused tab when they
+//!    arrive: the footer's model, the `/` palette and a seeded transcript are still only ever what the host
+//!    said, but the screen shows nothing but the truth *while* it waits: a `connecting to pi… 3.4 s` row,
+//!    the composer taking keys, and Ctrl-C working.
 //! 2. **One host, one tab.** The focused session owns the child; a recorded fixture stands in for it
 //!    (`PI_TUI_REPLAY`), which is how the rendering path is proved without a provider.
-//! 3. **Then hand over to the event loop**, which owns input, painting and the request channel.
+//! 3. **Then hand over to the event loop**, which owns input, painting, the request channel and the
+//!    connection still in flight.
 //!
 //! Flags: `--help`, `--version`, a trailing prompt that is submitted on the first frame, and the session
 //! flags — `--continue` (`-c`, or `PI_TUI_CONTINUE=1`) for the newest session of this directory, `--resume
@@ -39,12 +44,12 @@ use arc_swap::ArcSwapOption;
 use color_eyre::Result;
 use color_eyre::eyre::eyre;
 use pi_client::{
-    EventLoopParams, OpenSession, RunOutcome, driver, driver::host::HostConfig, run,
+    EventLoopParams, OpenSession, PendingConnection, RunOutcome, driver, driver::host::HostConfig, run,
 };
 use pi_config::UiConfig;
 use pi_config::project::TrustState;
 use pi_config::ProjectConfig;
-use pi_providers::{Model, ModelList};
+use pi_providers::ModelList;
 use pi_storage::StateDir;
 use pi_storage::id::MakiId;
 use pi_storage::sessions::{SESSIONS_DIR, jsonl_path, scan_sessions};
@@ -135,13 +140,15 @@ async fn async_main() -> Result<()> {
     loop {
         let available_models: Arc<ArcSwapOption<ModelList>> = Arc::new(ArcSwapOption::empty());
         let host_config = HostConfig::from_env();
-        let host_kind = host_config
-            .replay
-            .as_ref()
-            .map(|path| format!("replay {}", path.display()))
-            .unwrap_or_else(|| host_config.argv.join(" "));
+        let host_name = host_name(&host_config);
+        // Only a `PI_TUI_HOST` line can be "not executable"; a replay or `pi` on PATH has no variable to
+        // unset, so the failure's hint is offered only when that is what is being driven.
+        let host_env = match host_config.replay {
+            Some(_) => None,
+            None => std::env::var("PI_TUI_HOST").ok(),
+        };
         // A recorded fixture only carries the answers it was recorded with, so a missing one must not cost
-        // the twenty seconds a booting host is given.
+        // the minute a booting host is given.
         let timeout = if host_config.replay.is_some() {
             std::time::Duration::from_secs(1)
         } else {
@@ -166,57 +173,52 @@ async fn async_main() -> Result<()> {
             Some(Startup::Host(path)) => Some(path.clone()),
             _ => None,
         };
-        let (driver, info) = driver::Driver::connect_within(
-            host_config,
-            Arc::clone(&available_models),
-            timeout,
-            resume_host,
-        )
-        .await
-        .map_err(|error| eyre!("{error}"))?;
-        let connected = driver.into_connected();
-
-        let model = pick_model(&info);
-        let (sessions, focused) = match carried.take() {
+        // The tabs the UI opens with are the client's own knowledge: a reload carries them, a resumed
+        // session brings its file, and a fresh one starts empty. The host's conversation lands on the tab
+        // later, when it answers (`adopt_connection`), which is what lets the first frame paint now.
+        let carried_tabs = carried.take();
+        // A tab that already has its transcript is not seeded from the host: a client session resumed from
+        // its own file, and every tab a `/reload` handed back.
+        let seed = carried_tabs.is_none() && !matches!(startup, Some(Startup::Session(_)));
+        let (sessions, focused) = match carried_tabs {
             Some((tabs, focused)) => (tabs, focused),
             None => {
-                let mut open = match startup {
-                    // Its own transcript, rendered before: the host was switched to the same
-                    // conversation, so nothing is seeded from `get_messages`.
+                let open = match startup {
                     Some(Startup::Session(open)) => open,
-                    _ => {
-                        let mut open =
-                            OpenSession::fresh(&model.spec(), &cwd.to_string_lossy(), &storage);
-                        if let Some(name) = info.session.name.clone() {
-                            open.session.set_title(name);
-                        }
-                        // A host session arrives already projected by `get_messages`; the client's own
-                        // file is written from what it renders, so the host's history seeds it.
-                        for message in &info.messages {
-                            open.session.push_message(message.clone());
-                        }
-                        open
-                    }
+                    _ => OpenSession::fresh(&no_model_spec(), &cwd.to_string_lossy(), &storage),
                 };
-                // The pointer a later `--continue` needs. pi assigns the file at `new_session` and only
-                // creates it once the session holds a message, so an empty session names a path that is
-                // not on disk yet — which is why a resume checks for the file first.
-                if let Some(file) = info.session.session_file.clone() {
-                    open.session.meta.host_session = Some(file.to_string_lossy().into_owned());
-                }
                 (vec![open], 0)
             }
         };
+        // The model the footer draws before the host names one: the focused tab's own spec, so a resumed
+        // session keeps what its file says while the host boots.
+        let model = sessions
+            .get(focused)
+            .map(|open| driver::model_before_connect(&open.session.model))
+            .unwrap_or_else(driver::placeholder_model);
 
-        let mut startup_warnings = info.warnings.clone();
-        startup_warnings.push(format!("host: {host_kind}"));
+        // Spawned, not awaited: the UI below prints its first frame in milliseconds and adopts the answer
+        // when the host has booted its extensions (13 s for a live pi on this box, 15 s for the AOT host).
+        let connecting = PendingConnection::new(
+            host_name,
+            host_env,
+            seed,
+            driver::connect_in_background(
+                host_config,
+                Arc::clone(&available_models),
+                timeout,
+                resume_host,
+            ),
+        );
+
         let params = EventLoopParams {
             model,
-            commands: info.commands.clone(),
+            commands: Vec::new(),
             sessions,
             focused,
-            startup_warnings,
-            startup_notice: info.session.label(),
+            startup_warnings: Vec::new(),
+            // Both arrive with the connection: the host's own line (`host: rpc`) and the session it opened.
+            startup_notice: None,
             startup_alert: None,
             storage: storage.clone(),
             ui_config: UiConfig::default(),
@@ -228,7 +230,8 @@ async fn async_main() -> Result<()> {
             // user was shown; `Inert` is what `App::new` assumes for the same reason.
             trust: TrustState::Inert,
             available_models,
-            driver: Some(connected),
+            driver: None,
+            connecting: Some(connecting),
             open_picker,
         };
         match run(params, prompt.take()).await? {
@@ -238,6 +241,32 @@ async fn async_main() -> Result<()> {
             }
         }
     }
+}
+
+/// What to call the host in the status row, and in `host: …` once it is up: `pi` for the default command
+/// line, the program's own name for a `PI_TUI_HOST` one, the recording's for a replay.
+fn host_name(config: &HostConfig) -> String {
+    match &config.replay {
+        Some(path) => path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "replay".to_string()),
+        None => config
+            .argv
+            .first()
+            .map(|program| {
+                std::path::Path::new(program)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| program.clone())
+            })
+            .unwrap_or_else(|| "pi".to_string()),
+    }
+}
+
+/// The spec a fresh session records before any host has named a model.
+fn no_model_spec() -> String {
+    driver::placeholder_model().spec()
 }
 
 /// The session `--resume <path>` names.
@@ -286,26 +315,4 @@ fn continue_session(storage: &StateDir, cwd: &std::path::Path) -> Result<Startup
     let open = OpenSession::load(summary.id, storage)
         .map_err(|error| eyre!("cannot open {}: {error}", summary.id))?;
     Ok(Startup::Session(open))
-}
-
-/// The model the tab opens on: the host's current one, else the first the catalogue lists, else a placeholder
-/// that says so. `get_state.model` is absent when pi has no model selected, which is a state, not an error.
-fn pick_model(info: &driver::ConnectInfo) -> Model {
-    if let Some(model) = info.session.model.clone() {
-        return model;
-    }
-    if let Some(model) = info.models.models.first() {
-        return model.clone();
-    }
-    Model {
-        provider: "none".to_string(),
-        id: "no-model".to_string(),
-        name: "no model".to_string(),
-        api: None,
-        context_window: 0,
-        max_tokens: 0,
-        pricing: pi_providers::ModelPricing::default(),
-        input: Vec::new(),
-        reasoning: false,
-    }
 }

@@ -236,6 +236,19 @@ impl CommandPalette {
         }
     }
 
+    /// The host's commands, arriving after the palette was built: `/` in a client whose host answered
+    /// `get_commands` late lists them with the built-ins, and a tab spawned afterwards inherits them.
+    pub fn set_commands(&mut self, custom: Arc<[CustomCommand]>) {
+        self.nucleo = Self::build_nucleo(&custom);
+        self.custom = custom;
+        // The filter is rebuilt from the text on the next key: a list built before this call knows
+        // neither the new names nor their arguments.
+        self.synced_version = None;
+        self.selected = 0;
+        self.scroll_offset = 0;
+        self.filtered.clear();
+    }
+
     /// Every command the palette knows, in display order. The one place that
     /// enumerates both sources: matching and name lookup both read it.
     fn items(custom_commands: &[CustomCommand]) -> impl Iterator<Item = CommandItem> + '_ {

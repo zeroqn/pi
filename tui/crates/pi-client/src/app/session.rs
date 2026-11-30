@@ -580,6 +580,29 @@ impl App {
         self.session_picker.open(rows);
     }
 
+    /// The host's conversation, arriving after the tab was already on screen: `get_messages` answered a
+    /// connect whose UI had no transcript to show yet.
+    ///
+    /// It is the same seeding the startup path did with an `OpenSession` before `App::new`, done late: the
+    /// messages join the tab's session (so the client's own log mirrors them and `--continue` finds them)
+    /// and the main chat is rebuilt from the whole transcript. Deliberately *not* `restore_display`, which
+    /// also restores a stored draft over the composer — the user may have typed while the host booted, and
+    /// losing that to a connect would be worse than the wait it was typed in.
+    pub(crate) fn adopt_host_history(&mut self, messages: &[pi_providers::Message]) {
+        if messages.is_empty() {
+            return;
+        }
+        for message in messages {
+            self.state.session_mut().push_message(message.clone());
+        }
+        let display = history_to_display(
+            self.state.session.messages(),
+            self.state.session.tool_outputs(),
+            &self.ui_config.tool_output_lines,
+        );
+        self.main_chat().load_messages(display);
+    }
+
     /// The session the tab shows is swapped for {open}; the stored spec decides the model unless the
     /// catalogue names it, so `model` is only a fallback for a spec nothing lists yet.
     pub(crate) fn apply_loaded_session(&mut self, open: OpenSession, model: &Model) {

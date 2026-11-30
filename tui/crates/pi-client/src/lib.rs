@@ -9,6 +9,7 @@ mod appearance;
 pub mod bench_support;
 pub mod chat;
 mod clipboard;
+mod connect;
 mod clock;
 mod color_compat;
 mod components;
@@ -208,6 +209,7 @@ pub fn terminal_width() -> Option<u16> {
     crossterm::terminal::size().ok().map(|(w, _)| w)
 }
 
+pub use connect::PendingConnection;
 pub use event_loop::EventLoopParams;
 
 /// How a UI generation ended. On `Reload`, each tab carries its in-memory session so the caller reopens

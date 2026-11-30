@@ -55,7 +55,7 @@ use std::time::Duration;
 use arc_swap::ArcSwapOption;
 use pi_agent::command::CustomCommand;
 use pi_agent::{AgentEvent, Envelope};
-use pi_providers::ModelList;
+use pi_providers::{Model, ModelList};
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
@@ -67,9 +67,18 @@ use self::host::{Frame, Host, HostConfig};
 use self::state::HostSession;
 use self::translate::Translator;
 
-/// How long a handshake request may take. A live host boots its extensions before it answers anything (the
-/// probe's `get_state` waited seconds behind them); a replayed fixture answers from its first lines.
-pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the handshake may take. A live host boots its extensions before it answers anything — measured
+/// 2026-11-30: 13.3 s for `pi --mode rpc` on this box and 14.9 s for the shell's AOT host, and a resumed
+/// session adds a `switch_session` that runs *before* the getters on top of that (21 s end to end).
+///
+/// It is a liveness bound, not a frame budget: the client paints before it connects, so a wait costs a row
+/// that says `connecting to pi… 24.1 s` rather than a blank terminal. One request nothing ever answers
+/// still costs the whole bound, which is why it is not longer.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What a background connection answers with: a driver split into what a tab owns, or why it never got
+/// that far.
+pub type ConnectResult = Result<(Connected, ConnectInfo), String>;
 
 /// What connecting told the caller: the catalogue to draw, the palette's commands, and the host's session.
 #[derive(Debug, Clone, Default)]
@@ -83,6 +92,80 @@ pub struct ConnectInfo {
     pub warnings: Vec<String>,
     /// `rpc` or `replay`, for a startup line.
     pub host_kind: &'static str,
+}
+
+impl ConnectInfo {
+    /// The model the tab opens on: the host's current one, else the first the catalogue lists, else a
+    /// placeholder that says so. `get_state.model` is absent when pi has no model selected, which is a
+    /// state, not an error.
+    pub fn model(&self) -> Model {
+        if let Some(model) = self.session.model.clone() {
+            return model;
+        }
+        if let Some(model) = self.models.models.first() {
+            return model.clone();
+        }
+        placeholder_model()
+    }
+}
+
+/// The model a tab draws while nothing has named one — no host yet, or a host with no model selected.
+/// One spelling of "there is no model", so the footer cannot say two different things about one state.
+pub fn placeholder_model() -> Model {
+    Model {
+        provider: "none".to_string(),
+        id: "no-model".to_string(),
+        name: "no model".to_string(),
+        api: None,
+        context_window: 0,
+        max_tokens: 0,
+        pricing: pi_providers::ModelPricing::default(),
+        input: Vec::new(),
+        reasoning: false,
+    }
+}
+
+/// The model a tab draws *before* its host answers, from the spec its session file already carries: a
+/// resumed tab keeps its own model in the footer while the host boots, and a fresh one shows
+/// [`placeholder_model`] because its spec is that placeholder's.
+///
+/// Nothing here is a guess about the catalogue — no window, no price, no reasoning — because the host has
+/// not said yet and every one of those is the host's to answer.
+pub fn model_before_connect(spec: &str) -> Model {
+    match Model::split_spec(spec) {
+        Some((provider, id)) => Model {
+            provider: provider.to_string(),
+            id: id.to_string(),
+            name: id.to_string(),
+            ..placeholder_model()
+        },
+        None => placeholder_model(),
+    }
+}
+
+/// Connect off the render path: spawn the task, hand back the channel its answer will arrive on.
+///
+/// The client paints before this is called, so the twenty seconds a booting host costs are spent with a
+/// composer on screen. The task owns the whole handshake (spawn, `switch_session`, the four getters) and
+/// sends exactly one value; the pump it starts is already running when that value is adopted, which is why
+/// adopting cannot race the host's own events.
+pub fn connect_in_background(
+    config: HostConfig,
+    models: Arc<ArcSwapOption<ModelList>>,
+    timeout: Duration,
+    resume: Option<PathBuf>,
+) -> UnboundedReceiver<ConnectResult> {
+    let (tx, rx) = unbounded_channel();
+    tokio::spawn(async move {
+        let answer = match Driver::connect_within(config, models, timeout, resume).await {
+            Ok((driver, info)) => Ok((driver.into_connected(), info)),
+            Err(error) => Err(error),
+        };
+        // Nobody left to tell is the tab already closed: the driver's task is dropped with the value, and
+        // the guard inside it kills the child.
+        let _ = tx.send(answer);
+    });
+    rx
 }
 
 /// A connected driver, split into what a tab needs: its event channel, its request channel and the host's
@@ -133,7 +216,8 @@ impl Driver {
     ) -> Result<(Self, ConnectInfo), String> {
         let host = Host::start(&config).map_err(|error| {
             format!(
-                "could not start the host ({}): {error}",
+                "{} ({}): {error}",
+                crate::connect::SPAWN_FAILED,
                 config.argv.first().cloned().unwrap_or_default()
             )
         })?;

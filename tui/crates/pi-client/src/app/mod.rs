@@ -530,6 +530,12 @@ impl App {
         Ok(self.state.thinking)
     }
 
+    /// The host answered `get_commands` after the tab was already on screen: the custom half of the `/`
+    /// palette is the host's, and it arrives with everything else a late connect fills in.
+    pub(crate) fn set_commands(&mut self, commands: Arc<[pi_agent::command::CustomCommand]>) {
+        self.command_palette.set_commands(commands);
+    }
+
     pub(crate) fn flash(&mut self, msg: String) {
         self.status_bar.flash(msg);
     }
