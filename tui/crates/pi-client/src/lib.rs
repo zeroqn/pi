@@ -250,7 +250,12 @@ pub async fn run(params: EventLoopParams, initial_prompt: Option<String>) -> Res
     let report = {
         let (_guard, mut terminal) = terminal::TerminalGuard::init(params.max_log_bytes)?;
         color_compat::init();
-        appearance::init(params.ui_config.theme.as_ref());
+        // The probe answers two questions at once: which theme a `light/dark` pair wants, and what
+        // colour a blended band has to be mixed with. Either one is a reason to ask.
+        appearance::init(
+            params.ui_config.theme.as_ref(),
+            params.ui_config.band_opacity < 100,
+        );
         let el = event_loop::EventLoop::new(&mut terminal, params).await?;
         el.run(initial_prompt).await?
     };

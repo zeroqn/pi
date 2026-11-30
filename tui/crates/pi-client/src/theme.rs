@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
+use crate::appearance;
 use crate::styled::SpanColor;
 use arc_swap::{ArcSwap, Guard};
 use pi_highlight::SegmentColor;
@@ -321,6 +322,53 @@ pub fn background() -> Color {
         WindowBackground::Auto => current().window_background(),
         WindowBackground::Theme => current().background,
         WindowBackground::Color(color) => color,
+    }
+}
+
+/// A message band — a tool row's, or a user message's — blended with the field it is drawn on.
+///
+/// A terminal has no alpha in its text attributes, so `ui.band_opacity = 95` is arithmetic rather than
+/// a terminal feature: the theme's band colour arrives at 95% and the field behind it at 5%. The field
+/// is [`background()`], so the result is a shade of whatever is really there — the theme's palette
+/// colour on a painted window, the terminal's own on a transparent one. A field that cannot be read as
+/// a colour (a palette index, or a terminal that never answered the probe) keeps the theme's colour
+/// exactly: an unblended band is the theme's intent, a guess is not.
+pub fn band(style: Style, percent: u8) -> Style {
+    let Some(band) = style.bg.and_then(as_rgb) else {
+        return style;
+    };
+    if percent >= 100 {
+        return style;
+    }
+    let Some(field) = field_rgb() else {
+        return style;
+    };
+    let weight = f32::from(percent) / 100.0;
+    let mix = |band: u8, field: u8| {
+        (f32::from(band) * weight + f32::from(field) * (1.0 - weight)).round() as u8
+    };
+    Style {
+        bg: Some(Color::Rgb(
+            mix(band.0, field.0),
+            mix(band.1, field.1),
+            mix(band.2, field.2),
+        )),
+        ..style
+    }
+}
+
+/// The colour actually behind a band: the window's, or the terminal's when the window is the terminal's.
+fn field_rgb() -> Option<(u8, u8, u8)> {
+    match background() {
+        Color::Reset => appearance::background_rgb(),
+        color => as_rgb(color),
+    }
+}
+
+fn as_rgb(color: Color) -> Option<(u8, u8, u8)> {
+    match color {
+        Color::Rgb(r, g, b) => Some((r, g, b)),
+        _ => None,
     }
 }
 
@@ -1761,6 +1809,53 @@ user = { fg = "white", bg = "default" }
         );
         set_window_background(&pi_config::BackgroundChoice::Auto);
         assert_eq!(background(), Color::Reset, "and the default is restored");
+    }
+
+    /// A band is a shade of the field it sits on. `ui.band_opacity` says how much of the band's own
+    /// colour survives; the rest is the field, which is the theme's window colour while the window is
+    /// painted and the terminal's background while it is not.
+    #[test]
+    fn a_band_arrives_at_the_opacity_over_the_field_behind_it() {
+        let themed = Theme::from_toml(
+            "[palette]\nbackground = \"#f8f9fa\"\n[ui]\nbackground = { bg = \"#f8f9fa\" }\ntool_bg = { bg = \"#16161e\" }",
+        )
+        .expect("a light window with a dark band");
+        set(themed);
+        let style = current().tool_bg;
+        assert_eq!(style.bg, Some(Color::Rgb(0x16, 0x16, 0x1e)));
+
+        set_window_background(&pi_config::BackgroundChoice::Theme);
+        assert_eq!(
+            band(style, 100).bg,
+            Some(Color::Rgb(0x16, 0x16, 0x1e)),
+            "a hundred keeps the theme's colour"
+        );
+        // 95% of #16161e over #f8f9fa: 0.95*0x16 + 0.05*0xf8 = 0x21, and 0x1e/0xfa = 0x29.
+        assert_eq!(
+            band(style, 95).bg,
+            Some(Color::Rgb(0x21, 0x21, 0x29)),
+            "five percent of the field shows through"
+        );
+        assert_eq!(
+            band(style, 0).bg,
+            Some(Color::Rgb(0xf8, 0xf9, 0xfa)),
+            "none of the band is left at zero"
+        );
+
+        // `auto` honours a theme that names its own window, so the field is still that colour.
+        set_window_background(&pi_config::BackgroundChoice::Auto);
+        assert_eq!(
+            band(style, 95).bg,
+            Some(Color::Rgb(0x21, 0x21, 0x29)),
+            "a theme's own window is the field even on auto"
+        );
+
+        // A theme that names none leaves the window to the terminal. A test has no tty to ask, which is
+        // the same as a terminal that stays quiet: nothing to mix with, so the theme's colour stands.
+        set(Theme::from_toml("[ui]\ntool_bg = { bg = \"#16161e\" }").expect("a quiet window"));
+        assert_eq!(background(), Color::Reset);
+        let style = current().tool_bg;
+        assert_eq!(band(style, 95).bg, style.bg);
     }
 
     #[test]

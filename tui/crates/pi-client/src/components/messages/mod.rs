@@ -91,6 +91,8 @@ pub struct MessagesPanel {
     /// [`Self::flush_thinking`].
     live_thinking_expanded: bool,
     clock_format: ClockFormat,
+    /// `ui.band_opacity`: how much of a message band's own colour survives on the field behind it.
+    band_opacity: u8,
     /// The chat this panel shows.
     session_id: Option<SessionRef>,
     task_id: Option<Arc<str>>,
@@ -137,6 +139,7 @@ impl MessagesPanel {
             thinking_lines: ui_config.thinking_lines,
             live_thinking_expanded: false,
             clock_format: ui_config.clock_format,
+            band_opacity: ui_config.band_opacity,
             session_id: None,
             task_id: None,
             live_start: 0,
@@ -770,6 +773,11 @@ impl MessagesPanel {
         let viewport = Rect::new(area.x, area.y, width, area.height);
         let mut cursor = RenderCursor::new(self.scroll.row, viewport);
 
+        // A band is a shade of the field it sits on, so it is blended with that field: on a painted
+        // window the field is the theme's colour, on a transparent one it is the terminal's, and
+        // `ui.band_opacity` decides how much of the band's own colour survives.
+        let tool_bg = Some(theme::band(theme::current().tool_bg, self.band_opacity));
+        let user_bg = Some(theme::band(theme::current().user_bg, self.band_opacity));
         let mut last_drawn = self.scroll.seg;
         for (i, seg) in self
             .cache
@@ -783,13 +791,13 @@ impl MessagesPanel {
             }
             let highlight = self.highlight_segment == Some(i);
             let style = if seg.tool_id.is_some() {
-                Some(theme::current().tool_bg)
+                tool_bg
             } else if seg.msg_index.is_some_and(|idx| {
                 self.messages
                     .get(idx)
                     .is_some_and(|m| matches!(&m.role, DisplayRole::User))
             }) {
-                Some(theme::current().user_bg)
+                user_bg
             } else {
                 None
             };

@@ -21,33 +21,54 @@ pub(crate) enum Background {
     Dark,
 }
 
-static BACKGROUND: OnceLock<Option<Background>> = OnceLock::new();
+/// What the terminal answered, and whether it answered at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Detected {
+    pub background: Background,
+    /// The colour itself, in sRGB. `None` when the terminal stayed quiet, which is when a band cannot
+    /// be blended with the field it is drawn on.
+    pub rgb: Option<(u8, u8, u8)>,
+}
+
+static DETECTED: OnceLock<Option<Detected>> = OnceLock::new();
 
 /// Same rules as `tty_probe::query`: raw mode, before the input reader.
 /// Only the first call decides. A `/reload` comes back here, but by then
 /// the input reader owns the tty and would swallow the reply.
-pub(crate) fn init(theme: Option<&ThemePair>) {
-    BACKGROUND.get_or_init(|| {
-        theme
-            .is_some_and(ThemePair::follows_background)
-            .then(detect)
+///
+/// `blend` asks for the colour as well as the light/dark verdict: a message band blended with the
+/// window's own field (`ui.band_opacity`) needs the colour, and the window is the terminal's by
+/// default, so this is a question about the default rather than about a theme pair.
+pub(crate) fn init(theme: Option<&ThemePair>, blend: bool) {
+    DETECTED.get_or_init(|| {
+        (blend || theme.is_some_and(ThemePair::follows_background)).then(detect)
     });
 }
 
 /// `None` when startup did not ask.
 pub(crate) fn background() -> Option<Background> {
-    BACKGROUND.get().copied().flatten()
+    DETECTED.get().and_then(|detected| detected.map(|d| d.background))
 }
 
-fn detect() -> Background {
+/// The terminal's own background colour, when it answered with one.
+pub(crate) fn background_rgb() -> Option<(u8, u8, u8)> {
+    DETECTED.get().and_then(|detected| detected.and_then(|d| d.rgb))
+}
+
+fn detect() -> Detected {
     let reply = tty_probe::query(b"\x1b]11;?\x1b\\").and_then(|buf| parse_osc11(&buf));
     let background = reply.map_or(Background::Dark, classify);
+    let rgb = reply.map(|(r, g, b)| {
+        let channel = |value: f64| (value * 255.0).round().clamp(0.0, 255.0) as u8;
+        (channel(r), channel(g), channel(b))
+    });
     tracing::info!(
         ?background,
         answered = reply.is_some(),
+        ?rgb,
         "terminal background"
     );
-    background
+    Detected { background, rgb }
 }
 
 /// Neovim's threshold: perceived luminance below half is dark.
@@ -96,5 +117,18 @@ mod tests {
     #[test_case(b"\x1b]11;rgb:ffff/ffff/ffff", None; "unterminated")]
     fn background_from_reply(buf: &[u8], expected: Option<Background>) {
         assert_eq!(parse_osc11(buf).map(classify), expected);
+    }
+
+    /// The band blend reads the colour, not only the verdict: a channel of any width rescales to sRGB.
+    #[test_case(b"\x1b]11;rgb:2828/2a2a/3636\x07", Some((0x28, 0x2a, 0x36)); "four_digits")]
+    #[test_case(b"\x1b]11;rgb:f/f/f\x07", Some((0xff, 0xff, 0xff)); "one_digit")]
+    #[test_case(b"\x1b]11;rgba:efef/f1f1/f5f5/ffff\x07", Some((0xef, 0xf1, 0xf5)); "rgba_ignores_alpha")]
+    #[test_case(b"\x1b[?62c", None; "unanswered")]
+    fn the_terminal_colour_reaches_the_band_blend(buf: &[u8], expected: Option<(u8, u8, u8)>) {
+        let rgb = parse_osc11(buf).map(|(r, g, b)| {
+            let channel = |value: f64| (value * 255.0).round().clamp(0.0, 255.0) as u8;
+            (channel(r), channel(g), channel(b))
+        });
+        assert_eq!(rgb, expected);
     }
 }
