@@ -44,8 +44,10 @@ const THINKING_LINES_RANGE: &str =
 /// names, plus the ones a fork or an extension has used.
 const FILE_WRITE_TOOLS: &[&str] = &["write", "edit", "multiedit", "edit_lines", "insert_lines"];
 
-/// The theme's band colours, untouched.
-const DEFAULT_BAND_OPACITY: u8 = 100;
+/// What a band arrives at when `ui.band_opacity` names nothing and the window is the terminal's: most of the
+/// theme's colour, enough that the block reads as one, mixed with the background it is drawn on instead of
+/// painted over it.
+pub const BAND_OPACITY_ON_TERMINALS_FIELD: u8 = 60;
 
 /// `ui.background`: what the window's own cells are painted with.
 ///
@@ -328,10 +330,11 @@ pub struct UiConfig {
     /// What the window's own cells are painted with, see [`BackgroundChoice`].
     pub background: BackgroundChoice,
     /// How much of a message band's own colour survives on the field behind it, as a percentage: `100`
-    /// (the default) paints the theme's colour, and `0` leaves the band invisible. The gap is filled
-    /// with the field — the theme's window colour on a painted window, the terminal's own background
-    /// otherwise — so a band can be a shade of what is really there rather than a rectangle over it.
-    pub band_opacity: u8,
+    /// paints the theme's colour, `0` leaves the band invisible, and naming none lets the client decide —
+    /// in full on a painted window, and [`BAND_OPACITY_ON_TERMINALS_FIELD`] on the terminal's own, where
+    /// a full-strength band is a slab over the desktop. The gap is filled with the field, so a band can
+    /// be a shade of what is really there.
+    pub band_opacity: Option<u8>,
     pub tool_output_lines: ToolOutputLines,
     /// The program a bare `!` line runs under. `auto` is the platform default (the same shell pi's own bash
     /// tool uses), and a path is a shell the user chose because theirs is none of those.
@@ -354,7 +357,7 @@ impl Default for UiConfig {
             clock_format: ClockFormat::default(),
             theme: None,
             background: BackgroundChoice::default(),
-            band_opacity: DEFAULT_BAND_OPACITY,
+            band_opacity: None,
             tool_output_lines: ToolOutputLines::DEFAULT,
             shell: ShellPreference::default(),
         }
@@ -437,16 +440,17 @@ impl UiConfig {
                 "background" => apply(value, &mut config.background, key, &mut warnings),
                 "band_opacity" => match value.as_integer() {
                     Some(percent) if (0..=100).contains(&percent) => {
-                        config.band_opacity = percent as u8;
+                        config.band_opacity = Some(percent as u8);
                     }
                     Some(percent) => {
                         warnings.push(format!(
                             "ui.band_opacity: {percent} is a percentage from 0 to 100; clamped"
                         ));
-                        config.band_opacity = percent.clamp(0, 100) as u8;
+                        config.band_opacity = Some(percent.clamp(0, 100) as u8);
                     }
                     None => warnings.push(
-                        "ui.band_opacity: expected a percentage from 0 to 100".to_string(),
+                        "ui.band_opacity: expected a percentage from 0 to 100, or leave it out"
+                            .to_string(),
                     ),
                 },
                 "tool_output_lines" => {
@@ -531,30 +535,35 @@ mod tests {
     }
 
     /// `ui.band_opacity` is a percentage, so anything outside 0..=100 is clamped rather than refused: a
-    /// typo should cost the value, not the rest of the file.
+    /// typo should cost the value, not the rest of the file. Naming none is how the client decides, which
+    /// is 20 on the terminal's own field and the theme's colour in full on a painted one.
     #[test]
     fn the_band_opacity_is_a_percentage_and_clamps() {
-        assert_eq!(UiConfig::default().band_opacity, 100);
+        assert_eq!(UiConfig::default().band_opacity, None);
         let load = |value: &str| {
             let path = written("band", &format!("[ui]\nband_opacity = {value}\n"));
             UiConfig::load(&path)
         };
         let (config, warnings) = load("95");
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(config.band_opacity, 95);
+        assert_eq!(config.band_opacity, Some(95));
         for value in ["0", "100"] {
             let (config, warnings) = load(value);
-            assert_eq!(config.band_opacity, value.parse::<u8>().unwrap(), "{value}");
+            assert_eq!(
+                config.band_opacity,
+                Some(value.parse::<u8>().unwrap()),
+                "{value}"
+            );
             assert!(warnings.is_empty(), "{value}: {warnings:?}");
         }
         for (value, expected) in [("140", 100), ("-20", 0)] {
             let (config, warnings) = load(value);
-            assert_eq!(config.band_opacity, expected, "{value}");
+            assert_eq!(config.band_opacity, Some(expected), "{value}");
             assert_eq!(warnings.len(), 1, "{value}: {warnings:?}");
         }
         let (config, warnings) = load("\"lots\"");
         assert_eq!(
-            config.band_opacity, 100,
+            config.band_opacity, None,
             "a value of the wrong type costs only itself"
         );
         assert_eq!(warnings.len(), 1, "{warnings:?}");
@@ -636,7 +645,7 @@ read = 4
         assert_eq!(theme.name(false), "dracula");
         assert!(!theme.follows_background());
         assert_eq!(config.background, BackgroundChoice::Theme);
-        assert_eq!(config.band_opacity, 95);
+        assert_eq!(config.band_opacity, Some(95));
         // Keys absent from the nested table keep their own defaults, not the struct's.
         assert_eq!(config.tool_output_lines.bash, 10);
         assert_eq!(config.tool_output_lines.read, 4);

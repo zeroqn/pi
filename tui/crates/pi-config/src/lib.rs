@@ -35,5 +35,5 @@ pub use models::{ConfigError, ModelPolicy};
 pub use project::ProjectConfig;
 pub use ui::{
     BackgroundChoice, ClockFormat, NotificationMethod, ShellPreference, ThemePair, ThinkingLines,
-    ToolOutputLines, UiConfig,
+    ToolOutputLines, UiConfig, BAND_OPACITY_ON_TERMINALS_FIELD,
 };

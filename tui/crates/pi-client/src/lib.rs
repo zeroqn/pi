@@ -252,14 +252,15 @@ pub async fn run(params: EventLoopParams, initial_prompt: Option<String>) -> Res
         color_compat::init();
         // The probe answers two questions at once: which theme a `light/dark` pair wants, and what
         // colour a blended band has to be mixed with. Either one is a reason to ask.
-        appearance::init(
-            params.ui_config.theme.as_ref(),
-            params.ui_config.band_opacity < 100,
-        );
+        // A band blender needs the field's colour whenever the field is the terminal's and the percentage
+        // leaves anything to blend. Naming none is the common case: the default shade applies on a
+        // transparent window, so the probe asks by default rather than only for a `light/dark` pair.
+        let field_needed = params.ui_config.band_opacity != Some(100) && !theme::window_is_painted();
+        appearance::init(params.ui_config.theme.as_ref(), field_needed);
         // A blend with nothing to mix against leaves the theme's colour, which looks exactly like the
         // setting being ignored. Say so instead of letting the user wonder.
         let mut params = params;
-        if params.ui_config.band_opacity < 100
+        if params.ui_config.band_opacity.unwrap_or(pi_config::BAND_OPACITY_ON_TERMINALS_FIELD) < 100
             && theme::background() == ratatui::style::Color::Reset
             && appearance::background_rgb().is_none()
         {

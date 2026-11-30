@@ -92,7 +92,8 @@ pub struct MessagesPanel {
     live_thinking_expanded: bool,
     clock_format: ClockFormat,
     /// `ui.band_opacity`: how much of a message band's own colour survives on the field behind it.
-    band_opacity: u8,
+    /// `None` leaves it to the field the band sits on.
+    band_opacity: Option<u8>,
     /// The chat this panel shows.
     session_id: Option<SessionRef>,
     task_id: Option<Arc<str>>,

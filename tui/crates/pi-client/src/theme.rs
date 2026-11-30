@@ -333,10 +333,17 @@ pub fn background() -> Color {
 /// colour on a painted window, the terminal's own on a transparent one. A field that cannot be read as
 /// a colour (a palette index, or a terminal that never answered the probe) keeps the theme's colour
 /// exactly: an unblended band is the theme's intent, a guess is not.
-pub fn band(style: Style, percent: u8) -> Style {
+pub fn band(style: Style, percent: Option<u8>) -> Style {
     let Some(band) = style.bg.and_then(as_rgb) else {
         return style;
     };
+    // Naming no percentage leaves it to the field: the theme's colour in full where the client paints the
+    // window, and a blend of it with the terminal's own background where that background is the field.
+    let percent = percent.unwrap_or(if window_is_painted() {
+        100
+    } else {
+        pi_config::BAND_OPACITY_ON_TERMINALS_FIELD
+    });
     if percent >= 100 {
         return style;
     }
@@ -355,6 +362,12 @@ pub fn band(style: Style, percent: u8) -> Style {
         )),
         ..style
     }
+}
+
+/// Whether the window's own cells paint a colour. `false` means the terminal's background is what the user
+/// sees there, and a band drawn on it is a shade of that background rather than of the theme's.
+pub fn window_is_painted() -> bool {
+    background() != Color::Reset
 }
 
 /// The colour actually behind a band: the window's, or the terminal's when the window is the terminal's.
@@ -1826,18 +1839,18 @@ user = { fg = "white", bg = "default" }
 
         set_window_background(&pi_config::BackgroundChoice::Theme);
         assert_eq!(
-            band(style, 100).bg,
+            band(style, Some(100)).bg,
             Some(Color::Rgb(0x16, 0x16, 0x1e)),
             "a hundred keeps the theme's colour"
         );
         // 95% of #16161e over #f8f9fa: 0.95*0x16 + 0.05*0xf8 = 0x21, and 0x1e/0xfa = 0x29.
         assert_eq!(
-            band(style, 95).bg,
+            band(style, Some(95)).bg,
             Some(Color::Rgb(0x21, 0x21, 0x29)),
             "five percent of the field shows through"
         );
         assert_eq!(
-            band(style, 0).bg,
+            band(style, Some(0)).bg,
             Some(Color::Rgb(0xf8, 0xf9, 0xfa)),
             "none of the band is left at zero"
         );
@@ -1845,7 +1858,7 @@ user = { fg = "white", bg = "default" }
         // `auto` honours a theme that names its own window, so the field is still that colour.
         set_window_background(&pi_config::BackgroundChoice::Auto);
         assert_eq!(
-            band(style, 95).bg,
+            band(style, Some(95)).bg,
             Some(Color::Rgb(0x21, 0x21, 0x29)),
             "a theme's own window is the field even on auto"
         );
@@ -1855,7 +1868,22 @@ user = { fg = "white", bg = "default" }
         set(Theme::from_toml("[ui]\ntool_bg = { bg = \"#16161e\" }").expect("a quiet window"));
         assert_eq!(background(), Color::Reset);
         let style = current().tool_bg;
-        assert_eq!(band(style, 95).bg, style.bg);
+        assert_eq!(band(style, Some(95)).bg, style.bg);
+
+        // Naming no percentage leaves it to the field, and the field is the terminal's here.
+        assert!(!window_is_painted());
+        assert_eq!(
+            band(style, None).bg,
+            style.bg,
+            "no answer from the terminal means nothing to blend with"
+        );
+        // On a painted window the default is the theme's colour in full — the shade a theme chose for
+        // its own field.
+        set(Theme::from_toml("[ui]\ntool_bg = { bg = \"#16161e\" }").expect("quiet"));
+        set_window_background(&pi_config::BackgroundChoice::Color("#0d1017".into()));
+        assert!(window_is_painted());
+        assert_eq!(band(current().tool_bg, None).bg, Some(Color::Rgb(0x16, 0x16, 0x1e)));
+        set_window_background(&pi_config::BackgroundChoice::Auto);
     }
 
     #[test]
