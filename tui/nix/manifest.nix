@@ -1,14 +1,14 @@
 {
   x86_64-linux = {
     piAot = {
-      version = "1.6.1";
-      url = "https://github.com/zeroqn/pi/releases/download/pi-v1.6.1/pi-aot-1.6.1-x86_64-linux.tar.gz";
-      hash = "sha256-D8OAl3ZzYzeYBVrT4R2tpLfVVd3tN3It3vioa9ww2x4=";
+      version = "1.7.0";
+      url = "https://github.com/zeroqn/pi/releases/download/pi-v1.7.0/pi-aot-1.7.0-x86_64-linux.tar.gz";
+      hash = "sha256-FCYwTB0q+RLOYCgJ7hB2Q7OdIVL2+f59bpJEY0Dh6P4=";
     };
     bunAot = {
-      version = "canary-20261126";
-      url = "https://github.com/zeroqn/pi/releases/download/pi-v1.6.1/bun-aot-canary-20261126-x86_64-linux.zip";
-      hash = "sha256-eKKdLzzTlEJEVGaa3PJPwHTj/etk6ytaoHdSD1WmzZA=";
+      version = "canary-20261130";
+      url = "https://github.com/zeroqn/pi/releases/download/pi-v1.7.0/bun-aot-canary-20261130-x86_64-linux.zip";
+      hash = "sha256-fTdnUrlFq19YDxIN8IZscCszeS6MPqhB4QhIkhkQlKI=";
     };
   };
 }
