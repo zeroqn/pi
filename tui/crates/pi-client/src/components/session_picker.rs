@@ -19,7 +19,7 @@ use crate::components::Overlay;
 use crate::components::list_picker::{ListPicker, PickerAction, PickerItem};
 use crate::repaint::Cadence;
 use pi_storage::id::MakiId;
-use pi_storage::sessions::SessionSummary;
+use pi_storage::sessions::{SessionSummary, title_from};
 
 const TITLE: &str = " Sessions ";
 /// Rows visible at once. The picker's own cap is the terminal's height; a session list is long, and the
@@ -73,10 +73,12 @@ impl PickerItem for SessionRow {
     }
 }
 
-/// A session with no title yet shows what it is, not an empty row.
+/// A session nothing has named yet says so, rather than repeating the name storage gives every file it
+/// writes: a row reading "New session" in a list of sessions is noise, and it is what every session
+/// written before its first prompt named it used to say.
 fn title_of(title: String) -> String {
     let title = title.trim();
-    if title.is_empty() {
+    if title.is_empty() || title == title_from(None) {
         "(untitled)".to_string()
     } else {
         title.to_string()
@@ -202,6 +204,8 @@ mod tests {
             row(9, "the picker", "/workspace/pi", 30),
             row(8, "older work", "/workspace/maki", 7_200),
             row(7, "", "/tmp", 200_000),
+            // What storage writes for a session nothing has named: the row must not repeat it.
+            row(6, &title_from(None), "/tmp", 300_000),
         ]
     }
 
@@ -222,6 +226,8 @@ mod tests {
         assert_eq!(rows[0].detail(), Some("/workspace/pi"));
         // A session the picker has no title for still says what it is.
         assert_eq!(rows[2].label(), "(untitled)");
+        // And one carrying storage's default says it too, rather than "New session".
+        assert_eq!(rows[3].label(), "(untitled)");
     }
 
     #[test]

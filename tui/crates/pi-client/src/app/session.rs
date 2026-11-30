@@ -509,6 +509,18 @@ impl App {
         actions
     }
 
+    /// The first prompt names the session, and the name is the one the picker draws: storage keeps the
+    /// literal default until something says otherwise, and a list where every row says "New session" is a
+    /// list of sessions the user cannot tell apart. Called from the two places the transcript gains the
+    /// user's own row, so it runs once per session and never over a name a fork or a load already set.
+    ///
+    /// The write needs no call of its own: `set_title` bumps the session's content revision, and the next
+    /// `checkpoint` appends it. The host is told through `EventLoop::sync_session_titles`, the same pass
+    /// that offers a renamed session's name, so both stores keep agreeing.
+    pub(super) fn name_session_from_first_prompt(&mut self, text: &str) {
+        self.state.session_mut().update_title_if_default(Some(text));
+    }
+
     /// Puts back a draft from disk or a rewound turn.
     fn restore_input(&mut self, text: &str) {
         self.input_box.set_input(text);

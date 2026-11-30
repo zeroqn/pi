@@ -234,6 +234,8 @@ impl App {
         if self.queue.front_text() == Some(text.as_str()) {
             self.queue.pop_front();
         }
+        // The transcript gains its first user row here, so this is where a session gets its name.
+        self.name_session_from_first_prompt(&text);
         self.main_chat().show_user_message(text, images);
     }
 
@@ -254,6 +256,8 @@ impl App {
     pub(crate) fn on_queued_prompt_started(&mut self) -> Option<QueuedMessage> {
         let msg = self.queue.pop_front()?;
         self.status = Status::Streaming;
+        // The other path that draws the user's own row, so the other place a session can be named.
+        self.name_session_from_first_prompt(&msg.text);
         self.main_chat()
             .show_user_message(msg.text.clone(), msg.images.clone());
         Some(msg)
@@ -285,5 +289,52 @@ impl App {
                 delivered: false,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bench_support::app;
+    use pi_storage::StateDir;
+    use pi_storage::sessions::title_from;
+
+    const PROMPT: &str = "wire the picker rows";
+    const LATER: &str = "and then say what it is called";
+
+    fn app_in(dir: &tempfile::TempDir) -> App {
+        app(StateDir::from_path(dir.path().to_path_buf()))
+    }
+
+    /// The row the transcript draws the user's message in is the one that names the session, and nothing
+    /// renames it afterwards: this is what makes the picker's rows distinguishable at all.
+    #[tokio::test]
+    async fn the_first_prompt_names_the_session_and_a_second_leaves_it_alone() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app_in(&dir);
+        assert_eq!(app.state.session.title, title_from(None), "a fresh session is unnamed");
+
+        app.submit_prompt(QueuedMessage {
+            text: PROMPT.into(),
+            ..QueuedMessage::default()
+        });
+        let started = app.on_queued_prompt_started().expect("the queued prompt");
+        assert_eq!(started.text, PROMPT);
+        assert_eq!(app.state.session.title, PROMPT);
+
+        app.on_queue_item_consumed(LATER.into(), Vec::new());
+        assert_eq!(app.state.session.title, PROMPT, "a later message keeps the name");
+    }
+
+    /// A message the *host* reports (an extension's own `prompt`) takes the same path, so a session whose
+    /// first turn was an extension's is named by it rather than left at the default.
+    #[tokio::test]
+    async fn a_taken_message_names_the_session_too() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app_in(&dir);
+
+        app.on_queue_item_consumed(PROMPT.into(), Vec::new());
+
+        assert_eq!(app.state.session.title, PROMPT);
     }
 }

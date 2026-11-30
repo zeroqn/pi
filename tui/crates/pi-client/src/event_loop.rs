@@ -894,18 +894,25 @@ impl<'t> EventLoop<'t> {
             if self.sessions[idx].title_pushed || self.sessions[idx].host_session.is_none() {
                 continue;
             }
-            self.sessions[idx].title_pushed = true;
             let title = self.sessions[idx].app.state.session.title.clone();
             // A session nobody has named yet is not worth a rename: pi names it from its first message,
-            // and this client's default is the same string.
+            // and this client's default is the same string. It is *not* settled here, though — the first
+            // prompt is what names it, and this pass is the only thing that offers a name — so the tab
+            // stays open to being offered until it has one.
             if title == pi_storage::sessions::title_from(None) {
                 continue;
             }
-            let shared = self.sessions[idx]
+            let agrees = self.sessions[idx]
                 .host_session
                 .as_ref()
-                .expect("checked above");
-            if shared.load().name.as_deref() == Some(title.as_str()) {
+                .expect("checked above")
+                .load()
+                .name
+                .as_deref()
+                == Some(title.as_str());
+            // Settled either way from here: the two stores now agree, or the host has been told.
+            self.sessions[idx].title_pushed = true;
+            if agrees {
                 continue;
             }
             self.send_command(idx, Command::SetSessionName { name: title });

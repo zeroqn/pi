@@ -75,7 +75,7 @@ impl OpenSession {
 
     pub fn load(id: MakiId, storage: &StateDir) -> Result<Self, SessionError> {
         let (session, claim) = AppSession::claim_and_load(id, storage)?;
-        Ok(Self { session, claim })
+        Ok(Self { session, claim }.named_from_transcript())
     }
 
     /// [`Self::load`] with a busy claim waited out on the tokio timer. The
@@ -84,9 +84,22 @@ impl OpenSession {
         let claim = SessionClaim::acquire_async(id, &storage).await?;
         blocking(move || {
             let session = AppSession::load_claimed(&claim, &storage)?;
-            Ok(Self { session, claim })
+            Ok(Self { session, claim }.named_from_transcript())
         })
         .await
+    }
+
+    /// A session read back from disk keeps the name the file carries, with one exception: a session
+    /// nothing has ever named still carries storage's default, and its transcript is right here. Every
+    /// file written before the first prompt named a session is in that state, so the fix for those is a
+    /// derive at the one seam every load passes through (`--resume <path>`, `--continue`, and the
+    /// picker's switch, which loads through here too).
+    ///
+    /// The name reaches disk on the tab's first `checkpoint`, like every other title change: this is a
+    /// load, and the storage writer is the only thing that writes a session.
+    fn named_from_transcript(mut self) -> Self {
+        self.session.update_title_if_default(None);
+        self
     }
 
     /// For a session no tab opens. The write lands before this returns, so a
@@ -103,6 +116,89 @@ impl OpenSession {
     pub(crate) fn claimed(session: AppSession, storage: &StateDir) -> Self {
         let claim = SessionClaim::acquire(session.id, storage).expect("a session no test holds");
         Self { session, claim }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pi_providers::Message;
+    use pi_storage::sessions::{SESSIONS_DIR, title_from};
+
+    const MODEL: &str = "deepseek/deepseek-flash";
+    const CWD: &str = "/tmp";
+    const PROMPT: &str = "wire the picker rows";
+    const ANSWER: &str = "answer: by naming it from the first prompt";
+
+    /// A scratch store with the sessions directory in it, and nothing else.
+    fn storage(dir: &tempfile::TempDir) -> StateDir {
+        let storage = StateDir::from_path(dir.path().to_path_buf());
+        storage.ensure_subdir(SESSIONS_DIR).expect("the sessions dir");
+        storage
+    }
+
+    /// Writes a session the way a build without the derive left one on disk, and lets go of the claim:
+    /// `load` takes one of its own, and a lock this test kept would be a conflict rather than a read.
+    fn written(storage: &StateDir, title: Option<&str>, said: bool) -> MakiId {
+        let mut open = OpenSession::fresh(MODEL, CWD, storage);
+        if said {
+            open.session.push_message(Message::user(PROMPT.into()));
+            open.session.push_message(Message::assistant(vec![
+                pi_providers::ContentBlock::Text { text: ANSWER.into() },
+            ]));
+        }
+        if let Some(title) = title {
+            open.session.set_title(title.into());
+        }
+        open.claim.persist(&open.session).expect("the fixture file");
+        let id = open.session.id;
+        // The claim's file handle is the lock; letting go of it is what makes `load` able to read.
+        drop(open);
+        id
+    }
+
+    /// A file written before anything named the session, the way every session on a user's disk was
+    /// written before the first prompt named one. `OpenSession::load` is the seam `--resume <path>`,
+    /// `--continue` and the picker's switch all pass through, so this is what repairs those files.
+    #[test]
+    fn loading_an_unnamed_session_names_it_from_its_transcript() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let storage = storage(&dir);
+        let id = written(&storage, None, true);
+        assert_eq!(
+            AppSession::load(id, &storage).expect("the file just written").title,
+            title_from(None),
+            "the fixture really is unnamed"
+        );
+
+        let loaded = OpenSession::load(id, &storage).expect("the file just written");
+
+        assert_eq!(loaded.session.title, PROMPT);
+    }
+
+    /// The other half of the same rule: a session with nothing said in it has no name to derive, so it
+    /// keeps the default and the picker says `(untitled)` instead of inventing one.
+    #[test]
+    fn loading_a_session_nobody_has_spoken_in_keeps_the_default() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let storage = storage(&dir);
+        let id = written(&storage, None, false);
+
+        let loaded = OpenSession::load(id, &storage).expect("the file just written");
+
+        assert_eq!(loaded.session.title, title_from(None));
+    }
+
+    /// A name the file already carries is not second-guessed, whatever it says.
+    #[test]
+    fn loading_a_named_session_keeps_its_name() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let storage = storage(&dir);
+        let id = written(&storage, Some("a name of its own"), true);
+
+        let loaded = OpenSession::load(id, &storage).expect("the file just written");
+
+        assert_eq!(loaded.session.title, "a name of its own");
     }
 }
 
