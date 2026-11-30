@@ -148,12 +148,43 @@ impl CustomCommand {
         PromptCommand::Custom(self).slash_name()
     }
 
+    /// A command the host owns, from what pi's `get_commands` answers: a name, a sentence for the
+    /// palette, and nothing else — the body never crosses the wire, because the host expands a slash
+    /// command itself ("run one through the `prompt` command by prefixing its name with `/`").
+    ///
+    /// So the body this client renders is the command line every source sends: `/name $ARGUMENTS`.
+    /// [`Self::render`] fills the placeholder in, and with nothing to fill in it collapses to `/name`,
+    /// which is why an empty argument list never produces an empty prompt.
+    pub fn host_command(name: &str, description: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            content: format!("{COMMAND_PREFIX}{name} {ARGUMENTS_PLACEHOLDER}"),
+            scope: CommandScope::User,
+            accepts_args: true,
+            argument_hint: None,
+        }
+    }
+
     /// A body without `$ARGUMENTS` still gets {args}, appended on a labeled
     /// line, so an `argument-hint` alone never swallows what the user typed.
+    ///
+    /// A placeholder with nothing to substitute takes the space before it
+    /// along: a host command's body is exactly `/name $ARGUMENTS`, and `/btw `
+    /// is not the command line the host matches.
     pub fn render(&self, args: &str) -> String {
         if self.content.contains(ARGUMENTS_PLACEHOLDER) {
-            self.content.replace(ARGUMENTS_PLACEHOLDER, args)
-        } else if args.is_empty() {
+            if args.is_empty() {
+                return self
+                    .content
+                    .replace(&format!(" {ARGUMENTS_PLACEHOLDER}"), "")
+                    .replace(ARGUMENTS_PLACEHOLDER, "")
+                    .trim_end()
+                    .to_owned();
+            }
+            return self.content.replace(ARGUMENTS_PLACEHOLDER, args);
+        }
+        if args.is_empty() {
             self.content.clone()
         } else {
             format!("{}\n\n{APPENDED_ARGUMENTS_LABEL} {args}", self.content)
@@ -333,6 +364,7 @@ mod tests {
     const REVIEW_BODY: &str = "Review $ARGUMENTS";
     const ARGS: &str = "src/main.rs";
     const REVIEW_RENDERED: &str = "Review src/main.rs";
+    const HOST_DESCRIPTION: &str = "extension command";
     const MULTILINE_BODY: &str = "\n  First line  \nSecond line";
     const MULTILINE_FIRST_LINE: &str = "First line";
 
@@ -417,6 +449,25 @@ mod tests {
     fn render_with_no_args_keeps_the_body() {
         let cmd = custom(CommandScope::User, FIX_BODY, "");
         assert_eq!(cmd.render(""), FIX_BODY);
+    }
+
+    #[test]
+    fn a_placeholder_with_no_arguments_leaves_the_command_line() {
+        let cmd = custom(CommandScope::User, REVIEW_BODY, "");
+        assert_eq!(cmd.render(""), "Review");
+        assert_eq!(custom(CommandScope::User, "/btw $ARGUMENTS", "").render(""), "/btw");
+    }
+
+    /// What the palette sends for a host command with no arguments is the command line, and with
+    /// arguments it is that line plus them: the body never arrives on the wire, so the line is all the
+    /// client can render, and an empty body would have sent an empty prompt.
+    #[test]
+    fn a_host_command_renders_the_command_line() {
+        let cmd = CustomCommand::host_command("btw", HOST_DESCRIPTION);
+        assert_eq!(cmd.description, HOST_DESCRIPTION);
+        assert!(cmd.accepts_args);
+        assert_eq!(cmd.render(""), "/btw");
+        assert_eq!(cmd.render("why is the sky"), "/btw why is the sky");
     }
 
     #[test]

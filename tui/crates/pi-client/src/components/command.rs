@@ -285,13 +285,23 @@ impl CommandPalette {
                 self.close();
                 CommandAction::Consumed
             }
-            KeyCode::Enter => match self.confirm(input.value()) {
-                Some(cmd) => {
+            KeyCode::Enter => {
+                // A command that reads arguments stops at its name first, so the user can type them: the
+                // same completion `Tab` applies, which leaves `/name ` in the box with the caret after it.
+                // Running it here instead is how an extension command sent an empty prompt — the body it
+                // would have rendered from never crossed the wire.
+                if let Some(text) = self.completes_before_running(input.value()) {
                     self.close();
-                    CommandAction::Execute(cmd)
+                    return CommandAction::Complete(text);
                 }
-                None => CommandAction::Consumed,
-            },
+                match self.confirm(input.value()) {
+                    Some(cmd) => {
+                        self.close();
+                        CommandAction::Execute(cmd)
+                    }
+                    None => CommandAction::Consumed,
+                }
+            }
             KeyCode::Tab => {
                 if let Some(item) = self.filtered.get(self.selected) {
                     let mut text = self.item_name(item);
@@ -308,6 +318,30 @@ impl CommandPalette {
             }
             _ => CommandAction::Passthrough,
         }
+    }
+
+    /// The completion Enter owes the box instead of running the row under the cursor: a command the
+    /// client has to hand arguments to, chosen while the box holds nothing but its name.
+    ///
+    /// A built-in keeps its Enter — `/model` opens a picker and `/compact` with no guidance is a whole
+    /// command — and so does a name followed by a space, which is the user saying "nothing more". What is
+    /// left is a `prompt` template or a host command, whose arguments the host is waiting for.
+    fn completes_before_running(&self, raw: &str) -> Option<String> {
+        let item = self.filtered.get(self.selected)?;
+        if !matches!(item.command_type, CommandType::Custom(_)) || !self.item_has_args(item) {
+            return None;
+        }
+        // Arguments already typed are what Enter runs, and the space after a completed name is the user
+        // saying there are none.
+        if self.current_arg_count > 0 || raw.ends_with(char::is_whitespace) {
+            return None;
+        }
+        let mut text = self.item_name(item);
+        if self.current_bang {
+            text.push('!');
+        }
+        text.push(' ');
+        Some(text)
     }
 
     /// The command Enter would run on {input}, looked up before it does.
@@ -809,6 +843,75 @@ mod tests {
         let cmd = p.confirm(input).unwrap();
         assert_eq!(cmd.name, expected_name);
         assert_eq!(cmd.args, expected_args);
+    }
+
+    /// Choosing a command that reads arguments completes it instead of running it: the box holds
+    /// `/name ` with the caret after the space, and the user types them. A second Enter — the box now ends
+    /// in a space, which is the user saying "nothing more" — runs it.
+    #[test]
+    fn enter_on_a_custom_command_that_reads_arguments_completes_it() {
+        let mut palette = synced_with_custom("/project:review", sample_custom());
+        let mut buffer = TextBuffer::new("/project:review".into());
+        assert_eq!(
+            palette.item_name(&palette.filtered[0]),
+            "/project:review",
+            "the fixture selects the row it names"
+        );
+
+        match palette.handle_key(key(KeyCode::Enter), &buffer) {
+            CommandAction::Complete(text) => assert_eq!(text, "/project:review "),
+            _ => panic!("a command with arguments must not run on a bare name"),
+        }
+
+        buffer.set_value("/project:review ");
+        match palette.handle_key(key(KeyCode::Enter), &buffer) {
+            CommandAction::Execute(cmd) => {
+                assert_eq!(cmd.name, "/project:review");
+                assert_eq!(cmd.args, "", "the arguments really are empty");
+            }
+            _ => panic!("a name followed by a space is the user saying it is done"),
+        }
+    }
+
+    /// The other half: once the arguments are in the box, Enter runs them rather than completing again —
+    /// a rule that only looked at "is there a space" would wipe what the user typed.
+    #[test]
+    fn enter_runs_a_custom_command_whose_arguments_are_typed() {
+        let mut palette = synced_with_custom("/project:review src/main.rs", sample_custom());
+        let buffer = TextBuffer::new("/project:review src/main.rs".into());
+        assert_eq!(palette.item_name(&palette.filtered[0]), "/project:review");
+        match palette.handle_key(key(KeyCode::Enter), &buffer) {
+            CommandAction::Execute(cmd) => {
+                assert_eq!(cmd.name, "/project:review");
+                assert_eq!(cmd.args, "src/main.rs");
+            }
+            _ => panic!("typed arguments are what Enter runs"),
+        }
+    }
+
+    /// A command that reads no arguments runs on the first Enter.
+    #[test]
+    fn enter_runs_a_command_that_reads_no_arguments() {
+        let mut palette = synced_with_custom("/user:fix", sample_custom());
+        let buffer = TextBuffer::new("/user:fix".into());
+        assert_eq!(palette.item_name(&palette.filtered[0]), "/user:fix");
+        match palette.handle_key(key(KeyCode::Enter), &buffer) {
+            CommandAction::Execute(cmd) => assert_eq!(cmd.name, "/user:fix"),
+            _ => panic!("/user:fix runs on Enter"),
+        }
+    }
+
+    /// A built-in keeps its own Enter: what no arguments mean is its handler's business (`/model` opens a
+    /// picker, `/compact` compacts, `/cd` goes home), and a second Enter to reach it would be a regression.
+    #[test]
+    fn enter_still_runs_a_builtin_that_takes_arguments() {
+        let mut palette = synced("/compact");
+        let buffer = TextBuffer::new("/compact".into());
+        assert_eq!(palette.item_name(&palette.filtered[0]), "/compact");
+        match palette.handle_key(key(KeyCode::Enter), &buffer) {
+            CommandAction::Execute(cmd) => assert_eq!(cmd.name, "/compact"),
+            _ => panic!("/compact runs on Enter"),
+        }
     }
 
     #[test]

@@ -272,12 +272,25 @@ pub(crate) fn model_from_wire(value: &Value) -> Option<Model> {
     })
 }
 
+/// What the palette says about a command the host listed without a description. The source is the one
+/// thing pi always sends, and a row with no words on it is a row the user cannot read.
+fn source_label(source: &str) -> &'static str {
+    match source {
+        "extension" => "extension command",
+        "prompt" => "prompt template",
+        "skill" => "skill",
+        // A source a future pi adds: the row falls back to the command's own name (`summary`).
+        _ => "",
+    }
+}
+
 /// `get_commands`'s `data` as the palette's custom commands.
 ///
-/// pi's entry is `{name, description, source, sourceInfo}`. Two of its three sources are what the palette
-/// shows: `prompt` templates and `skill` commands, both of which the host expands when they arrive as a
-/// `prompt`. An `extension` command is the extension's own handler, so it is kept too — it is a `/name` the
-/// user can type — but with no arguments to expand.
+/// pi's entry is `{name, description, source, sourceInfo}`. All three of its sources are commands the user
+/// can type: `extension` (the extension's own handler), `prompt` (a template file) and `skill` (a skill,
+/// listed with a `skill:` prefix in its name). The host expands any of them, so none of them needs a body
+/// here — see [`pi_agent::command::CustomCommand::host_command`], which is the command line the client
+/// sends instead.
 pub(crate) fn commands_from_wire(data: &Value) -> Vec<pi_agent::command::CustomCommand> {
     data.get("commands")
         .and_then(Value::as_array)
@@ -286,20 +299,22 @@ pub(crate) fn commands_from_wire(data: &Value) -> Vec<pi_agent::command::CustomC
                 .iter()
                 .filter_map(|command| {
                     let name = command.get("name").and_then(Value::as_str)?;
+                    let source = command
+                        .get("source")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    // `description` is optional for an extension command, and a blank one draws a blank
+                    // line in the palette, so the source stands in for it.
                     let description = command
                         .get("description")
                         .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    // The body is not on the wire: the host expands a slash command itself, so the client
-                    // only needs the name and the sentence the palette draws.
-                    Some(pi_agent::command::CustomCommand {
-                        name: name.to_string(),
-                        description: description.to_string(),
-                        content: String::new(),
-                        scope: pi_agent::command::CommandScope::User,
-                        accepts_args: true,
-                        argument_hint: None,
-                    })
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or_else(|| source_label(source));
+                    Some(pi_agent::command::CustomCommand::host_command(
+                        name,
+                        description,
+                    ))
                 })
                 .collect()
         })
@@ -454,6 +469,61 @@ mod tests {
         let context = stats.context.expect("context usage");
         assert_eq!(context.tokens, Some(60_000));
         assert_eq!(context.percent, Some(30.0));
+    }
+
+    /// A live `get_commands` answer: one of each source, and the extension row carries no description
+    /// because an extension command's is optional (`@narumitw/pi-btw`'s `/btw` is the one that exposed it).
+    fn commands_payload() -> Value {
+        json!({"commands": [
+            {"name": "btw", "source": "extension", "sourceInfo": {"source": "package"}},
+            {"name": "fix-tests", "description": "Fix failing tests", "source": "prompt"},
+            {"name": "skill:pdf", "description": "Read a PDF", "source": "skill"},
+        ]})
+    }
+
+    #[test]
+    fn every_wire_command_sends_its_command_line_not_an_empty_body() {
+        let commands = commands_from_wire(&commands_payload());
+        assert_eq!(commands.len(), 3, "all three sources are commands the user can type");
+        let btw = commands.iter().find(|c| c.name == "btw").expect("/btw");
+        assert_eq!(btw.render(""), "/btw", "no arguments is the bare command line");
+        assert_eq!(btw.render("why is it dark"), "/btw why is it dark");
+        // A description the host sent survives; the skill's name keeps pi's own prefix, which is what
+        // the host expands.
+        assert_eq!(
+            commands
+                .iter()
+                .find(|c| c.name == "fix-tests")
+                .map(|c| c.description.as_str()),
+            Some("Fix failing tests")
+        );
+        assert!(
+            commands.iter().any(|c| c.name == "skill:pdf"
+                && c.render("single page") == "/skill:pdf single page")
+        );
+    }
+
+    #[test]
+    fn a_wire_command_with_no_description_falls_back_to_its_source() {
+        let commands = commands_from_wire(&json!({"commands": [
+            {"name": "btw", "source": "extension"},
+            {"name": "empty", "description": "  ", "source": "prompt"},
+            {"name": "skill:pdf", "source": "skill"},
+            {"name": "mystery", "source": "something-new"},
+        ]}));
+        let described = |name: &str| {
+            commands
+                .iter()
+                .find(|c| c.name == name)
+                .map(|c| c.description.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(described("btw"), "extension command");
+        assert_eq!(described("empty"), "prompt template");
+        assert_eq!(described("skill:pdf"), "skill");
+        // Nothing to say about a source this build does not know, so the palette falls back to the name
+        // (`CustomCommand::summary`) rather than drawing a blank line.
+        assert_eq!(described("mystery"), "");
     }
 
     #[test]
