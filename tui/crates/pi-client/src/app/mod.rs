@@ -42,7 +42,7 @@ use crate::components::choice_prompt::{ChoiceAction, ChoicePrompt};
 use crate::components::rewind_picker::{RewindPicker, RewindPickerAction};
 use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
-use crate::components::session_picker::{SessionPicker, SessionPickerAction};
+use crate::components::session_picker::{SessionPicker, SessionPickerAction, SessionSource};
 use crate::components::status_bar::{Motion, StatusBar};
 use crate::components::text_prompt::{PromptAction, TextPrompt};
 use crate::components::theme_picker::{ThemePicker, ThemePickerAction};
@@ -831,7 +831,10 @@ impl App {
             }),
             KeyboardOwner::SessionPicker => Some(match self.session_picker.handle_key(key) {
                 SessionPickerAction::Consumed => vec![],
-                SessionPickerAction::Select(id) => vec![Action::SwitchSession(id)],
+                SessionPickerAction::Select(source) => vec![match source {
+            SessionSource::Client(id) => Action::SwitchSession(id),
+            SessionSource::Pi(path) => Action::OpenHostSession(path),
+        }],
                 SessionPickerAction::Close => vec![],
             }),
             KeyboardOwner::Chat => {

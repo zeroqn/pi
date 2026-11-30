@@ -328,6 +328,40 @@ impl Driver {
     }
 }
 
+/// Open a pi session file on a host that is already connected, and answer the conversation it now holds.
+///
+/// `switch_session` replaces the whole session object and answers `{cancelled}` alone, so the conversation
+/// is two further requests. The order is the one [`Driver::connect_within`] uses for a resume — switch, then
+/// the getters — because a tab opened from the picker must land in the shape a `--resume <pi file>` start
+/// does. Resuming a session from the picker costs a switch, not a second twenty-second handshake.
+pub(crate) async fn open_host_session(
+    commands: &UnboundedSender<Outgoing>,
+    path: PathBuf,
+    timeout: Duration,
+) -> Result<HostSession, String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let (request, reply) = Outgoing::ask(Command::SwitchSession { path });
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before the switch".to_string())?;
+    let signal = answer(reply, deadline).await?;
+    if signal.get("cancelled").and_then(Value::as_bool) == Some(true) {
+        return Err("the host refused the switch: an extension vetoed it".to_string());
+    }
+    let mut host = HostSession::default();
+    let (request, reply) = Outgoing::ask(Command::GetState);
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before get_state".to_string())?;
+    host.apply_state(&answer(reply, deadline).await?);
+    let (request, reply) = Outgoing::ask(Command::GetMessages);
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before get_messages".to_string())?;
+    host.apply_messages(&answer(reply, deadline).await?);
+    Ok(host)
+}
+
 /// Read-modify-write the shared session.
 fn update(session: &state::SharedSession, apply: impl Fn(&mut HostSession)) {
     session.rcu(|current| {

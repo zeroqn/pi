@@ -5,13 +5,14 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::app::tasks::{TaskClock, TaskOutcome};
-use crate::components::session_picker::{SessionRow, epoch_now};
+use crate::components::session_picker::{epoch_now, merge_rows};
 use crate::chat::{Chat, DONE_TEXT, history_to_display};
 use crate::components::rewind_picker::{RewindEntry, drops_receipt};
 use crate::components::Action;
 use crate::components::extension_widgets::ExtensionWidgets;
 use pi_providers::{Model, RequestOptions, TokenUsage, estimate_message_tokens};
 use pi_storage::id::MakiId;
+use pi_storage::pi_sessions;
 use pi_storage::sessions::{
     SESSIONS_DIR, SessionClaim, SessionMeta, StoredMode, StoredSubagent, first_user_text_head, jsonl_path,
     scan_sessions, title_from,
@@ -534,12 +535,13 @@ impl App {
         self.input_box.buffer.move_to_end();
     }
 
-    /// `/resume` and `Ctrl-P`: one row per session this client wrote, newest first.
+    /// `/resume` and `Ctrl-P`: one row per session, newest first — the files this client wrote, and pi's
+    /// own store for this directory, which is what `pi -r` draws.
     ///
-    /// The list exists because pi has no session *list* on the wire: `switch_session` takes a path, and
-    /// the files the client wrote are the sessions it can offer (`results/wire-storage-models.md` §5.6).
-    /// A row costs one file read — the header and the trailing meta record — so a list of a hundred
-    /// sessions is a hundred small reads, not a hundred transcripts.
+    /// The list exists because pi has no session *list* on the wire: `switch_session` takes a path, so a
+    /// client lists files it can read (`results/wire-storage-models.md` §5.6). A client row costs one file
+    /// read — the header and the trailing meta record — and a pi row costs two bounded windows of one, so a
+    /// list of a hundred sessions is not a hundred transcripts.
     pub(crate) fn open_session_picker(&mut self) {
         let dir = match self.storage.ensure_subdir(SESSIONS_DIR) {
             Ok(dir) => dir,
@@ -548,35 +550,38 @@ impl App {
                 return;
             }
         };
-        let summaries = match scan_sessions(&dir) {
+        let mut summaries = match scan_sessions(&dir) {
             Ok(summaries) => summaries,
             Err(error) => {
                 self.flash(format!("cannot list sessions: {error}"));
                 return;
             }
         };
-        if summaries.is_empty() {
+        for summary in &mut summaries {
+            // A file written before anything named it still carries the default in its header, so a
+            // picker of such files would read "New session" for every row. The prompt that would have
+            // named it is the first record after the header, so one bounded head read recovers it.
+            if summary.title == title_from(None) {
+                let path = jsonl_path(&dir, summary.id);
+                if let Some(text) = first_user_text_head(&path, FIRST_PROMPT_HEAD) {
+                    summary.title = title_from(Some(&text));
+                }
+            }
+        }
+        // pi's store for this working directory, read-only: a session a `pi` process wrote has no client
+        // row, and it is exactly what `pi -r` would have offered.
+        let pi = std::env::current_dir()
+            .ok()
+            .and_then(|cwd| pi_sessions::session_dir_for(&cwd))
+            .and_then(|dir| pi_sessions::scan(&dir).ok())
+            .unwrap_or_default();
+        let now = epoch_now();
+        let host = self.state.host_session.as_deref().map(std::path::Path::new);
+        let rows = merge_rows(summaries, pi, self.state.session.id, host, now);
+        if rows.is_empty() {
             self.flash(NO_SESSIONS_MSG.into());
             return;
         }
-        let now = epoch_now();
-        let current = self.state.session.id;
-        let rows = summaries
-            .into_iter()
-            .map(|mut summary| {
-                // A file written before anything named it still carries the default in its header, so a
-                // picker of such files would read "New session" for every row. The prompt that would have
-                // named it is the first record after the header, so one bounded head read recovers it.
-                if summary.title == title_from(None) {
-                    let path = jsonl_path(&dir, summary.id);
-                    if let Some(text) = first_user_text_head(&path, FIRST_PROMPT_HEAD) {
-                        summary.title = title_from(Some(&text));
-                    }
-                }
-                let current = summary.id == current;
-                SessionRow::new(summary, now, current)
-            })
-            .collect();
         self.session_picker.open(rows);
     }
 

@@ -4,9 +4,10 @@
 //! This crate is not a leftover of maki's plugin runtime: pi's RPC has no
 //! session list (`switch_session` takes a `sessionPath`, and there is no
 //! `get_sessions`), so the sessions the picker offers are the files the client
-//! wrote itself. Session paths, the single-writer claim on one, the meta record
-//! every session carries, the per-project input history, the last model and
-//! theme, the trusted-folder vocabulary and the plans directory are all the
+//! wrote itself — plus pi's own store, which [`pi_sessions`] reads for the rows a
+//! `pi` process wrote. Session paths, the single-writer claim on one, the meta
+//! record every session carries, the per-project input history, the last model
+//! and theme, the trusted-folder vocabulary and the plans directory are all the
 //! client's own storage layer, and every one of them has a caller.
 //!
 //! What is deliberately absent, because maki's agent runtime is: the auth store,
@@ -19,6 +20,7 @@ pub mod lock;
 pub mod log;
 pub mod model;
 pub mod paths;
+pub mod pi_sessions;
 pub mod plans;
 pub mod sessions;
 pub mod theme;

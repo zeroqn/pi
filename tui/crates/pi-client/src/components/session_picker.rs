@@ -1,14 +1,21 @@
-//! The session picker: one row per session this client wrote, filtered as the user types.
+//! The session picker: one row per session, filtered as the user types.
 //!
-//! pi's RPC has no session *list* — `switch_session` takes a path — so the rows come from
-//! `pi_storage::sessions::scan_sessions` over the client's own session directory, newest first. That is
-//! the documented approach (`results/wire-storage-models.md` §5.6), not a workaround, and it is why the
-//! client keeps a session file of its own at all.
+//! pi's RPC has no session *list* — `switch_session` takes a path — so the rows come from two scans, both
+//! newest first: `pi_storage::sessions::scan_sessions` over the client's own directory, and
+//! `pi_storage::pi_sessions::scan` over pi's store for this working directory, which is what `pi -r` draws
+//! (`results/wire-storage-models.md` §5.6).
+//!
+//! A conversation the client has rendered has a file in both stores, and it is one row: the client's,
+//! because that one carries the transcript, the costs, the subagent tabs and the draft, and its
+//! `host_session` names the pi file to hide.
 //!
 //! A row is `title · age · cwd`: what the header record carries and nothing that needs a transcript read
-//! to draw. Selecting one hands its id to the event loop, which opens the file and tells the host to
-//! switch to the session file that tab mirrors.
+//! to draw. Selecting a client row hands its id to the event loop, which opens the file and tells the host
+//! to switch to the session file that tab mirrors; selecting a pi row hands over its path, and the host is
+//! the one that reads it.
 
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::KeyEvent;
@@ -19,6 +26,7 @@ use crate::components::Overlay;
 use crate::components::list_picker::{ListPicker, PickerAction, PickerItem};
 use crate::repaint::Cadence;
 use pi_storage::id::MakiId;
+use pi_storage::pi_sessions::PiSession;
 use pi_storage::sessions::{SessionSummary, title_from};
 
 const TITLE: &str = " Sessions ";
@@ -26,13 +34,22 @@ const TITLE: &str = " Sessions ";
 /// search field is the way through it.
 const MAX_VISIBLE: u16 = 16;
 
+/// Which store a row's file belongs to, and how the event loop opens it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionSource {
+    /// A file this client wrote: its own transcript, plus the pi file its record names.
+    Client(MakiId),
+    /// pi's own session file, which this client never saw: the host is the only witness.
+    Pi(PathBuf),
+}
+
 /// One session as a picker row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
-    pub id: MakiId,
+    pub source: SessionSource,
     pub title: String,
     pub cwd: String,
-    /// Epoch seconds, from the file's meta record.
+    /// Epoch seconds: the file's meta record, or the file's mtime for pi's.
     pub updated_at: u64,
     /// The session this tab already has open: accented rather than hidden, so the list still reads in
     /// time order and `Enter` on it is a no-op instead of a reload.
@@ -46,13 +63,63 @@ impl SessionRow {
     pub fn new(summary: SessionSummary, now: u64, current: bool) -> Self {
         Self {
             age: age_of(summary.updated_at, now),
-            id: summary.id,
+            source: SessionSource::Client(summary.id),
             title: title_of(summary.title),
             cwd: summary.cwd,
             updated_at: summary.updated_at,
             current,
         }
     }
+
+    /// A row for pi's own file. The client's title rules still apply, so a session nothing named reads
+    /// `(untitled)` here as well.
+    pub fn from_pi(session: PiSession, now: u64, current: bool) -> Self {
+        Self {
+            age: age_of(session.updated_at, now),
+            source: SessionSource::Pi(session.path),
+            title: title_of(session.title),
+            cwd: session.cwd,
+            updated_at: session.updated_at,
+            current,
+        }
+    }
+}
+
+/// The two scans as one list, newest first.
+///
+/// A pi row whose file is the `host_session` of a client row is dropped: that conversation is already in
+/// the list, under the row that can draw its transcript. `current_host` is the pi file the focused tab is
+/// on, so a tab resumed straight from pi's store still accents its own row. Ties keep the client's rows
+/// first, because the sort is stable and they are pushed first.
+pub fn merge_rows(
+    client: Vec<SessionSummary>,
+    pi: Vec<PiSession>,
+    current: MakiId,
+    current_host: Option<&Path>,
+    now: u64,
+) -> Vec<SessionRow> {
+    let mirrored: BTreeSet<PathBuf> = client
+        .iter()
+        .filter_map(|summary| summary.host_session.as_deref())
+        .map(PathBuf::from)
+        .collect();
+    let mut rows: Vec<SessionRow> = client
+        .into_iter()
+        .map(|summary| {
+            let current = summary.id == current;
+            SessionRow::new(summary, now, current)
+        })
+        .collect();
+    rows.extend(
+        pi.into_iter()
+            .filter(|session| !mirrored.contains(&session.path))
+            .map(|session| {
+                let current = current_host == Some(session.path.as_path());
+                SessionRow::from_pi(session, now, current)
+            }),
+    );
+    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    rows
 }
 
 impl PickerItem for SessionRow {
@@ -107,7 +174,7 @@ pub fn epoch_now() -> u64 {
 
 pub enum SessionPickerAction {
     Consumed,
-    Select(MakiId),
+    Select(SessionSource),
     Close,
 }
 
@@ -139,7 +206,7 @@ impl SessionPicker {
     pub fn handle_key(&mut self, key: KeyEvent) -> SessionPickerAction {
         match self.picker.handle_key(key) {
             PickerAction::Consumed | PickerAction::Toggle(..) => SessionPickerAction::Consumed,
-            PickerAction::Select(row) => SessionPickerAction::Select(row.id),
+            PickerAction::Select(row) => SessionPickerAction::Select(row.source),
             PickerAction::Close => SessionPickerAction::Close,
         }
     }
@@ -190,12 +257,31 @@ mod tests {
 
     fn row(tail: u32, title: &str, cwd: &str, age: u64) -> SessionRow {
         SessionRow {
-            id: id(tail),
+            source: SessionSource::Client(id(tail)),
             title: title_of(title.to_string()),
             cwd: cwd.to_string(),
             updated_at: NOW - age,
             current: false,
             age: age_of(NOW - age, NOW),
+        }
+    }
+
+    fn summary(tail: u32, title: &str, age: u64, host_session: Option<&str>) -> SessionSummary {
+        SessionSummary {
+            id: id(tail),
+            title: title.to_string(),
+            cwd: "/workspace/pi".to_string(),
+            updated_at: NOW - age,
+            host_session: host_session.map(str::to_string),
+        }
+    }
+
+    fn pi(path: &str, title: &str, age: u64) -> PiSession {
+        PiSession {
+            path: PathBuf::from(path),
+            cwd: "/workspace/pi".to_string(),
+            title: title.to_string(),
+            updated_at: NOW - age,
         }
     }
 
@@ -247,7 +333,9 @@ mod tests {
             picker.handle_key(key(KeyCode::Char(ch)));
         }
         let action = picker.handle_key(key(KeyCode::Enter));
-        assert!(matches!(action, SessionPickerAction::Select(selected) if selected == id(8)));
+        assert!(
+            matches!(action, SessionPickerAction::Select(selected) if selected == SessionSource::Client(id(8)))
+        );
         assert!(!picker.is_open(), "a pick closes the list");
     }
 
@@ -256,7 +344,9 @@ mod tests {
         let mut picker = SessionPicker::new();
         picker.open(rows());
         let action = picker.handle_key(key(KeyCode::Enter));
-        assert!(matches!(action, SessionPickerAction::Select(selected) if selected == id(9)));
+        assert!(
+            matches!(action, SessionPickerAction::Select(selected) if selected == SessionSource::Client(id(9)))
+        );
     }
 
     #[test_case(key(KeyCode::Esc) ; "escape")]
@@ -267,5 +357,40 @@ mod tests {
         picker.handle_key(key(KeyCode::Down));
         assert!(matches!(picker.handle_key(cancel), SessionPickerAction::Close));
         assert!(!picker.is_open());
+    }
+
+    /// The merge: pi's rows join the client's by age, the twin of a client row is dropped, and the tab's
+    /// own pi file is accented even when no client row mirrors it.
+    #[test]
+    fn pi_rows_join_the_list_and_a_client_row_hides_its_twin() {
+        let client = vec![
+            summary(9, "the merged picker", 30, Some("/pi/twin.jsonl")),
+            summary(8, "older work", 7_200, None),
+        ];
+        let pi = vec![
+            // The twin of row 9: hidden, because that conversation is already in the list.
+            pi("/pi/twin.jsonl", "the merged picker", 20),
+            // Newest of all, and the file this tab is on: shown, accented.
+            pi("/pi/current.jsonl", "resumed from pi", 5),
+            // Older than both client rows.
+            pi("/pi/ancient.jsonl", "ancient", 900_000),
+        ];
+        let rows = merge_rows(client, pi, id(8), Some(Path::new("/pi/current.jsonl")), NOW);
+        let labels: Vec<&str> = rows.iter().map(|row| row.label()).collect();
+        assert_eq!(
+            labels,
+            vec!["resumed from pi", "the merged picker", "older work", "ancient"]
+        );
+        assert!(rows[0].is_highlighted(), "the tab's own pi file");
+        assert!(matches!(&rows[1].source, SessionSource::Client(id) if *id == self::id(9)));
+
+        // A pi row survives the picker and names its path, which is what the event loop opens.
+        let mut picker = SessionPicker::new();
+        picker.open(rows);
+        let action = picker.handle_key(key(KeyCode::Enter));
+        assert!(matches!(
+            action,
+            SessionPickerAction::Select(SessionSource::Pi(path)) if path == Path::new("/pi/current.jsonl")
+        ));
     }
 }

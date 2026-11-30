@@ -355,6 +355,13 @@ impl Focus {
     }
 }
 
+/// What a background task answers the event loop with: a client session it read from disk, or a pi
+/// session a live host opened.
+enum Adopted {
+    Client(MakiId, Result<OpenSession, String>),
+    Host(std::path::PathBuf, Result<crate::driver::state::HostSession, String>),
+}
+
 struct SessionRuntime {
     app: App,
     handles: AgentHandles,
@@ -478,10 +485,10 @@ pub(crate) struct EventLoop<'t> {
     ctx: SpawnCtx,
     input: InputReader,
     warn_rx: UnboundedReceiver<String>,
-    /// Opening a session reads and parses its file, which is CPU work on the size of the transcript: the
-    /// picker's `Enter` starts it, the answer comes back here.
-    adopt_tx: UnboundedSender<(MakiId, Result<OpenSession, String>)>,
-    adopt_rx: UnboundedReceiver<(MakiId, Result<OpenSession, String>)>,
+    /// Opening a session reads and parses its file, which is CPU work on the size of the transcript, or asks
+    /// a live host to open it: the picker's `Enter` starts it, the answer comes back here.
+    adopt_tx: UnboundedSender<Adopted>,
+    adopt_rx: UnboundedReceiver<Adopted>,
     /// Writes to sessions no tab has open, which shutdown waits for like it
     /// waits for the storage writer.
     stored_writes: TaskTracker,
@@ -507,7 +514,7 @@ enum Wake {
     Shell(usize, ShellEvent),
     Warn(String),
     /// A session the user picked, loaded off the render thread.
-    Adopt(MakiId, Result<OpenSession, String>),
+    Adopt(Adopted),
     /// The background connection finished, or failed. Adopted onto the focused tab.
     Connect(ConnectResult),
 }
@@ -600,7 +607,7 @@ impl<'t> EventLoop<'t> {
         // handle to one, so there is no `mcp::start` here and no process group to kill at exit.
 
         let (warn_tx, warn_rx) = unbounded_channel::<String>();
-        let (adopt_tx, adopt_rx) = unbounded_channel::<(MakiId, Result<OpenSession, String>)>();
+        let (adopt_tx, adopt_rx) = unbounded_channel::<Adopted>();
         let storage_writer = Arc::new(StorageWriter::new(storage.clone(), warn_tx.clone()));
 
         let notifier = terminal::TerminalNotifier::new(ui_config.notifications).await;
@@ -791,7 +798,7 @@ impl<'t> EventLoop<'t> {
             event = self.input.next() => event.map_or(Wake::InputGone, Wake::Input),
             () = decor_worker::wakes().woken() => Wake::Decor,
             Some(warning) = self.warn_rx.recv() => Wake::Warn(warning),
-            Some((id, outcome)) = self.adopt_rx.recv() => Wake::Adopt(id, outcome),
+            Some(adopted) = self.adopt_rx.recv() => Wake::Adopt(adopted),
             answer = connect::next_answer(&mut self.connecting) => Wake::Connect(answer),
             wake = session_wake(&mut self.sessions) => wake,
         }
@@ -805,7 +812,8 @@ impl<'t> EventLoop<'t> {
             Wake::Agent(i, envelope) => self.handle_agent(i, envelope),
             Wake::Shell(i, event) => self.sessions[i].app.handle_shell_event(event),
             Wake::Warn(warning) => self.focused_app().flash(warning),
-            Wake::Adopt(id, outcome) => self.adopt_session(id, outcome),
+            Wake::Adopt(Adopted::Client(id, outcome)) => self.adopt_session(id, outcome),
+            Wake::Adopt(Adopted::Host(path, outcome)) => self.adopt_host_session(path, outcome),
             Wake::Connect(answer) => self.adopt_connection(answer),
         }
         Ok(())
@@ -1251,8 +1259,88 @@ impl<'t> EventLoop<'t> {
             let outcome = OpenSession::load_async(id, storage)
                 .await
                 .map_err(|error| error.to_string());
-            let _ = adopt.send((id, outcome));
+            let _ = adopt.send(Adopted::Client(id, outcome));
         });
+    }
+
+    /// The picker's pick from pi's own store. The tab has no transcript of this conversation, so it starts
+    /// empty and the host is the one that opens the file: `switch_session` first, then the conversation it
+    /// answers with (`driver::open_host_session`). A tab already on that file is focused instead, which is
+    /// what makes `Enter` on its own row a no-op rather than a reload.
+    fn open_host_session(&mut self, path: std::path::PathBuf) {
+        let mirroring = |rt: &SessionRuntime| {
+            rt.host_file_seen.as_deref() == Some(path.as_path())
+                || rt.app.state.host_session.as_deref() == path.to_str()
+        };
+        if let Some(i) = self.sessions.iter().position(mirroring) {
+            self.set_focused(i);
+            self.sessions[i].app.flash(ALREADY_OPEN_MSG.into());
+            return;
+        }
+        let Some(commands) = self.sessions[self.focused].commands.clone() else {
+            self.focused_app().flash(NO_HOST_MSG.into());
+            return;
+        };
+        let adopt = self.adopt_tx.clone();
+        tokio::spawn(async move {
+            let outcome =
+                crate::driver::open_host_session(&commands, path.clone(), crate::driver::HANDSHAKE_TIMEOUT)
+                    .await;
+            let _ = adopt.send(Adopted::Host(path, outcome));
+        });
+    }
+
+    /// The pi session a host opened for the picker. The tab becomes a client session with no transcript of
+    /// its own — the conversation is pi's — so it is built the way a `--resume <pi file>` start builds one:
+    /// a fresh tab, the host's name, and the host's messages rendered by the one function that draws them.
+    fn adopt_host_session(
+        &mut self,
+        path: std::path::PathBuf,
+        outcome: Result<crate::driver::state::HostSession, String>,
+    ) {
+        let host = match outcome {
+            Ok(host) => host,
+            Err(error) => {
+                self.focused_app()
+                    .flash(format!("cannot open {}: {error}", path.display()));
+                return;
+            }
+        };
+        let idx = self.focused;
+        // The catalogue's copy of the model when it lists one: the host's own answer carries the wire's
+        // pricing, and the picker's footer reads the same rows every other tab does.
+        let model = host
+            .model
+            .as_ref()
+            .and_then(|model| {
+                self.ctx
+                    .available_models
+                    .load()
+                    .as_ref()
+                    .and_then(|list| list.find(&model.spec()).cloned())
+            })
+            .or_else(|| host.model.clone())
+            .unwrap_or_else(|| self.sessions[idx].app.state.model.clone());
+        let cwd = std::env::current_dir()
+            .map(|cwd| cwd.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let open = OpenSession::fresh(&model.spec(), &cwd, &self.ctx.storage);
+        let rt = &mut self.sessions[idx];
+        rt.notifications.reset();
+        rt.title_pushed = false;
+        rt.app.apply_loaded_session(open, &model);
+        // The pointer is written now rather than left to the next checkpoint: the file moved under the tab
+        // when the switch landed, and a checkpoint before that would record the one it left.
+        rt.app.state.host_session = Some(path.to_string_lossy().into_owned());
+        rt.host_file_seen = Some(path);
+        rt.app.adopt_host_history(&host.messages);
+        // The host's name when it has one; otherwise the prompt that would have named the session, which is
+        // in the conversation the tab just took. A tab left on "New session" writes that default to the
+        // picker's next row, and the pi row whose title it stood for is the one this tab hides.
+        match host.name.clone() {
+            Some(name) => rt.app.state.session_mut().set_title(name),
+            None => rt.app.state.session_mut().update_title_if_default(None),
+        }
     }
 
     /// The picked session arrived. The tab takes it through [`App::apply_loaded_session`] — the same path
@@ -1338,8 +1426,9 @@ impl<'t> EventLoop<'t> {
                     // the one on screen.
                     if pending.seeds() && rt.app.state.session.messages().is_empty() {
                         rt.app.adopt_host_history(&info.messages);
-                        if let Some(name) = info.session.name.clone() {
-                            rt.app.state.session_mut().set_title(name);
+                        match info.session.name.clone() {
+                            Some(name) => rt.app.state.session_mut().set_title(name),
+                            None => rt.app.state.session_mut().update_title_if_default(None),
                         }
                     }
                     rt.app.set_commands(Arc::clone(&commands));
@@ -1433,6 +1522,8 @@ impl<'t> EventLoop<'t> {
             // `/resume`'s pick: the tab takes that session, and the host follows it to the pi file the
             // session records. Loading reads the whole file, so it happens off this thread.
             Action::SwitchSession(id) => self.open_session(id),
+            // `/resume`'s other pick: pi's own file, which only the host can read.
+            Action::OpenHostSession(path) => self.open_host_session(path),
             // `/new`: the client has already blanked the tab; pi replaces its session object in step.
             Action::NewSession => self.send_command(idx, Command::NewSession),
             Action::ChangeModel(spec) => self.change_model(spec),

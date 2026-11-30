@@ -311,8 +311,12 @@ pub enum Action {
     UnassignTier(String, ModelTier),
     /// `/compact`: the host rewrites its own history, so the request is a `compact` command.
     Compact(Option<String>),
-    /// A session the user picked: the tab opens that file and the host is told to follow it.
+    /// A session the user picked from this client's own store: the tab opens that file and the host is
+    /// told to follow it.
     SwitchSession(pi_storage::id::MakiId),
+    /// A session the user picked from pi's store: nothing of it is on disk here, so the host opens the file
+    /// and the tab is built from the conversation it then holds.
+    OpenHostSession(PathBuf),
     /// `/new`: the host starts an empty session, so the tab and its conversation stay in step.
     NewSession,
     OpenEditor(PathBuf),

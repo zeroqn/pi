@@ -1414,6 +1414,10 @@ pub struct SessionSummary {
     pub title: String,
     pub cwd: String,
     pub updated_at: u64,
+    /// The pi session this one mirrors, when its record names one. A session with
+    /// a file in both stores is one row in the picker, and this is how the row
+    /// that carries the transcript hides the twin pi wrote.
+    pub host_session: Option<String>,
 }
 
 /// A session file taken apart into the pieces the log writes. The messages are
@@ -1613,6 +1617,7 @@ fn summary_of(path: &Path) -> Option<SessionSummary> {
         title: loaded.meta.title,
         cwd: loaded.header.cwd,
         updated_at: loaded.meta.updated_at,
+        host_session: loaded.meta.meta.host_session,
     })
 }
 
