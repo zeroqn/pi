@@ -260,7 +260,7 @@ impl fmt::Display for PromptCommand<'_> {
     }
 }
 
-/// The user's own command files, lower priority last: `~/.config/pi/commands`
+/// The user's own command files, lower priority last: `<agent-dir>/rpi/commands`
 /// and `~/.claude/commands` first, then each `.maki/commands` and
 /// `.claude/commands` from the project root down to `cwd`, so the nearest
 /// project file wins. The host's own commands come from `get_commands` over

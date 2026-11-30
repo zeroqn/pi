@@ -10,6 +10,11 @@
 //! macOS follows the same XDG layout instead of `~/Library/...`: the client's
 //! only macOS-specific code is stderr muting, and one layout for every unix is
 //! one fewer thing to get wrong.
+//!
+//! The one exception is [`config_dir`]: the client's own settings, themes and
+//! commands live under pi's agent directory, in `rpi/`, so a machine that runs
+//! both clients keeps one tree of user files (`~/.pi/agent`) instead of a second
+//! XDG one. `$PI_CODING_AGENT_DIR` moves that tree, as it does for pi.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -17,18 +22,17 @@ use std::path::{Component, Path, PathBuf};
 use crate::StateDir;
 
 const APP_NAME: &str = "pi";
+const CLIENT_DIR: &str = "rpi";
 const PROJECTS_DIR: &str = "projects";
 pub(crate) const GIT_MARKER: &str = ".git";
 const UNNAMED_PROJECT: &str = "root";
 const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
-const XDG_CONFIG_HOME: &str = "XDG_CONFIG_HOME";
 const XDG_STATE_HOME: &str = "XDG_STATE_HOME";
 
 /// Every base directory one process resolves to. Separate from the accessors so
 /// the relative-to-home fallbacks are decided in one place.
 struct Dirs {
-    config: PathBuf,
     state: PathBuf,
     logs: PathBuf,
 }
@@ -155,9 +159,6 @@ fn dirs() -> Option<Dirs> {
             .map(|parent| parent.join("logs").join(APP_NAME))
             .unwrap_or_else(|| state_base.join(APP_NAME));
         Some(Dirs {
-            config: xdg(XDG_CONFIG_HOME)
-                .unwrap_or_else(|| home.join(".config"))
-                .join(APP_NAME),
             state: state_base.join(APP_NAME),
             logs,
         })
@@ -166,11 +167,9 @@ fn dirs() -> Option<Dirs> {
     {
         let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-        let config = roaming.clone()?;
         let data = roaming?;
         let local = local.unwrap_or_else(|| data.clone());
         Some(Dirs {
-            config: config.join(APP_NAME),
             state: local.join(APP_NAME),
             logs: local.join(APP_NAME).join("logs"),
         })
@@ -189,9 +188,15 @@ fn ensure(path: &Path) -> Result<PathBuf, std::io::Error> {
     Ok(path.to_path_buf())
 }
 
+/// rpi's own directory: `<agent-dir>/rpi`, holding `config.toml`, `themes/` and `commands/`. Beside
+/// pi's `settings.json` and `sessions/` rather than in a config tree of its own, so one directory is
+/// the whole of a machine's user-side setup. The agent directory is [`pi_sessions::agent_dir`]'s: the
+/// picker already resolves it, and `$PI_CODING_AGENT_DIR` has to mean the same thing in both.
 pub fn config_dir() -> Result<PathBuf, std::io::Error> {
-    let dirs = dirs().ok_or_else(err)?;
-    ensure(&dirs.config)
+    let dir = crate::pi_sessions::agent_dir()
+        .ok_or_else(err)?
+        .join(CLIENT_DIR);
+    ensure(&dir)
 }
 
 pub fn state_dir() -> Result<PathBuf, std::io::Error> {
