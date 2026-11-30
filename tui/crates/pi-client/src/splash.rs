@@ -285,7 +285,7 @@ impl Splash {
             let frac = idx as f32 / FIELD_CHAR_MAX;
             (
                 FIELD_SYMS[idx],
-                field_style(accent, theme.background, muted, frac),
+                field_style(accent, muted, frac),
             )
         });
 
@@ -392,9 +392,6 @@ impl Splash {
         top_y: u16,
         accent: Color,
     ) {
-        let theme = theme::current();
-        let bg = theme.background;
-
         let logo_x = area.x + (area.width.saturating_sub(LOGO.len() as u16)) / 2;
         let alpha =
             LOGO_ALPHA * ease_out_cubic(((t - LOGO_DELAY) / LOGO_RAMP).clamp(0.0, 1.0)) * fade;
@@ -402,7 +399,7 @@ impl Splash {
             Color::Rgb(r, g, b) => Color::Rgb(r, g, b.saturating_add(LOGO_BLUE_LIFT)),
             symbolic => symbolic,
         };
-        let style = faded_style(lifted, bg, alpha).add_modifier(Modifier::BOLD);
+        let style = faded_style(lifted, alpha).add_modifier(Modifier::BOLD);
 
         for (col, ch) in LOGO.chars().enumerate() {
             let x = logo_x + col as u16;
@@ -421,7 +418,6 @@ impl Splash {
         }
 
         let theme = theme::current();
-        let bg = theme.background;
 
         let total_width: u16 = HELP_SEGMENTS.iter().map(|(s, _)| s.len() as u16).sum();
         let x_start = area.x + area.width.saturating_sub(total_width) / 2;
@@ -434,7 +430,7 @@ impl Splash {
                 } else {
                     (theme.foreground, MUTED_ALPHA)
                 };
-                (text, faded_style(target, bg, alpha * fade))
+                (text, faded_style(target, alpha * fade))
             })
             .collect();
 
@@ -456,7 +452,6 @@ impl Splash {
             return;
         };
         let theme = theme::current();
-        let bg = theme.background;
         let tip_fg = theme.todo_in_progress.fg.unwrap_or(Color::Yellow);
 
         let total_width = (5 + label.len() + 1 + desc.len()) as u16;
@@ -465,11 +460,11 @@ impl Splash {
         let segments: &[(&str, Style)] = &[
             (
                 "tip: ",
-                faded_style(tip_fg, bg, ACCENT_ALPHA * fade).add_modifier(Modifier::BOLD),
+                faded_style(tip_fg, ACCENT_ALPHA * fade).add_modifier(Modifier::BOLD),
             ),
-            (label, faded_style(accent, bg, ACCENT_ALPHA * fade)),
+            (label, faded_style(accent, ACCENT_ALPHA * fade)),
             (" ", Style::default()),
-            (desc, faded_style(theme.foreground, bg, MUTED_ALPHA * fade)),
+            (desc, faded_style(theme.foreground, MUTED_ALPHA * fade)),
         ];
 
         render_segments(area, buf, tip_y, x_start, segments);
@@ -485,12 +480,11 @@ fn render_version(area: Rect, buf: &mut Buffer, fade: f32, y: u16, new_version: 
         return;
     }
     let theme = theme::current();
-    let bg = theme.background;
     let text = match new_version {
         Some(v) => format!("v{}{UPDATE_HINT}{v}", update::CURRENT),
         None => format!("v{}", update::CURRENT),
     };
-    let style = faded_style(theme.foreground, bg, VERSION_ALPHA * fade);
+    let style = faded_style(theme.foreground, VERSION_ALPHA * fade);
     let x_start = area.x + area.width.saturating_sub(text.chars().count() as u16 + 1);
     render_segments(area, buf, y, x_start, &[(&text, style)]);
 }
@@ -507,14 +501,30 @@ fn render_centered_faded(
         return;
     }
     let theme = theme::current();
-    let bg = theme.background;
-    let style = faded_style(theme.foreground, bg, intensity * fade);
+    let style = faded_style(theme.foreground, intensity * fade);
     let x_start = area.x + area.width.saturating_sub(text.chars().count() as u16) / 2;
     render_segments(area, buf, y, x_start, &[(text, style)]);
 }
 
 /// A palette color cannot blend, so use the muted color and no DIM.
-fn field_style(accent: Color, bg: Color, muted: Color, frac: f32) -> Style {
+/// What a splash cell is painted with: the window's own background, which is `Color::Reset` when the
+/// terminal's shows through (`[ui] background = auto`, the default).
+fn paint_bg() -> Color {
+    theme::background()
+}
+
+/// What a fade blends *toward*. Blending needs numbers, and `Color::Reset` has none, so a transparent
+/// window fades toward the theme's own background as a nominal backdrop — the text still fades in, it
+/// simply paints no rectangle of its own to fade into.
+fn blend_bg(paint: Color) -> Color {
+    match paint {
+        Color::Reset => theme::current().background,
+        named => named,
+    }
+}
+
+fn field_style(accent: Color, muted: Color, frac: f32) -> Style {
+    let bg = blend_bg(paint_bg());
     let (Color::Rgb(ac_r, ac_g, ac_b), Color::Rgb(bg_r, bg_g, bg_b)) = (accent, bg) else {
         return Style::new().fg(muted);
     };
@@ -529,9 +539,13 @@ fn field_style(accent: Color, bg: Color, muted: Color, frac: f32) -> Style {
 /// Fading means blending toward the background, which needs both ends as
 /// numbers. A palette color has no value to blend, so it is drawn flat instead
 /// of being resolved to a guess at what the terminal would have shown.
-fn faded_style(fg: Color, bg: Color, alpha: f32) -> Style {
-    let style = Style::new().bg(bg);
-    match (fg, bg) {
+fn faded_style(fg: Color, alpha: f32) -> Style {
+    let paint = paint_bg();
+    let style = match paint {
+        Color::Reset => Style::new(),
+        named => Style::new().bg(named),
+    };
+    match (fg, blend_bg(paint)) {
         (Color::Rgb(fr, fg_, fb), Color::Rgb(br, bg_, bb)) => style.fg(Color::Rgb(
             lerp_u8(br, fr, alpha),
             lerp_u8(bg_, fg_, alpha),

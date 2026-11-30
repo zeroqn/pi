@@ -161,7 +161,7 @@ impl TrustCard {
             .border_style(theme.panel_border)
             .title(TITLE)
             .title_style(theme.panel_title)
-            .style(Style::new().bg(theme.background));
+            .style(Style::new().bg(theme::background()));
         let inner = block.inner(area);
         frame.render_widget(block, area);
         frame.render_widget(
