@@ -14,6 +14,7 @@ two are forks.
 | [`zvec-grep`](packages/zvec-grep) | `zvec_grep_search`/`zvec_grep_rg` host functions for the kernel, plus the `/zg-*` index commands. |
 | [`fff-search`](packages/fff-search) | [FFF](https://github.com/dmtrKovalenko/fff)'s index behind a cell's `grep`/`find`, when a cell asks for it (`fuzzy=True`). |
 | [`advisor`](packages/advisor) | `advisor()` in a cell: escalate to a stronger reviewer model, ported from rpiv-advisor. `/advisor` picks the model. |
+| [`btw`](packages/btw) | `btw(question)` in a cell: this session's side thread, ported from @narumitw/pi-btw. Nothing it says enters the main conversation. |
 | [`ask-user-question`](packages/ask-user-question) | `ask_user_question()` in a cell: the questionnaire, ported from rpiv-ask-user-question. Root sessions only. |
 | [`tool-bridge`](packages/tool-bridge) | Another extension's published pi tools, callable from inside a cell as `await tool(...)`. |
 | [`readonly-mode`](packages/readonly-mode) | Query-only mode: removes writer tools, gates bash, injects a prompt. |
@@ -23,7 +24,7 @@ two are forks.
 
 Thirteen of them compose into one code-mode runtime. `code-mode` owns the kernel and the `python` tool, and
 `host-bridge` is the composition root — the one client of code-mode's registry, and what asks each
-contributor for a session. `rlm`, `skill-bridge`, `tool-bridge`, `web-access`, `zvec-grep`, `advisor`,
+contributor for a session. `rlm`, `skill-bridge`, `tool-bridge`, `web-access`, `zvec-grep`, `advisor`, `btw`,
 `ask-user-question` and `fff-search` register with it, a contract rather than an import, and each *contributes* the host
 functions, prelude lines and sentences it is responsible for; `readonly-mode` registers to contribute the
 policy that governs a cell; `rsi` reaches the same client only to hold a kernel handle, and contributes

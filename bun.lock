@@ -36,6 +36,21 @@
         "@earendil-works/pi-tui": "*",
       },
     },
+    "packages/btw": {
+      "name": "pi-btw",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.5.0",
+        "@types/bun": "^1.4.2",
+        "@types/node": "^24.0.0",
+        "typescript": "^5.8.0",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-ai": "*",
+        "@earendil-works/pi-coding-agent": "*",
+        "@earendil-works/pi-tui": "*",
+      },
+    },
     "packages/code-mode": {
       "name": "pi-code-mode",
       "version": "0.0.1",
@@ -628,6 +643,8 @@
     "pi-advisor": ["pi-advisor@workspace:packages/advisor"],
 
     "pi-ask-user-question": ["pi-ask-user-question@workspace:packages/ask-user-question"],
+
+    "pi-btw": ["pi-btw@workspace:packages/btw"],
 
     "pi-code-mode": ["pi-code-mode@workspace:packages/code-mode"],
 

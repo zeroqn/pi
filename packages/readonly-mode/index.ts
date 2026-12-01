@@ -162,6 +162,14 @@ const EXEMPT_HOST_CALLS: Array<{ name: string; reason: string }> = [
 		reason:
 			"consults a reviewer model about this session's own branch: it reads the transcript and the model registry, and writes nothing (the reviewer call itself is metered)",
 	},
+	// pi-btw (`packages/btw`). Same lane: it reads this session's branch as text and the model registry,
+	// and writes nothing but its own in-memory side thread — no file is touched. Metered for the same reason
+	// the advisor is, and exempted for the same reason.
+	{
+		name: "btw",
+		reason:
+			"asks this session's own model a side question about the conversation: it reads the transcript and the model registry, and writes nothing (the side call itself is metered)",
+	},
 	{ name: "ctx_search", reason: "reads the context store" },
 	{ name: "ctx_expand", reason: "reads the context store" },
 	{ name: "ctx_memory", reason: "Magic Context's own store, which this mode deliberately does not govern" },
