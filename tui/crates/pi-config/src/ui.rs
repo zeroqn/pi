@@ -31,10 +31,6 @@ pub const DEFAULT_MAX_INPUT_LINES: u32 = 20;
 pub const MIN_MAX_INPUT_LINES: u32 = 1;
 pub const MIN_MOUSE_SCROLL_LINES: u32 = 1;
 
-/// Rows of reasoning kept under the header. Three is enough to see the shape of a plan without the
-/// thought pushing the answer off the screen.
-pub const DEFAULT_THINKING_LINES: usize = 3;
-
 /// The file's spelling for "never collapse": `thinking_lines = -1`.
 const NEVER_COLLAPSE_THINKING: i64 = -1;
 const THINKING_LINES_RANGE: &str =
@@ -160,6 +156,10 @@ impl ThemePair {
 ///
 /// Counted in *rows as drawn*, not source lines: collapsing by source lines lets a long paragraph
 /// through the limit on a narrow terminal, which is exactly when the limit matters.
+///
+/// The default is [`ThinkingLines::Never`]: pi draws reasoning in full unless `hideThinkingBlock` is
+/// set, and a transcript read back after a restart is compared against pi's, so the client must not
+/// hide what pi shows. `thinking_lines = <n>` in `[ui]` opts back into a tail of `n` rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThinkingLines {
     Never,
@@ -233,16 +233,21 @@ pub struct ToolOutputLines {
 }
 
 impl ToolOutputLines {
+    /// pi's own numbers, measured on a synthetic session whose ten tools each answered forty plain
+    /// lines: `bash` draws the last 5, `read` and `edit` draw only their row, `write` 10, `grep` 15,
+    /// `python` (code-mode's, the `code_execution` class) 10, and an unrecognised tool's output in full
+    /// — which this table cannot say, so the catch-all keeps 10. A transcript read back after a restart
+    /// is compared against pi's, so the client keeps what pi keeps.
     pub const DEFAULT: Self = Self {
-        bash: 3,
-        code_execution: 3,
-        task: 3,
+        bash: 5,
+        code_execution: 10,
+        task: 10,
         index: 0,
-        grep: 3,
+        grep: 15,
         read: 0,
-        write: 5,
-        web: 3,
-        other: 3,
+        write: 10,
+        web: 10,
+        other: 10,
     };
 
     /// What the transcript shows for one tool. An unknown tool — an extension's, usually — takes
@@ -353,7 +358,7 @@ impl Default for UiConfig {
             typewriter_ms_per_char: DEFAULT_TYPEWRITER_MS_PER_CHAR,
             mouse_scroll_lines: DEFAULT_MOUSE_SCROLL_LINES,
             max_input_lines: DEFAULT_MAX_INPUT_LINES,
-            thinking_lines: ThinkingLines::Tail(DEFAULT_THINKING_LINES),
+            thinking_lines: ThinkingLines::Never,
             clock_format: ClockFormat::default(),
             theme: None,
             background: BackgroundChoice::default(),
@@ -718,15 +723,15 @@ read = 4
     #[test]
     fn output_rows_follow_the_tool() {
         let cases = [
-            ("bash", 3),
-            ("powershell", 3),
+            ("bash", 5),
+            ("powershell", 5),
             // A list of hits reads like grep; a listing the user asked for reads like read.
-            ("find", 3),
+            ("find", 15),
             ("ls", 0),
-            ("codemode", 3),
-            ("edit", 5),
+            ("codemode", 10),
+            ("edit", 10),
             // An extension's tool still renders, at the catch-all length.
-            ("browser_navigate", 3),
+            ("browser_navigate", 10),
         ];
         for (tool, rows) in cases {
             assert_eq!(ToolOutputLines::DEFAULT.get(tool), rows, "{tool}");
