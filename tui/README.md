@@ -68,6 +68,11 @@ Five fixtures — `text`, `code`, `tool`, `compact`, `dialog` — are the raw st
 one JSON object per line. Never edit them by hand: re-record. `cargo test` fails on any event type,
 field or assistant delta that the inventory does not know, which is how a pi upgrade announces itself.
 
+## Rules an agent must know
+
+`AGENTS.md` in this directory carries the one that bites: a session is two files, each fact has one
+authority, and the client's copy of the conversation is a mirror of pi's — never a second decider.
+
 ## Why the recorder is Python and the wire is Rust
 
 The recorder is scaffolding for a data artifact: it needs process control, a scripted model and a

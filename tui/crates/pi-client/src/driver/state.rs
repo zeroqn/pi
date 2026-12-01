@@ -67,6 +67,9 @@ pub struct HostSession {
     /// The projected conversation, in order. Seeded from `get_messages`, extended by `message_end` and by
     /// a `message` entry.
     pub messages: Vec<Message>,
+    /// Bumped whenever [`Self::messages`] changes. A tab mirrors this conversation into its own session,
+    /// and this is what tells it there is something to take without comparing two lists every frame.
+    pub transcript: u64,
     pub stats: Option<SessionStats>,
     pub models: ModelList,
 }
@@ -109,6 +112,14 @@ impl HostSession {
             .and_then(Value::as_array)
             .map(|messages| messages.iter().filter_map(super::translate::message_from_wire).collect())
             .unwrap_or_default();
+        self.transcript += 1;
+    }
+
+    /// One conversation row the host announced. Every change to [`Self::messages`] arrives here, so the
+    /// counter a mirroring tab reads cannot miss one.
+    fn push_message(&mut self, message: Message) {
+        self.messages.push(message);
+        self.transcript += 1;
     }
 
     /// `get_available_models`'s `data`.
@@ -164,7 +175,7 @@ impl HostSession {
         match value.get("type").and_then(Value::as_str) {
             Some("message_end") => {
                 if let Some(message) = value.get("message").and_then(super::translate::message_from_wire) {
-                    self.messages.push(message);
+                    self.push_message(message);
                 }
             }
             Some("entry_appended") => {
@@ -174,7 +185,7 @@ impl HostSession {
                         if let Some(message) =
                             entry.get("message").and_then(super::translate::message_from_wire)
                         {
-                            self.messages.push(message);
+                            self.push_message(message);
                         }
                     }
                     Some("session_info") => {
@@ -416,6 +427,7 @@ mod tests {
             {"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"out"}],"isError":false,"timestamp":3}
         ]}));
         assert_eq!(session.messages.len(), 3);
+        assert_eq!(session.transcript, 1, "a projection is one change for a mirroring tab");
         assert_eq!(message_text(&session.messages[0]), "hi");
         assert_eq!(message_text(&session.messages[1]), "hello");
         assert!(matches!(
@@ -429,8 +441,10 @@ mod tests {
         let mut session = HostSession::default();
         session.observe(&json!({"type":"message_update","usage":{},"assistantMessageEvent":{"type":"text_delta","delta":"x"}}));
         assert!(session.messages.is_empty(), "a delta is not a message");
+        assert_eq!(session.transcript, 0, "a delta is nothing for a mirror to take");
         session.observe(&json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"model":"m","usage":{},"stopReason":"stop"}}));
         assert_eq!(session.messages.len(), 1);
+        assert_eq!(session.transcript, 1);
         assert_eq!(message_text(&session.messages[0]), "done");
     }
 

@@ -585,27 +585,54 @@ impl App {
         self.session_picker.open(rows);
     }
 
-    /// The host's conversation, arriving after the tab was already on screen: `get_messages` answered a
-    /// connect whose UI had no transcript to show yet.
+    /// The host's projected conversation, into the tab's own session.
     ///
-    /// It is the same seeding the startup path did with an `OpenSession` before `App::new`, done late: the
-    /// messages join the tab's session (so the client's own log mirrors them and `--continue` finds them)
-    /// and the main chat is rebuilt from the whole transcript. Deliberately *not* `restore_display`, which
-    /// also restores a stored draft over the composer — the user may have typed while the host booted, and
-    /// losing that to a connect would be worse than the wait it was typed in.
-    pub(crate) fn adopt_host_history(&mut self, messages: &[pi_providers::Message]) {
+    /// The host is the authority on the conversation, and this session is its mirror: the client's log
+    /// keeps it so a resume paints in milliseconds instead of waiting for the handshake, and every later
+    /// answer replaces what the mirror says. A copy the host's list continues is extended by an append —
+    /// the live case, one row at a time — and anything else is replaced, which is what a switch under the
+    /// tab, a compaction, or a log written by an older build looks like.
+    ///
+    /// Returns whether the session changed, so a caller that also redraws knows there is something to draw.
+    pub(crate) fn mirror_host_transcript(&mut self, messages: &[pi_providers::Message]) -> bool {
         if messages.is_empty() {
-            return;
+            return false;
         }
-        for message in messages {
-            self.state.session_mut().push_message(message.clone());
+        let (len, continued) = {
+            let current = self.state.session.messages();
+            (current.len(), messages.starts_with(current))
+        };
+        if continued {
+            if len == messages.len() {
+                return false;
+            }
+            for message in &messages[len..] {
+                self.state.session_mut().push_message(message.clone());
+            }
+        } else {
+            self.state.session_mut().replace_messages(messages.to_vec());
         }
+        true
+    }
+
+    /// The main chat redrawn from the tab's transcript, in the order and shape a load draws it.
+    pub(crate) fn repaint_transcript(&mut self) {
         let display = history_to_display(
             self.state.session.messages(),
             self.state.session.tool_outputs(),
             &self.ui_config.tool_output_lines,
         );
         self.main_chat().load_messages(display);
+    }
+
+    /// The host's conversation onto a tab that was already on screen: a connect's `get_messages`, and the
+    /// picker's pi row. Deliberately *not* `restore_display`, which also restores a stored draft over the
+    /// composer — the user may have typed while the host booted, and losing that to a connect would be
+    /// worse than the wait it was typed in.
+    pub(crate) fn adopt_host_history(&mut self, messages: &[pi_providers::Message]) {
+        if self.mirror_host_transcript(messages) {
+            self.repaint_transcript();
+        }
     }
 
     /// The session the tab shows is swapped for {open}; the stored spec decides the model unless the
@@ -618,5 +645,63 @@ impl App {
         }
         self.reset_ui_chrome();
         self.restore_display();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pi_providers::{ContentBlock, Message};
+    use pi_storage::StateDir;
+
+    use super::*;
+    use crate::bench_support::app;
+
+    fn said(text: &str) -> Message {
+        Message::user(text.into())
+    }
+
+    fn answered(text: &str) -> Message {
+        Message::assistant(vec![ContentBlock::Text { text: text.into() }])
+    }
+
+    fn mirror(app: &App) -> &[Message] {
+        app.state.session.messages()
+    }
+
+    /// The host's projection is the conversation and the tab's session is its mirror: a projection the
+    /// mirror continues is appended (which keeps the client's log a log, one row per message), and anything
+    /// else is taken whole, so a resume, a switch or a compaction cannot leave the tab on a transcript the
+    /// host does not have.
+    #[tokio::test]
+    async fn a_host_transcript_extends_the_mirror_and_replaces_a_diverged_one() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+
+        assert!(
+            app.mirror_host_transcript(&[said("one")]),
+            "an empty tab takes the projection"
+        );
+        assert_eq!(mirror(&app), [said("one")]);
+        assert!(
+            !app.mirror_host_transcript(&[said("one")]),
+            "the same projection is no change at all"
+        );
+
+        let grown = [said("one"), answered("two")];
+        assert!(app.mirror_host_transcript(&grown), "a continued transcript appends");
+        assert_eq!(mirror(&app), grown);
+
+        let rewritten = [said("zero"), answered("one")];
+        assert!(
+            app.mirror_host_transcript(&rewritten),
+            "a transcript the mirror does not continue replaces it"
+        );
+        assert_eq!(mirror(&app), rewritten);
+
+        assert!(
+            !app.mirror_host_transcript(&[]),
+            "a host with no conversation leaves the tab's transcript alone"
+        );
+        assert_eq!(mirror(&app), rewritten);
     }
 }

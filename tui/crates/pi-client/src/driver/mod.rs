@@ -81,12 +81,12 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 pub type ConnectResult = Result<(Connected, ConnectInfo), String>;
 
 /// What connecting told the caller: the catalogue to draw, the palette's commands, and the host's session.
+/// The conversation travels in [`Self::session`]: one snapshot, and the transcript on it is the one every
+/// frame after the connect mirrors.
 #[derive(Debug, Clone, Default)]
 pub struct ConnectInfo {
     pub models: ModelList,
     pub commands: Vec<CustomCommand>,
-    /// The host's projected conversation at connect, which is what a tab can seed itself from.
-    pub messages: Vec<pi_providers::Message>,
     pub session: HostSession,
     /// What did not go to plan, as lines the tab can flash.
     pub warnings: Vec<String>,
@@ -295,7 +295,6 @@ impl Driver {
 
         let snapshot = HostSession::clone(&session.load_full());
         let info = ConnectInfo {
-            messages: snapshot.messages.clone(),
             models: snapshot.models.clone(),
             commands,
             session: snapshot,

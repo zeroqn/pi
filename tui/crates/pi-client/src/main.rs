@@ -23,16 +23,18 @@
 //!
 //! ## The two stores, and which one is which
 //!
-//! A session is **two files**: this client's own log (`pi_storage`, the transcript it rendered, under
-//! `$XDG_STATE_HOME/pi/sessions`) and pi's session file, which holds the conversation the model continues
-//! from. `switch_session` is how the host moves to the second, and the client session's meta record keeps
-//! its path in `host_session`. Resuming therefore has two shapes:
+//! A session is **two files**: this client's own log (`pi_storage`, under `$XDG_STATE_HOME/pi/sessions`)
+//! and pi's session file, which holds the conversation. The second is the authority and the first is its
+//! mirror: on every frame, whatever the host holds (`get_messages` at connect, then one row per
+//! `message_end`) is written into the tab's session, so the log is the transcript the client rendered and a
+//! resume paints it in milliseconds. `switch_session` is how the host moves to the second, and the client
+//! session's meta record keeps its path in `host_session`. Resuming therefore has two shapes:
 //!
-//! - the file is one this client wrote → its transcript is the tab's, and the host is switched to the pi
-//!   file the record names (or told to start fresh when it names none);
+//! - the file is one this client wrote → its mirror paints at once, the host is switched to the pi file the
+//!   record names (or told to start fresh when it names none), and the answer replaces any row the mirror
+//!   was missing;
 //! - the file is pi's own (`--resume ~/.pi/agent/sessions/...`) → the host is the only witness, so the tab
-//!   is built from `get_state` + `get_messages` after the switch, in the same `OpenSession` shape a fresh
-//!   session takes.
+//!   starts empty and the same mirror fills it, in the same `OpenSession` shape a fresh session takes.
 //!
 //! A `/reload` reconnects: the event loop's shutdown closes the pump's command channel, which kills the
 //! child's process group, so the next generation gets a fresh host. The tabs survive in memory, which is what
@@ -175,11 +177,9 @@ async fn async_main() -> Result<()> {
         };
         // The tabs the UI opens with are the client's own knowledge: a reload carries them, a resumed
         // session brings its file, and a fresh one starts empty. The host's conversation lands on the tab
-        // later, when it answers (`adopt_connection`), which is what lets the first frame paint now.
+        // later, when it answers, which is what lets the first frame paint now: the event loop mirrors
+        // whatever transcript the host holds into the tab, every frame it changes.
         let carried_tabs = carried.take();
-        // A tab that already has its transcript is not seeded from the host: a client session resumed from
-        // its own file, and every tab a `/reload` handed back.
-        let seed = carried_tabs.is_none() && !matches!(startup, Some(Startup::Session(_)));
         let (sessions, focused) = match carried_tabs {
             Some((tabs, focused)) => (tabs, focused),
             None => {
@@ -202,7 +202,6 @@ async fn async_main() -> Result<()> {
         let connecting = PendingConnection::new(
             host_name,
             host_env,
-            seed,
             driver::connect_in_background(
                 host_config,
                 Arc::clone(&available_models),

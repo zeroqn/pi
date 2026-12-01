@@ -42,9 +42,6 @@ pub struct PendingConnection {
     name: String,
     /// `PI_TUI_HOST`'s line when that is what the client is driving, for the failure's hint.
     host_env: Option<String>,
-    /// Whether the answer seeds the focused tab's transcript. A client session resumed from its own file,
-    /// or a `/reload` that carried its tabs, already has a transcript the host must not overwrite.
-    seed: bool,
     started: Instant,
     /// The text the row is showing, so a tick writes only when the clock changed it.
     shown: Option<String>,
@@ -52,25 +49,14 @@ pub struct PendingConnection {
 }
 
 impl PendingConnection {
-    pub fn new(
-        name: String,
-        host_env: Option<String>,
-        seed: bool,
-        rx: UnboundedReceiver<ConnectResult>,
-    ) -> Self {
+    pub fn new(name: String, host_env: Option<String>, rx: UnboundedReceiver<ConnectResult>) -> Self {
         Self {
             name,
             host_env,
-            seed,
             started: Instant::now(),
             shown: None,
             rx,
         }
-    }
-
-    /// Whether the host's conversation (and its name) seeds the tab.
-    pub(crate) fn seeds(&self) -> bool {
-        self.seed
     }
 
     /// `PI_TUI_HOST`'s line, when that is the host being driven.
@@ -130,10 +116,7 @@ mod tests {
 
     fn pending() -> (PendingConnection, tokio::sync::mpsc::UnboundedSender<ConnectResult>) {
         let (tx, rx) = unbounded_channel();
-        (
-            PendingConnection::new("pi".to_string(), None, true, rx),
-            tx,
-        )
+        (PendingConnection::new("pi".to_string(), None, rx), tx)
     }
 
     /// The row says what it is doing, names the host and counts. Tenths, not whole seconds: a client that

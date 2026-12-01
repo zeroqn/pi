@@ -374,6 +374,10 @@ struct SessionRuntime {
     /// than every frame. Writing it every frame would overwrite a switch's target with the file the host
     /// was still on while the command was in flight.
     host_file_seen: Option<std::path::PathBuf>,
+    /// The host's transcript revision this tab has already mirrored. The host's projection is the
+    /// conversation and the tab's session is its mirror, so this is the one thing that says whether the
+    /// mirror is behind.
+    transcript_seen: u64,
     /// The tab's title has been offered to the host once. The two stores should agree on what a session is
     /// called, and the client's title is the one the picker draws.
     title_pushed: bool,
@@ -466,6 +470,9 @@ impl SpawnCtx {
             commands,
             host_session,
             host_file_seen,
+            // Nothing has been mirrored into this tab yet, and the host's own counter starts at zero, so a
+            // new runtime takes the host's transcript on its first frame.
+            transcript_seen: 0,
             title_pushed: false,
             shell_tx,
             shell_rx,
@@ -728,7 +735,7 @@ impl<'t> EventLoop<'t> {
                 Err(e) => break Err(e),
             }
             self.deliver_prompts();
-            self.checkpoint_all();
+            dirty |= self.checkpoint_all();
             if dirty.take()
                 && let Err(e) = self.paint()
             {
@@ -877,22 +884,40 @@ impl<'t> EventLoop<'t> {
 
     /// The one save trigger. A checkpoint writes only on a real change, so
     /// every tool result reaches disk within a frame while an idle session
-    /// writes nothing.
-    fn checkpoint_all(&mut self) {
+    /// writes nothing. It is also where a tab takes the host's conversation:
+    /// one sync for a connect, a switch, and every row a run produces, rather
+    /// than an adoption per path.
+    fn checkpoint_all(&mut self) -> Dirty {
         self.sync_session_titles();
+        let mut dirty = Dirty::NO;
         for rt in &mut self.sessions {
             // The host names its session file, and pi reassigns it on `new_session` and
             // `switch_session`, so the tab records the pointer when it *moves*. Writing it every frame
             // would point a session at the file it is leaving while a switch is in flight.
-            if let Some(shared) = &rt.host_session {
-                let now = shared.load().session_file.clone();
-                if now != rt.host_file_seen {
-                    rt.host_file_seen = now.clone();
-                    rt.app.state.host_session = now.map(|path| path.to_string_lossy().into_owned());
+            if let Some(shared) = rt.host_session.clone() {
+                let host = shared.load_full();
+                if host.session_file != rt.host_file_seen {
+                    rt.host_file_seen = host.session_file.clone();
+                    rt.app.state.host_session = host
+                        .session_file
+                        .as_ref()
+                        .map(|path| path.to_string_lossy().into_owned());
+                }
+                // The host is the authority on the conversation: the tab's session is its mirror, so a
+                // new projection is taken whether it arrives at connect, after a switch, or as the row a
+                // run just ended. A streaming tab's rows are already on screen as the events drew them,
+                // and rebuilding there would take the bubble in progress with it.
+                if host.transcript != rt.transcript_seen {
+                    rt.transcript_seen = host.transcript;
+                    if rt.app.mirror_host_transcript(&host.messages) && rt.app.status == Status::Idle {
+                        rt.app.repaint_transcript();
+                        dirty = Dirty::YES;
+                    }
                 }
             }
             rt.app.checkpoint();
         }
+        dirty
     }
 
     /// One `getcwd` a frame, so a deleted directory is reported before it
@@ -1333,6 +1358,7 @@ impl<'t> EventLoop<'t> {
         // when the switch landed, and a checkpoint before that would record the one it left.
         rt.app.state.host_session = Some(path.to_string_lossy().into_owned());
         rt.host_file_seen = Some(path);
+        rt.transcript_seen = host.transcript;
         rt.app.adopt_host_history(&host.messages);
         // The host's name when it has one; otherwise the prompt that would have named the session, which is
         // in the conversation the tab just took. A tab left on "New session" writes that default to the
@@ -1422,10 +1448,10 @@ impl<'t> EventLoop<'t> {
                     // title to yet, so the offer is open again.
                     rt.title_pushed = false;
                     // Only into a tab that still has nothing: a session picked from the `--resume` picker
-                    // while the host was booting is already the tab's, and the host's conversation is not
-                    // the one on screen.
-                    if pending.seeds() && rt.app.state.session.messages().is_empty() {
-                        rt.app.adopt_host_history(&info.messages);
+                    // while the host was booting is already the tab's, and its name is the one the picker
+                    // drew. The conversation itself is not decided here — the frame's mirror takes
+                    // whichever transcript the host holds.
+                    if rt.app.state.session.messages().is_empty() {
                         match info.session.name.clone() {
                             Some(name) => rt.app.state.session_mut().set_title(name),
                             None => rt.app.state.session_mut().update_title_if_default(None),
