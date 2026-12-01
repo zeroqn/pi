@@ -17,14 +17,26 @@ pub(crate) fn is_ready() -> bool {
 
 /// Also publishes every named style to Lua, behind `maki.ui.theme_style`.
 pub(crate) fn refresh_syntax_theme() {
-    let theme = theme::current();
-    pi_highlight::set_theme(theme.syntax.clone());
-    pi_highlight::set_ui_styles(
-        theme::STYLE_NAMES
-            .iter()
-            .map(|name| ((*name).to_owned(), ui_style(theme::style_by_name(name))))
-            .collect(),
-    );
+    install_syntax_theme(&theme::current());
+}
+
+/// Hands `theme` to the highlighter: the process palette in a client, and — in a test, which runs beside
+/// others in one process — this thread's, so a palette installed by one test never repaints another's
+/// renders.
+pub(crate) fn install_syntax_theme(theme: &theme::Theme) {
+    let styles: std::collections::HashMap<String, pi_highlight::UiStyle> = theme::STYLE_NAMES
+        .iter()
+        .map(|name| ((*name).to_owned(), ui_style(theme::style_in(theme, name))))
+        .collect();
+    #[cfg(test)]
+    {
+        pi_highlight::set_thread_theme(theme.syntax.clone(), styles);
+    }
+    #[cfg(not(test))]
+    {
+        pi_highlight::set_theme(theme.syntax.clone());
+        pi_highlight::set_ui_styles(styles);
+    }
 }
 
 fn ui_style(style: Style) -> pi_highlight::UiStyle {
@@ -60,7 +72,7 @@ pub fn fallback_span(text: &str) -> Span<'static> {
 
 pub fn highlight_ansi(lang: &str, code: &str) -> String {
     let theme = theme::current();
-    pi_highlight::set_theme(theme.syntax.clone());
+    install_syntax_theme(&theme);
     pi_highlight::highlight_ansi(lang, code, theme::segment_color(theme.background))
 }
 

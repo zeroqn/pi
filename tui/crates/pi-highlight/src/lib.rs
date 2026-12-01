@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -129,6 +130,22 @@ static UI_STYLES: LazyLock<ArcSwap<HashMap<String, UiStyle>>> = LazyLock::new(Ar
 static BLOCK_CACHE: LazyLock<RwLock<BlockCache>> = LazyLock::new(RwLock::default);
 static THEME_GEN: AtomicU64 = AtomicU64::new(0);
 
+// One palette for this thread alone, which wins over the process theme wherever a highlight reads one.
+// Two renderers in one process can want different palettes — a test that paints a dialog under one theme
+// must not repaint a test running beside it — so `set_thread_theme` installs a palette only its own
+// thread sees. `theme`, `ui_style` and `theme_generation` consult it first; a thread that never installed
+// one reads the process theme, which is every thread of a running client.
+thread_local! {
+    static THREAD_THEME: RefCell<Option<Arc<Theme>>> = const { RefCell::new(None) };
+    static THREAD_UI_STYLES: RefCell<Option<Arc<HashMap<String, UiStyle>>>> = const { RefCell::new(None) };
+    /// Zero where this thread installed no palette.
+    static THREAD_GEN: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Thread palettes count from here, so a cached block highlighted under one can never be handed to
+/// another: two installs never share a generation, and no install shares one with the process theme.
+static THREAD_GEN_COUNTER: AtomicU64 = AtomicU64::new(1 << 63);
+
 pub fn warmup() {
     syntax_set();
     LazyLock::force(&THEME);
@@ -151,10 +168,31 @@ pub fn set_theme(theme: Theme) {
         .clear();
 }
 
+/// Installs `theme` and its named UI styles for this thread alone, leaving the process theme as it is.
+/// Every install takes a generation of its own, so blocks cached under one palette are never served to
+/// another.
+pub fn set_thread_theme(theme: Theme, styles: HashMap<String, UiStyle>) {
+    let generation = THREAD_GEN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    THREAD_THEME.with(|slot| *slot.borrow_mut() = Some(Arc::new(theme)));
+    THREAD_UI_STYLES.with(|slot| *slot.borrow_mut() = Some(Arc::new(styles)));
+    THREAD_GEN.with(|slot| slot.set(generation));
+}
+
+/// Drops this thread's palette, so it reads the process theme again.
+pub fn clear_thread_theme() {
+    THREAD_THEME.with(|slot| *slot.borrow_mut() = None);
+    THREAD_UI_STYLES.with(|slot| *slot.borrow_mut() = None);
+    THREAD_GEN.with(|slot| slot.set(0));
+}
+
 /// Bumped by every [`set_theme`]. Anything derived from the theme, like an
 /// incremental [`CodeHighlighter`] or a bag of painted lines, is stale once
 /// this changes.
 pub fn theme_generation() -> u64 {
+    let thread = THREAD_GEN.with(Cell::get);
+    if thread != 0 {
+        return thread;
+    }
     THEME_GEN.load(Ordering::Acquire)
 }
 
@@ -240,7 +278,9 @@ impl BlockCache {
 }
 
 pub fn theme() -> Arc<Theme> {
-    THEME.load_full()
+    THREAD_THEME
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(|| THEME.load_full())
 }
 
 pub fn set_ui_styles(styles: HashMap<String, UiStyle>) {
@@ -248,6 +288,9 @@ pub fn set_ui_styles(styles: HashMap<String, UiStyle>) {
 }
 
 pub fn ui_style(name: &str) -> Option<UiStyle> {
+    if let Some(styles) = THREAD_UI_STYLES.with(|slot| slot.borrow().clone()) {
+        return styles.get(name).cloned();
+    }
     UI_STYLES.load().get(name).cloned()
 }
 
@@ -578,6 +621,86 @@ impl CodeHighlighter {
         }
 
         &self.cached_segments
+    }
+}
+
+#[cfg(test)]
+mod thread_theme {
+    use super::{
+        SegmentColor, UiStyle, clear_thread_theme, set_thread_theme, theme, theme_generation,
+        ui_style,
+    };
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use syntect::highlighting::Theme;
+
+    fn palette(rgb: (u8, u8, u8)) -> Theme {
+        let mut theme = Theme::default();
+        theme.settings.background = Some(syntect::highlighting::Color {
+            r: rgb.0,
+            g: rgb.1,
+            b: rgb.2,
+            a: 0xff,
+        });
+        theme
+    }
+
+    /// A palette installed for a thread is that thread's alone: another thread keeps reading the process
+    /// theme, and so keeps the blocks it cached under it.
+    #[test]
+    fn a_thread_palette_stays_on_its_thread() {
+        let process = theme_generation();
+        let styles = HashMap::from([(
+            "dim".to_owned(),
+            UiStyle {
+                fg: Some(SegmentColor::Rgb((1, 2, 3))),
+                ..UiStyle::default()
+            },
+        )]);
+        set_thread_theme(palette((10, 20, 30)), styles);
+
+        let mine = theme_generation();
+        assert_ne!(mine, process, "an install has a generation of its own");
+        assert_eq!(theme().settings.background.map(|c| c.r), Some(10));
+        assert_eq!(
+            ui_style("dim").and_then(|style| style.fg),
+            Some(SegmentColor::Rgb((1, 2, 3)))
+        );
+
+        let (other, other_theme, other_dim) = std::thread::spawn(|| {
+            (
+                theme_generation(),
+                theme(),
+                ui_style("dim").and_then(|s| s.fg),
+            )
+        })
+        .join()
+        .expect("the reader thread must not panic");
+        assert_ne!(other, mine, "another thread saw this thread's generation");
+        assert!(
+            !Arc::ptr_eq(&other_theme, &theme()),
+            "another thread read this thread's palette"
+        );
+        assert_ne!(
+            other_dim,
+            Some(SegmentColor::Rgb((1, 2, 3))),
+            "another thread read this thread's UI styles"
+        );
+
+        assert!(
+            !Arc::ptr_eq(&theme(), &other_theme),
+            "this thread still reads its own palette until it is cleared"
+        );
+        clear_thread_theme();
+        assert_eq!(
+            theme_generation(),
+            process,
+            "clearing hands the thread back"
+        );
+        assert!(
+            Arc::ptr_eq(&theme(), &other_theme),
+            "a cleared thread reads the process theme"
+        );
     }
 }
 

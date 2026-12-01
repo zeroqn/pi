@@ -1,3 +1,5 @@
+#[cfg(test)]
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -5,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use crate::appearance;
 use crate::styled::SpanColor;
-use arc_swap::{ArcSwap, Guard};
+use arc_swap::ArcSwap;
 use pi_highlight::SegmentColor;
 use pi_storage::StateDir;
 use ratatui::style::{Color, Modifier, Style};
@@ -281,20 +283,61 @@ static THEME: LazyLock<ArcSwap<Theme>> = LazyLock::new(|| {
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-pub fn current() -> Guard<Arc<Theme>> {
-    THEME.load()
+// The theme a test installed, for that test's thread alone. The suite runs tests in parallel in one
+// process: a test that paints under its own palette would otherwise repaint every render its neighbours
+// make while it runs, and leave the palette behind for the ones that start later. A thread that
+// installed none reads the process theme, which is what the client does.
+#[cfg(test)]
+thread_local! {
+    static TEST_THEME: RefCell<Option<(Arc<Theme>, u64)>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+static TEST_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+pub fn current() -> Arc<Theme> {
+    #[cfg(test)]
+    if let Some((theme, _)) = test_theme() {
+        return theme;
+    }
+    THEME.load_full()
 }
 
 pub fn set(theme: Theme) {
     // Order matters: install colors before bumping the counter, otherwise a
     // reader could see the new generation but bake with the old palette.
-    THEME.store(Arc::new(theme));
-    crate::highlight::refresh_syntax_theme();
-    GENERATION.fetch_add(1, Ordering::Release);
+    #[cfg(test)]
+    {
+        install_for_this_thread(theme);
+    }
+    #[cfg(not(test))]
+    {
+        THEME.store(Arc::new(theme));
+        crate::highlight::refresh_syntax_theme();
+        GENERATION.fetch_add(1, Ordering::Release);
+    }
 }
 
 pub fn generation() -> u64 {
+    #[cfg(test)]
+    if let Some((_, generation)) = test_theme() {
+        return generation;
+    }
     GENERATION.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+fn test_theme() -> Option<(Arc<Theme>, u64)> {
+    TEST_THEME.with(|slot| slot.borrow().clone())
+}
+
+/// A test's `set`: the palette lands in this thread's slots, in the client and in the highlighter, and
+/// the process theme is left exactly as it was.
+#[cfg(test)]
+fn install_for_this_thread(theme: Theme) {
+    let generation = TEST_GENERATION.fetch_add(1, Ordering::Relaxed);
+    crate::highlight::install_syntax_theme(&theme);
+    TEST_THEME.with(|slot| *slot.borrow_mut() = Some((Arc::new(theme), generation)));
 }
 
 /// What the window's own cells are painted with, which is the `[ui] background` setting: a TUI that
@@ -481,6 +524,16 @@ macro_rules! named_styles {
 
         pub fn style_by_name(name: &str) -> Style {
             let $t = current();
+            match name {
+                $($($name)|+ => $style,)+
+                _ => Style::default(),
+            }
+        }
+
+        /// The same lookup on a theme the caller already holds. Installing a palette reads its styles
+        /// from the palette itself, not from whatever `current()` says while it is being installed.
+        pub(crate) fn style_in(theme: &Theme, name: &str) -> Style {
+            let $t = theme;
             match name {
                 $($($name)|+ => $style,)+
                 _ => Style::default(),
@@ -1741,6 +1794,42 @@ diff_new_line_nr = { fg = "red" }
             pi_highlight::theme().settings.background,
             tokyonight().syntax.settings.background,
         );
+    }
+
+    /// The leak that made `cargo test` red at random: a test installs a palette, and every render another
+    /// test makes beside it — and every test that runs after it — paints under that palette instead of its
+    /// own. The palette must stay on the thread that installed it.
+    #[test]
+    fn a_palette_installed_here_is_invisible_to_other_threads() {
+        set(dracula());
+        let here = current();
+        let generation_here = generation();
+        let syntax_here = pi_highlight::theme().settings.background;
+
+        let (theme, generation_there, syntax_there) = std::thread::spawn(|| {
+            (
+                current(),
+                generation(),
+                pi_highlight::theme().settings.background,
+            )
+        })
+        .join()
+        .expect("the reader thread must not panic");
+
+        assert!(
+            !Arc::ptr_eq(&theme, &here),
+            "another thread read this thread's palette"
+        );
+        assert_ne!(
+            generation_there, generation_here,
+            "another thread saw this thread's generation"
+        );
+        assert_ne!(
+            syntax_there, syntax_here,
+            "another thread's highlighters painted with this thread's palette"
+        );
+        // And the thread that installed it keeps it.
+        assert_eq!(current().background, DRACULA_BG);
     }
 
     #[test_case("light-gray", Color::DarkGray; "name")]
