@@ -15,3 +15,7 @@ two-face = { version = "0.5", default-features = false, features = ["syntect-def
 
 [dev-dependencies]
 test-case = "3"
+# `pool.rs` tests a multi-threaded runtime, and a dependency's feature list is not merged into the
+# crate under test: without this `cargo test -p pi-highlight` alone fails to compile, though the
+# workspace build (where pi-client asks for it) does not.
+tokio = { version = "1", features = ["rt-multi-thread"] }
