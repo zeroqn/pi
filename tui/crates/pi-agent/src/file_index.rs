@@ -1265,16 +1265,31 @@ fn abandon(shared: &Shared) {
 #[cfg(test)]
 mod tests {
     // Every test jumps the process-global `WALKS` budget and the `INDEXES`
-    // registry, and maki runs the suite under nextest, which gives each test a
-    // process of its own. Under libtest they have to be serialised
-    // (`cargo test -- --test-threads=1`): the eighteen that walk a real tree
-    // starve each other on the two-permit walk budget, and each one then waits
-    // out `WAIT_SECS` for a walk that was never started.
+    // registry. One test spends the whole budget on purpose, and a root that
+    // asks while it is spent is refused rather than queued — so two tests at
+    // once either fail that spend outright or wait out `WAIT_SECS` for a walk
+    // that was never started. Each test therefore holds `serial()` for its
+    // length. The module then needs no runner flag: libtest and nextest both
+    // run it green.
     use super::*;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     static NEVER: AtomicBool = AtomicBool::new(false);
+
+    /// Held for the length of every test in this module, because the budget and
+    /// the registry under test are process-global: [`MAX_WALKS`] is shared by
+    /// every root in the process, and `INDEXES` holds every index ever made
+    /// until it is dropped.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// Waits for the tests already running, and lets this one in alone. Poison
+    /// is ignored: a test that panicked has already reported itself, and the
+    /// guard it left behind still serialises the next one.
+    fn serial() -> MutexGuard<'static, ()> {
+        lock(&SERIAL)
+    }
+
     /// Small enough that the corpora it is asked against never reach a second
     /// look at the cancel flag inside the ranking loop.
     const SMALL_QUERY: FileQuery<'static> = FileQuery {
@@ -1365,6 +1380,11 @@ mod tests {
 
     /// The walk runs on its own thread, so every test that reads results has
     /// to wait for it before asserting.
+    ///
+    /// A root that asks while the `MAX_WALKS` budget is spent is refused
+    /// rather than queued, and only a later ask starts it — in a client that is
+    /// the picker's next keystroke. [`FileIndex::refresh`] is that ask, so a
+    /// test never waits out `WAIT_SECS` for a walk nobody will start.
     fn wait_for(index: &FileIndex, ready: impl Fn(&Corpus) -> bool) -> Arc<Corpus> {
         let deadline = Instant::now() + Duration::from_secs(WAIT_SECS);
         loop {
@@ -1373,6 +1393,7 @@ mod tests {
                 return corpus;
             }
             assert!(Instant::now() < deadline, "{NEVER_SETTLED}");
+            index.refresh();
             thread::yield_now();
         }
     }
@@ -1470,6 +1491,7 @@ mod tests {
 
     #[test]
     fn the_index_lists_every_file_under_the_root() {
+        let _serial = serial();
         let dir = tree(&["a.rs", "sub/b.rs"]);
         let index = file_index(dir.path());
         let corpus = walked(&index);
@@ -1485,6 +1507,7 @@ mod tests {
 
     #[test]
     fn a_query_ranks_the_closest_path_first() {
+        let _serial = serial();
         let dir = tree(&["vendor/other.rs", "src/main.rs"]);
         let index = file_index(dir.path());
         assert_eq!(ranked(&index, "mainrs", 5).first().unwrap(), "src/main.rs");
@@ -1492,6 +1515,7 @@ mod tests {
 
     #[test]
     fn a_query_returns_nothing_it_could_not_match() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         assert!(ranked(&index, "zzzz", 5).is_empty());
@@ -1499,6 +1523,7 @@ mod tests {
 
     #[test]
     fn a_query_never_returns_more_than_the_limit() {
+        let _serial = serial();
         let dir = tree(&["a.rs", "b.rs", "c.rs", "d.rs"]);
         let index = file_index(dir.path());
         assert_eq!(ranked(&index, "rs", 2).len(), 2);
@@ -1508,6 +1533,7 @@ mod tests {
     /// a list that grows with the repo.
     #[test]
     fn a_query_costs_the_limit_rather_than_the_tree() {
+        let _serial = serial();
         let names: Vec<String> = (0..MANY).map(|i| format!("pkg/file{i}.rs")).collect();
         let dir = tree(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let index = file_index(dir.path());
@@ -1522,6 +1548,7 @@ mod tests {
     /// results of a keystroke the user has already moved past.
     #[test]
     fn a_cancelled_query_answers_with_nothing() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         assert!(walked(&index).len() < CANCEL_EVERY);
@@ -1533,6 +1560,7 @@ mod tests {
     /// that matters is the one after the last entry.
     #[test]
     fn a_query_cancelled_after_its_last_entry_still_answers_with_nothing() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         walked(&index);
@@ -1546,6 +1574,7 @@ mod tests {
     /// The whole point of the module: asking twice must not walk twice.
     #[test]
     fn asking_again_reuses_the_walk() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let first = file_index(dir.path());
         walked(&first);
@@ -1568,6 +1597,7 @@ mod tests {
     /// with four `maki.fs.fuzzy_files` calls.
     #[test]
     fn every_spelling_of_one_root_is_one_index() {
+        let _serial = serial();
         let dir = tree(&["a.rs", "sub/b.rs"]);
         let root = dir.path().canonicalize().unwrap();
         let spellings = [
@@ -1592,6 +1622,7 @@ mod tests {
     /// building a second index and walking the same tree again.
     #[test]
     fn eviction_leaves_roots_their_readers_are_still_holding() {
+        let _serial = serial();
         let dirs: Vec<_> = (0..MAX_ROOTS + 2).map(|_| tree(&["a.rs"])).collect();
         let held: Vec<FileIndex> = dirs.iter().map(|d| file_index(d.path())).collect();
         for (dir, index) in dirs.iter().zip(&held) {
@@ -1607,6 +1638,7 @@ mod tests {
     /// restart and nothing could ever say the list was finished.
     #[test]
     fn a_panicking_walker_leaves_the_root_walkable_again() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         index.extend(vec!["a.rs".to_owned()], false);
         walking(&index);
@@ -1634,6 +1666,7 @@ mod tests {
     /// retry that never happens while the picker is open.
     #[test]
     fn a_crashed_root_walks_again_once_the_retry_is_due() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         walked(&index);
@@ -1660,6 +1693,7 @@ mod tests {
     /// tree.
     #[test]
     fn a_dead_walker_is_not_started_again_by_every_reader_that_asks() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         walked(&index);
@@ -1683,6 +1717,7 @@ mod tests {
     /// a directory it had just listed.
     #[test]
     fn a_walk_that_could_not_start_keeps_the_list_it_had() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         index.publish(vec!["a.rs".to_owned(), "b.rs".to_owned()], true);
         walking(&index);
@@ -1695,6 +1730,7 @@ mod tests {
     /// tree in a process-wide static until maki exits.
     #[test]
     fn the_corpus_stops_growing_at_its_ceiling() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         walking(&index);
         let batch = |at: usize| -> Vec<Box<str>> {
@@ -1736,6 +1772,7 @@ mod tests {
     /// the picker leaves a walk of the whole tree running behind it.
     #[test]
     fn a_cancelled_walk_frees_the_root_for_a_fresh_one() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         walking(&index);
         index.cancel();
@@ -1754,6 +1791,7 @@ mod tests {
     /// next walk on its first entry.
     #[test]
     fn a_stale_cancel_does_not_poison_the_next_walk() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         walked(&index);
@@ -1770,6 +1808,7 @@ mod tests {
     /// order is nucleo's: score, then the shorter haystack, then walk order.
     #[test]
     fn ranking_matches_a_matcher_built_the_way_the_picker_builds_one() {
+        let _serial = serial();
         let dir = tree(&["vendor/main/x.rs", "src/main.rs", "README.md"]);
         let index = file_index(dir.path());
         let corpus = walked(&index);
@@ -1799,6 +1838,7 @@ mod tests {
     /// replacing does not, and the generation is how they tell.
     #[test]
     fn a_replaced_corpus_gets_a_new_generation_and_an_extended_one_does_not() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         index.extend(vec!["a.rs".to_owned()], false);
         let first = index.corpus().generation();
@@ -1820,6 +1860,7 @@ mod tests {
     /// different place in the list and offsets that name something else.
     #[test]
     fn the_haystack_is_the_one_the_picker_injects() {
+        let _serial = serial();
         for (what, path) in [
             ("an ascii path", MAIN_PATH),
             ("a combining mark", COMBINING_PATH),
@@ -1841,6 +1882,7 @@ mod tests {
     /// inclusive.
     #[test]
     fn a_highlight_range_slices_whole_characters() {
+        let _serial = serial();
         for (what, path, query, want) in [
             (
                 "a combining mark",
@@ -1882,6 +1924,7 @@ mod tests {
     /// one thing to paint and a caller has no use for the seams.
     #[test]
     fn a_run_of_matched_characters_is_one_range() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         one(&index, MAIN_PATH, true);
 
@@ -1895,6 +1938,7 @@ mod tests {
     /// so a caller that only lists paths must not be paying for them.
     #[test]
     fn highlights_cost_nothing_until_they_are_asked_for() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         one(&index, MAIN_PATH, true);
         assert!(
@@ -1914,6 +1958,7 @@ mod tests {
     /// answer that was only ever going to be empty for another moment.
     #[test]
     fn a_ranking_reports_whether_the_walk_behind_it_had_finished() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         index.extend(vec![MAIN_PATH.to_owned()], false);
         assert!(
@@ -1936,6 +1981,7 @@ mod tests {
     /// prefix of the tree a finished list and serve it for `STALE_AFTER`.
     #[test]
     fn a_cancel_a_worker_acted_on_outlives_being_taken_back() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         walked(&index);
@@ -1963,6 +2009,7 @@ mod tests {
     /// the two the walkers see first.
     #[test]
     fn a_cancel_and_an_ask_back_to_back_still_walk_the_whole_tree() {
+        let _serial = serial();
         let names: Vec<String> = (0..MANY).map(|i| format!("pkg/file{i}.rs")).collect();
         let dir = tree(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let index = file_index(dir.path());
@@ -1983,6 +2030,7 @@ mod tests {
     /// threads however many were already going.
     #[test]
     fn a_root_that_asks_while_the_walk_budget_is_spent_waits_for_a_later_ask() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let mut spent = Vec::new();
         while let Ok(permit) = WALKS.try_acquire() {
@@ -2005,6 +2053,7 @@ mod tests {
     /// they just watched the agent write is missing from it.
     #[test]
     fn a_path_created_after_the_walk_turns_up_once_a_tool_says_so() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let root = dir.path().canonicalize().unwrap();
         let index = file_index(&root);
@@ -2028,6 +2077,7 @@ mod tests {
     /// file that is not there.
     #[test]
     fn a_path_removed_after_the_walk_stops_being_offered() {
+        let _serial = serial();
         let dir = tree(&["a.rs", GONE_FILE]);
         let root = dir.path().canonicalize().unwrap();
         let index = file_index(&root);
@@ -2050,6 +2100,7 @@ mod tests {
     /// the hot path of every turn.
     #[test]
     fn a_write_outside_every_indexed_root_leaves_the_walks_alone() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let root = dir.path().canonicalize().unwrap();
         let index = file_index(&root);
@@ -2073,6 +2124,7 @@ mod tests {
     /// a debounce rather than the whole staleness window.
     #[test]
     fn a_marked_tree_is_re_walked_on_a_floor_rather_than_at_once() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         walked(&index);
@@ -2105,6 +2157,7 @@ mod tests {
     /// that finds the new file further out than saying nothing at all.
     #[test]
     fn a_mark_never_pushes_a_re_walk_out_past_what_was_already_due() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         lock(&index.shared.walk).ended = Some(Ending::now(Duration::ZERO));
         let due = (ended_at(&index), served_for(&index));
@@ -2126,6 +2179,7 @@ mod tests {
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_path_that_is_not_utf8_never_reaches_the_corpus() {
+        let _serial = serial();
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
 
@@ -2144,6 +2198,7 @@ mod tests {
     /// nothing because the user pressed Esc.
     #[test]
     fn a_walk_outlives_one_of_its_readers_letting_go() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         let plugin = index.clone().reader();
         let picker = index.clone().reader();
@@ -2161,6 +2216,7 @@ mod tests {
     /// an arbitrary piece of the tree and the next open walked it all again.
     #[test]
     fn a_re_walk_stopped_by_its_last_reader_leaves_the_finished_list_up() {
+        let _serial = serial();
         let index = FileIndex::detached(DETACHED_ROOT);
         index.publish(vec!["a.rs".to_owned(), "b.rs".to_owned()], true);
         let reader = index.clone().reader();
@@ -2192,6 +2248,7 @@ mod tests {
     /// find, and costs it nothing.
     #[test]
     fn a_finished_walk_counts_as_fresh_only_if_the_tree_held_still() {
+        let _serial = serial();
         for (during, want) in [
             // A write that lands while the walk is running is one it may
             // already have read past.
@@ -2222,6 +2279,7 @@ mod tests {
     /// ends, not one per batch, and it says how much of the tree it got.
     #[test]
     fn a_walk_that_lands_tells_the_host_once() {
+        let _serial = serial();
         let dir = tree(&["a.rs", "b.rs"]);
         let root = dir.path().canonicalize().unwrap();
         let ends: Arc<Mutex<Vec<(usize, bool, bool)>>> = Arc::new(Mutex::new(Vec::new()));
@@ -2253,6 +2311,7 @@ mod tests {
     /// it.
     #[test]
     fn a_corpus_published_by_hand_over_a_live_index_is_refused() {
+        let _serial = serial();
         let dir = tree(&["a.rs"]);
         let index = file_index(dir.path());
         walked(&index);
