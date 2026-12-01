@@ -282,12 +282,12 @@ mod tests {
 
     #[test]
     fn generate_is_a_v7_uuid() {
-        let id = MakiId::generate();
-        assert_eq!(id.0[6] >> 4, 7);
-        assert_eq!(id.0[8] >> 6, 0b10);
-        let earlier = MakiId::generate();
+        let before = MakiId::generate();
+        assert_eq!(before.0[6] >> 4, 7);
+        assert_eq!(before.0[8] >> 6, 0b10);
+        let after = MakiId::generate();
         assert!(
-            earlier.0[..MILLIS_BYTES] <= id.0[..MILLIS_BYTES],
+            before.0[..MILLIS_BYTES] <= after.0[..MILLIS_BYTES],
             "the timestamp has to lead, or lexical order is not chronological"
         );
     }
