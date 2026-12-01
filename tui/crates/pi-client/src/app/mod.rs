@@ -694,7 +694,7 @@ impl App {
             self.active_chat().scroll(-half);
             return Some(vec![]);
         }
-        if key::SCROLL_TOP.matches(key) {
+        if key::SCROLL_HOME.matches(key) || key::SCROLL_TOP.matches(key) {
             self.active_chat().scroll_to_top();
             return Some(vec![]);
         }
@@ -1015,7 +1015,7 @@ impl App {
             self.active_chat().scroll(-page);
             return vec![];
         }
-        if key::SCROLL_BOTTOM.matches(key) {
+        if key::SCROLL_END.matches(key) || key::SCROLL_BOTTOM.matches(key) {
             self.active_chat().enable_auto_scroll();
             return vec![];
         }
@@ -1491,4 +1491,52 @@ fn sync_search_highlight(modal: &SearchModal, chat: &mut Chat) {
         chat.scroll_to_segment(i);
     }
     chat.set_highlight_segment(idx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bench_support::app;
+    use pi_storage::StateDir;
+
+    /// pi's own tui scrolls to the transcript end on `ctrl+end`, so the key
+    /// reaches the scroll rather than the composer's line end.
+    #[tokio::test]
+    async fn ctrl_end_follows_new_output_again() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.active_chat().scroll_to_top();
+        assert!(
+            !app.active_chat().auto_scroll(),
+            "reading from the top unpins the view"
+        );
+
+        app.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+
+        assert!(
+            app.active_chat().auto_scroll(),
+            "ctrl+end scrolls to the latest message and follows it"
+        );
+    }
+
+    /// pi's own tui pairs `ctrl+end` with `ctrl+home`, which unpins the view
+    /// and returns to the first message.
+    #[tokio::test]
+    async fn ctrl_home_returns_to_the_first_message() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        assert!(
+            app.active_chat().auto_scroll(),
+            "a fresh tab follows new output"
+        );
+
+        app.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+
+        let pos = app.active_chat().scroll_pos();
+        assert_eq!((pos.seg, pos.row), (0, 0), "ctrl+home reads from the top");
+        assert!(
+            !app.active_chat().auto_scroll(),
+            "reading from the top unpins the view"
+        );
+    }
 }

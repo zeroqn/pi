@@ -73,6 +73,19 @@ pub mod key {
         modifiers: KeyModifiers::CONTROL.union(KeyModifiers::ALT),
         label: mod_key!("Alt+G"),
     };
+    /// pi's own tui scrolls to the transcript end on `ctrl+end`, and a
+    /// terminal sends that as End with Control held.
+    pub const SCROLL_END: Bind = Bind {
+        code: KeyCode::End,
+        modifiers: KeyModifiers::CONTROL,
+        label: mod_key!("End"),
+    };
+    /// The other end of the same pair, in pi's own tui.
+    pub const SCROLL_HOME: Bind = Bind {
+        code: KeyCode::Home,
+        modifiers: KeyModifiers::CONTROL,
+        label: mod_key!("Home"),
+    };
     pub const POP_QUEUE: Bind = ctrl_bind!("Q");
     pub const DELETE_WORD: Bind = ctrl_bind!("W");
     pub const SEARCH: Bind = ctrl_bind!("F");
@@ -168,6 +181,8 @@ impl Platform {
 pub enum KeyLabel {
     Single(&'static str),
     Alt(&'static str, &'static str),
+    /// Alternatives, each a key of its own, all doing the one thing
+    Multi(&'static [&'static str]),
     /// Alt on Mac, Single (first) on other platforms
     MacAlt(&'static str, &'static str),
     /// Multi on Mac, Multi (first slice) on other platforms
@@ -207,6 +222,7 @@ impl KeyLabel {
         match self {
             Self::Single(s) => ResolvedLabel::Single(s),
             Self::Alt(a, b) => ResolvedLabel::Alt(a, b),
+            Self::Multi(keys) => ResolvedLabel::Multi(keys),
             Self::MacAlt(a, b) => {
                 if cfg!(target_os = "macos") {
                     ResolvedLabel::Alt(a, b)
@@ -319,8 +335,16 @@ pub const KEYBINDS: &[Keybind] = &[
         Ctx::Editing,
     ),
     single(key::LINE_END.label, "Jump to end of line", Ctx::Editing),
-    single(key::SCROLL_TOP.label, "Scroll to top", Ctx::Editing),
-    single(key::SCROLL_BOTTOM.label, "Scroll to bottom", Ctx::Editing),
+    kb(
+        KeyLabel::Multi(&[key::SCROLL_HOME.label, key::SCROLL_TOP.label]),
+        "Scroll to top",
+        Ctx::Editing,
+    ),
+    kb(
+        KeyLabel::Multi(&[key::SCROLL_END.label, key::SCROLL_BOTTOM.label]),
+        "Scroll to bottom",
+        Ctx::Editing,
+    ),
     single(key::POP_QUEUE.label, "Pop queue", Ctx::Editing),
     single("Esc Esc", "Rewind", Ctx::Editing),
     single(

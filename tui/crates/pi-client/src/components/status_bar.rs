@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::{RetryInfo, Status};
 
 use crate::animation::spinner_frame;
+use crate::components::keybindings::key;
 use crate::theme;
 
 use pi_providers::format_tokens;
@@ -259,9 +260,14 @@ impl StatusBar {
             ));
         }
 
+        // The one place the footer says the transcript is unpinned, so it
+        // names the key that pins it again.
         if !ctx.auto_scroll {
             left_spans.push(Span::styled(
-                " auto-scroll paused",
+                format!(
+                    " auto-scroll paused \u{00b7} {} resumes",
+                    key::SCROLL_END.label
+                ),
                 theme::current().status_dim,
             ));
         }
@@ -647,6 +653,27 @@ mod tests {
         terminal.draw(|f| bar.view(f, f.area(), ctx)).unwrap();
         let buf = terminal.backend().buffer();
         [row_text(buf, 0), row_text(buf, 1)]
+    }
+
+    /// Reading back through the transcript is the one state the footer spends words on: it names the key
+    /// that follows the latest message again, and says nothing at all while the view is pinned.
+    #[test]
+    fn an_unpinned_view_names_the_key_that_follows_the_latest_message() {
+        let mut ctx = context(&Status::Idle, None, false, false);
+        ctx.auto_scroll = false;
+        let bar = draw(&ctx);
+        let paused = format!(
+            "auto-scroll paused \u{00b7} {} resumes",
+            key::SCROLL_END.label
+        );
+        assert!(bar.contains(&paused), "the footer names the key: {bar}");
+
+        ctx.auto_scroll = true;
+        let bar = draw(&ctx);
+        assert!(
+            !bar.contains("auto-scroll paused"),
+            "a pinned view says nothing: {bar}"
+        );
     }
 
     /// pi draws extension statuses on the footer's third row, under the bar's own line. The row is the

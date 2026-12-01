@@ -250,11 +250,11 @@ impl ModalScroll {
             _ if key::SCROLL_PAGE_DOWN.matches(key_event) => self.scroll(-self.page()),
             _ if key::SCROLL_LINE_UP.matches(key_event) => self.scroll(1),
             _ if key::SCROLL_LINE_DOWN.matches(key_event) => self.scroll(-1),
-            _ if key::SCROLL_TOP.matches(key_event) => {
+            _ if key::SCROLL_HOME.matches(key_event) || key::SCROLL_TOP.matches(key_event) => {
                 self.offset = 0;
                 self.auto_scroll = false;
             }
-            _ if key::SCROLL_BOTTOM.matches(key_event) => {
+            _ if key::SCROLL_END.matches(key_event) || key::SCROLL_BOTTOM.matches(key_event) => {
                 self.auto_scroll = true;
                 self.offset = self.max_offset;
             }
