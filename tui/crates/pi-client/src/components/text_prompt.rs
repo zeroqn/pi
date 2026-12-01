@@ -20,9 +20,12 @@
 //! | key | `input` | `editor` |
 //! |---|---|---|
 //! | `Enter` | answer with the text | answer with the text |
-//! | `Alt-Enter`, `Ctrl-Enter`, `Ctrl-Shift-Enter`, `Ctrl-J` | nothing | newline |
+//! | `Alt-Enter`, `Ctrl-Enter`, `Ctrl-Shift-Enter`, `Ctrl-J` | newline | newline |
 //! | `Esc`, `Ctrl-C` | cancel | cancel |
 //! | anything else | the buffer's own editing keys | the buffer's own editing keys |
+//!
+//! A newline in `input` is this client's extension: pi's own TUI draws that dialog as one line, and an
+//! answer with a line break in it is still a string on the wire.
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -168,13 +171,12 @@ impl TextPrompt {
         }
     }
 
-    /// One key. `Enter` answers, `Esc`/`Ctrl-C` cancel, a newline key adds a line in `editor`, and
+    /// One key. `Enter` answers, `Esc`/`Ctrl-C` cancel, a newline key adds a line in either dialog, and
     /// everything else is the buffer's.
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> PromptAction {
-        let Some(ask) = self.queue.front() else {
+        if self.queue.front().is_none() {
             return PromptAction::Consumed;
-        };
-        let multiline = ask.multiline;
+        }
         if key::QUIT.matches(key) || key.code == KeyCode::Esc {
             return self.answer(None);
         }
@@ -182,10 +184,10 @@ impl TextPrompt {
             let value = self.buffer.value().to_string();
             return self.answer(Some(value));
         }
+        // `input` is pi's one-line dialog, but a line break is the user's to make: the composer's own
+        // newline keys work here too, and the field draws the lines it gains.
         if is_newline_key(&key) {
-            if multiline {
-                self.buffer.add_line();
-            }
+            self.buffer.add_line();
             return PromptAction::Consumed;
         }
         self.buffer.handle_key(key);
@@ -355,7 +357,7 @@ impl TextPrompt {
         let hints: &[(&str, &str)] = if self.queue.front().is_some_and(|ask| ask.multiline) {
             &[("Enter", "Submit"), ("Alt-Enter", "Newline"), ("Esc", "Cancel")]
         } else {
-            &[("Enter", "Submit"), ("Esc", "Cancel")]
+            &[("Enter", "Submit"), ("Ctrl-J", "Newline"), ("Esc", "Cancel")]
         };
         let modal = dialog(modal_title(self.queue.front()));
         let content_height = lines.len() as u16;
@@ -571,15 +573,20 @@ mod tests {
         assert_eq!(answer(prompt.handle_key(key_ev(KeyCode::Enter))), (ID.to_string(), Some("one\ntwo".into())));
     }
 
-    /// A single-line `input` has nowhere to put a newline, so the key does nothing rather than answer.
+    /// `input` is pi's one-line dialog, but a newline key still breaks the line instead of answering:
+    /// `Ctrl-J` is the composer's own key for it, and Enter keeps answering.
     #[test]
-    fn an_input_ignores_a_newline_key() {
+    fn an_input_takes_a_newline_and_still_answers_on_enter() {
         let mut prompt = opened(false);
         typed(&mut prompt, "one");
-        let alt_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
-        assert_eq!(prompt.handle_key(alt_enter), PromptAction::Consumed);
-        assert!(prompt.is_open());
-        assert_eq!(answer(prompt.handle_key(key_ev(KeyCode::Enter))), (ID.to_string(), Some("one".into())));
+        let ctrl_j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
+        assert_eq!(prompt.handle_key(ctrl_j), PromptAction::Consumed);
+        typed(&mut prompt, "two");
+        assert!(prompt.is_open(), "a newline key does not answer");
+        assert_eq!(
+            answer(prompt.handle_key(key_ev(KeyCode::Enter))),
+            (ID.to_string(), Some("one\ntwo".into()))
+        );
     }
 
     /// The rows `text` breaks into at `width`, as strings.
