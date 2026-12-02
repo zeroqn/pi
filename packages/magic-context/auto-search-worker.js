@@ -25,17 +25,19 @@ serveWorkerJobs(async (initial, port) => {
     { setEmbeddingSessionBusy },
     { getHarness, setHarness },
     { Database, registerSqliteDiagnosticSink },
+    { applyContextJournalMode },
     { log }
   ] = await Promise.all([
-    import("./embedding-backfill-a4s05kta.js"),
+    import("./embedding-backfill-7r57mm70.js"),
     import("./embedding-cache-7rp4gqzr.js"),
-    import("./storage-memory-0ndn65fm.js"),
-    import("./project-embedding-registry-stbqjam2.js"),
-    import("./search-m2wmftyk.js"),
-    import("./compartment-chunk-embedding-avkyp2df.js"),
+    import("./storage-memory-ha5f6n41.js"),
+    import("./project-embedding-registry-yxhc7vd4.js"),
+    import("./search-4kq457bb.js"),
+    import("./compartment-chunk-embedding-r87eepdp.js"),
     import("./embedding-activity-ew6dshfd.js"),
     import("./harness-9872e0ym.js"),
-    import("./sqlite-v89bj0yy.js"),
+    import("./sqlite-4hj9gx6b.js"),
+    import("./storage-db-7q3skar0.js"),
     import("./logger-93cnqyh0.js")
   ]);
   setHarness(input.harness);
@@ -64,6 +66,8 @@ serveWorkerJobs(async (initial, port) => {
   }
   db = new Database(input.path, input.job === "backfill" ? undefined : { readonly: true });
   db.exec("PRAGMA busy_timeout = 250");
+  if (input.job === "backfill")
+    applyContextJournalMode(db, input.path);
   const { closePort } = exitOnWorkerClose(port, () => db.close());
   const CHUNK_POOL_MAINTENANCE_INTERVAL_MS = 5000;
   let maintenanceTimer;

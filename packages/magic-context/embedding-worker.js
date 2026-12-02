@@ -8,17 +8,17 @@ import {
 import"./index-dnp1jjar.js";
 import {
   setStoragePrivatePermissionEnforcement
-} from "./index-8x8wtn3t.js";
+} from "./index-3ntft6aw.js";
 import"./index-vcegxfwg.js";
-import"./index-5rcjs14a.js";
-import"./index-pefn1gt5.js";
-import"./index-2qtx0q6h.js";
+import"./index-zwhxt0rc.js";
+import"./index-svzkk03s.js";
+import"./index-jv46qfsq.js";
 import {
   serveEmbeddingWorker,
   resolveLocalEmbeddingWorkerRuntime,
   getLocalEmbeddingNativeMemoryStats,
   LocalEmbeddingProvider
-} from "./index-ggyrh6mr.js";
+} from "./index-5svm4z5q.js";
 
 // ../plugin/src/features/magic-context/memory/embedding-worker.ts
 import { parentPort, workerData } from "node:worker_threads";

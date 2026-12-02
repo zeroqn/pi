@@ -19,7 +19,7 @@ serveWorkerJobs(async (input, port) => {
   await main();
   async function main() {
     if (input.v2ArchiveReader) {
-      const { serveV2ArchiveReads } = await import("./v2-archive-reader-qfq1kt9h.js");
+      const { serveV2ArchiveReads } = await import("./v2-archive-reader-e73z8pmy.js");
       await serveV2ArchiveReads(port, openConnections);
       return;
     }
@@ -29,8 +29,8 @@ serveWorkerJobs(async (input, port) => {
       { getHarness, setHarness },
       { log }
     ] = await Promise.all([
-      import("./sqlite-v89bj0yy.js"),
-      import("./read-session-raw-0tytrjye.js"),
+      import("./sqlite-4hj9gx6b.js"),
+      import("./read-session-raw-06x6nb9g.js"),
       import("./harness-9872e0ym.js"),
       import("./logger-93cnqyh0.js")
     ]);
@@ -46,13 +46,13 @@ serveWorkerJobs(async (input, port) => {
       openConnections.add(db);
       db.exec("PRAGMA busy_timeout = 250");
       if (input.ftsRowidBackfill) {
-        const { runMessageFtsRowidMapBackfill } = await import("./message-fts-rowid-map-dtbragnt.js");
+        const { runMessageFtsRowidMapBackfill } = await import("./message-fts-rowid-map-n1kv8xhr.js");
         db.exec("PRAGMA busy_timeout = 0");
         await runMessageFtsRowidMapBackfill(db);
         reply = { kind: "fts-rowid-backfill" };
       } else if (input.searchArchive) {
-        const { renderSearchArchive } = await import("./search-archive-mm9rx7xk.js");
-        const { readRawSessionMessageIdOrdinalsForRangeFromDb } = await import("./read-session-raw-0tytrjye.js");
+        const { renderSearchArchive } = await import("./search-archive-vxzn46kq.js");
+        const { readRawSessionMessageIdOrdinalsForRangeFromDb } = await import("./read-session-raw-06x6nb9g.js");
         const archive = input.searchArchive;
         let raw;
         try {
@@ -81,8 +81,8 @@ serveWorkerJobs(async (input, port) => {
         const { setHarness } = await import("./harness-9872e0ym.js");
         setHarness(input.harness ?? "opencode");
         const [{ indexMessageInShortChunks }, { applyContextJournalMode }] = await Promise.all([
-          import("./message-index-bounded-sra4jpac.js"),
-          import("./storage-db-m7rxh5pg.js")
+          import("./message-index-bounded-8vb7gswp.js"),
+          import("./storage-db-7q3skar0.js")
         ]);
         applyContextJournalMode(db, input.path);
         const writer = db;
@@ -95,7 +95,7 @@ serveWorkerJobs(async (input, port) => {
           measurements: result.measurements
         };
       } else if (input.tagRatio !== undefined) {
-        const { scanTagOwnerSummary, scanTagOwnerDelta } = await import("./storage-tags-mj9tptw2.js");
+        const { scanTagOwnerSummary, scanTagOwnerDelta } = await import("./storage-tags-0pw2775s.js");
         const delta = input.tagState ? scanTagOwnerDelta(db, input.sessionId, input.tagState) : null;
         if (delta)
           reply = { kind: "tag-delta", delta };

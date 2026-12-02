@@ -3,41 +3,41 @@ import {
 } from "./index-0h2mkab2.js";
 import {
   Database2
-} from "./index-2qtx0q6h.js";
+} from "./index-jv46qfsq.js";
 import {
   isWorkerCloseMessage,
   exitOnWorkerClose
 } from "./index-x2n261wp.js";
-import"./index-pefn1gt5.js";
+import"./index-svzkk03s.js";
 import"./index-tm11k42a.js";
 import"./index-dnp1jjar.js";
-import"./index-5rcjs14a.js";
+import"./index-zwhxt0rc.js";
 import"./index-8sqebjzk.js";
-import"./index-wfqysrwq.js";
-import"./index-xjhq27z9.js";
-import"./index-ghp32f9m.js";
+import"./index-m3gn3wpr.js";
+import"./index-8w2yar9b.js";
+import"./index-d54780tz.js";
 import {
   replaceCompartmentChunkEmbeddings2,
   recordChunkEmbedBackoff2,
   loadUnembeddedSessionChunkCandidates2,
   countUnembeddedSessionCompartments2
-} from "./index-cxczethe.js";
+} from "./index-c43phwmn.js";
 import {
   recordSessionProjectIdentity,
   acquireGitSweepLease,
   renewGitSweepLease,
   releaseGitSweepLease
-} from "./index-ex9te7tc.js";
-import"./index-8x8wtn3t.js";
-import"./index-94z1xzmr.js";
+} from "./index-9z59sma1.js";
+import"./index-3ntft6aw.js";
+import"./index-5957tzc8.js";
 import {
   LATEST_SUPPORTED_VERSION2,
   enforceSchemaFence2,
   applyContextJournalMode2
-} from "./index-nga30pdr.js";
+} from "./index-nww87k9p.js";
 import"./index-3bb24eb6.js";
-import"./index-8svx4dwq.js";
-import"./index-jhmz9tgv.js";
+import"./index-s863qdwd.js";
+import"./index-g1581e4f.js";
 import"./index-135e8hvg.js";
 import"./index-n0zjvs3h.js";
 import"./index-1ts77n1b.js";

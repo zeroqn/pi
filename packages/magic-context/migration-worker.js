@@ -6,26 +6,26 @@ import {
 import"./index-dnp1jjar.js";
 import {
   Database2
-} from "./index-2qtx0q6h.js";
+} from "./index-jv46qfsq.js";
 import"./index-135e8hvg.js";
 import {
   runMigrationsWithRetry
-} from "./index-8svx4dwq.js";
-import"./index-jhmz9tgv.js";
+} from "./index-s863qdwd.js";
+import"./index-g1581e4f.js";
 import"./index-n0zjvs3h.js";
-import"./index-8x8wtn3t.js";
-import"./index-94z1xzmr.js";
+import"./index-3ntft6aw.js";
+import"./index-5957tzc8.js";
 import {
   setSqlitePragmaConfig2,
   initializeDatabase2
-} from "./index-nga30pdr.js";
+} from "./index-nww87k9p.js";
 import"./index-3bb24eb6.js";
 import"./index-8sqebjzk.js";
-import"./index-wfqysrwq.js";
+import"./index-m3gn3wpr.js";
 import"./index-x2n261wp.js";
-import"./index-xjhq27z9.js";
-import"./index-ghp32f9m.js";
-import"./index-pefn1gt5.js";
+import"./index-8w2yar9b.js";
+import"./index-d54780tz.js";
+import"./index-svzkk03s.js";
 import {
   closeQuietly
 } from "./index-nrzkqte4.js";
@@ -46,7 +46,7 @@ serveWorkerJobs(async (data, port) => {
     let db;
     try {
       db = new Database2(data.dbPath);
-      initializeDatabase2(db, data.busyTimeoutMs);
+      initializeDatabase2(db, data.busyTimeoutMs, data.dbPath);
       await runMigrationsWithRetry(db, {
         sleep: async (delayMs) => {
           post({ type: "lock-wait", waiting: true });
