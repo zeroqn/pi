@@ -42,8 +42,8 @@ def main():
 	a = ap.parse_args()
 	checks = []
 	with fake_model(script="fake_model_corpus.py", pace_ms=15) as port, pi_home(port) as home, workdir() as cwd:
-		tty = Tty([a.binary, "--pi", "pi --mode rpc " + " ".join(MODEL_ARGS)], pi_env(home), str(cwd), cols=120, rows=40,
-		          stderr=str(Path(tempfile.mkdtemp()) / "stderr.log"))
+		tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": "pi --mode rpc " + " ".join(MODEL_ARGS)}), str(cwd),
+		          cols=120, rows=40, stderr=str(Path(tempfile.mkdtemp()) / "stderr.log"))
 		try:
 			deadline = time.perf_counter() + 30
 			while time.perf_counter() < deadline and FRAME not in tty.buf:
@@ -102,7 +102,7 @@ def main():
 		fixture = Path(scratch) / "replay.jsonl"
 		fixture.write_text("")
 		host = Tty(["sh", "-c", "echo '{}'; sleep 30"], os.environ.copy(), scratch, cols=80, rows=24, stderr=str(Path(scratch) / "hstderr.log"))
-		child = Tty([a.binary, "--pi", "sh -c 'echo {}; sleep 30'"], os.environ.copy(), scratch, cols=80, rows=24,
+		child = Tty([a.binary], {**os.environ, "PI_TUI_HOST": "sh -c 'echo {}; sleep 30'"}, scratch, cols=80, rows=24,
 		            stderr=str(Path(scratch) / "cstderr.log"))
 		# Find the client's host child and kill it.
 		time.sleep(1.5)

@@ -16,9 +16,11 @@ bin/pi-host   the host (stock pi; `--mode rpc` reads it)
 load-bearing: a machine with only the stock pi still works, because the client speaks `--mode rpc` to
 whatever answers.
 
-The client resolves the same host on its own when the wrapper is not in front of it: `--pi 'CMD ARGS'`,
-else `PI_TUI_HOST`, else `pi` on PATH. That is how a `nix develop` shell points a bare `rpi` at the host
-it just built, without a wrapper and without baking a store path into the client.
+The client resolves the same host on its own when the wrapper is not in front of it: `PI_TUI_HOST` as one
+command line, else `pi` on PATH in RPC mode. That is how a `nix develop` shell points a bare `rpi` at the
+host it just built, without a wrapper and without baking a store path into the client. The wrapper exports
+that variable rather than passing a flag: the client has no host flag since v1 retired (`--pi` became the
+first prompt instead of the host, which is why `bin/pi` used to run the wrong host).
 
 ## Releases: two streams, gated and attested
 

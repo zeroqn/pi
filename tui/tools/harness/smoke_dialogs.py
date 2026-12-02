@@ -46,14 +46,8 @@ def main():
 	a = ap.parse_args()
 	fixture_ext = HERE / "corpus-ext.ts"
 	with fake_model(script="fake_model_corpus.py") as port, pi_home(port) as home, workdir() as cwd:
-		argv = [
-			a.binary,
-			"--pi",
-			f"pi --mode rpc {' '.join(MODEL_ARGS)} -e {fixture_ext}",
-			"--stats",
-			"/tmp/smoke-dialogs-stats.json",
-		]
-		tty = Tty(argv, pi_env(home), str(cwd), cols=120, rows=40)
+		host = f"pi --mode rpc {' '.join(MODEL_ARGS)} -e {fixture_ext}"
+		tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=120, rows=40)
 		checks = []
 		try:
 			if not wait_for(tty, b"\x1b[?2026h", 30, raw=True):
@@ -110,9 +104,6 @@ def main():
 			failed += 1
 			if detail:
 				print("   screen:", " ".join(detail.split())[-200:])
-	stats = Path("/tmp/smoke-dialogs-stats.json")
-	if stats.exists():
-		print("client stats:", stats.read_text().strip())
 	sys.exit(1 if failed else 0)
 
 

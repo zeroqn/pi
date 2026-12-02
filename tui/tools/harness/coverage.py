@@ -106,8 +106,8 @@ def run_arm(arm, scenario, cols=120, rows=40):
 			(Path(cwd) / "src").mkdir(exist_ok=True)
 			(Path(cwd) / "src" / "model.rs").write_text("// a file to complete\n", encoding="utf-8")
 		if arm == "client":
-			argv = [CLIENT, "--pi", f"pi --mode rpc {' '.join(MODEL_ARGS)}"]
-			env = pi_env(home)
+			argv = [CLIENT]
+			env = pi_env(home, {"PI_TUI_HOST": f"pi --mode rpc {' '.join(MODEL_ARGS)}"})
 		else:
 			# pi's own TUI: same scripted model, same throwaway home.
 			argv = ["pi", *MODEL_ARGS]

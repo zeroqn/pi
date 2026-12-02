@@ -45,14 +45,8 @@ def main():
 	ap.add_argument("--advisor", default=str(ADVISOR))
 	a = ap.parse_args()
 	with fake_model(script="fake_model_corpus.py") as port, pi_home(port) as home, workdir() as cwd:
-		argv = [
-			a.binary,
-			"--pi",
-			f"pi --mode rpc {' '.join(MODEL_ARGS)} -e {a.advisor}",
-			"--stats",
-			"/tmp/smoke-advisor-stats.json",
-		]
-		tty = Tty(argv, pi_env(home), str(cwd), cols=120, rows=40)
+		host = f"pi --mode rpc {' '.join(MODEL_ARGS)} -e {a.advisor}"
+		tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=120, rows=40)
 		checks = []
 		try:
 			wait_for(tty, b"\x1b[?2026h", 30)

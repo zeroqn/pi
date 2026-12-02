@@ -10,6 +10,10 @@
 # and the host is PI_TUI_HOST, else pi-host next to this script, else pi-host on PATH, else `pi` on PATH —
 # a machine with the stock pi still works, because the client speaks `--mode rpc` to whatever answers.
 #
+# The client is told its host through `PI_TUI_HOST`, which it splits as one command line. It has no host
+# flag: `--pi` was removed when the v1 client retired, and a wrapper that passed it would hand the host
+# line to the client as the first prompt. `PI_TUI_HOST_ARGS` adds flags to that line without replacing it.
+#
 # Flags that are not the client's are handed to the host unchanged (`-p`, `--version`, `auth`, subcommands),
 # because those are host concerns and the client has no opinion about them.
 set -eu
@@ -25,9 +29,12 @@ if [ -z "$client" ]; then
 fi
 
 # Anything that is not an interactive turn belongs to the host: pass it straight through, untouched.
+# `PI_TUI_HOST` may be a command line, so only its first word is the program to exec here.
+program=${PI_TUI_HOST:-}
+program=${program%% *}
 case "${1:-}" in
   -p|--print|--version|-v|--help|-h|auth|login|logout|update|models|mcp|extensions|config|rpc|--mode)
-    if [ -n "${PI_TUI_HOST:-}" ]; then exec "$PI_TUI_HOST" "$@"; fi
+    if [ -n "$program" ]; then exec "$program" "$@"; fi
     if [ -x "$here/pi-host" ]; then exec "$here/pi-host" "$@"; fi
     exec pi-host "$@"
     ;;
@@ -38,8 +45,16 @@ if [ -z "$client" ]; then
   echo "pi: no pi-tui client found (set PI_TUI_CLIENT, or put pi-tui beside this script)" >&2
   exit 127
 fi
+# A host line the environment already names is the client's own variable and is used as it stands, except
+# for the mode: the client always speaks to an RPC host, so a line without `--mode` gets the default one.
 host=${PI_TUI_HOST:-}
 if [ -z "$host" ]; then
   if [ -x "$here/pi-host" ]; then host="$here/pi-host"; else host=$(command -v pi-host || echo pi); fi
 fi
-exec "$client" --pi "$host --mode rpc ${PI_TUI_HOST_ARGS:-}" "$@"
+case " $host " in
+  *" --mode "*) ;;
+  *) host="$host --mode rpc" ;;
+esac
+if [ -n "${PI_TUI_HOST_ARGS:-}" ]; then host="$host $PI_TUI_HOST_ARGS"; fi
+export PI_TUI_HOST="$host"
+exec "$client" "$@"

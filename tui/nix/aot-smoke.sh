@@ -77,7 +77,7 @@ if [ -n "$CLIENT" ]; then
 		Darwin) script -q "$out" "$CLIENT" --help >/dev/null 2>&1 || true ;;
 		*) script -qec "$CLIENT --help" "$out" >/dev/null 2>&1 || true ;;
 		esac
-		grep -q -- '--pi' "$out" || die "the client did not start under a pty"
+		grep -q -- 'PI_TUI_HOST' "$out" || die "the client did not start under a pty"
 		rm -f "$out"
 		pass "the client starts under a pty"
 	else

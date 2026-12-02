@@ -44,14 +44,8 @@ def main():
     if os.path.isdir(a.host):
         a.host = os.path.join(a.host, "pi")
     with fake_model(script="fake_model_corpus.py") as port, pi_home(port) as home, workdir() as cwd:
-        argv = [
-            a.binary,
-            "--pi",
-            f"{a.host} --mode rpc {' '.join(MODEL_ARGS)}",
-            "--stats",
-            "/tmp/smoke-host-stats.json",
-        ]
-        tty = Tty(argv, pi_env(home), str(cwd), cols=120, rows=40)
+        host = f"{a.host} --mode rpc {' '.join(MODEL_ARGS)}"
+        tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=120, rows=40)
         try:
             deadline = time.time() + 30
             while time.time() < deadline and b"\x1b[?2026h" not in tty.buf:
