@@ -20,6 +20,11 @@
 # extension is `builtin:<name>` and replaceable: an installed copy of the same extension still loads from disk and
 # takes over, so the binary carries no duplicate of it only when nothing installs it.
 #
+# The sources are staged inside the pi tree, because Bun resolves a bare specifier through the nearest
+# `tsconfig.json`'s `paths` before any `node_modules`: staged there, a plugin's `@earendil-works/pi-*` import lands
+# on the module the host itself uses. Left in place, it lands on the package's own devDependency (pi 1.5.0) — a
+# second pi, with its own classes, inside the executable.
+#
 # The compile is `bun build --compile --aot`, upstream Bun's own ahead-of-time compiler: no patched engine, no
 # training profile. Measured on pi 1.6.0: 219 MB, `pi --version` 37-51 ms against 92-109 ms for `--bytecode`.
 set -euo pipefail
@@ -86,8 +91,8 @@ plugin_entry() {
 	while IFS=$'\t' read -r name entry; do
 		case "$name" in '' | '#'*) continue ;; esac
 		[ -f "$EXT_ROOT/$entry" ] || die "no entry file for plugin '$name': $EXT_ROOT/$entry"
-		printf '\t{ name: "%s", builtin: true, replaceable: true, factory: async (api: any) => { const mod: any = await import("%s"); await (mod.default ?? mod.host)(api); } },\n' \
-			"$name" "$EXT_REL/$entry"
+		printf '\t{ name: "%s", builtin: true, replaceable: true, factory: async (api: any) => { const mod: any = await import("./src/%s"); await (mod.default ?? mod.host)(api); } },\n' \
+			"$name" "$entry"
 	done < "$LIST"
 	printf '];\n\nawait main(process.argv.slice(2), { extensionFactories: plugins as any });\n'
 }
@@ -96,33 +101,53 @@ echo "==> compiling ahead of time with Bun $("$BUN" --version)"
 mkdir -p "$OUT"
 ENTRY="./dist/bun/cli.js"
 STAGE="$PI_DIR/packages/coding-agent/.aot-plugins"
+# The stage `--plugins` compiles: each staged top directory's sources, one `node_modules` symlink per package, and a
+# `tsconfig.json` whose `paths` are pi's own. Three rules, each one something the dedupe needs:
+#
+#  - the stage is inside the pi tree, so pi's `tsconfig.json` is an ancestor of every staged file and its `paths`
+#    apply to them;
+#  - a package's own `tsconfig.json` is not staged, because the nearest tsconfig is the one Bun reads and a
+#    paths-free one would put the package's `node_modules` copy back in front of pi's modules;
+#  - `node_modules` is not staged either: each package's install tree is symlinked whole, so its other dependencies
+#    still resolve, and `@earendil-works` is only reached if `paths` misses.
+stage_plugins() {
+	rm -rf "$STAGE"
+	mkdir -p "$STAGE/src"
+	for top in $(grep -v '^#\|^$' "$LIST" | cut -f2 | cut -d/ -f1 | grep -v '^$' | sort -u); do
+		tar -C "$EXT_ROOT" --exclude=node_modules --exclude='tsconfig*.json' -cf - "$top" |
+			tar -C "$STAGE/src" -xf -
+	done
+	for modules in "$EXT_ROOT"/*/*/node_modules; do
+		[ -d "$modules" ] || continue
+		package="$STAGE/src/${modules#"$EXT_ROOT"/}"
+		if [ -d "${package%/node_modules}" ]; then ln -s "$modules" "$package"; fi
+	done
+	AOT_TSCONFIG="$PI_DIR/tsconfig.json" AOT_STAGED="$STAGE/tsconfig.json" node -e '
+		const fs = require("node:fs");
+		const paths = JSON.parse(fs.readFileSync(process.env.AOT_TSCONFIG, "utf8")).compilerOptions?.paths;
+		if (!paths) {
+			console.error("aot-host: no compilerOptions.paths in " + process.env.AOT_TSCONFIG);
+			process.exit(1);
+		}
+		// The stage is three levels below the tree the table is relative to: $PI/packages/coding-agent/.aot-plugins.
+		const staged = {};
+		for (const [name, targets] of Object.entries(paths)) {
+			staged[name] = targets.map((target) => "../../../" + target.replace(/^\.\//, ""));
+		}
+		// pi reaches its own package by name, and Bun resolves that self-reference to `dist/index.js`; a plugin must
+		// land on that same module rather than on a second copy compiled from `src`.
+		staged["@earendil-works/pi-coding-agent"] = ["../dist/index.js"];
+		fs.writeFileSync(process.env.AOT_STAGED, JSON.stringify({ compilerOptions: { paths: staged } }, null, "\t") + "\n");
+	' || die "cannot write $STAGE/tsconfig.json"
+	plugin_entry > "$STAGE/entry.ts"
+}
+
 if [ "$PLUGINS" = 1 ]; then
 	[ -f "$LIST" ] || die "no plugin list at '$LIST'"
 	[ -d "$EXT_ROOT/packages" ] || die "no extensions at '$EXT_ROOT' (pass a list, or set PI_TUI_EXTENSIONS)"
-	# Relative to the entry's own directory, because a specifier with a `.ts` extension must be: the build checks
-	# types, and an absolute one is TS2877.
-	EXT_REL="$(node -e 'process.stdout.write(require("node:path").relative(process.argv[1], process.argv[2]))' \
-		"$STAGE" "$EXT_ROOT")"
-	# Each package lists pi's own packages as peer dependencies, so the bundler must resolve them the way pi's
-	# own workspace does: to this tree's packages. A fresh checkout has no `node_modules` at all (CI), and a
-	# `bun install`ed one has an npm copy — pi 1.5.0 beside a 1.6.0 host, a second set of classes inside the
-	# executable. Two workspace symlinks per package fix both, and they are what `pi` itself installs.
-	for pair in pi-coding-agent:coding-agent pi-tui:tui pi-ai:ai pi-agent-core:agent; do
-		name="${pair%%:*}" dir="${pair#*:}"
-		target="$PI_DIR/packages/$dir"
-		[ -d "$target" ] || die "no $target (the pi tree must be prepared: npm ci, then npm run build:offline)"
-		[ -d "$EXT_ROOT/node_modules/@earendil-works" ] || mkdir -p "$EXT_ROOT/node_modules/@earendil-works"
-		link="$EXT_ROOT/node_modules/@earendil-works/$name"
-		if [ ! -e "$link" ] || [ "$(readlink "$link" 2>/dev/null)" != "$target" ]; then
-			rm -rf "$link"
-			ln -s "$target" "$link"
-		fi
-	done
 	n=$(grep -cv '^#\|^$' "$LIST" || true)
-	echo "==> compiling in $n extensions from $EXT_ROOT"
-	rm -rf "$STAGE"
-	mkdir -p "$STAGE"
-	plugin_entry > "$STAGE/entry.ts"
+	echo "==> compiling in $n extensions from $EXT_ROOT (staged at $STAGE)"
+	stage_plugins
 	ENTRY="./.aot-plugins/entry.ts"
 fi
 (cd "$PI_DIR/packages/coding-agent" && "$BUN" build --compile --aot --splitting --format=esm \

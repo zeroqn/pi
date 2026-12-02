@@ -15,6 +15,10 @@
 //! the edge, and the rows are measured here rather than by the renderer so the caret's row is the row
 //! that paints. A field taller than [`FIELD_ROWS`] scrolls under the caret, as the editor always has.
 //!
+//! The host's own `title` is drawn above the field, wrapped the same way. `ask-user-question`'s RPC fallback
+//! asks a multi-select question with the option table and the instruction line in it, and a border holds one
+//! clipped line, so a dialog that showed only the border would hide what the user is being asked.
+//!
 //! Key contract (pi's `ExtensionInputComponent`/`ExtensionEditorComponent`):
 //!
 //! | key | `input` | `editor` |
@@ -272,6 +276,7 @@ impl TextPrompt {
         };
         // Copy what the render needs out of the ask: measuring borrows the buffer.
         let multiline = ask.multiline;
+        let title = ask.title.trim().to_owned();
         let placeholder = ask.placeholder.clone().filter(|p| !p.is_empty());
         // The ask on screen is not waiting; the ones behind it are.
         let waiting = self.waiting() - 1;
@@ -282,6 +287,13 @@ impl TextPrompt {
         self.scroll_to_caret(field.caret.0, field.rows.len(), visible);
 
         let mut lines = vec![Line::raw("")];
+        // The host's own prompt text, wrapped: `ask-user-question`'s RPC fallback asks its multi-select questions
+        // with an `input` whose `title` is the question, the numbered options and the instruction line. A border
+        // holds one clipped line of that, so the body carries it.
+        if !title.is_empty() {
+            lines.extend(title_rows(&title, width, Style::new().fg(t.foreground)));
+            lines.push(Line::raw(""));
+        }
         let mut caret = None;
 
         if self.buffer.is_empty() && !multiline && placeholder.is_some() {
@@ -480,13 +492,28 @@ fn is_whitespace(grapheme: &str) -> bool {
     grapheme.chars().all(char::is_whitespace)
 }
 
-/// The frame's title: the host's own, or what kind of dialog it is when the host named none.
-fn modal_title(ask: Option<&Ask>) -> &str {
+/// The frame's title: what kind of dialog it is. The host's own text is the body's first rows
+/// ([`TextPrompt::build_lines`]), because a border cannot wrap it.
+fn modal_title(ask: Option<&Ask>) -> &'static str {
     match ask {
-        Some(ask) if !ask.title.trim().is_empty() => ask.title.as_str(),
         Some(ask) if ask.multiline => EDITOR_TITLE,
         _ => INPUT_TITLE,
     }
+}
+
+/// The host's prompt text as body rows: each of its lines broken to `width`, its blank lines kept as gaps.
+fn title_rows(title: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    let mut rows = Vec::new();
+    for line in title.lines() {
+        if line.trim().is_empty() {
+            rows.push(Line::raw(""));
+            continue;
+        }
+        for range in wrapped(line, width) {
+            rows.push(Line::from(Span::styled(line[range].to_owned(), style)));
+        }
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -639,8 +666,13 @@ mod tests {
         let rows = prompt.field(20).rows.len();
         assert!(rows > FIELD_ROWS, "{rows} rows at twenty columns");
         let (lines, field) = prompt.build_lines(20);
-        assert_eq!(lines.len(), FIELD_ROWS + 2, "a window, a blank row above and below");
-        assert_eq!(field.expect("a caret").row, FIELD_ROWS, "the caret is on the last row drawn");
+        // A blank row above, the title and its gap, the field's window, and a blank row below.
+        assert_eq!(lines.len(), FIELD_ROWS + 4, "a window, the title, blank rows above and below");
+        assert_eq!(
+            field.expect("a caret").row,
+            FIELD_ROWS + 2,
+            "the caret is on the last row drawn"
+        );
     }
 
     /// Draws the dialog on a screen of `width` x `height` and returns the text it painted plus the
@@ -661,6 +693,28 @@ mod tests {
             text.push('\n');
         }
         (text, caret)
+    }
+
+    /// `ask-user-question`'s RPC fallback asks a multi-select question through `input`, with the question, the
+    /// numbered options and the instruction line all in `title`. A border clipped that to one line; the body
+    /// must carry every word of it.
+    #[test]
+    fn a_multi_line_title_is_drawn_in_full() {
+        let mut prompt = TextPrompt::new();
+        prompt.push(
+            ID.into(),
+            "[Features] Which features?\n\n1. WAL — write-ahead log\n2. Backup — nightly dumps\n\
+             3. Metrics — prometheus\n\nEnter the numbers of all that apply, comma-separated (e.g. \"1,3\"), \
+             or type a custom answer as plain text."
+                .into(),
+            Some("1,3".into()),
+            None,
+            false,
+        );
+        let (screen, _) = rendered(&mut prompt, 120, 40);
+        assert!(screen.contains("[Features] Which features?"), "{screen}");
+        assert!(screen.contains("3. Metrics — prometheus"), "the last option is drawn: {screen}");
+        assert!(screen.contains("custom answer as plain text"), "the instruction is drawn: {screen}");
     }
 
     /// A long answer is drawn in full on the rows below, and the caret is painted where it ended: a

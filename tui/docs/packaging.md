@@ -231,11 +231,18 @@ shipped beside the host.
 `nix/aot-release.sh` compiles the extensions in **by default** for this platform's tarball (`--no-plugins`
 builds a host without them, as before). Two things make that shippable:
 
-- **`aot-host.sh` links pi's own packages into the extensions checkout** when `--plugins` runs: each package
-  lists `@earendil-works/pi-tui`, `pi-ai`, `pi-agent-core` and `pi-coding-agent` as peer dependencies, so a
-  fresh CI checkout (no `node_modules`) could not resolve them, and an installed one would take an npm 1.5.0
-  copy instead of the host's. `$EXT_ROOT/node_modules/@earendil-works/<name>` becomes a symlink to
-  `$PI_DIR/packages/<dir>`, as `pi`'s own workspace does.
+- **`aot-host.sh` stages the sources inside the pi tree** when `--plugins` runs, and that is what puts a plugin
+  on the host's own modules instead of a second pi. Bun resolves a bare specifier through the nearest
+  `tsconfig.json`'s `paths` before any `node_modules`; left in place, an extension's `@earendil-works/pi-tui`
+  resolves through its package's own `tsconfig.json` (no `paths`) to the locked devDependency — **pi 1.5.0**,
+  a second `pi-coding-agent`, `pi-ai`, `pi-tui`, `pi-schema`, `pi-mcp`, `pi-codemode`, `pi-agent-core` and
+  `pi-telemetry` with their own copies of the SDKs, inside the executable. Staged at
+  `<pi>/packages/coding-agent/.aot-plugins/src/`, pi's `tsconfig.json` is an ancestor and its `paths` apply:
+  the sources are copied without `node_modules` and without per-package `tsconfig*.json` (the nearest tsconfig
+  must be the stage's own), each package's install tree is symlinked back in whole (so its other dependencies
+  still resolve), and the stage's `tsconfig.json` is pi's `paths` table rewritten relative to it, with
+  `@earendil-works/pi-coding-agent` pointed at `../dist/index.js` because pi reaches its own package by name
+  and Bun resolves that self-reference to `dist/index.js`.
 - **The tarball holds the executable and its assets, nothing more.** The fifteen are inside it; the disk half
   is whatever the machine installs from this repository (`pi install .` gives `magic-context` and its
   dependencies), which pi's discovery then loads. A released host therefore needs no argv of its own, and
@@ -246,7 +253,7 @@ Measured on pi 1.6.0, same tree:
 | Build | executable | extension load (`PI_TIMING=1`) |
 |---|---|---|
 | extensions from disk, `--aot` | 219 MB | 2,512 ms for 16 |
-| 15 compiled in, `--aot --splitting` | 286 MB | 52-92 ms for 15 (three runs; 41 ms on an idle probe build) |
+| 15 compiled in, `--aot --splitting` | 275 MB | 52-92 ms for 15 (three runs; 41 ms on an idle probe build) |
 
 Same JIT-off runtime, one 5,000,000-iteration loop in an extension body: **3.7 ms** compiled in,
 **58.5 ms** loaded from disk. The loop and the load both show the interpreter being left behind, which is the
@@ -272,7 +279,7 @@ bench measured 37-98 ms wall including process start.
 - `bin/pi --replay ...` refuses a non-TTY with 0 bytes on stdout and one line on stderr; `bin/pi --help`
   prints pi's own help.
 - The AOT executable on its own: `pi -ne --mode rpc` answers `get_state`.
-- `aot-host --plugins`: 15 extensions compiled in (286 MB), `PI_TIMING=1` load 41 ms, `get_commands` answers
+- `aot-host --plugins`: 15 extensions compiled in (275 MB), `PI_TIMING=1` load 41 ms, `get_commands` answers
   with `/advisor`, `/btw`, `/rsi`, `/zg-*`, `/fff-*`, `/readonly`, `/ssh-grant`, and no load failures.
 - The split, on a host built from `builtin/`: with an agent directory whose discovery is `magic-context` alone
   (the shape `pi.extensions` now describes), magic-context loads from disk (157 ms import, 46 ms factory) and
@@ -290,16 +297,19 @@ bench measured 37-98 ms wall including process start.
   To run it, `PI_CODING_AGENT_DIR` must hold the provider's `models.json` as well as `auth.json`: this
   machine's `deepseek` provider is a LAN gateway (`models.json` names its `baseUrl`), and without it pi
   falls back to the public endpoint and the key is rejected with 401.
+- The questionnaire's answer round trip, through the client: `tools/harness/smoke_questionnaire.py` answers a
+  cell's single-select and multi-select questions with keystrokes and reads the cell's own printed result
+  (4/4: both dialogs show the host's whole question, the cell resumes with both answers, and Esc returns
+  `cancelled: True`). It also fails on the client before the fix, which drew the host's `title` in a modal
+  border and clipped the multi-select question's options and instruction away
+  (`.scratch/tui-maki/results/questionnaire-round-trip.md`).
+- One copy of the host modules inside the executable: the plugin stage above. Measured on the module graph,
+  `@earendil-works/*` modules from the extensions store went from **584** (all pi 1.5.0) to **0**, the graph
+  from 5,497 to 3,433 modules, and the `--plugins` executable from 286 MB to 275 MB
+  (`.scratch/tui-maki/results/host-module-dedupe.md`). `typebox` remains a duplicate: the extensions'
+  store's 1.3.34 beside pi's own copy.
 
 **Not verified, said plainly**
-
-- The questionnaire's answer round trip: the dialog is raised from inside the cell, but a bare RPC harness
-  that answers `extension_ui_response` did not see the cell return within its window. A client that renders
-  the dialog (the Rust client's job) is what closes that loop.
-- Extension packages keep their own `@earendil-works/*` devDependency (1.5.0) in `node_modules`, and a
-  compiled-in extension resolves to that copy, not the host's 1.6.0 modules — a second copy inside the binary.
-  Pi-Bolt avoids it by copying the packages into a staging folder and rewriting those specifiers; that is not
-  done here, and it is the next piece of work if class identity across the boundary turns out to matter.
 
 - A full interactive turn on a real terminal, with a model answering, through the wrapper.
 - `nix build` inside `extensions/` (a git tree) with these files untracked: Nix only sees tracked files,

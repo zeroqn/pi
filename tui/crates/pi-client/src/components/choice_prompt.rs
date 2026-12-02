@@ -7,7 +7,7 @@
 //! yes/no and answers `confirmed`. Neither carries a tool or a rule: pi's wire has no permission concept at
 //! all, and this frame used to answer one.
 //!
-//! Frame: the bottom band, exactly where the permission card drew (`render_form`, title in the border,
+//! Frame: the bottom band, exactly where the permission card drew (`render_form`, the host's text and the
 //! rows, hints on the last line), because that is where pi's own TUI puts an extension's select
 //! (`interactive-mode.ts` mounts `ExtensionSelectorComponent` in the editor's container). `list_picker` was
 //! the other candidate and is the wrong frame for a dialog: its search row takes every letter key, so one
@@ -35,11 +35,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::components::form::{FORM_WRAP, render_form, selected_prefix};
+use crate::components::modal::BORDER;
 use crate::components::{Overlay, hint_line, is_ctrl};
 use crate::theme;
+use crate::wrap;
 
 /// Option rows a `select` shows before the list scrolls under the selection.
 pub(crate) const OPTION_ROWS: usize = 10;
+/// Rows the host's own text may take. `ask-user-question` folds an option's preview — up to 600 characters each —
+/// into `title`, so the prompt can be longer than the card; this keeps the rows that answer it on screen.
+pub(crate) const TITLE_ROWS: usize = 10;
 const SELECT_TITLE: &str = "Select";
 const CONFIRM_TITLE: &str = "Confirm";
 const WAITING_ONE: &str = "1 more request waiting";
@@ -253,12 +258,20 @@ impl ChoicePrompt {
         self.top = self.top.min(count.saturating_sub(rows));
     }
 
-    fn build_lines(&self) -> Vec<Line<'static>> {
+    fn build_lines(&self, width: u16) -> Vec<Line<'static>> {
         let Some(ask) = self.queue.front() else {
             return vec![];
         };
         let t = theme::current();
         let mut lines = vec![Line::raw("")];
+        // The host's own text is drawn here, not in the border: a border holds one line, and
+        // `ask-user-question`'s RPC fallback puts the question, the option list and, for a previewed option,
+        // the preview itself in `title`. A paragraph wraps them; a title never could.
+        let title = ask.title().trim();
+        if !title.is_empty() {
+            lines.extend(title_lines(title, width, &t));
+            lines.push(Line::raw(""));
+        }
         match ask {
             Ask::Select { options, .. } => {
                 let end = (self.top + visible_rows(options.len())).min(options.len());
@@ -314,13 +327,14 @@ impl ChoicePrompt {
         }
         let title = modal_title(self.queue.front());
         let t = theme::current();
-        render_form(&t, &title, frame, area, self.build_lines(), (0, 0));
+        let width = area.width.saturating_sub(BORDER);
+        render_form(&t, &title, frame, area, self.build_lines(width), (0, 0));
         None
     }
 
     pub(crate) fn height(&self, width: u16) -> u16 {
-        let inner_width = width.saturating_sub(2);
-        let para = Paragraph::new(self.build_lines()).wrap(FORM_WRAP);
+        let inner_width = width.saturating_sub(BORDER);
+        let para = Paragraph::new(self.build_lines(inner_width)).wrap(FORM_WRAP);
         para.line_count(inner_width) as u16 + 2
     }
 }
@@ -330,12 +344,36 @@ fn visible_rows(count: usize) -> usize {
     count.clamp(1, OPTION_ROWS)
 }
 
-/// The frame's title: the host's own, or what kind of dialog it is when the host named none.
+/// The host's prompt text as drawn rows, cut to [`TITLE_ROWS`]: whole lines while they fit, then one row that says
+/// the rest was cut. The first line is drawn even when it is longer than the budget, so the card always shows the
+/// question rather than only its cut tail.
+fn title_lines(title: &str, width: u16, t: &theme::Theme) -> Vec<Line<'static>> {
+    let style = Style::new().fg(t.foreground);
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut used = 0u16;
+    for line in title.lines() {
+        let row = if line.trim().is_empty() {
+            Line::raw("")
+        } else {
+            Line::from(vec![Span::raw("  "), Span::styled(line.to_string(), style)])
+        };
+        let height = wrap::total_rows(std::slice::from_ref(&row), width);
+        if used + height > TITLE_ROWS as u16 && !rows.is_empty() {
+            rows.push(Line::from(vec![Span::raw("  "), Span::styled("…", t.tool_dim)]));
+            return rows;
+        }
+        used += height;
+        rows.push(row);
+    }
+    rows
+}
+
+/// The frame's title: what kind of dialog it is. The host's own text is the body's first rows
+/// ([`ChoicePrompt::build_lines`]), because a border cannot wrap it.
 fn modal_title(ask: Option<&Ask>) -> String {
     match ask {
-        Some(ask) if !ask.title().trim().is_empty() => format!(" {} ", ask.title().trim()),
-        Some(Ask::Select { .. }) | None => format!(" {SELECT_TITLE} "),
         Some(Ask::Confirm { .. }) => format!(" {CONFIRM_TITLE} "),
+        Some(Ask::Select { .. }) | None => format!(" {SELECT_TITLE} "),
     }
 }
 
@@ -390,7 +428,7 @@ mod tests {
 
     fn rendered(prompt: &ChoicePrompt) -> String {
         prompt
-            .build_lines()
+            .build_lines(120)
             .iter()
             .flat_map(|line| line.spans.iter())
             .map(|span| span.content.as_ref())
@@ -457,11 +495,11 @@ mod tests {
         let beta = text.find("2. Beta — b").expect("the second option is drawn");
         let other = text.find("3. Type something.").expect("the third option is drawn");
         assert!(alpha < beta && beta < other, "sent order kept: {text}");
-        assert_eq!(
-            modal_title(prompt.queue.front()),
-            " [H] Pick one ",
-            "the host's title is the frame's"
+        assert!(
+            text.contains("[H] Pick one"),
+            "the host's title is drawn above the options: {text}"
         );
+        assert_eq!(modal_title(prompt.queue.front()), " Select ", "the border names the kind");
         assert!(!text.contains("Permission"), "no permission card: {text}");
     }
 
@@ -486,7 +524,8 @@ mod tests {
 
         assert!(prompt.is_open(), "the confirm takes the panel");
         let text = rendered(&prompt);
-        assert_eq!(modal_title(prompt.queue.front()), " Proceed? ", "its own title");
+        assert!(text.contains("Proceed?"), "its own title, in the body: {text}");
+        assert_eq!(modal_title(prompt.queue.front()), " Confirm ", "the border names the kind");
         assert!(!text.contains(WAITING_ONE), "nothing waits behind it: {text}");
         assert_eq!(
             answered(prompt.handle_key(key(KeyCode::Char('n')))),
@@ -525,8 +564,9 @@ mod tests {
     fn a_confirm_draws_its_message_when_it_has_one() {
         let prompt = confirm_prompt();
         let text = rendered(&prompt);
-        assert_eq!(modal_title(prompt.queue.front()), " Clear session? ");
+        assert!(text.contains("Clear session?"), "the question is the body's first row: {text}");
         assert!(text.contains("All messages will be lost."), "{text}");
+        assert_eq!(modal_title(prompt.queue.front()), " Confirm ");
         assert!(text.contains("Yes"), "the hints say what the keys do: {text}");
 
         let mut bare = ChoicePrompt::new();
@@ -582,10 +622,9 @@ mod tests {
         );
     }
 
-    /// The frame title is the host's own; a dialog the host left untitled is named by its kind, so the card
-    /// never reads as a blank box.
+    /// The border names the kind of dialog, so the card never reads as a blank box.
     #[test]
-    fn an_untitled_dialog_is_named_by_its_kind() {
+    fn the_border_names_the_kind() {
         assert_eq!(modal_title(Some(&Ask::Select { id: "a".into(), title: "  ".into(), options: vec![] })), " Select ");
         assert_eq!(
             modal_title(Some(&Ask::Confirm { id: "b".into(), title: String::new(), message: None })),
@@ -594,11 +633,60 @@ mod tests {
         assert_eq!(modal_title(None), " Select ");
     }
 
+    /// `ask-user-question` folds up to 600 characters of preview per option into `title` — more rows than the card
+    /// has. The prompt is cut at [`TITLE_ROWS`] with a visible mark, so the rows that answer it are still drawn.
+    #[test]
+    fn a_preview_heavy_title_is_cut_so_the_options_survive() {
+        let preview = "lorem ipsum ".repeat(60);
+        let mut prompt = ChoicePrompt::new();
+        prompt.push(Ask::Select {
+            id: ID.into(),
+            title: format!(
+                "[Pick] Which one?\n\n--- 1. Alpha preview ---\n{preview}\n\n--- 2. Beta preview ---\n{preview}"
+            ),
+            options: vec!["1. Alpha — a".into(), "2. Beta — b".into()],
+        });
+        let lines = prompt.build_lines(60);
+        let text: String = lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(text.contains("[Pick] Which one?"), "the question is drawn: {text}");
+        assert!(text.contains("…"), "the cut is visible: {text}");
+        assert!(text.contains("1. Alpha — a") && text.contains("2. Beta — b"), "every option is drawn: {text}");
+        let first_option = lines
+            .iter()
+            .position(|line| line.spans.iter().any(|span| span.content.contains("1. Alpha — a")))
+            .expect("an option row");
+        assert!(
+            first_option <= TITLE_ROWS + 3,
+            "the title took {first_option} rows, past the budget: {text}"
+        );
+    }
+
+    /// `ask-user-question`'s RPC fallback sends the whole question in `title`, and a multi-select one puts the
+    /// number-to-label table there too. A border clips it to one line, so every line is drawn in the body.
+    #[test]
+    fn a_multi_line_title_is_drawn_in_full() {
+        let mut prompt = ChoicePrompt::new();
+        prompt.push(Ask::Select {
+            id: ID.into(),
+            title: "[Features] Which features?\n\n1. WAL — write-ahead log\n2. Backup — nightly dumps\n\nPick one."
+                .into(),
+            options: vec!["1. WAL — write-ahead log".into(), "2. Backup — nightly dumps".into()],
+        });
+        let text = rendered(&prompt);
+        assert!(text.contains("[Features] Which features?"), "{text}");
+        assert!(text.contains("1. WAL — write-ahead log"), "{text}");
+        assert!(text.contains("Pick one."), "the last line survives too: {text}");
+    }
+
     #[test]
     fn a_closed_prompt_draws_nothing() {
         let prompt = ChoicePrompt::new();
         assert!(!prompt.is_open());
         assert_eq!(prompt.waiting(), 0);
-        assert!(prompt.build_lines().is_empty());
+        assert!(prompt.build_lines(40).is_empty());
     }
 }
