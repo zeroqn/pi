@@ -566,7 +566,6 @@ mod tests {
     use super::{Layout, Row, RowSums, Shape, wrap};
     use crate::decor_worker;
     use crate::text_buffer::fuzz::{self, Driver, Odds};
-    use crate::text_buffer::test_support::text_edit;
     use crate::text_buffer::{Decoration, Mark, Reveal, TextBuffer, VirtTextPos};
 
     const WIDTH: usize = 8;
@@ -614,18 +613,14 @@ mod tests {
         )
     }
 
-    /// Swaps the first match of each `old` for its `new`, all as one version.
+    /// Swaps the first match of each `old` for its `new`, back to front so no earlier match moves.
     fn swap_all(buffer: &mut TextBuffer, swaps: &[(&str, &str)]) {
-        let edits = swaps
-            .iter()
-            .map(|&(old, new)| {
-                let start = buffer.value().find(old).unwrap();
-                text_edit(start, start + old.len(), new)
-            })
-            .collect();
-        buffer
-            .apply_edits(buffer.version(), edits, None, None, None)
-            .unwrap();
+        for &(old, new) in swaps.iter().rev() {
+            let start = buffer.value().find(old).unwrap();
+            buffer
+                .replace_byte_range(start, start + old.len(), new, None)
+                .unwrap();
+        }
     }
 
     fn synced(buffer: &TextBuffer, width: usize) -> Layout {
@@ -637,7 +632,7 @@ mod tests {
     /// A few readable cases. `random_ops_catch_up_like_a_fresh_build` covers
     /// the rest, marks and widths included.
     #[test_case(|b| { b.set_cursor(0, 5); b.insert_text("wrap"); } ; "typing_that_wraps_a_line")]
-    #[test_case(|b| swap_all(b, &[("ort", "\n"), ("twice", "and twice\n"), ("五", "五 more")]) ; "one_version_adding_lines_apart")]
+    #[test_case(|b| swap_all(b, &[("ort", "\n"), ("twice", "and twice\n"), ("五", "五 more")]) ; "edits_adding_lines_apart")]
     #[test_case(|b| { let seen = b.version(); b.set_cursor(1, 0); b.remove_char(); b.move_to_end(); while b.changes_since(seen).is_some() { b.push_char('x'); } } ; "more_edits_than_the_log_holds")]
     fn catching_up_matches_a_fresh_build(edit: fn(&mut TextBuffer)) {
         let mut buffer = TextBuffer::new(START.into());

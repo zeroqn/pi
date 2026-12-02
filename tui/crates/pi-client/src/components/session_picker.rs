@@ -205,7 +205,7 @@ impl SessionPicker {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> SessionPickerAction {
         match self.picker.handle_key(key) {
-            PickerAction::Consumed | PickerAction::Toggle(..) => SessionPickerAction::Consumed,
+            PickerAction::Consumed | PickerAction::Toggle => SessionPickerAction::Consumed,
             PickerAction::Select(row) => SessionPickerAction::Select(row.source),
             PickerAction::Close => SessionPickerAction::Close,
         }
@@ -221,10 +221,6 @@ impl SessionPicker {
 }
 
 impl Overlay for SessionPicker {
-    fn is_prompting(&self) -> bool {
-        false
-    }
-
     fn is_open(&self) -> bool {
         self.is_open()
     }

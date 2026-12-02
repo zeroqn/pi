@@ -78,16 +78,6 @@ impl Marks {
         moved
     }
 
-    /// Drops every namespace of {plugin}. Returns where marks that change
-    /// how rows wrap went.
-    pub fn clear_plugin(&mut self, plugin: &str) -> Vec<Range<usize>> {
-        let mut moved = Vec::new();
-        for ns in self.namespaces.extract_if(.., |ns| ns.plugin == plugin) {
-            moved.extend(ns.shaping_ranges());
-        }
-        moved
-    }
-
     /// Moves every mark through {change}. Returns where the dropped marks
     /// that change how rows wrap would have landed, since that can be lines
     /// away from where the text changed.
@@ -329,7 +319,6 @@ mod tests {
     use super::{CHUNK_LEN, Decoration, Mark, Marks, remap_mark};
     use crate::text_buffer::TextBuffer;
     use crate::text_buffer::fuzz::Odds;
-    use crate::text_buffer::test_support::text_edit;
 
     const PLUGIN: &str = "test";
     const NS: &str = "marks";
@@ -415,10 +404,8 @@ mod tests {
         buffer
             .set_marks(buffer.version(), PLUGIN, NS, vec![mark])
             .unwrap();
-        let wrap = |at| text_edit(at, at, "**");
-        buffer
-            .apply_edits(buffer.version(), vec![wrap(4), wrap(8)], None, None, None)
-            .unwrap();
+        buffer.replace_byte_range(8, 8, "**", None).unwrap();
+        buffer.replace_byte_range(4, 4, "**", None).unwrap();
         assert_eq!(ranges(buffer.marks()), vec![6..10]);
     }
 

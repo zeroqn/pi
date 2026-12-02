@@ -11,15 +11,13 @@ use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::plugin_types::{InputMarks, TextEdit};
 use crate::styled::{SnapshotSpan, SpanStyle};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastrand::Rng;
 
-use super::test_support::text_edit;
 use super::{
     CHANGE_LOG_LEN, Change, ChangeKind, Decoration, MAX_UNDO, Mark, Prompt, Reveal, TextBuffer,
-    VirtTextPos, sanitize,
+    VirtTextPos,
 };
 
 /// {changes} as one edit of the text before the first of them: the span from
@@ -74,7 +72,6 @@ const VIRT_TEXTS: [&str; 2] = ["gh", "一x"];
 /// times, each on its own.
 const FEATURE_ODDS: usize = 3;
 const MAX_PIECES: usize = 3;
-const MAX_EDITS: usize = 3;
 const MAX_MARKS: usize = 4;
 const MAX_MARK_LEN: usize = 24;
 const MAX_LEN: usize = 240;
@@ -86,12 +83,6 @@ const BURSTS: [u64; 3] = [CHANGE_LOG_LEN - 1, CHANGE_LOG_LEN, CHANGE_LOG_LEN + 1
 const MALFORMED_ODDS: usize = 10;
 const STALE_ODDS: usize = 3;
 const POINT_ODDS: usize = 4;
-const CURSOR_ODDS: usize = 2;
-const ANCHOR_ODDS: usize = 3;
-const PUSHED_MARKS_ODDS: usize = 3;
-/// Half the edits come with text that needs no cleaning, so the ones that
-/// count offsets are not mostly refused for it.
-const CLEAN_TEXT_ODDS: usize = 2;
 const MAX_STALE: usize = 6;
 const HISTORY_LEN: usize = MAX_STALE + 1;
 
@@ -134,9 +125,7 @@ enum Op {
     Motion,
     Select,
     Paste,
-    Edits,
     SetMarks,
-    ClearMarks,
     Undo,
     Redo,
     RoundTrip,
@@ -147,7 +136,7 @@ enum Op {
     ToggleRaw,
 }
 
-const OPS: [(Op, usize); 18] = [
+const OPS: [(Op, usize); 16] = [
     (Op::Type, 14),
     (Op::Newline, 3),
     (Op::EditKey, 6),
@@ -155,9 +144,7 @@ const OPS: [(Op, usize); 18] = [
     (Op::Motion, 8),
     (Op::Select, 4),
     (Op::Paste, 4),
-    (Op::Edits, 6),
     (Op::SetMarks, 6),
-    (Op::ClearMarks, 1),
     (Op::Undo, 3),
     (Op::Redo, 2),
     (Op::RoundTrip, 2),
@@ -279,13 +266,6 @@ fn floor_boundary(text: &str, at: usize) -> usize {
     text.floor_char_boundary(at.min(text.len()))
 }
 
-/// A byte inside a multi-byte char of {text}, if it has one.
-fn inside_char(text: &str) -> Option<usize> {
-    text.char_indices()
-        .find(|(_, c)| c.len_utf8() > 1)
-        .map(|(at, _)| at + 1)
-}
-
 pub(crate) struct Driver {
     pub buffer: TextBuffer,
     pub rng: Rng,
@@ -352,7 +332,7 @@ impl Driver {
             self.seed,
             self.buffer.value(),
             self.buffer.cursor_byte(),
-            self.buffer.anchor(),
+            self.buffer.anchor,
             ops.join("\n  ")
         )
     }
@@ -442,14 +422,7 @@ impl Driver {
                 self.buffer.insert_text(&text);
                 Vec::new()
             }
-            Op::Edits => self.edits(),
             Op::SetMarks => self.set_marks(),
-            Op::ClearMarks => {
-                let plugin = self.rng.pick(&PLUGINS);
-                self.note(format!("clear {plugin}"));
-                self.model.retain(|mark| mark.plugin != plugin);
-                self.buffer.clear_plugin_marks(plugin)
-            }
             Op::Undo => {
                 self.note("undo".into());
                 self.undo();
@@ -525,12 +498,11 @@ impl Driver {
         let (version, text) = (self.buffer.version(), self.buffer.value().to_owned());
         let stop = floor_boundary(&text, text.len() - MAX_LEN / 2);
         self.note(format!("trim 0..{stop}"));
-        let edit = text_edit(0, stop, "");
         self.buffer
-            .apply_edits(self.buffer.version(), vec![edit], None, None, None)
-            .unwrap_or_else(|err| panic!("trim refused: {err}\n{}", self.context()));
+            .replace_byte_range(0, stop, "", None)
+            .expect("a trim is always in bounds");
         self.acted(version, text);
-        self.check(Op::Edits);
+        self.check(Op::SetMarks);
     }
 
     /// An action that changed the value from {text} at {version} made an
@@ -725,252 +697,13 @@ impl Driver {
         moved
     }
 
-    /// A plugin edit planned on a recent version. Where it should land now
-    /// is worked out from which bytes of that version survived, not from the
-    /// log, and the cursor counted in the value it would have made back then
-    /// lands where those bytes went. Some have no edits, and only move the
-    /// cursor or the selection or replace marks.
-    fn edits(&mut self) -> Vec<Range<usize>> {
-        let (version, old, old_atoms) = self.some_version();
-        let current = version == self.buffer.version();
-        let mut cuts: Vec<usize> = (0..2 * self.rng.usize(..MAX_EDITS + 1))
-            .map(|_| self.boundary(&old))
-            .collect();
-        cuts.sort_unstable();
-        let mut edits: Vec<TextEdit> = cuts
-            .chunks(2)
-            .map(|pair| TextEdit {
-                start: pair[0],
-                stop: pair[1],
-                text: self.text(),
-            })
-            .collect();
-        let malformed = self.rng.one_in(MALFORMED_ODDS);
-        if !malformed {
-            edits.dedup_by_key(|edit| edit.start);
-        }
-        if self.rng.one_in(CLEAN_TEXT_ODDS) {
-            for edit in &mut edits {
-                edit.text = sanitize(&edit.text);
-            }
-        }
-        let clean: Vec<(Range<usize>, String)> = edits
-            .iter()
-            .map(|edit| (edit.start..edit.stop, sanitize(&edit.text)))
-            .collect();
-        let unclean = edits
-            .iter()
-            .zip(&clean)
-            .any(|(edit, (_, text))| edit.text != *text);
-
-        let mut planned = old.clone();
-        for (range, text) in clean.iter().rev() {
-            planned.replace_range(range.clone(), text);
-        }
-        let (mut cursor, mut anchor, mut pushed) = (None, None, None);
-        if self.rng.one_in(CURSOR_ODDS) {
-            cursor = Some(match inside_char(&planned) {
-                Some(inside) if current && self.rng.one_in(MALFORMED_ODDS) => inside,
-                _ => self.boundary(&planned),
-            });
-        }
-        if current && self.rng.one_in(ANCHOR_ODDS) {
-            anchor = Some(self.boundary(&planned));
-        }
-        let plugin = self.rng.pick(&PLUGINS);
-        let ns = self.rng.pick(&NAMESPACES);
-        if current && self.rng.one_in(PUSHED_MARKS_ODDS) {
-            pushed = Some(self.marks_for(&planned));
-        }
-        let off_boundary = cursor.is_some_and(|at| !planned.is_char_boundary(at));
-        let counts_offsets = cursor.is_some() || anchor.is_some() || pushed.is_some();
-        let replaced = self
-            .buffer
-            .changes_since(version)
-            .is_none_or(|mut changes| changes.any(|change| change.kind == ChangeKind::Replace));
-        let landing = (!malformed && !replaced)
-            .then(|| self.rebased(&old_atoms, &clean))
-            .flatten();
-        let expected = landing.as_ref().map(|ranges| {
-            let mut value = self.buffer.value().to_owned();
-            for (range, (_, text)) in ranges.iter().zip(&clean).rev() {
-                value.replace_range(range.clone(), text);
-            }
-            let caret = self.caret_after(&old_atoms, &clean, ranges, cursor);
-            (value, caret)
-        });
-
-        self.note(format!(
-            "apply_edits at v{version} (now v{}) {:?} cursor {cursor:?} anchor {anchor:?} marks {:?}",
-            self.buffer.version(),
-            edits
-                .iter()
-                .map(|edit| (edit.start, edit.stop, edit.text.as_str()))
-                .collect::<Vec<_>>(),
-            pushed.as_ref().map(|marks| marks
-                .iter()
-                .map(|mark| (mark.start, mark.stop, mark.decoration.as_ref()))
-                .collect::<Vec<_>>())
-        ));
-        let before = self.snapshot();
-        let input_marks = pushed.clone().map(|marks| {
-            (
-                plugin,
-                InputMarks {
-                    ns: ns.into(),
-                    marks,
-                },
-            )
-        });
-        let result = self
-            .buffer
-            .apply_edits(version, edits, cursor, anchor, input_marks);
-        let nothing_to_apply =
-            clean.is_empty() && cursor.is_none() && anchor.is_none() && pushed.is_none();
-        let refusable = off_boundary || unclean && counts_offsets || nothing_to_apply;
-        // A stale edit the model can land may still be refused. The buffer
-        // reads the log, so typing that only touches an edited range, or a
-        // cursor in text changed since, refuses it, though the bytes the
-        // model follows survived.
-        if !malformed && (current || expected.is_none()) {
-            assert_eq!(
-                result.is_ok(),
-                expected.is_some() && !refusable,
-                "apply_edits gave {result:?}, lands {}, off_boundary {off_boundary}, \
-                 unclean {unclean}, counts_offsets {counts_offsets}, \
-                 nothing_to_apply {nothing_to_apply}\n{}",
-                expected.is_some(),
-                self.context()
-            );
-        }
-        match result {
-            Err(_) => {
-                assert!(
-                    self.snapshot() == before,
-                    "a refused edit changed the buffer\n{}",
-                    self.context()
-                );
-                Vec::new()
-            }
-            Ok((caret, moved)) => {
-                assert_eq!(
-                    caret,
-                    self.buffer.cursor_byte(),
-                    "the caret returned is not the cursor\n{}",
-                    self.context()
-                );
-                if let Some((value, expected_caret)) = expected {
-                    assert_eq!(
-                        self.buffer.value(),
-                        value,
-                        "the edit landed unlike the model\n{}",
-                        self.context()
-                    );
-                    if let Some(expected_caret) = expected_caret {
-                        assert!(
-                            caret == expected_caret || self.may_not_stop_at(expected_caret),
-                            "the caret {caret} is not the planned {expected_caret}\n{}",
-                            self.context()
-                        );
-                    }
-                }
-                if let Some(marks) = pushed {
-                    // Map the old marks through this edit first, since the
-                    // pushed ones already count in its result.
-                    self.record();
-                    self.model
-                        .retain(|mark| mark.plugin != plugin || mark.ns != ns);
-                    self.model.extend(Self::model_marks(plugin, ns, &marks));
-                }
-                moved
-            }
-        }
-    }
-
-    /// Where {edits}, planned on the value whose bytes were {old}, cut the
-    /// value now: around the same bytes, which have to have survived side
-    /// by side. An insert goes before the byte it was planned in front of.
-    fn rebased(&self, old: &[u64], edits: &[(Range<usize>, String)]) -> Option<Vec<Range<usize>>> {
-        edits
-            .iter()
-            .map(|(range, _)| {
-                let start = self.now_at(old, range.start)?;
-                if range.is_empty() {
-                    return Some(start..start);
-                }
-                let stop = self.now_at(old, range.end - 1)? + 1;
-                (stop - start == range.len()).then_some(start..stop)
-            })
-            .collect()
-    }
-
-    /// Where the byte at {at} of the value whose bytes were {old} is now, the
-    /// end for the end. `None` when that byte is gone.
-    fn now_at(&self, old: &[u64], at: usize) -> Option<usize> {
-        match old.get(at) {
-            Some(atom) => self.atoms.iter().position(|now| now == atom),
-            None => Some(self.atoms.len()),
-        }
-    }
-
-    /// Where the caret ends up after {edits} land on {landing} in the value
-    /// now: the end of the last edit, where it is with no edits, or {cursor},
-    /// counted in the value they would have made of {old}. Inside an edit's
-    /// text it stays there, and elsewhere it goes before the byte of {old} it
-    /// was in front of. `None` when that byte is gone, where the answer
-    /// depends on how.
-    fn caret_after(
-        &self,
-        old: &[u64],
-        edits: &[(Range<usize>, String)],
-        landing: &[Range<usize>],
-        cursor: Option<usize>,
-    ) -> Option<usize> {
-        let mut grown = 0;
-        let starts: Vec<usize> = landing
-            .iter()
-            .zip(edits)
-            .map(|(range, (_, text))| {
-                let start = range.start.wrapping_add_signed(grown);
-                grown += text.len().cast_signed() - range.len().cast_signed();
-                start
-            })
-            .collect();
-        let Some(cursor) = cursor else {
-            return match (starts.last(), edits.last()) {
-                (Some(start), Some((_, text))) => Some(start + text.len()),
-                _ => Some(self.buffer.cursor_byte()),
-            };
-        };
-        let mut shift = 0;
-        for ((range, text), start) in edits.iter().zip(&starts) {
-            let planned = range.start.wrapping_add_signed(shift);
-            if cursor < planned {
-                break;
-            }
-            if cursor <= planned + text.len() {
-                return Some(start + cursor - planned);
-            }
-            shift += text.len().cast_signed() - range.len().cast_signed();
-        }
-        let at = cursor.wrapping_add_signed(-shift);
-        let now = self.now_at(old, at)?;
-        let before: isize = landing
-            .iter()
-            .zip(edits)
-            .filter(|(range, _)| range.start < now)
-            .map(|(range, (_, text))| text.len().cast_signed() - range.len().cast_signed())
-            .sum();
-        Some(now.wrapping_add_signed(before))
-    }
-
     fn snapshot(&self) -> Snapshot {
         let buf = &self.buffer;
         Snapshot {
             text: buf.value().to_owned(),
             version: buf.version(),
             cursor: buf.cursor_byte(),
-            anchor: buf.anchor(),
+            anchor: buf.anchor,
             marks: self.placed(),
             any_atomic: buf.atomic(0..=buf.value().len()).next().is_some(),
         }
@@ -1147,17 +880,6 @@ impl Driver {
         }
     }
 
-    /// Whether a mark, placed or from a rule, that is atomic or conceals has
-    /// {at} strictly inside, which the cursor may be moved out of.
-    fn may_not_stop_at(&self, at: usize) -> bool {
-        self.buffer.touching(at..=at).any(|mark| {
-            let decoration = mark.decoration;
-            (decoration.atomic || decoration.conceal.is_some())
-                && mark.bytes.start < at
-                && at < mark.bytes.end
-        })
-    }
-
     fn atomic_around(&self, at: usize) -> Option<Range<usize>> {
         self.model_range_around(at, |mark| !self.raw && mark.decoration.atomic)
     }
@@ -1190,7 +912,7 @@ impl Driver {
             "the cursor line is off\n{}",
             self.context()
         );
-        if let Some(anchor) = buf.anchor() {
+        if let Some(anchor) = buf.anchor {
             assert!(
                 text.is_char_boundary(anchor) && anchor != cursor,
                 "a bad anchor\n{}",
@@ -1214,7 +936,7 @@ impl Driver {
         // Only a fresh selection: an anchor set earlier stays put when a mark
         // placed since lands around it.
         if op == Op::Select
-            && let Some(anchor) = buf.anchor()
+            && let Some(anchor) = buf.anchor
             && let Some(blocked) = self.atomic_around(anchor)
         {
             panic!(

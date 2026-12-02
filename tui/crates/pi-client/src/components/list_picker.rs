@@ -69,7 +69,7 @@ impl PickerItem for String {
 pub enum PickerAction<T> {
     Consumed,
     Select(T),
-    Toggle(usize, bool),
+    Toggle,
     Close,
 }
 
@@ -265,18 +265,6 @@ impl<T: PickerItem> ListPicker<T> {
         self
     }
 
-    pub fn open_toggleable(&mut self, items: Vec<T>, enabled: Vec<bool>, title: impl Into<String>) {
-        assert_eq!(
-            items.len(),
-            enabled.len(),
-            "items and enabled must have same length"
-        );
-        self.title = title.into();
-        let mut state = State::new(items);
-        state.enabled = Some(enabled);
-        self.state = Some(state);
-    }
-
     pub fn open(&mut self, items: Vec<T>, title: impl Into<String>) {
         self.title = title.into();
         self.state = Some(State::new(items));
@@ -329,13 +317,6 @@ impl<T: PickerItem> ListPicker<T> {
 
     pub fn replace_items(&mut self, items: Vec<T>) {
         if let Some(s) = self.state.as_mut() {
-            s.replace_items(items);
-        }
-    }
-
-    pub fn replace_toggleable(&mut self, items: Vec<T>, enabled: Vec<bool>) {
-        if let Some(s) = self.state.as_mut() {
-            s.enabled = Some(enabled);
             s.replace_items(items);
         }
     }
@@ -417,7 +398,7 @@ impl<T: PickerItem> ListPicker<T> {
                 let idx = s.selected_item_index();
                 if let (Some(enabled), Some(idx)) = (&mut s.enabled, idx) {
                     enabled[idx] = !enabled[idx];
-                    return PickerAction::Toggle(idx, enabled[idx]);
+                    return PickerAction::Toggle;
                 }
                 if s.enabled.is_some() {
                     return PickerAction::Consumed;
@@ -481,10 +462,6 @@ impl<T: PickerItem> ListPicker<T> {
         Some(state.items.swap_remove(idx))
     }
 
-    pub fn item(&self, idx: usize) -> Option<&T> {
-        self.state.as_ref().and_then(|s| s.items.get(idx))
-    }
-
     pub fn handle_paste(&mut self, text: &str) {
         let Some(s) = self.state.as_mut() else {
             return;
@@ -528,10 +505,6 @@ impl<T: PickerItem> ListPicker<T> {
 }
 
 impl<T: PickerItem> Overlay for ListPicker<T> {
-    fn is_prompting(&self) -> bool {
-        false
-    }
-
     fn is_open(&self) -> bool {
         self.is_open()
     }
@@ -1188,24 +1161,6 @@ mod tests {
         s.update_search_and_clamp();
         s.ensure_visible();
         assert_eq!(s.scroll_offset, 0);
-    }
-
-    #[test]
-    fn toggle_mode_enter_flips_enabled() {
-        let mut p = ListPicker::new();
-        p.open_toggleable(entries(&["A", "B"]), vec![true, true], " Test ");
-        let action = p.handle_key(key(KeyCode::Enter));
-        assert!(matches!(action, PickerAction::Toggle(0, false)));
-        assert!(p.is_open());
-    }
-
-    #[test]
-    fn toggle_mode_search_targets_correct_item() {
-        let mut p = ListPicker::new();
-        p.open_toggleable(entries(&["Alpha", "Beta"]), vec![true, true], " Test ");
-        p.handle_key(key(KeyCode::Char('b')));
-        let action = p.handle_key(key(KeyCode::Enter));
-        assert!(matches!(action, PickerAction::Toggle(1, false)));
     }
 
     #[test_case("short", 10 => "short" ; "no_truncation_needed")]

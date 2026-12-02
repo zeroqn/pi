@@ -110,11 +110,6 @@ impl<'a> Layout<'a> {
     pub fn total_rows(&self) -> u32 {
         self.doc_row(self.end())
     }
-
-    /// The inverse of [`Self::doc_row`], needed only by `winrestview`.
-    pub fn at_row(&self, doc_row: u32) -> ScrollPos {
-        self.advance(ScrollPos::default(), doc_row)
-    }
 }
 
 #[cfg(test)]
@@ -159,11 +154,10 @@ mod tests {
     }
 
     #[test]
-    fn doc_rows_map_to_positions_and_back() {
+    fn doc_rows_map_to_positions() {
         let cache = cache(&[3, 1, 4]);
         let layout = Layout::new(&cache, WIDTH);
         assert_eq!(layout.total_rows(), 8);
-        assert_eq!(layout.at_row(4), pos(2, 0));
         assert_eq!(layout.doc_row(pos(2, 3)), 7);
         assert_eq!(layout.bottom(2), pos(2, 2));
     }

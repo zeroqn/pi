@@ -60,11 +60,10 @@ use pi_config::UiConfig;
 use pi_config::project::TrustState;
 use crate::components::command::BuiltinAction;
 use pi_providers::ModelList;
-use pi_providers::{ContentBlock, Message, Model, ThinkingConfig};
+use pi_providers::{ContentBlock, Message, Model};
 use pi_storage::StateDir;
 use pi_storage::input_history::InputHistory;
-use pi_storage::model::{persist_expanded_providers, persist_thinking};
-use pi_storage::sessions::StoredThinking;
+use pi_storage::model::persist_expanded_providers;
 
 use crate::storage_writer::StorageWriter;
 use ratatui::layout::Position;
@@ -94,7 +93,6 @@ pub(crate) const PROVIDER_LOGIN_HINT_MSG: &str =
     "Log in with pi's own auth, outside this client";
 /// The MCP picker died with the plugin seam; the servers themselves are pi's.
 const MCP_CONFIG_HINT_MSG: &str = "MCP servers are pi's, and are not listed here";
-const THINKING_UNSUPPORTED_MSG: &str = "Thinking requires a model that supports it";
 /// pi's permission extension asks through the TUI's dialog, and enforces its own answer: there is no
 /// client-side rule table left to toggle.
 pub(crate) const YOLO_HINT_MSG: &str =
@@ -182,11 +180,6 @@ impl Sending {
         Self::Message
     }
 
-    /// Whether Enter acts on the text right away rather than handing it to
-    /// the model.
-    fn runs(&self) -> bool {
-        matches!(self, Self::Exit | Self::Shell(_))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -501,35 +494,6 @@ impl App {
         }
     }
 
-    /// Takes the spelling `maki.model.set` accepts, which is what the
-    /// `/thinking` plugin passes through. A blank {input} toggles.
-    ///
-    /// Stores the clamped value rather than the typed one, so the status bar
-    /// can never read `off` on a model that is really sending minimal effort.
-    ///
-    /// The value is also queued for disk here, and only here: the next run
-    /// seeds its sessions from it (`SessionDefaults`), the same way the model
-    /// is remembered. A clamp on model change is not the user's choice, so it
-    /// does not overwrite the file.
-    pub(crate) fn set_thinking(&mut self, input: &str) -> Result<ThinkingConfig, String> {
-        if !self.state.model.supports_thinking() {
-            return Err(THINKING_UNSUPPORTED_MSG.into());
-        }
-        // A model that can't turn thinking off stores `off` as its floor, which
-        // a toggle has to read as off again or it never turns thinking back on.
-        let current = Some(self.state.thinking)
-            .filter(|&thinking| thinking != ThinkingConfig::Off.clamped(&self.state.model))
-            .unwrap_or(ThinkingConfig::Off);
-        self.state.thinking = ThinkingConfig::parse(input.trim(), current)
-            .map_err(str::to_owned)?
-            .clamped(&self.state.model);
-        self.state.pending_thinking = None;
-        let stored = StoredThinking::from(self.state.thinking);
-        self.storage_writer
-            .persist(move |dir| persist_thinking(dir, stored));
-        Ok(self.state.thinking)
-    }
-
     /// The host answered `get_commands` after the tab was already on screen: the custom half of the `/`
     /// palette is the host's, and it arrives with everything else a late connect fills in.
     pub(crate) fn set_commands(&mut self, commands: Arc<[pi_agent::command::CustomCommand]>) {
@@ -556,10 +520,6 @@ impl App {
 
     fn active_chat(&mut self) -> &mut Chat {
         &mut self.chats[self.active_chat]
-    }
-
-    pub(crate) fn scroll_to_row(&mut self, doc_row: u32) {
-        self.active_chat().scroll_to_row(doc_row);
     }
 
     fn clear_selection_unless_pending_copy(&mut self) {

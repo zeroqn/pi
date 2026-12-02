@@ -20,7 +20,6 @@ mod highlight;
 pub use highlight::highlight_ansi;
 pub mod image;
 mod markdown;
-mod plugin_types;
 pub use markdown::text_to_lines;
 mod render_worker;
 pub mod repaint;
@@ -47,7 +46,6 @@ mod terminal_image;
 use std::time::Instant;
 
 use color_eyre::Result;
-use pi_agent::session::{StoreError, save_new};
 use pi_config::UiConfig;
 use pi_storage::StateDir;
 use pi_storage::blocking;
@@ -103,11 +101,6 @@ impl OpenSession {
         self
     }
 
-    /// For a session no tab opens. The write lands before this returns, so a
-    /// caller told the id already finds it in a listing.
-    pub(crate) fn store(self, storage: &StateDir) -> Result<MakiId, StoreError> {
-        save_new(self.session, &self.claim, storage)
-    }
 }
 
 #[cfg(test)]

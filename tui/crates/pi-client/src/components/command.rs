@@ -175,7 +175,6 @@ pub struct ParsedCommand {
     /// Already trimmed, so empty means no args and handlers never re-check
     /// whitespace.
     pub args: String,
-    pub bang: bool,
 }
 
 pub enum CommandAction {
@@ -355,14 +354,6 @@ impl CommandPalette {
         }
         text.push(' ');
         Some(text)
-    }
-
-    /// The command Enter would run on {input}, looked up before it does.
-    pub fn enter_target(&mut self, input: &TextBuffer) -> Option<String> {
-        if !self.is_active(input) {
-            return None;
-        }
-        self.filtered.get(self.selected).map(|m| self.item_name(m))
     }
 
     pub fn is_active(&mut self, input: &TextBuffer) -> bool {
@@ -569,7 +560,6 @@ impl CommandPalette {
         Some(ParsedCommand {
             name,
             args: args.to_string(),
-            bang: self.current_bang,
         })
     }
 
@@ -989,12 +979,11 @@ mod tests {
     }
 
     #[test]
-    fn packupdate_bang_reaches_the_builtin_handler() {
+    fn a_bang_is_not_part_of_the_command_name_or_its_arguments() {
         let input = "/packupdate! ++lockfile demo";
         let command = synced(input).confirm(input).unwrap();
         assert_eq!(command.name, "/packupdate");
         assert_eq!(command.args, "++lockfile demo");
-        assert!(command.bang);
     }
 
     /// A full name the input rules out empties the palette instead of leaving

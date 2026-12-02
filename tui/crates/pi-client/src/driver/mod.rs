@@ -184,7 +184,6 @@ pub struct Connected {
 /// One tab's host, its channels, and the pump behind them.
 pub struct Driver {
     pub(crate) agent_rx: UnboundedReceiver<Envelope>,
-    pub(crate) agent_tx: UnboundedSender<Envelope>,
     /// The request channel. Fire-and-forget is [`Outgoing::tell`]; a getter uses [`Outgoing::ask`].
     pub(crate) commands: UnboundedSender<Outgoing>,
     /// [`Connected::session`], kept here so [`Self::into_connected`] can hand it over.
@@ -304,7 +303,6 @@ impl Driver {
         Ok((
             Self {
                 agent_rx,
-                agent_tx,
                 commands: command_tx,
                 session,
                 task,
@@ -315,10 +313,10 @@ impl Driver {
 
     /// Split into the parts a tab owns.
     ///
-    /// The pump's own `agent_tx` is dropped: the driver writes that channel, so nothing outside it may. The
-    /// host's session is read through the pump; a caller that wants it keeps the `Arc` it passed in.
+    /// The pump's `agent_tx` stays with the pump: the driver writes that channel, so nothing outside it may.
+    /// The host's session is read through the pump; a caller that wants it keeps the `Arc` it passed in.
     pub fn into_connected(self) -> Connected {
-        let Driver { agent_rx, agent_tx: _, commands, session, task } = self;
+        let Driver { agent_rx, commands, session, task } = self;
         Connected {
             handles: AgentHandles::connected(agent_rx, task),
             commands,

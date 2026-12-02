@@ -17,7 +17,6 @@ pub(crate) mod rewind_picker;
 pub(crate) mod scrollbar;
 pub(crate) mod search_modal;
 pub(crate) mod session_picker;
-pub(crate) mod split_layout;
 pub mod status_bar;
 pub(crate) mod streaming_content;
 pub(crate) mod text_prompt;
@@ -126,10 +125,6 @@ pub(crate) fn render_field(
 pub(crate) trait Overlay {
     fn is_open(&self) -> bool;
     fn close(&mut self);
-    /// Whether it is up and answers a single key on its own, like `y` on a
-    /// permission prompt. Keys typed before one opened must never answer it,
-    /// so each overlay has to say.
-    fn is_prompting(&self) -> bool;
     /// Modal overlays block clicks behind them. The wheel ignores this flag:
     /// `App::scroll_at` decides per overlay where it goes.
     fn is_modal(&self) -> bool {

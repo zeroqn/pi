@@ -16,7 +16,6 @@ pub(crate) enum Mode {
 
 pub(crate) enum PlanTrigger {
     WriteDone,
-    InteractivePrompt,
 }
 
 impl Mode {
@@ -50,12 +49,6 @@ impl PlanState {
         }
     }
 
-    pub(crate) fn mark_drafting(&mut self) {
-        if let Self::Ready(p) = self {
-            *self = Self::Drafting(std::mem::take(p));
-        }
-    }
-
     pub(crate) fn is_ready(&self) -> bool {
         matches!(self, Self::Ready(_))
     }
@@ -81,27 +74,12 @@ impl App {
                 }
                 self.state.plan.mark_ready();
             }
-            PlanTrigger::InteractivePrompt => {
-                if self.state.plan.is_ready() {
-                    self.state.plan.mark_drafting();
-                }
-            }
         }
     }
 
     pub(super) fn enter_plan(&mut self) {
         self.state.plan.allocate_path(&self.storage);
         self.state.mode = Mode::Plan;
-    }
-
-    /// The mode switch behind `maki.session.set_mode`, i.e. what Tab does
-    /// without the toggling. Build mode is what makes the next prompt an
-    /// implementation of the plan instead of another draft.
-    pub(crate) fn set_mode(&mut self, mode: Mode) {
-        match mode {
-            Mode::Plan => self.enter_plan(),
-            Mode::Build => self.state.mode = Mode::Build,
-        }
     }
 
     pub(super) fn toggle_mode(&mut self) -> Vec<super::Action> {

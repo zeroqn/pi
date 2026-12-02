@@ -65,7 +65,7 @@ impl ThemePicker {
                 self.original_theme_name = None;
                 ThemePickerAction::Closed
             }
-            PickerAction::Toggle(..) => ThemePickerAction::Consumed,
+            PickerAction::Toggle => ThemePickerAction::Consumed,
         }
     }
 
@@ -96,10 +96,6 @@ impl ThemePicker {
 }
 
 impl Overlay for ThemePicker {
-    fn is_prompting(&self) -> bool {
-        false
-    }
-
     fn is_open(&self) -> bool {
         self.is_open()
     }

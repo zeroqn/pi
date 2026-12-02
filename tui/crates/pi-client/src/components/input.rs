@@ -8,7 +8,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use self::decor::{LangCache, LineDecor};
 use self::layout::{Layout, Piece, Row};
 use crate::app::typeahead::InputMode;
-use crate::plugin_types::{InputMarks, TextEdit};
 use crate::text_buffer::{EditResult, Mark, Marks, Prompt, TextBuffer, is_newline_key};
 use crate::theme;
 
@@ -49,13 +48,9 @@ const PLACEHOLDER_SUGGESTIONS: &[&str] = &[
     "remove dead code",
 ];
 const QUEUE_PLACEHOLDER: &str = "Queue another prompt...";
-const SUBAGENT_QUEUE_PLACEHOLDER: &str = "Queue a message for this subagent...";
 const ASK_PREFIX: &str = "Ask pi to ";
 const ASK_SUFFIX: &str = "...";
 const BLANK_PLACEHOLDER: &str = " ";
-const BACKGROUND_WAIT_PREFIX: &str = "Waiting on ";
-const BACKGROUND_WAIT_ONE: &str = " background task...";
-const BACKGROUND_WAIT_MANY: &str = " background tasks...";
 
 /// What opens the command palette at the start of [`sent_text`].
 pub(crate) const COMMAND_PREFIX: char = '/';
@@ -72,10 +67,6 @@ pub enum Placeholder {
     Suggestion,
     Blank,
     Queue,
-    SubagentQueue,
-    /// An idle agent whose moved work is still out. Without it the chat
-    /// looks done, while the results will still wake the agent.
-    Background(usize),
 }
 
 pub enum InputAction {
@@ -100,12 +91,6 @@ pub struct Draft {
     pub text: String,
     pub images: Vec<ImageSource>,
     marks: Marks,
-}
-
-impl Draft {
-    pub fn clear_plugin_marks(&mut self, plugin: &str) {
-        self.marks.clear_plugin(plugin);
-    }
 }
 
 pub struct InputBox {
@@ -439,12 +424,6 @@ impl InputBox {
         Ok(())
     }
 
-    pub fn clear_plugin_marks(&mut self, plugin: &str) {
-        let moved = self.buffer.clear_plugin_marks(plugin);
-        self.layout.get_mut().relayout(&self.buffer, &moved);
-        self.draft.marks.clear_plugin(plugin);
-    }
-
     /// Takes in what the highlight worker finished for this input. `true`
     /// when the frame has to show it.
     pub fn poll_decor(&mut self) -> bool {
@@ -453,34 +432,6 @@ impl InputBox {
 
     pub fn attach_image(&mut self, source: ImageSource) {
         self.pending_images.push(source);
-    }
-
-    /// The way a plugin writes to the input. It carries the box's own state
-    /// the way the paste path does: the view follows the cursor again, and a
-    /// value the edits changed stops counting as a recalled history entry, so
-    /// the next history key does not throw the edit away. A call that changes
-    /// no text leaves the recall and the draft under it alone.
-    ///
-    /// See [`TextBuffer::apply_edits`] for what the offsets refuse.
-    pub fn apply_edits(
-        &mut self,
-        version: u64,
-        edits: Vec<TextEdit>,
-        cursor: Option<usize>,
-        anchor: Option<usize>,
-        marks: Option<(&str, InputMarks)>,
-    ) -> Result<usize, String> {
-        let before = self.buffer.version();
-        let (caret, moved) = self
-            .buffer
-            .apply_edits(version, edits, cursor, anchor, marks)?;
-        self.layout.get_mut().relayout(&self.buffer, &moved);
-        self.follow_cursor = true;
-        if self.buffer.version() != before {
-            self.history_index = None;
-            self.draft = Prompt::default();
-        }
-        Ok(caret)
     }
 
     /// A whole prompt no plugin wrote: a restored draft, a rewind prompt. The
@@ -598,9 +549,7 @@ impl InputBox {
                     ],
                 ),
                 Placeholder::Queue => (QUEUE_PLACEHOLDER.into(), Vec::new()),
-                Placeholder::SubagentQueue => (SUBAGENT_QUEUE_PLACEHOLDER.into(), Vec::new()),
                 Placeholder::Blank => (BLANK_PLACEHOLDER.into(), Vec::new()),
-                Placeholder::Background(count) => (background_wait(count).into(), Vec::new()),
             };
             let mut spans = vec![super::chevron_span()];
             cursor_cell = Some(Position::new(display_width(&spans), 0));
@@ -803,15 +752,6 @@ impl Hit {
     }
 }
 
-fn background_wait(count: usize) -> String {
-    let noun = if count == 1 {
-        BACKGROUND_WAIT_ONE
-    } else {
-        BACKGROUND_WAIT_MANY
-    };
-    format!("{BACKGROUND_WAIT_PREFIX}{count}{noun}")
-}
-
 fn random_placeholder_hint() -> &'static str {
     let idx = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -880,8 +820,8 @@ mod tests {
     use crate::decor_worker;
     use crate::styled::InlineStyle;
     use crate::styled::{SnapshotSpan, SpanColor, SpanStyle};
-    use crate::text_buffer::test_support::{mark_ranges, text_edit};
-    use crate::text_buffer::{Decoration, INPUT_REPLACED_ERR, Reveal, RuleSet, VirtTextPos};
+    use crate::text_buffer::test_support::mark_ranges;
+    use crate::text_buffer::{Decoration, Reveal, RuleSet, VirtTextPos};
     use pi_providers::ImageMediaType;
     use ratatui::layout::{Position, Rect};
     use std::ops::Range;
@@ -1054,26 +994,6 @@ mod tests {
         let swapped = input.swap_draft(Draft::default());
 
         assert_eq!(swapped.text, parked);
-    }
-
-    #[test_case(Vec::new(), Some(1), DRAFT ; "a_cursor_move_keeps_the_recall")]
-    #[test_case(vec![text_edit(0, RECALLED.len(), EDITED_RECALL)], None, EDITED_RECALL ; "an_edit_is_new_work")]
-    fn plugin_write_over_a_history_recall(
-        edits: Vec<TextEdit>,
-        cursor: Option<usize>,
-        parked: &str,
-    ) {
-        let mut input = InputBox::new(InputHistory::default(), 20);
-        submit_text(&mut input, RECALLED);
-        type_text(&mut input, DRAFT);
-        input.history_up();
-
-        let version = input.buffer.version();
-        input
-            .apply_edits(version, edits, cursor, None, None)
-            .unwrap();
-
-        assert_eq!(input.draft_text(), parked);
     }
 
     #[test]
@@ -1291,9 +1211,6 @@ mod tests {
 
     #[test_case(Placeholder::Blank, "" ; "blank_shows_only_the_chevron")]
     #[test_case(Placeholder::Queue, QUEUE_PLACEHOLDER ; "queue_asks_for_another_prompt")]
-    #[test_case(Placeholder::SubagentQueue, SUBAGENT_QUEUE_PLACEHOLDER ; "subagent_queue_names_the_subagent")]
-    #[test_case(Placeholder::Background(1), "Waiting on 1 background task..." ; "one_background_task")]
-    #[test_case(Placeholder::Background(2), "Waiting on 2 background tasks..." ; "background_tasks")]
     fn placeholder_row(placeholder: Placeholder, expected: &str) {
         let mut input = InputBox::new(InputHistory::default(), 20);
         let terminal = render_input_with(&mut input, 40, 4, placeholder);
@@ -1578,7 +1495,6 @@ mod tests {
     // leaving a hole behind. With only one content row the viewport has to
     // scroll down to that second row, or the reversed cell and the IME with it
     // end up off screen.
-    const CURSOR_ON_THE_EDIT: &str = "the cursor the edit moved has to be on screen";
     const WIDE_WRAP_LINE: &str = "a漢漢漢漢漢";
     const WIDE_WRAP_HEIGHT: u16 = 3;
     const WIDE_WRAP_SCROLL: u16 = 1;
@@ -1600,53 +1516,7 @@ mod tests {
         assert_cursor_at(&rendered, Some(expected));
     }
 
-    fn plugin_write(input: &mut InputBox, range: Range<usize>, text: &str) {
-        let edit = text_edit(range.start, range.end, text);
-        let version = input.buffer.version();
-        input
-            .apply_edits(version, vec![edit], None, None, None)
-            .unwrap();
-    }
-
-    /// A plugin edit lands on a recalled history entry, so the value is the
-    /// user's own text again. Left in the browse state, the next history key
-    /// would put the entry back over the edit.
-    #[test]
-    fn a_plugin_edit_leaves_history_browsing() {
-        let mut input = InputBox::new(InputHistory::default(), 20);
-        submit_text(&mut input, "recalled");
-        input.history_up();
-        assert_eq!(input.buffer.value(), "recalled");
-
-        plugin_write(&mut input, 0.."recalled".len(), "written");
-        input.history_down();
-        assert_eq!(input.buffer.value(), "written");
-    }
-
-    /// A wheel scroll pins the view, so an edit has to bring the cursor back
-    /// into it the way typing does.
-    #[test]
-    fn a_plugin_edit_brings_the_view_back_to_the_cursor() {
-        const LINES: usize = 10;
-        let mut input = InputBox::new(InputHistory::default(), 20);
-        input.handle_paste(&["a"; LINES].join("\n"));
-        let _ = render_cursor(&mut input, CURSOR_WIDTH, CURSOR_HEIGHT);
-
-        input.scroll(LINES as i32);
-        assert_eq!(input.scroll_y(), 0, "the wheel scrolled back to the top");
-
-        let end = input.buffer.value().len();
-        plugin_write(&mut input, end - 1..end, "b");
-        let rendered = render_cursor(&mut input, CURSOR_WIDTH, CURSOR_HEIGHT);
-        assert!(
-            input.scroll_y() > 0,
-            "the edit put the cursor on the last row, so the view has to follow"
-        );
-        assert!(rendered.cursor.is_some(), "{}", CURSOR_ON_THE_EDIT);
-    }
-
     #[test_case(|input| { input.handle_key(KeyCode::Enter.into(), InputMode::Insert); } ; "backslash_continuation")]
-    #[test_case(|input| plugin_write(input, 0..1, "plugin\nwrite")                   ; "plugin_write")]
     fn each_action_undoes_in_one_step(action: fn(&mut InputBox)) {
         const BEFORE: &str = "a\\";
         let mut input = InputBox::new(InputHistory::default(), 20);
@@ -1828,23 +1698,6 @@ mod tests {
         input.swap_draft(parked);
         assert_eq!(input.buffer.value(), "draft");
         assert_eq!(mark_ranges(&input.buffer), vec![0..5]);
-    }
-
-    /// Two chats with empty drafts read the same, yet an edit a plugin
-    /// planned on the one left behind must not land in the one in front.
-    #[test]
-    fn a_stale_edit_is_refused_after_swapping_in_a_draft_that_reads_the_same() {
-        let mut input = InputBox::new(InputHistory::default(), 20);
-        let planned = input.buffer.version();
-
-        input.swap_draft(Draft::default());
-
-        assert_ne!(input.buffer.version(), planned, "a strict edit compares it");
-        let refused = input
-            .apply_edits(planned, vec![text_edit(0, 0, DRAFT)], None, None, None)
-            .unwrap_err();
-        assert!(refused.starts_with(INPUT_REPLACED_ERR), "{refused}");
-        assert!(input.buffer.is_empty());
     }
 
     #[test_case(|input| { input.submit(); } ; "submit")]
@@ -2109,10 +1962,10 @@ mod tests {
         } else {
             0
         };
-        let edit = text_edit(at, at, "z");
         input
-            .apply_edits(input.buffer.version(), vec![edit], None, None, None)
-            .unwrap();
+            .buffer
+            .replace_byte_range(at, at, "z", Some(at + 1))
+            .expect("a typed char fits where it is typed");
     }
 
     /// Whether `x` looks like the `*` of the line that opens its comment.

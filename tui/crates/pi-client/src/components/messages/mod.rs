@@ -14,7 +14,7 @@ use super::tool_display::{
     notice_style, outcome_glyph, search_text_for, thinking_style, truncate_to_header, user_style,
 };
 use super::{
-    BackgroundBadge, BackgroundOutcome, DisplayMessage, DisplayRole, IMAGE_PLACEHOLDER,
+    BackgroundBadge, DisplayMessage, DisplayRole, IMAGE_PLACEHOLDER,
     NoticeDetail, ToolRole, ToolStatus, code_view::SectionFlags,
 };
 use crate::animation::spinner_str;
@@ -295,30 +295,8 @@ impl MessagesPanel {
         self.rebuild_tool_segment(&event.id);
     }
 
-    /// Ends a row that no `ToolDone` will reach.
-    pub fn settle_tool(&mut self, tool_id: &str, status: ToolStatus) {
-        self.update_tool(tool_id, |msg| {
-            if let DisplayRole::Tool(tool) = &mut msg.role {
-                tool.status = status;
-            }
-        });
-    }
-
     pub fn set_tool_background(&mut self, tool_id: &str, badge: BackgroundBadge) {
         self.update_tool(tool_id, |msg| msg.background = Some(badge));
-    }
-
-    pub fn set_background_outcome(&mut self, tool_id: &str, outcome: BackgroundOutcome) {
-        self.update_tool(tool_id, |msg| {
-            if let Some(badge) = &mut msg.background {
-                badge.outcome = Some(outcome);
-            }
-        });
-    }
-
-    pub fn has_background_badge(&self, tool_id: &str) -> bool {
-        self.find_tool_msg(tool_id)
-            .is_some_and(|m| m.background.is_some())
     }
 
     pub fn background_badges(&self) -> Vec<BackgroundBadge> {
@@ -326,18 +304,6 @@ impl MessagesPanel {
             .iter()
             .filter_map(|m| m.background.clone())
             .collect()
-    }
-
-    /// A copy of the tool's row, for a task tab that shows the same call.
-    pub fn tool_message(&self, tool_id: &str) -> Option<DisplayMessage> {
-        self.find_tool_msg(tool_id).cloned()
-    }
-
-    pub fn tool_name(&self, tool_id: &str) -> Option<Arc<str>> {
-        match &self.find_tool_msg(tool_id)?.role {
-            DisplayRole::Tool(tool) => Some(Arc::clone(&tool.name)),
-            _ => None,
-        }
     }
 
     pub fn update_tool_summary(&mut self, tool_id: &str, summary: &str) {
@@ -446,10 +412,7 @@ impl MessagesPanel {
         self.messages.get(index)
     }
 
-    pub fn has_user_message(&self) -> bool {
-        self.messages.iter().any(|m| m.role == DisplayRole::User)
-    }
-
+    #[cfg(test)]
     pub fn last_message_text(&self) -> &str {
         self.messages.last().map(|m| m.text.as_str()).unwrap_or("")
     }
@@ -530,12 +493,6 @@ impl MessagesPanel {
             seg: segment_index,
             row: 0,
         });
-    }
-
-    /// Backs `maki.fn.winrestview`, the one caller that still speaks in
-    /// document rows.
-    pub fn scroll_to_row(&mut self, doc_row: u32) {
-        self.scroll_to(self.layout().at_row(doc_row));
     }
 
     pub fn restore_scroll(&mut self, scroll: ScrollPos, auto_scroll: bool) {

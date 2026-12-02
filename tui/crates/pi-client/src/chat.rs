@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
-use crate::app::tasks::{TaskClock, TaskOutcome, TaskParent, TaskStatus};
+use crate::app::tasks::{TaskClock, TaskOutcome, TaskStatus};
 use crate::components::input::Draft;
 use crate::components::messages::{ClickOutcome, MessagesPanel, ScrollPos};
 use crate::components::{
@@ -40,12 +40,6 @@ pub enum ChatEventResult {
     Error(String),
 }
 
-/// A call this chat's agent started that has not reported done.
-pub(crate) struct RunningCall {
-    pub(crate) id: String,
-    pub(crate) tool: Arc<str>,
-}
-
 pub struct Chat {
     pub name: String,
     /// The plugin that opened this task with `maki.agent.session`. A tool task
@@ -61,8 +55,6 @@ pub struct Chat {
     /// Shows a call moved off its turn. The call is out until its final
     /// result, whatever its runs do in between, so it never reads idle.
     pub(crate) backs_moved_call: bool,
-    /// The moved call `/tasks` lists this task under.
-    pub(crate) parent: Option<TaskParent>,
     pub(crate) clock: Option<TaskClock>,
     pub cost: Option<f64>,
     /// This chat's slice of the session's list-price reference cost; mirrors
@@ -80,9 +72,6 @@ pub struct Chat {
     /// The ending and the index of the bubble announcing it, so a later, better
     /// informed outcome can fix that bubble instead of appending a second one.
     finish: Option<(TaskOutcome, usize)>,
-    /// Candidates only: a row can stop running without a `ToolDone` (a cancel,
-    /// a retry), so [`Self::running_calls`] checks each against its row.
-    running_calls: Vec<RunningCall>,
 }
 
 impl Chat {
@@ -103,7 +92,6 @@ impl Chat {
             idle: false,
             auth_parked: false,
             backs_moved_call: false,
-            parent: None,
             clock: None,
             cost: None,
             list_cost: None,
@@ -114,7 +102,6 @@ impl Chat {
             pending_turn_usage: None,
             messages_panel,
             finish: None,
-            running_calls: Vec::new(),
         }
     }
 
@@ -170,22 +157,11 @@ impl Chat {
             AgentEvent::ThinkingDelta { text } => self.messages_panel.thinking_delta(&text),
             AgentEvent::TextDelta { text } => self.messages_panel.text_delta(&text),
             AgentEvent::ToolPending { id, name } => self.messages_panel.tool_pending(id, &name),
-            AgentEvent::ToolStart(e) => {
-                if !self.running_calls.iter().any(|call| call.id == e.id) {
-                    self.running_calls.push(RunningCall {
-                        id: e.id.clone(),
-                        tool: Arc::clone(&e.tool),
-                    });
-                }
-                self.messages_panel.tool_start(*e);
-            }
+            AgentEvent::ToolStart(e) => self.messages_panel.tool_start(*e),
             AgentEvent::ToolOutput { id, content } => {
                 self.messages_panel.tool_output(&id, &content)
             }
-            AgentEvent::ToolDone(e) => {
-                self.running_calls.retain(|call| call.id != e.id);
-                self.messages_panel.tool_done(*e);
-            }
+            AgentEvent::ToolDone(e) => self.messages_panel.tool_done(*e),
             AgentEvent::TurnComplete(turn) => {
                 for block in turn.message.content {
                     if let ContentBlock::Image { source } = block {
@@ -261,10 +237,6 @@ impl Chat {
 
     pub fn scroll(&mut self, delta: i32) {
         self.messages_panel.scroll(delta);
-    }
-
-    pub fn scroll_to_row(&mut self, doc_row: u32) {
-        self.messages_panel.scroll_to_row(doc_row);
     }
 
     pub fn half_page(&self) -> i32 {
@@ -383,32 +355,9 @@ impl Chat {
         self.mark_finished(outcome, text);
     }
 
-    /// Like [`Self::mark_finished`], but the latest word wins. A part's tab
-    /// only mirrors reports, and a report that lands after its call ended
-    /// knows better than the call did.
-    pub(crate) fn end_as(&mut self, outcome: TaskOutcome, text: &str) {
-        match self.finish {
-            Some((previous, _)) if previous == outcome => {}
-            Some((_, bubble)) => {
-                self.finish = Some((outcome, bubble));
-                self.messages_panel
-                    .replace(bubble, DisplayMessage::new(outcome.role(), text.into()));
-            }
-            None => self.mark_finished(outcome, text),
-        }
-    }
-
-    pub(crate) fn finish_outcome(&self) -> Option<TaskOutcome> {
-        self.finish.map(|(outcome, _)| outcome)
-    }
-
-    /// The call whose receipt the model holds for this task. A batch child
-    /// goes by its batch, since only the batch has a receipt.
+    /// The call whose receipt the model holds for this task.
     pub(crate) fn receipt(&self) -> Option<&Arc<str>> {
-        self.parent
-            .as_ref()
-            .map(TaskParent::call)
-            .or(self.task_id())
+        self.task_id()
     }
 
     /// Ends the transcript with the bubble [`TaskOutcome::role`] picks. A chat
@@ -434,16 +383,6 @@ impl Chat {
         self.finish = Some((outcome, bubble));
     }
 
-    /// Takes back an ending the turn wrote for a task that outlived it. Its
-    /// bubble stays as the record of that Esc. The next event naming the task
-    /// brings back the senders the ending dropped.
-    pub(crate) fn reopen(&mut self) {
-        self.finish = None;
-        if let Some(clock) = &mut self.clock {
-            clock.resume();
-        }
-    }
-
     pub fn is_finished(&self) -> bool {
         self.finish.is_some()
     }
@@ -456,39 +395,8 @@ impl Chat {
         self.messages_panel.set_tool_turn_usage(tool_id, usage);
     }
 
-    /// The calls still running now, oldest first.
-    pub(crate) fn running_calls(&mut self) -> &[RunningCall] {
-        let panel = &self.messages_panel;
-        self.running_calls.retain(|call| {
-            panel.tool_message(&call.id).is_some_and(|msg| {
-                matches!(&msg.role, DisplayRole::Tool(t) if t.status == ToolStatus::InProgress)
-            })
-        });
-        &self.running_calls
-    }
-
-    pub(crate) fn tool_message(&self, tool_id: &str) -> Option<DisplayMessage> {
-        self.messages_panel.tool_message(tool_id)
-    }
-
-    pub(crate) fn tool_name(&self, tool_id: &str) -> Option<Arc<str>> {
-        self.messages_panel.tool_name(tool_id)
-    }
-
-    pub(crate) fn settle_tool(&mut self, tool_id: &str, status: ToolStatus) {
-        self.messages_panel.settle_tool(tool_id, status);
-    }
-
     pub(crate) fn set_tool_background(&mut self, tool_id: &str, badge: BackgroundBadge) {
         self.messages_panel.set_tool_background(tool_id, badge);
-    }
-
-    pub(crate) fn set_background_outcome(&mut self, tool_id: &str, outcome: BackgroundOutcome) {
-        self.messages_panel.set_background_outcome(tool_id, outcome);
-    }
-
-    pub(crate) fn has_background_badge(&self, tool_id: &str) -> bool {
-        self.messages_panel.has_background_badge(tool_id)
     }
 
     pub(crate) fn background_badges(&self) -> Vec<BackgroundBadge> {
@@ -496,13 +404,7 @@ impl Chat {
     }
 
     pub fn load_messages(&mut self, msgs: Vec<DisplayMessage>) {
-        self.running_calls.clear();
         self.messages_panel.load_messages(msgs);
-    }
-
-    /// Whether the transcript already shows what the subagent was asked.
-    pub(crate) fn has_user_message(&self) -> bool {
-        self.messages_panel.has_user_message()
     }
 
     pub fn push_user_message(&mut self, text: impl Into<String>) {
@@ -662,7 +564,7 @@ pub fn history_to_display(
                                 })
                                 .unwrap_or((ToolStatus::Success, None));
                             let stored = tool_outputs.get(id.as_str());
-                            let (text, truncated_lines, tool_output, mut annotation) =
+                            let (text, truncated_lines, tool_output, annotation) =
                                 build_loaded_tool(
                                     static_name,
                                     &summary,
@@ -964,7 +866,12 @@ mod tests {
     }
 
     fn end(chat: &mut Chat, outcome: TaskOutcome) {
-        chat.mark_finished(outcome, outcome.text());
+        let text = match outcome {
+            TaskOutcome::Error => ERROR_TEXT,
+            TaskOutcome::Cancelled => CANCELLED_TEXT,
+            TaskOutcome::Unknown | TaskOutcome::Done => DONE_TEXT,
+        };
+        chat.mark_finished(outcome, text);
     }
 
     fn text_delta(chat: &mut Chat, text: &str) {

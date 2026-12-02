@@ -117,22 +117,6 @@ impl<T: Spot, const LEN: usize> Chunks<T, LEN> {
             .flat_map(|piece| piece.items.iter().map(|item| (piece.shift, item)))
     }
 
-    pub fn starting_in(&self, lo: usize, hi: usize) -> impl Iterator<Item = (isize, &T)> {
-        let first = self.pieces.partition_point(|piece| piece.last < lo);
-        self.pieces[first..]
-            .iter()
-            .take_while(move |piece| piece.first <= hi)
-            .flat_map(move |piece| {
-                let skip = piece
-                    .items
-                    .partition_point(|item| piece.at(item.start()) < lo);
-                piece.items[skip..]
-                    .iter()
-                    .take_while(move |item| piece.at(item.start()) <= hi)
-                    .map(move |item| (piece.shift, item))
-            })
-    }
-
     /// The items touching `from..=to`. Every piece is looked at, so this is
     /// for few items or a rare call.
     pub fn touching(&self, from: usize, to: usize) -> impl Iterator<Item = (isize, &T)> {
@@ -148,18 +132,6 @@ impl<T: Spot, const LEN: usize> Chunks<T, LEN> {
                     })
                     .map(move |item| (piece.shift, item))
             })
-    }
-
-    /// Moves every item at or after {old_end} by what the edit added. No
-    /// item may start inside the edit or reach into it from before.
-    pub fn edit(&mut self, old_end: usize, new_end: usize) {
-        let by = new_end.cast_signed() - old_end.cast_signed();
-        self.remap(old_end, old_end, new_end, |item| {
-            if item.start() >= old_end {
-                item.shift(by);
-            }
-            true
-        });
     }
 
     /// Moves the items through an edit that replaced {start}..{old_end}
@@ -186,83 +158,6 @@ impl<T: Spot, const LEN: usize> Chunks<T, LEN> {
             }
         }
         self.pieces.retain(|piece| !piece.items.is_empty());
-    }
-
-    /// Puts {item} in after the items {before} says go first.
-    pub fn insert(&mut self, item: T, before: impl Fn(&T, &T) -> bool) {
-        if self.pieces.is_empty() {
-            self.pieces.push(Piece::new(vec![item]));
-            return;
-        }
-        let start = item.start();
-        let at = self
-            .pieces
-            .partition_point(|piece| piece.first <= start)
-            .saturating_sub(1);
-        let items = self.pieces[at].items_mut();
-        let pos = items.partition_point(|other| before(other, &item));
-        items.insert(pos, item);
-        self.pieces[at].measure();
-        self.settle(at);
-    }
-
-    /// The first item starting at {start} that {pick} wants, to change or
-    /// take out. `pick` sees items with their shift in.
-    pub fn update(
-        &mut self,
-        start: usize,
-        pick: impl Fn(&T) -> bool,
-        change: impl FnOnce(&mut T) -> bool,
-    ) -> bool {
-        let first = self.pieces.partition_point(|piece| piece.last < start);
-        for at in first..self.pieces.len() {
-            let piece = &self.pieces[at];
-            if piece.first > start {
-                break;
-            }
-            let found = piece.items.iter().position(|item| {
-                piece.at(item.start()) == start && {
-                    let mut moved = item.clone();
-                    moved.shift(piece.shift);
-                    pick(&moved)
-                }
-            });
-            let Some(pos) = found else {
-                continue;
-            };
-            let items = self.pieces[at].items_mut();
-            if !change(&mut items[pos]) {
-                items.remove(pos);
-            }
-            self.pieces[at].measure();
-            self.settle(at);
-            return true;
-        }
-        false
-    }
-
-    /// Keeps the piece at {at} in shape: gone when empty, split when big,
-    /// merged into the next when small.
-    fn settle(&mut self, at: usize) {
-        let len = self.pieces[at].items.len();
-        if len == 0 {
-            self.pieces.remove(at);
-            return;
-        }
-        if len > 2 * LEN {
-            let tail = self.pieces[at].items_mut().split_off(len / 2);
-            self.pieces[at].measure();
-            self.pieces.insert(at + 1, Piece::new(tail));
-        } else if len < LEN / 2 && at + 1 < self.pieces.len() {
-            let next = self.pieces.remove(at + 1);
-            let mut next_items = next.items.as_ref().clone();
-            for item in &mut next_items {
-                item.shift(next.shift);
-            }
-            self.pieces[at].items_mut().append(&mut next_items);
-            self.pieces[at].measure();
-            self.settle(at);
-        }
     }
 }
 
@@ -303,50 +198,6 @@ mod tests {
                 item
             })
             .collect()
-    }
-
-    /// Edits, removals and inserts on a copy leave the original as it was,
-    /// and the copy reads like a plain sorted list given the same changes.
-    #[test_case(10  ; "one_piece")]
-    #[test_case(500 ; "many_pieces")]
-    fn a_copy_changes_like_a_sorted_list_and_leaves_the_original(count: usize) {
-        let items: Vec<_> = (0..count).map(|at| (at * 10, at * 10 + 5)).collect();
-        let original = Chunks::from_sorted(items.clone());
-        let mut copy = original.clone();
-        let mut plain = items.clone();
-
-        let (from, to) = (count * 4, count * 6);
-        plain.retain(|item| {
-            let touching = item.0 <= to && item.1 >= from;
-            if touching {
-                assert!(copy.update(item.0, |other| other == item, |_| false));
-            }
-            !touching
-        });
-
-        copy.edit(to, to + 7);
-        for item in &mut plain {
-            if item.0 >= to {
-                item.shift(7);
-            }
-        }
-        for at in [0, from + 1, count * 20] {
-            copy.insert((at, at + 1), |a, b| a.0 <= b.0);
-            let pos = plain.partition_point(|item| item.0 <= at);
-            plain.insert(pos, (at, at + 1));
-        }
-        assert_eq!(spots(&copy), plain);
-        assert_eq!(spots(&original), items);
-        let starting: Vec<_> = copy
-            .starting_in(from, to + 100)
-            .map(|(shift, item)| shifted(item.0, shift))
-            .collect();
-        let expected: Vec<_> = plain
-            .iter()
-            .map(|item| item.0)
-            .filter(|start| (from..=to + 100).contains(start))
-            .collect();
-        assert_eq!(starting, expected);
     }
 
     /// An edit whose items take out whole pieces, rewrite the ones it

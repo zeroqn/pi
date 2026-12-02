@@ -20,7 +20,6 @@ use jiff::tz::TimeZone;
 
 use crate::markdown::{should_truncate, truncate_output, truncation_notice};
 use crate::styled::{BufferSnapshot, SnapshotSpan, SpanColor, SpanStyle};
-use pi_agent::tools::is_timeout_annotation;
 use pi_agent::{ToolInput, ToolOutput};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -49,7 +48,6 @@ const ASSISTANT_LABEL: &str = "pi> ";
 const USER_LABEL: &str = "you> ";
 const THINKING_LABEL: &str = "thinking> ";
 pub(crate) const SPINNER_STYLE_NAME: &str = "spinner";
-pub(crate) const SPINNER_STYLE_PREFIX: &str = "spinner:";
 
 const CODE_OUTPUT_DIVIDER: &str = "────────────";
 const ANNOTATION_SEP: &str = " · ";
@@ -882,23 +880,8 @@ pub fn truncate_to_header(text: &mut String) {
     text.truncate(header_end(text));
 }
 
-/// A restored row with no body view holds its only copy of the output below
-/// the header.
-pub fn replace_header(text: &mut String, header: &str) {
-    text.replace_range(..header_end(text), header);
-}
-
 fn header_end(text: &str) -> usize {
     text.find('\n').unwrap_or(text.len())
-}
-
-/// A moved call has no deadline left, so its timeout note would mislead.
-pub(crate) fn without_timeout(annotation: &str) -> Option<String> {
-    let kept: Vec<&str> = annotation
-        .split(ANNOTATION_SEP)
-        .filter(|note| !is_timeout_annotation(note))
-        .collect();
-    (!kept.is_empty()).then(|| kept.join(ANNOTATION_SEP))
 }
 
 /// Skips a note the row already shows. A `code_execution` run sends the same

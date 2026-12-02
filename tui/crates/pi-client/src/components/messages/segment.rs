@@ -180,11 +180,6 @@ impl Segment {
         h
     }
 
-    /// Maps a display row (after wrapping) back to the source line index.
-    pub fn source_line_at(&self, rel_row: u16, width: u16) -> Option<usize> {
-        self.rows_from(rel_row, width).line()
-    }
-
     /// A cursor parked on the source line that covers display row `start_row`.
     pub fn rows_from(&self, start_row: u16, width: u16) -> RowWalk<'_> {
         let mut walk = RowWalk {
@@ -195,16 +190,6 @@ impl Segment {
         };
         walk.seek(start_row);
         walk
-    }
-
-    /// Maps a source line to a 1-based row in the tool's live buffer, or 0
-    /// for lines outside it (header etc.), from the base recorded when the
-    /// buffer snapshot was laid out.
-    pub fn buf_row(&self, source_line: usize) -> usize {
-        match self.snapshot_base {
-            Some(base) if source_line >= base => source_line - base + 1,
-            _ => 0,
-        }
     }
 
     fn invalidate_height(&self) {
@@ -354,11 +339,6 @@ pub struct RowWalk<'a> {
 }
 
 impl<'a> RowWalk<'a> {
-    /// The source line the cursor sits on, or `None` past the last row.
-    pub fn line(&self) -> Option<usize> {
-        (self.next_line < self.lines.len()).then_some(self.next_line)
-    }
-
     /// The next source lines, covering `max_rows` display rows or the single
     /// line that overshoots them, and the rows they cover. Wrapping is per
     /// source line, so drawing this slice at `rows.start` draws exactly what
@@ -489,28 +469,6 @@ mod tests {
             snapshot_base: base,
             ..Segment::default()
         }
-    }
-
-    #[test_case(0, 0 ; "header_maps_to_zero")]
-    #[test_case(1, 1 ; "first_snapshot_line_is_row_one")]
-    #[test_case(4, 4 ; "later_line_offsets_from_base")]
-    fn buf_row_maps_source_lines_through_snapshot_base(source_line: usize, expected: usize) {
-        let seg = seg_with_base(5, Some(1));
-        assert_eq!(seg.buf_row(source_line), expected);
-    }
-
-    #[test]
-    fn buf_row_is_zero_without_snapshot() {
-        let seg = seg_with_base(3, None);
-        assert_eq!(seg.buf_row(2), 0);
-    }
-
-    #[test]
-    fn buf_row_tracks_base_when_lines_precede_snapshot() {
-        let seg = seg_with_base(6, Some(3));
-        assert_eq!(seg.buf_row(2), 0, "pre-snapshot lines map outside the buf");
-        assert_eq!(seg.buf_row(3), 1);
-        assert_eq!(seg.buf_row(5), 3);
     }
 
     #[test]
@@ -697,14 +655,5 @@ mod tests {
         let seg = gutter_seg(vec![Line::raw("x")]);
         assert_eq!(seg.gutter_cols(GUTTER_COLS), 0);
         assert_eq!(seg.gutter_cols(GUTTER_COLS + 1), GUTTER_COLS);
-    }
-
-    #[test]
-    fn rows_from_uses_body_width() {
-        let body = usize::from(WIDTH - GUTTER_COLS);
-        let seg = gutter_seg(vec![Line::raw("a".repeat(body + 1)), Line::raw("b")]);
-        assert_eq!(seg.source_line_at(0, WIDTH), Some(0));
-        assert_eq!(seg.source_line_at(1, WIDTH), Some(0));
-        assert_eq!(seg.source_line_at(2, WIDTH), Some(1));
     }
 }

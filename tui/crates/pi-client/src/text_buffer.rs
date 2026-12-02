@@ -13,7 +13,6 @@ use std::mem;
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
-use crate::plugin_types::{InputMarks, TextEdit};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::highlight::TAB_SPACES;
@@ -36,19 +35,11 @@ const CHANGE_LOG_LEN: u64 = 256;
 /// would pile up forever without a cap. Nobody presses undo 64 times in a row.
 const MAX_UNDO: usize = 64;
 
-const NOTHING_TO_APPLY_ERR: &str = "nothing to apply: no edits, cursor, anchor or marks";
 const PAST_END_ERR: &str = "is past the end of the input";
 const INSIDE_CHAR_ERR: &str = "is inside a character";
-const OVERLAPPING_EDITS_ERR: &str = "edits overlap or start at the same offset";
 const VERSION_TOO_OLD_ERR: &str = "the input changed too many times to map the offsets";
-pub(crate) const EDIT_CONFLICT_ERR: &str =
-    "the input changed at or next to an edited range since the edit was planned";
 pub(crate) const INPUT_REPLACED_ERR: &str =
     "the input was replaced (history, draft, $EDITOR or submit) since the offsets were read";
-pub(crate) const CURSOR_CONFLICT_ERR: &str =
-    "the cursor or anchor lands inside text changed since the edit was planned";
-const UNCLEAN_TEXT_ERR: &str = "edit text has tabs, carriage returns or control characters \
-                                that would shift its offsets, so clean the text first";
 
 pub fn is_newline_key(key: &KeyEvent) -> bool {
     (matches!(key.code, KeyCode::Enter)
@@ -121,17 +112,6 @@ impl Change {
         self.map_pos(bytes.start, false)..self.map_pos(bytes.end, true)
     }
 
-    /// This change as it reads once {shrunk} bytes before it became {grown}
-    /// bytes. Only its offsets move, since nothing maps a line through it.
-    fn past(&self, grown: usize, shrunk: usize) -> Self {
-        let at = |pos: usize| pos + grown - shrunk;
-        Self {
-            start: at(self.start),
-            old_end: at(self.old_end),
-            new_end: at(self.new_end),
-            ..self.clone()
-        }
-    }
 }
 
 /// Which way the cursor leaves a range it may not stop inside.
@@ -291,8 +271,7 @@ pub struct TextBuffer {
     /// it. Plain cursor moves leave it alone, so their callers drop it.
     ///
     /// Never mapped through a change: every change either takes the
-    /// selection or says where it goes, see [`Self::edit`] and
-    /// [`Self::apply_edits`].
+    /// selection or says where it goes, see [`Self::edit`].
     anchor: Option<usize>,
     version: u64,
     /// Oldest first, so `changes_since` can binary search for a version.
@@ -320,38 +299,6 @@ fn check_boundary(on_boundary: bool, what: &str, idx: usize) -> Result<(), Strin
         return Ok(());
     }
     Err(format!("{what} {idx} {INSIDE_CHAR_ERR}"))
-}
-
-/// {edits} are sorted by start. Two ranges sharing an offset are fine, one
-/// ending where the next starts, unless both start there: an insert next to
-/// another edit at the same offset could go on either side of it.
-fn check_ranges(edits: &[TextEdit]) -> Result<(), String> {
-    if let Some(edit) = edits.iter().find(|edit| edit.start > edit.stop) {
-        return Err(format!("start {} is past stop {}", edit.start, edit.stop));
-    }
-    match edits
-        .windows(2)
-        .find(|pair| pair[0].stop > pair[1].start || pair[0].start == pair[1].start)
-    {
-        Some([a, b]) => Err(format!(
-            "{OVERLAPPING_EDITS_ERR}: {}..{} and {}..{}",
-            a.start, a.stop, b.start, b.stop
-        )),
-        _ => Ok(()),
-    }
-}
-
-/// An offset at an insertion lands after the inserted text, and one strictly
-/// inside replaced text has nowhere to go, which answers `None`.
-fn map_offset(changes: &[Change], mut at: usize) -> Option<usize> {
-    for change in changes {
-        if at >= change.old_end {
-            at = at + change.new_end - change.old_end;
-        } else if at > change.start {
-            return None;
-        }
-    }
-    Some(at)
 }
 
 /// Moves {marks} through {changes} the way the store moves its own, drops
@@ -749,18 +696,13 @@ impl TextBuffer {
         ns: &str,
         mut marks: Vec<Mark>,
     ) -> Result<Vec<Range<usize>>, String> {
-        let changes = self.rebase(version, &mut [])?;
+        let changes = self.rebase(version)?;
         fit_marks(&changes, &mut marks, self.text.len(), |pos| {
             self.text.is_char_boundary(pos)
         })?;
         let moved = self.marks.set(plugin, ns, marks);
         self.settle_decor();
         Ok(moved)
-    }
-
-    /// Returns where marks that change how rows wrap went.
-    pub fn clear_plugin_marks(&mut self, plugin: &str) -> Vec<Range<usize>> {
-        self.marks.clear_plugin(plugin)
     }
 
     pub fn toggle_raw(&mut self) {
@@ -1220,136 +1162,9 @@ impl TextBuffer {
         byte
     }
 
-    /// Applies {edits}, all planned against the value at {version}, as one
-    /// version and one undo step, and returns where the cursor landed: at
-    /// {cursor} if given, an offset into the value the edits produce, else at
-    /// the end of the text of the edit with the highest start. A cursor past
-    /// the end is clamped to it, and one inside a range it may not stop in
-    /// moves to the nearer edge. Marks alone only move it on past the range,
-    /// like any change of what is drawn, see [`Self::settle_decor`].
-    ///
-    /// Errors instead of clamping a range: these come from async plugin
-    /// handlers, so a range that no longer fits means the buffer moved under
-    /// the caller and the edit would land somewhere it was never meant to.
-    /// Everything is checked before the first byte changes, so a refused
-    /// transaction leaves nothing half applied.
-    ///
-    /// The text is sanitized the way typed and pasted text is, so the default
-    /// cursor counts what was really inserted. With {cursor}, {anchor} or
-    /// {marks} given, text sanitizing would change is refused instead: they
-    /// count bytes of the text as sent, which would no longer be there.
-    ///
-    /// {anchor} selects from there to the cursor, counted like {cursor} and
-    /// widened over an atomic range it lands in, as a selection made with
-    /// the keys would be. Without it nothing stays selected.
-    ///
-    /// {marks}, when given, replace what the plugin named first has in their
-    /// namespace. They count in the same value as {cursor} and land in the
-    /// same change as the text, or refuse it with them. Where marks that
-    /// change how rows wrap came or went is returned next to the cursor.
-    ///
-    /// No {edits} with a {cursor}, an {anchor} or {marks} leaves the text
-    /// alone, which makes neither a version nor an undo step. The cursor then
-    /// stays where it is unless {cursor} moves it or {marks} hide it. {marks}
-    /// alone leave the selection too.
-    pub fn apply_edits(
-        &mut self,
-        version: u64,
-        mut edits: Vec<TextEdit>,
-        cursor: Option<usize>,
-        anchor: Option<usize>,
-        mut marks: Option<(&str, InputMarks)>,
-    ) -> Result<(usize, Vec<Range<usize>>), String> {
-        let marks_only = edits.is_empty() && cursor.is_none() && anchor.is_none();
-        if marks_only && marks.is_none() {
-            return Err(NOTHING_TO_APPLY_ERR.into());
-        }
-        edits.sort_by_key(|edit| edit.start);
-        check_ranges(&edits)?;
-        let counts_offsets = cursor.is_some() || anchor.is_some() || marks.is_some();
-        for edit in &mut edits {
-            let clean = sanitize(&edit.text);
-            if counts_offsets && clean != edit.text {
-                return Err(UNCLEAN_TEXT_ERR.into());
-            }
-            edit.text = clean;
-        }
-        let changes = self.rebase(version, &mut edits)?;
-        let mapped = |at: Option<usize>| {
-            at.map(|at| {
-                map_offset(&changes, at).ok_or_else(|| {
-                    format!(
-                        "{CURSOR_CONFLICT_ERR} (planned on version {version}, now {})",
-                        self.version
-                    )
-                })
-            })
-            .transpose()
-        };
-        let (cursor, anchor) = (mapped(cursor)?, mapped(anchor)?);
-
-        let len = self.text.len();
-        for &TextEdit { start, stop, .. } in &edits {
-            if stop > len {
-                return Err(format!("stop {stop} {PAST_END_ERR} ({len})"));
-            }
-            check_boundary(self.text.is_char_boundary(start), "start", start)?;
-            check_boundary(self.text.is_char_boundary(stop), "stop", stop)?;
-        }
-
-        let grown: usize = edits.iter().map(|edit| edit.text.len()).sum();
-        let shrunk: usize = edits.iter().map(|edit| edit.stop - edit.start).sum();
-        let new_len = len + grown - shrunk;
-        let caret = match (cursor, edits.last()) {
-            (Some(at), _) => at,
-            (None, Some(last)) => last.stop + grown - shrunk,
-            (None, None) => self.cursor_byte(),
-        }
-        .min(new_len);
-        check_boundary(self.is_boundary_after(&edits, caret), "cursor", caret)?;
-        let anchor = if marks_only {
-            self.anchor
-        } else {
-            anchor.map(|anchor| anchor.min(new_len))
-        };
-        if let Some(anchor) = anchor {
-            check_boundary(self.is_boundary_after(&edits, anchor), "anchor", anchor)?;
-        }
-        if let Some((_, pushed)) = &mut marks {
-            fit_marks(&changes, &mut pushed.marks, new_len, |pos| {
-                self.is_boundary_after(&edits, pos)
-            })?;
-        }
-        let places_caret = cursor.is_some() || !edits.is_empty();
-        self.edit_all(
-            edits
-                .iter()
-                .map(|edit| (edit.start..edit.stop, edit.text.as_str())),
-            caret,
-        );
-        let moved = marks.map_or_else(Vec::new, |(plugin, pushed)| {
-            self.marks.set(plugin, &pushed.ns, pushed.marks)
-        });
-        if places_caret {
-            self.settle_cursor();
-        } else {
-            self.settle_decor();
-        }
-        self.select(anchor);
-        Ok((self.cursor_byte(), moved))
-    }
-
-    /// Moves {edits}, planned against {version}, past every change made
-    /// since. Returns those changes as they read in the value the edits
-    /// would have made of the old one, each shifted past the edits before
-    /// it. That is the value a plugin counts its cursor and marks in, so
-    /// they are mapped forward through these.
-    ///
-    /// A change that overlaps or touches a range refuses the lot: the user
-    /// typed right where the edit lands, and there is no telling whether that
-    /// text belongs before it, after it or under it. A whole-value replace
-    /// refuses it too, because the offsets point into another prompt.
-    fn rebase(&self, version: u64, edits: &mut [TextEdit]) -> Result<Vec<Change>, String> {
+    /// The changes since {version}, refused when the log no longer reaches it or when the input was
+    /// replaced under the marks: a whole-value replace points at another prompt.
+    fn rebase(&self, version: u64) -> Result<Vec<Change>, String> {
         let changes = self.changes_since(version).ok_or_else(|| {
             format!(
                 "{VERSION_TOO_OLD_ERR} (planned on version {version}, now {})",
@@ -1361,44 +1176,14 @@ impl TextBuffer {
                 if change.kind == ChangeKind::Replace {
                     return Err(INPUT_REPLACED_ERR.into());
                 }
-                let (mut grown, mut shrunk) = (0, 0);
-                for edit in edits.iter_mut() {
-                    if edit.stop < change.start {
-                        grown += edit.text.len();
-                        shrunk += edit.stop - edit.start;
-                    } else if edit.start > change.old_end {
-                        edit.start = edit.start + change.new_end - change.old_end;
-                        edit.stop = edit.stop + change.new_end - change.old_end;
-                    } else {
-                        return Err(format!(
-                            "{EDIT_CONFLICT_ERR} (planned on version {version}, now {})",
-                            self.version
-                        ));
-                    }
-                }
-                Ok(change.past(grown, shrunk))
+                Ok(change.clone())
             })
             .collect()
     }
 
-    /// Whether {caret}, an offset into the value {edits} would make of this
-    /// one, falls on a character boundary there.
-    fn is_boundary_after(&self, edits: &[TextEdit], caret: usize) -> bool {
-        let (mut grown, mut shrunk) = (0, 0);
-        for edit in edits {
-            let start = edit.start + grown - shrunk;
-            if caret < start {
-                break;
-            }
-            if caret <= start + edit.text.len() {
-                return edit.text.is_char_boundary(caret - start);
-            }
-            grown += edit.text.len();
-            shrunk += edit.stop - edit.start;
-        }
-        self.text.is_char_boundary(caret + shrunk - grown)
-    }
-
+    /// Test-only stand-in for what a plugin's write used to do: {text} over {start}..{stop} as one
+    /// version, sanitized the way pasted text is, with the cursor at {cursor} or past the text. It
+    /// refuses the offsets the deleted edit API refused, counted in the value it would produce.
     #[cfg(test)]
     pub fn replace_byte_range(
         &mut self,
@@ -1407,13 +1192,22 @@ impl TextBuffer {
         text: &str,
         cursor: Option<usize>,
     ) -> Result<(), String> {
-        let edit = TextEdit {
-            start,
-            stop,
-            text: text.into(),
-        };
-        self.apply_edits(self.version, vec![edit], cursor, None, None)
-            .map(drop)
+        let len = self.text.len();
+        if start > stop || stop > len {
+            return Err(format!("{start}..{stop} is not a range of the value"));
+        }
+        if !self.text.is_char_boundary(start) || !self.text.is_char_boundary(stop) {
+            return Err(format!("{start}..{stop} splits a character"));
+        }
+        let text = sanitize(text);
+        let value = format!("{}{}{}", &self.text[..start], text, &self.text[stop..]);
+        let caret = cursor.unwrap_or(start + text.len()).min(value.len());
+        if !value.is_char_boundary(caret) {
+            return Err(format!("cursor {caret} is inside a character"));
+        }
+        self.undoable(|buf| buf.edit_all([(start..stop, text.as_str())], caret));
+        self.snap_cursor(Toward::End);
+        Ok(())
     }
 
     /// Puts the cursor on line {y}, column {x}, or at the nearer edge of a
@@ -1464,10 +1258,6 @@ impl TextBuffer {
         motion(self);
         self.select(anchor);
         EditResult::Moved
-    }
-
-    pub fn anchor(&self) -> Option<usize> {
-        self.anchor
     }
 
     pub fn selection(&self) -> Option<Range<usize>> {
@@ -1560,12 +1350,10 @@ fn motion(code: KeyCode, ctrl: bool, alt: bool, sup: bool) -> Option<fn(&mut Tex
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{mark_ranges, text_edit};
+    use super::test_support::mark_ranges;
     use super::{
-        CHANGE_LOG_LEN, CURSOR_CONFLICT_ERR, ChangeKind, EDIT_CONFLICT_ERR, EditResult,
-        INPUT_REPLACED_ERR, INSIDE_CHAR_ERR, InputMarks, MAX_UNDO, NOTHING_TO_APPLY_ERR,
-        OVERLAPPING_EDITS_ERR, PAST_END_ERR, Prompt, TAB_SPACES, TextBuffer, TextEdit,
-        UNCLEAN_TEXT_ERR, VERSION_TOO_OLD_ERR,
+        CHANGE_LOG_LEN, ChangeKind, EditResult, INPUT_REPLACED_ERR, MAX_UNDO, PAST_END_ERR, Prompt,
+        TAB_SPACES, TextBuffer, VERSION_TOO_OLD_ERR,
     };
     use super::{Decoration, Mark, Reveal};
     use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
@@ -1960,27 +1748,6 @@ mod tests {
         assert_eq!(buf.cursor_byte(), 0);
     }
 
-    #[test_case(3, 2,  None    ; "inverted")]
-    #[test_case(0, 99, None    ; "past_end")]
-    #[test_case(1, 3,  None    ; "start_inside_a_char")]
-    #[test_case(0, 4,  None    ; "stop_inside_a_char")]
-    #[test_case(0, 3,  Some(2) ; "cursor_inside_a_char")]
-    fn replace_byte_range_refuses_an_offset_it_cannot_honour(
-        start: usize,
-        stop: usize,
-        cursor: Option<usize>,
-    ) {
-        let mut buf = TextBuffer::new("日本語".into());
-        let before = buf.version();
-        assert!(buf.replace_byte_range(start, stop, "x", cursor).is_err());
-        assert_eq!(buf.value(), "日本語");
-        assert_eq!(
-            buf.version(),
-            before,
-            "a refused edit must not bump the version"
-        );
-    }
-
     /// `$EDITOR` output, a restored draft and a rewind prompt all come back
     /// through here, and none of them is a plugin write. A tab-indented
     /// prompt has to reach the model as the user wrote it.
@@ -2004,127 +1771,6 @@ mod tests {
     }
 
     const PLANNED_ON: &str = "hello world";
-
-    /// The cursor counts in the value the plugin meant to make, so it has to
-    /// follow the user's change just like the ranges do. In that value the
-    /// deleted `w` sits after both `**`, past cursor 7, even though its old
-    /// offset was 6.
-    #[test_case(vec![text_edit(0, 5, "hi")], None, |b| { b.move_to_end(); b.push_char('!') }, "hi world!", 2 ; "typed_after")]
-    #[test_case(vec![text_edit(6, 6, "**"), text_edit(11, 11, "**")], Some(13), |b| { b.set_cursor(0, 0); b.insert_text("oh ") }, "oh hello **world**", 16 ; "typed_before_moves_the_cursor_too")]
-    #[test_case(vec![text_edit(0, 0, "**"), text_edit(5, 5, "**")], Some(7), |b| { b.set_cursor(0, 7); b.remove_char() }, "**hello** orld", 7 ; "deleted_after_the_cursor")]
-    #[test_case(vec![text_edit(5, 6, "_")], None, |b| { b.apply_edits(b.version(), vec![text_edit(0, 0, "**"), text_edit(11, 11, "**")], None, None, None).unwrap(); }, "**hello_world**", 8 ; "between_the_ranges_of_one_transaction")]
-    fn a_stale_edit_moves_past_changes_that_do_not_touch_it(
-        edits: Vec<TextEdit>,
-        cursor: Option<usize>,
-        user: fn(&mut TextBuffer),
-        expected: &str,
-        expected_cursor: usize,
-    ) {
-        let mut buf = TextBuffer::new(PLANNED_ON.into());
-        let planned = buf.version();
-        user(&mut buf);
-
-        assert_eq!(
-            buf.apply_edits(planned, edits, cursor, None, None)
-                .map(|(caret, _)| caret),
-            Ok(expected_cursor)
-        );
-        assert_eq!(buf.value(), expected);
-        assert_eq!(buf.cursor_byte(), expected_cursor);
-    }
-
-    #[test_case(vec![text_edit(0, 5, "hi")], None, |b| { b.set_cursor(0, 5); b.push_char('!') }, EDIT_CONFLICT_ERR ; "typed_at_the_end")]
-    #[test_case(vec![text_edit(6, 11, "there")], None, |b| { b.set_cursor(0, 6); b.remove_char() }, EDIT_CONFLICT_ERR ; "deleted_up_to_the_start")]
-    #[test_case(vec![text_edit(0, 11, "")], None, |b| { b.set_cursor(0, 3); b.push_char('x') }, EDIT_CONFLICT_ERR ; "typed_inside")]
-    #[test_case(vec![text_edit(5, 5, ",")], None, |b| { b.set_cursor(0, 5); b.push_char(';') }, EDIT_CONFLICT_ERR ; "inserted_at_the_same_offset")]
-    #[test_case(vec![text_edit(0, 0, "> ")], Some(9), |b| b.replace_byte_range(6, 9, "", None).unwrap(), CURSOR_CONFLICT_ERR ; "cursor_inside_changed_text")]
-    #[test_case(vec![text_edit(0, 0, "> ")], None, |b| b.set_value("hello world, again"), INPUT_REPLACED_ERR ; "whole_value_replaced")]
-    #[test_case(vec![text_edit(0, 0, "> ")], None, |b| { b.move_to_end(); for _ in 0..=CHANGE_LOG_LEN { b.push_char('!') } }, VERSION_TOO_OLD_ERR ; "planned_before_the_log_reaches")]
-    fn a_stale_edit_it_cannot_map_is_refused(
-        edits: Vec<TextEdit>,
-        cursor: Option<usize>,
-        user: fn(&mut TextBuffer),
-        err: &str,
-    ) {
-        let mut buf = TextBuffer::new(PLANNED_ON.into());
-        let planned = buf.version();
-        user(&mut buf);
-        let (value, version) = (buf.value().to_owned(), buf.version());
-
-        let refused = buf
-            .apply_edits(planned, edits, cursor, None, None)
-            .unwrap_err();
-        assert!(refused.starts_with(err), "{refused}");
-        assert_eq!(buf.value(), value);
-        assert_eq!(buf.version(), version);
-    }
-
-    /// Listed out of order on purpose, since a plugin should not have to sort.
-    #[test]
-    fn edits_land_as_one_version_and_one_undo_step() {
-        const EDITED: &str = "> hello **world**";
-        let mut buf = TextBuffer::new(PLANNED_ON.into());
-        let before = buf.version();
-        let edits = vec![
-            text_edit(11, 11, "**"),
-            text_edit(0, 0, "> "),
-            text_edit(6, 6, "**"),
-        ];
-
-        assert_eq!(
-            buf.apply_edits(before, edits, None, None, None)
-                .map(|(caret, _)| caret),
-            Ok(EDITED.len())
-        );
-        assert_eq!(buf.value(), EDITED);
-        assert_eq!(buf.version(), before + 1);
-        assert_eq!(undo_all(&mut buf), [PLANNED_ON]);
-        assert_eq!(buf.version(), before + 2);
-        assert!(buf.redo());
-        assert_eq!((buf.value(), buf.version()), (EDITED, before + 3));
-    }
-
-    /// No edits only move the cursor or select, with no new version and no
-    /// undo step. The cursor still counts in the value at {version}, so the
-    /// user's typing since moves it along like it moves an edit.
-    #[test_case(false, Some(3), None => (3, None) ; "a_cursor_moves_it")]
-    #[test_case(true, Some(3), None => (4, None) ; "a_cursor_planned_before_typing_moves_past_it")]
-    #[test_case(false, None, Some(6) => (11, Some(6..11)) ; "an_anchor_selects")]
-    fn no_edits_move_the_cursor_and_the_selection(
-        typed_first: bool,
-        cursor: Option<usize>,
-        anchor: Option<usize>,
-    ) -> (usize, Option<Range<usize>>) {
-        let mut buf = TextBuffer::new(PLANNED_ON.into());
-        let planned = buf.version();
-        buf.move_to_end();
-        if typed_first {
-            buf.move_home();
-            buf.push_char('!');
-        }
-        let (version, steps) = (buf.version(), buf.undo.steps.len());
-
-        let (caret, _) = buf
-            .apply_edits(planned, vec![], cursor, anchor, None)
-            .unwrap();
-        assert_eq!(buf.cursor_byte(), caret);
-        assert_eq!((buf.version(), buf.undo.steps.len()), (version, steps));
-        (caret, buf.selection())
-    }
-
-    #[test_case(vec![],                                           NOTHING_TO_APPLY_ERR  ; "none")]
-    #[test_case(vec![text_edit(0, 5, "a"), text_edit(3, 8, "b")], OVERLAPPING_EDITS_ERR ; "overlapping")]
-    #[test_case(vec![text_edit(5, 5, "a"), text_edit(5, 5, "b")], OVERLAPPING_EDITS_ERR ; "two_inserts_at_one_offset")]
-    #[test_case(vec![text_edit(5, 5, "a"), text_edit(5, 8, "b")], OVERLAPPING_EDITS_ERR ; "insert_where_a_range_starts")]
-    fn an_edit_list_without_one_clear_order_is_refused(edits: Vec<TextEdit>, err: &str) {
-        let mut buf = TextBuffer::new(PLANNED_ON.into());
-        let version = buf.version();
-        let refused = buf
-            .apply_edits(version, edits, None, None, None)
-            .unwrap_err();
-        assert!(refused.starts_with(err), "{refused}");
-        assert_eq!(buf.value(), PLANNED_ON);
-    }
 
     #[test_case("abc", "aXc", 1, 2, 2 ; "middle")]
     #[test_case("abc", "",    0, 3, 0 ; "cleared")]
@@ -2166,24 +1812,6 @@ mod tests {
             buf.changes_since(before + 1).is_none(),
             "a version the buffer never had"
         );
-    }
-
-    /// A plugin that read the prompt put away cannot mistake the one that
-    /// came in for it, even when both read the same, as two empty chat
-    /// drafts or a recalled entry equal to the text do.
-    #[test_case("ab\ncd" ; "same_text")]
-    #[test_case(""       ; "both_empty")]
-    fn a_prompt_swap_refuses_edits_planned_before_it(text: &str) {
-        let mut buf = TextBuffer::new(text.into());
-        let planned = buf.version();
-        buf.set_value(text);
-        assert_eq!(buf.version(), planned + 1);
-
-        let refused = buf
-            .apply_edits(planned, vec![text_edit(0, 0, "x")], None, None, None)
-            .unwrap_err();
-        assert!(refused.starts_with(INPUT_REPLACED_ERR), "{refused}");
-        assert_eq!(buf.value(), text);
     }
 
     #[test]
@@ -2408,7 +2036,6 @@ mod tests {
     /// inside it.
     #[test_case(|b| { b.set_marks(b.version(), PLUGIN, NS, vec![hidden(CHIP)]).unwrap(); b.toggle_raw(); b.set_cursor(0, INSIDE_THE_CHIP); b.toggle_raw() } => CHIP.end ; "raw_text_hidden_again")]
     #[test_case(|b| { b.set_cursor(0, INSIDE_THE_CHIP); b.set_marks(b.version(), PLUGIN, NS, vec![hidden(CHIP)]).unwrap(); } => CHIP.end ; "a_conceal_placed_around_it")]
-    #[test_case(|b| { b.set_marks(b.version(), PLUGIN, NS, vec![hidden(CHIP)]).unwrap(); b.apply_edits(b.version(), vec![], Some(INSIDE_THE_CHIP), None, None).unwrap(); b.remove_char(); assert_eq!(b.value(), "a$s:go b"); } => CHIP.start - 1 ; "a_plugin_cursor_inside_it")]
     fn the_cursor_never_rests_inside_hidden_text(hide: fn(&mut TextBuffer)) -> usize {
         let mut buf = TextBuffer::new(CHIP_TEXT.into());
         hide(&mut buf);
@@ -2530,102 +2157,6 @@ mod tests {
         assert_eq!(mark_ranges(&buf), vec![0..5, 5..5]);
     }
 
-    fn pushed(marks: Vec<Mark>) -> Option<(&'static str, InputMarks)> {
-        Some((
-            PLUGIN,
-            InputMarks {
-                ns: NS.into(),
-                marks,
-            },
-        ))
-    }
-
-    #[test]
-    fn marks_of_a_stale_edit_land_on_its_text() {
-        let mut buf = TextBuffer::new(PLANNED_ON.into());
-        let planned = buf.version();
-        buf.set_cursor(0, 0);
-        buf.insert_text("oh ");
-
-        buf.apply_edits(
-            planned,
-            vec![text_edit(6, 6, "XY")],
-            None,
-            None,
-            pushed(vec![chip(6..8)]),
-        )
-        .unwrap();
-        assert_eq!(buf.value(), "oh hello XYworld");
-        assert_eq!(mark_ranges(&buf), vec![9..11]);
-    }
-
-    #[test_case("XY", 0..3, PAST_END_ERR ; "past_the_end")]
-    #[test_case("é", 0..1, INSIDE_CHAR_ERR ; "inside_an_inserted_char")]
-    #[test_case("a\r\nb", 0..4, UNCLEAN_TEXT_ERR ; "over_text_cleaning_would_shrink")]
-    fn a_mark_that_does_not_fit_refuses_its_edit(text: &str, bytes: Range<usize>, err: &str) {
-        let mut buf = TextBuffer::new(String::new());
-        let version = buf.version();
-        let refused = buf
-            .apply_edits(
-                version,
-                vec![text_edit(0, 0, text)],
-                None,
-                None,
-                pushed(vec![chip(bytes)]),
-            )
-            .unwrap_err();
-        assert!(refused.contains(err), "{refused}");
-        assert_eq!((buf.value(), buf.version()), ("", version));
-        assert!(mark_ranges(&buf).is_empty());
-    }
-
-    /// Offsets passed with the text count its bytes as sent, which cleaning
-    /// would move under them. Even no marks at all is refused, so the rule
-    /// is just whether any of them was given.
-    #[test_case(Some(1), None, None ; "a_cursor")]
-    #[test_case(None, Some(0), None ; "an_anchor")]
-    #[test_case(None, None, Some(Vec::new()) ; "an_empty_mark_list")]
-    fn unclean_text_next_to_offsets_is_refused(
-        cursor: Option<usize>,
-        anchor: Option<usize>,
-        marks: Option<Vec<Mark>>,
-    ) {
-        let mut buf = TextBuffer::new(String::new());
-        let version = buf.version();
-        let refused = buf
-            .apply_edits(
-                version,
-                vec![text_edit(0, 0, "a\tb")],
-                cursor,
-                anchor,
-                marks.and_then(pushed),
-            )
-            .unwrap_err();
-        assert!(refused.contains(UNCLEAN_TEXT_ERR), "{refused}");
-        assert_eq!((buf.value(), buf.version()), ("", version));
-    }
-
-    /// Planned before the user typed, so the mark moves past what was typed
-    /// like the cursor of a cursor-only call does.
-    #[test]
-    fn no_edits_with_marks_place_them_and_leave_the_text_and_cursor() {
-        let mut buf = TextBuffer::new(PLANNED_ON.into());
-        let planned = buf.version();
-        buf.set_cursor(0, 0);
-        buf.insert_text("oh ");
-        let (before, cursor, steps) = (buf.version(), buf.cursor_byte(), buf.undo.steps.len());
-
-        let (caret, _) = buf
-            .apply_edits(planned, vec![], None, None, pushed(vec![chip(6..11)]))
-            .unwrap();
-
-        assert_eq!(caret, cursor);
-        assert_eq!(buf.cursor_byte(), cursor);
-        assert_eq!(mark_ranges(&buf), vec![9..14]);
-        assert_eq!(buf.version(), before);
-        assert_eq!(buf.undo.steps.len(), steps);
-    }
-
     fn shift(code: KeyCode) -> KeyEvent {
         key(code, KeyModifiers::SHIFT)
     }
@@ -2640,7 +2171,7 @@ mod tests {
         for &key in keys {
             buf.handle_motion_key(key, key.modifiers.contains(KeyModifiers::SHIFT));
         }
-        (buf.anchor(), buf.cursor_byte())
+        (buf.anchor, buf.cursor_byte())
     }
 
     /// Whatever the keys would remove on their own, with text selected they
@@ -2671,37 +2202,4 @@ mod tests {
         edited
     }
 
-    /// Bold around `world`, the selection kept on the word, the way a Ctrl+B
-    /// plugin writes it.
-    #[test_case(Some(8), |_| {} => Ok(Some(8..13)) ; "selects_what_it_names")]
-    #[test_case(Some(8), |b| { b.set_cursor(0, 0); b.insert_text("oh ") } => Ok(Some(11..16)) ; "mapped_past_typing_before_it")]
-    #[test_case(Some(10), |b| b.replace_byte_range(7, 9, "X", None).unwrap() => matches Err(e) if e.starts_with(CURSOR_CONFLICT_ERR) ; "refused_inside_text_changed_since")]
-    #[test_case(None, |b| { b.handle_motion_key(plain(KeyCode::End), true); } => Ok(None) ; "none_drops_the_selection")]
-    fn an_edit_selects_from_its_anchor(
-        anchor: Option<usize>,
-        user: fn(&mut TextBuffer),
-    ) -> Result<Option<Range<usize>>, String> {
-        let mut buf = TextBuffer::new(PLANNED_ON.into());
-        let planned = buf.version();
-        user(&mut buf);
-        let wrap = vec![text_edit(6, 6, "**"), text_edit(11, 11, "**")];
-        buf.apply_edits(planned, wrap, Some(13), anchor, None)?;
-        Ok(buf.selection())
-    }
-
-    #[test_case(12 => Some(4..12) ; "anchor_before_the_cursor_goes_to_the_start")]
-    #[test_case(0 => Some(0..8) ; "anchor_after_the_cursor_goes_to_the_end")]
-    fn an_anchor_inside_an_atomic_range_takes_it_whole(cursor: usize) -> Option<Range<usize>> {
-        const INSIDE_CHIP: usize = 6;
-        let mut buf = marked("say CHIP now", 4..8, Kind::Atomic, 0);
-        buf.apply_edits(
-            buf.version(),
-            vec![text_edit(12, 12, "!")],
-            Some(cursor),
-            Some(INSIDE_CHIP),
-            None,
-        )
-        .unwrap();
-        buf.selection()
-    }
 }

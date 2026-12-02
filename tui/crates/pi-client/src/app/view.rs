@@ -1,6 +1,4 @@
 use crate::components::Overlay;
-use crate::components::input::BORDER_ROWS;
-use crate::components::split_layout::MIN_CHAT_ROWS;
 use crate::components::queue_panel;
 use crate::components::scrollbar::Thumbs;
 
@@ -8,7 +6,6 @@ use crate::components::status_bar::{StatusBarContext, UsageStats};
 use crate::components::usage_modal::UsageModalContext;
 use crate::selection::{self, SelectableZone, SelectionZone, ZoneRegistry};
 use crate::theme;
-use crate::plugin_types::CursorStyle;
 use pi_providers::RequestOptions;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -18,6 +15,9 @@ use ratatui::widgets::{Block, Borders, Paragraph, Widget};
 
 use super::{App, KeyboardOwner};
 
+/// The one floor that protects the chat from vanishing: the app clamps the bottom panel against it, so
+/// no feature can shrink the chat below this no matter how it grows.
+const MIN_CHAT_ROWS: u16 = 2;
 
 /// A tab without an input box, a finished task's or a moved call's, has
 /// only this hint to say how to get out and where to stop it.
@@ -88,15 +88,6 @@ impl App {
         }
     }
 
-    /// Whether the chat input would land in a box the user can see: nothing
-    /// covering it, no form in the bottom panel, and a {area} tall enough to
-    /// leave the box a text row.
-    pub(crate) fn input_live(&self, area: Rect) -> bool {
-        self.chat_accepts_input()
-            && !self.any_overlay_open()
-            && self.compute_layout(area).input_area.height > BORDER_ROWS
-    }
-
     /// Returns the cell the terminal cursor belongs on, so an IME draws its
     /// preedit there: the input box's caret, or while an overlay owns the
     /// keyboard, the caret of the field its keys reach. None when that field
@@ -130,12 +121,6 @@ impl App {
     /// painting its own; every other field still paints one.
     pub(crate) fn shows_terminal_cursor(&self) -> bool {
         self.keyboard_owner() == KeyboardOwner::Chat
-    }
-
-    /// The caret shape the terminal draws; `None` keeps whatever the user
-    /// configured their terminal to draw, which is what an idle chat wants.
-    pub(crate) fn cursor_style(&self) -> Option<CursorStyle> {
-        None
     }
 
     fn compute_layout(&self, area: Rect) -> ViewLayout {

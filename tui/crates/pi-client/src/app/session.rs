@@ -14,7 +14,7 @@ use pi_providers::{Model, RequestOptions, TokenUsage, estimate_message_tokens};
 use pi_storage::id::MakiId;
 use pi_storage::pi_sessions;
 use pi_storage::sessions::{
-    SESSIONS_DIR, SessionClaim, SessionMeta, StoredMode, StoredSubagent, first_user_text_head, jsonl_path,
+    SESSIONS_DIR, SessionClaim, SessionMeta, StoredSubagent, first_user_text_head, jsonl_path,
     scan_sessions, title_from,
 };
 
@@ -75,17 +75,6 @@ fn truncate_to_turn(session: &mut AppSession, turn_index: usize, context_size: u
 }
 
 impl App {
-    /// Stricter than `session_has_content`. A draft or plan mode is not worth a
-    /// file, but it is still worth keeping when the picker wants this tab for
-    /// another session.
-    pub(crate) fn is_blank(&self) -> bool {
-        let session = &self.state.session;
-        let meta = &session.meta;
-        !session_has_content(session)
-            && meta.input_draft.is_none()
-            && meta.queued_messages.is_empty()
-            && meta.mode == Some(StoredMode::Build)
-    }
 
     /// The event loop runs this once per frame per session. It syncs whatever
     /// the session mirrors from live state, then writes only if a mutator
@@ -231,7 +220,7 @@ impl App {
         self.set_active_chat(MAIN_CHAT);
         self.chats
             .retain(|chat| chat.task_id().is_some() && keep(chat));
-        let mut main = Chat::new(
+        let main = Chat::new(
             self.state.session.id,
             None,
             "Main".into(),
@@ -486,7 +475,7 @@ impl App {
         for id in &dropped {
             let _ = self.stop_task(id);
         }
-        let mut actions: Vec<Action> = Vec::new();
+        let actions: Vec<Action> = Vec::new();
         let badges = self.chats[MAIN_CHAT].background_badges();
         let deleted = mem::take(&mut self.deleted_tasks);
 

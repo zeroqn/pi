@@ -16,26 +16,22 @@
 //! cursor whenever a frame sets one. So we move it after the draw.
 //!
 //! Where nothing paints a caret, the chat input, the parked cursor is shown
-//! instead, in the shape a plugin asked for if one did.
+//! instead.
 
 use std::io::{self, Write};
 
-use crossterm::cursor::{Hide, SetCursorStyle, Show};
+use crossterm::cursor::{Hide, Show};
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use crossterm::{execute, queue};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Position;
 use ratatui::{Frame, Terminal};
 
-use crate::terminal::mark_cursor_styled;
-
 /// Where the cursor goes after a frame. Not `shown` where the caret is
-/// painted, so the cursor stays parked out of sight. `style` is None until a
-/// plugin sets a shape, so the terminal keeps its own.
+/// painted, so the cursor stays parked out of sight.
 pub(crate) struct Caret {
     pub position: Position,
     pub shown: bool,
-    pub style: Option<SetCursorStyle>,
 }
 
 pub(crate) fn present<W: Write>(
@@ -48,10 +44,6 @@ pub(crate) fn present<W: Write>(
     if let Some(caret) = caret {
         terminal.set_cursor_position(caret.position)?;
         if caret.shown {
-            if let Some(style) = caret.style {
-                queue!(terminal.backend_mut(), style)?;
-                mark_cursor_styled();
-            }
             queue!(terminal.backend_mut(), Show)?;
         }
     }
@@ -65,7 +57,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::{Caret, present};
-    use crossterm::cursor::{Hide, MoveTo, SetCursorStyle, Show};
+    use crossterm::cursor::{Hide, MoveTo, Show};
     use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
     use crossterm::{Command, queue};
     use ratatui::backend::CrosstermBackend;
@@ -113,15 +105,10 @@ mod tests {
             .count()
     }
 
-    #[test_case(Some(CARET), false, None ; "the_caret_is_parked_last_inside_the_update")]
-    #[test_case(Some(CARET), true, None ; "a_shown_caret_keeps_the_terminal_shape")]
-    #[test_case(Some(CARET), true, Some(SetCursorStyle::SteadyBar) ; "a_shown_caret_gets_its_shape_after_the_park")]
-    #[test_case(None, false, None ; "no_caret_adds_nothing_but_the_update")]
-    fn frame_is_the_diff_and_the_park_in_one_update(
-        caret: Option<Position>,
-        shown: bool,
-        style: Option<SetCursorStyle>,
-    ) {
+    #[test_case(Some(CARET), false ; "the_caret_is_parked_last_inside_the_update")]
+    #[test_case(Some(CARET), true ; "a_shown_caret_keeps_the_terminal_shape")]
+    #[test_case(None, false ; "no_caret_adds_nothing_but_the_update")]
+    fn frame_is_the_diff_and_the_park_in_one_update(caret: Option<Position>, shown: bool) {
         let delivered = Bytes::default();
         let sink = Sink {
             pending: Vec::new(),
@@ -137,11 +124,7 @@ mod tests {
 
         present(&mut terminal, |frame| {
             frame.render_widget(TEXT, AREA);
-            caret.map(|position| Caret {
-                position,
-                shown,
-                style,
-            })
+            caret.map(|position| Caret { position, shown })
         })
         .expect("the frame presents");
 
@@ -150,7 +133,6 @@ mod tests {
         let end = encode(EndSynchronizedUpdate);
         let mut tail = caret.map_or_else(Vec::new, |pos| encode(MoveTo(pos.x, pos.y)));
         if shown {
-            tail.extend(style.map_or_else(Vec::new, encode));
             tail.extend(encode(Show));
         }
         tail.extend_from_slice(&end);

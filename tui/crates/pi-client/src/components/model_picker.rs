@@ -408,7 +408,7 @@ impl ModelPicker {
                 PickerAction::Consumed => ModelPickerAction::Consumed,
                 PickerAction::Select(entry) => ModelPickerAction::Select(entry.spec),
                 PickerAction::Close => ModelPickerAction::Close,
-                PickerAction::Toggle(..) => ModelPickerAction::Consumed,
+                PickerAction::Toggle => ModelPickerAction::Consumed,
             }
         }
     }
@@ -419,10 +419,6 @@ impl ModelPicker {
 }
 
 impl Overlay for ModelPicker {
-    fn is_prompting(&self) -> bool {
-        false
-    }
-
     fn is_open(&self) -> bool {
         self.is_open()
     }

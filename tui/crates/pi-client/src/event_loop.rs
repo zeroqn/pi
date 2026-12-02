@@ -55,7 +55,7 @@ use crate::repaint::{Dirty, IDLE_POLL};
 use crate::OpenSession;
 
 use crate::storage_writer::StorageWriter;
-use crate::terminal::{self, BlockedKind, ProgramState, ProgramStatusReporter, cursor_style};
+use crate::terminal::{self, BlockedKind, ProgramState, ProgramStatusReporter};
 
 /// Max events handled per frame so a flood cannot starve rendering.
 const DRAIN_BUDGET: usize = 256;
@@ -710,7 +710,6 @@ impl<'t> EventLoop<'t> {
             position.map(|position| Caret {
                 position,
                 shown: app.shows_terminal_cursor(),
-                style: app.cursor_style().map(cursor_style),
             })
         })?;
         Ok(())

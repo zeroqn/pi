@@ -131,7 +131,7 @@ the session store; ticket 06, furniture-scope, for the rest). The class is prove
 | `components/rewind_picker.rs` | 484 | 3 | E | maki_agent ContentBlock/USER_CANCEL_MARKER |
 | `components/scrollbar.rs` | 209 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
 | `components/search_modal.rs` | 463 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
-| `components/split_layout.rs` | 217 | 1 | E | maki_lua ref in doc/import |
+| `components/split_layout.rs` | 217 | 1 | E | maki_lua ref in doc/import · **deleted after the fork**: only `MIN_CHAT_ROWS` was reached, and it moved to `app/view.rs` |
 | `components/status_bar.rs` | 819 | 2 | E | maki_agent format_tokens + storage home |
 | `components/streaming_content.rs` | 644 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
 | `components/theme_picker.rs` | 162 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
@@ -154,10 +154,10 @@ the session store; ticket 06, furniture-scope, for the rest). The class is prove
 | `terminal.rs` | 1168 | 4 | E | maki_config::NotificationMethod + storage logs_dir/open_stderr_log |
 | `terminal_image.rs` | 303 | 2 | E | maki_providers::ImageSource |
 | `text_buffer.rs` | 2937 | 2 | E | 2 lua refs + components::input::sent_text seam |
-| `text_buffer/fuzz.rs` | 1213 | 2 | **E** | dev-only, but **kept by ticket 12** against the plan: it has zero references to the dying surface and its `Driver`/`Odds` back `components/input/layout.rs`'s non-plugin fuzz test. Edits: `use crate::plugin_types::{InputMarks, TextEdit}`; `record` folds the change span inline (the `edit_since` helper never existed in this tree). |
+| `text_buffer/fuzz.rs` | 1213 | 2 | **E** | dev-only, but **kept by ticket 12** against the plan: it has zero references to the dying surface and its `Driver`/`Odds` back `components/input/layout.rs`'s non-plugin fuzz test. Edits: `use crate::plugin_types::{InputMarks, TextEdit}`; `record` folds the change span inline (the `edit_since` helper never existed in this tree). **Deleted after the fork**: the `Edits`/`ClearMarks` ops and `edits()`/`rebased()`/`caret_after()` went with the edit API, and `trim` writes through `replace_byte_range`; the typing, motion, mark and undo ops stayed. |
 | `text_buffer/marks.rs` | 488 | 2 | E | maki_agent chunks |
 | `text_buffer/rules.rs` | 170 | 2 | E | maki_agent SpanStyle |
-| `text_buffer/test_support.rs` | 33 | 1 | **E** | **kept by ticket 12**: `text_edit`/`mark_ranges` are used by four test modules, so deleting it would mean four copies. Edits: import from `plugin_types`; `settle_syntax` dropped. |
+| `text_buffer/test_support.rs` | 33 | 1 | **E** | **kept by ticket 12**: `text_edit`/`mark_ranges` are used by four test modules, so deleting it would mean four copies. Edits: import from `plugin_types`; `settle_syntax` dropped. **After the fork** `text_edit` went with the edit API and only `mark_ranges` remains, which is what those modules import. |
 | `theme.rs` | 1729 | 5 | E | SpanColor, StateDir, config_dir, persist/read_theme_name (5 sites) |
 | `trust_card.rs` | 284 | 3 | E | maki_config project/GatedFile/CanonicalFolder |
 | `tty_probe.rs` | 85 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
@@ -185,10 +185,49 @@ tree-sitter syntax rules, and the input decoration supply. It is not stubbed, mi
 `crates/pi-lua` no longer exists: `cargo metadata` for `pi-client` reaches no `mlua`, no `luau` and no
 `tree-sitter` package.
 
-What survived is the composer's own machinery, re-homed as plain Rust because the buffer still speaks it:
-`TextEdit`, `InputMarks` (and the `Mark`/`Decoration`/`Reveal`/`VirtTextPos` vocabulary they carry),
-`SyntaxInput` (always empty now), the chunked mark store, the `!shell` rule set, the input mode, and the
-cursor style's `CursorStyle` half — its `CursorShape` half stayed the terminal's own, in `terminal.rs`,
-because the shape is what the terminal draws rather than a vocabulary the composer shares. Their provenance
-is `maki-lua/src/api/util/command.rs`, `api/ui/syntax.rs`, `api/ui/marks.rs`, `api/keymap.rs` and
-`maki-lua/src/chunks.rs` at the pin above; the module doc comments name the file each came from.
+What ticket 12 kept was the composer's own machinery, re-homed as plain Rust because the buffer still
+speaks it: `TextEdit`, `InputMarks` (and the `Mark`/`Decoration`/`Reveal`/`VirtTextPos` vocabulary they
+carry), `SyntaxInput` (always empty), the chunked mark store, the `!shell` rule set, the input mode and the
+cursor style's `CursorStyle` half — its `CursorShape` half stayed the terminal's own, in `terminal.rs`.
+Their provenance is `maki-lua/src/api/util/command.rs`, `api/ui/syntax.rs`, `api/ui/marks.rs`,
+`api/keymap.rs` and `maki-lua/src/chunks.rs` at the pin above.
+
+A later cut removed most of that list again, for being unreachable rather than for being Lua: `TextEdit`,
+`InputMarks`, `SyntaxInput` and `CursorStyle` are gone, with the buffer's edit API, the chunked store's
+edit half and the split layout. The mark vocabulary, `mark_ranges`, the store's `remap`/`touching` and the
+rule set stayed. **Deleted after the fork**, at the end of this file, is the record of that cut, with a
+`file:line` at the pin for each cluster: the module doc comments that used to carry those references went
+with the code they described.
+
+## Deleted after the fork
+
+The landing above kept the fork faithful. This cut removed what the client never reached: each item below
+had no caller on the client's own paths — no `pub(crate)` user, no wire route, no key — while its own unit
+tests kept it compiling. The reason column is what made it unreachable, not a judgement about upstream.
+
+Two routes reach it again, and neither is a comment:
+
+- **This repo**, at `ad69a27` — the parent of the commit that made this cut — which still holds every
+  deleted byte: `git show ad69a27:tui/crates/pi-client/src/<path>`, or `git restore --source=ad69a27 -- <path>`
+  to put a whole file back. Nothing was reformatted on the way out.
+- **maki at the pin at the top of this file**, where upstream's original lives. Our copies had diverged
+  (the renames above, ticket 12's edits, the tests written here), so the pin restores upstream's version of
+  a mechanism and not the version this tree carried. The `file:line` column below is measured at that pin.
+
+| gone | what it was | why nothing reached it | upstream, at the pin |
+|---|---|---|---|
+| `plugin_types.rs`, whole | `TextEdit`, `InputMarks`, `SyntaxInput` | the only writer was the plugin host, deleted by ticket 12 | `maki-lua/src/api/util/command.rs:620,663`, `api/ui/syntax.rs:101` |
+| the buffer's edit API | `TextBuffer::{apply_edits, clear_plugin_marks, is_boundary_after, anchor}`, `check_ranges`, `map_offset`, `rebase`'s per-edit mapping, and `EDIT_CONFLICT_ERR` with the other edit-API messages | a plugin planned an edit against a version and asked for its offsets back; the buffer's own keys and paste are the only writers left | `maki-ui/src/text_buffer.rs:1436,841,1567,392` |
+| the input box's plugin writes | `InputBox::{apply_edits, clear_plugin_marks}`, `Draft::clear_plugin_marks`, `Marks::clear_plugin` | same, one layer up | `maki-ui/src/components/input.rs:106,467,494` |
+| the chunked store's edit half | `Chunks::{starting_in, edit, insert, update, settle}` | they moved marks through an edit; the mark store still asks only for `remap` and `touching` | `maki-lua/src/chunks.rs:117` |
+| `components/split_layout.rs`, whole | `SplitReq`, `SplitLayout`, `carve`, `split_edge`, `MIN_CHAT_COLS`, and the `Split`/`Axis`/`Edge` vocabulary | only a plugin asked for a carved band; `MIN_CHAT_ROWS` was the one reached value and moved to `app/view.rs` | `maki-ui/src/components/split_layout.rs:22,39`, `maki-lua/src/api/util/command.rs:259` |
+| the cursor shape | `CursorStyle`, `CursorShape`, `terminal::cursor_style`, `App::cursor_style`, `Caret::style`, `mark_cursor_styled`, `CURSOR_STYLED` | `App::cursor_style` answered `None` unconditionally, so no shape was ever queued and the reset guard had nothing to guard | `maki-lua/src/api/keymap.rs:94`, `maki-ui/src/terminal.rs` |
+| the task view | `TaskState`, `TaskInfo`, `TaskWatch::diff`, `SeenTask`, `App::{tasks, task_states, stop_task_in_session, remove_task, remove_chat_at}`, `TaskParent`, `is_wrapper`, `TaskClock::{start, resume}`, `TaskOutcome::text`, `TaskStatus::is_live` | `/tasks` and its announcements were fed by the plugin host's task list, which pi's wire does not expose | `maki-ui/src/app/tasks.rs:865` |
+| the tool-call lifecycle | `Chat::{running_calls, tool_message, tool_name, settle_tool, set_background_outcome, has_background_badge, has_user_message, reopen, end_as, finish_outcome, scroll_to_row}`, `RunningCall`, `MessagesPanel`'s mirrors of those, `Scroll::at_row`, `App::scroll_to_row` | the driver settles tools from the wire's own events and paints the transcript from `get_messages` | `maki-ui/src/chat.rs:61,390`, `components/messages/mod.rs:749` |
+| the parse slot | `ParseSlot`, `spawn_parse`, `PARSE_THREAD`, `PARSES` | tree-sitter went with ticket 12, so no parse job exists | `maki-ui/src/decor_worker.rs:50,67` |
+| the fuzz harness's edit ops | `Op::{Edits, ClearMarks}`, `edits()`, `rebased()`, `caret_after()` | they exercised the edit API; `trim` now writes through `replace_byte_range` | `maki-ui/src/text_buffer/fuzz.rs` |
+| small leaves | `ParsedCommand.bang`, `Placeholder::{SubagentQueue, Background}`, `Overlay::is_prompting` and its twelve impls, `Toggle`'s payload, `ListPicker::{open_toggleable, replace_toggleable, item}`, `Segment::{source_line_at, buf_row, line}`, `ToolDisplay::{replace_header, without_timeout}`, `SPINNER_STYLE_PREFIX`, `Theme::{queue, progress_bar}`, `Sending::runs`, `PlanTrigger::InteractivePrompt`, `PlanState::mark_drafting`, `App::{set_thinking, set_mode, is_blank, input_live, mark_drafting}`, `OpenSession::store`, `clock::hm`, `Chat::tool`, `Driver::agent_tx` | each field, variant or method had no reader, no constructor or no call site of its own once the rows above went | the `maki-ui/src` module of the same name (`theme.rs:500`, `components/command.rs:221`, `lib.rs:94`, `app/{mode,session,view}.rs`); `Driver::agent_tx` is ours, and `agent/agent_loop.rs:49` is upstream's analogue |
+
+Rows in the per-file table above describe the landing, not the tree after this cut. Where they disagree,
+this section wins: `components/split_layout.rs` is gone, `text_buffer/test_support.rs` kept only
+`mark_ranges`, and `text_buffer/fuzz.rs` lost its edit-path ops.

@@ -1,19 +1,15 @@
 //! A task is a subagent chat, addressed by its `tool_use_id`. The main chat
 //! goes by [`MAIN_TASK_ID`] and carries no status, since its work is the
-//! session's own and `maki.session.live()` already reports that.
-//!
-//! Both `maki.task.list()` and the `TaskStatusChanged` autocmd serialize the
-//! types below, so the two can never spell a status differently.
+//! session's own.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pi_agent::tools::MAIN_TASK_ID;
-use pi_storage::id::MakiId;
 use serde::Serialize;
 use strum::IntoStaticStr;
 
-use crate::app::{App, MAIN_CHAT};
+use crate::app::App;
 use crate::chat::{CANCELLED_TEXT, Chat, DONE_TEXT, ERROR_TEXT, LOST_TEXT};
 use crate::components::{BackgroundOutcome, DisplayRole};
 
@@ -21,11 +17,8 @@ use crate::components::{BackgroundOutcome, DisplayRole};
 /// for a hook, and the plugin seam is gone.
 pub(crate) const NOTHING_TO_MOVE_MSG: &str = "Nothing here can run in the background";
 const UNKNOWN_TASK_ERR: &str = "unknown task: ";
-const MAIN_DELETE_ERR: &str = "cannot delete the main chat";
-const RUNNING_DELETE_ERR: &str = "task is still running: ";
 const MAIN_STOP_ERR: &str = "cannot stop the main chat";
 const NOT_RUNNING_ERR: &str = "task is not running: ";
-const SESSION_CHANGED_ERR: &str = "task session is no longer focused: ";
 
 /// How a chat ended, from the vaguest to the most specific. A close only
 /// sees the transcript close, and the `ToolDone` carrying `is_error` lands
@@ -56,31 +49,6 @@ impl TaskOutcome {
             Self::Unknown | Self::Done => DisplayRole::Done,
         }
     }
-
-    /// What that bubble says when nothing more specific, like a loss, is
-    /// known.
-    pub(crate) fn text(self) -> &'static str {
-        match self {
-            Self::Unknown | Self::Done => DONE_TEXT,
-            Self::Error => ERROR_TEXT,
-            Self::Cancelled => CANCELLED_TEXT,
-        }
-    }
-}
-
-/// The call a task sits under in `/tasks`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TaskParent {
-    /// A subagent the call started: its work, and its stop, are its own.
-    Started(Arc<str>),
-}
-
-impl TaskParent {
-    pub(crate) fn call(&self) -> &Arc<str> {
-        match self {
-            Self::Started(call) => call,
-        }
-    }
 }
 
 /// `Idle` is a plugin task alive but quiet between prompts: neither a spinner
@@ -94,12 +62,6 @@ pub(crate) enum TaskStatus {
     Done,
     Error,
     Cancelled,
-}
-
-impl TaskStatus {
-    fn is_live(self) -> bool {
-        matches!(self, Self::Working | Self::Idle)
-    }
 }
 
 impl From<TaskOutcome> for TaskStatus {
@@ -121,13 +83,6 @@ pub(crate) struct TaskClock {
 }
 
 impl TaskClock {
-    pub(crate) fn start() -> Self {
-        Self {
-            started: SystemTime::now(),
-            ended: None,
-        }
-    }
-
     pub(crate) fn from_unix(started_at: Option<u64>, ended_at: Option<u64>) -> Option<Self> {
         let at = |secs| UNIX_EPOCH + Duration::from_secs(secs);
         Some(Self {
@@ -147,10 +102,6 @@ impl TaskClock {
     pub(crate) fn stop(&mut self) {
         self.ended.get_or_insert_with(SystemTime::now);
     }
-
-    pub(crate) fn resume(&mut self) {
-        self.ended = None;
-    }
 }
 
 fn unix_secs(time: SystemTime) -> Option<u64> {
@@ -169,45 +120,6 @@ pub(super) fn tab_ending(outcome: BackgroundOutcome) -> (TaskOutcome, &'static s
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct TaskState<'a> {
-    pub(crate) id: &'a Arc<str>,
-    pub(crate) name: &'a str,
-    pub(crate) status: TaskStatus,
-    pub(crate) plugin: Option<&'a Arc<str>>,
-}
-
-/// The wire shape of `maki.task.list()`. The main chat leaves `status`, the
-/// times and `cost` unset, a tool task `plugin`.
-#[derive(Serialize)]
-pub(crate) struct TaskInfo {
-    id: Arc<str>,
-    session: MakiId,
-    name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    status: Option<TaskStatus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    plugin: Option<Arc<str>>,
-    /// The tool whose call the task runs: `task` for a subagent, moved or
-    /// not, `bash` for a moved command. A session a plugin opened on its own
-    /// has none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tool: Option<Arc<str>>,
-    /// See [`Chat::parent`].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent: Option<Arc<str>>,
-    /// See [`App::is_wrapper`].
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    wrapper: bool,
-    focused: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    started_at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ended_at: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cost: Option<f64>,
-}
-
 /// {one} when {count} is 1, else {count} followed by {many_suffix}.
 pub(crate) fn count_phrase(count: usize, one: &str, many_suffix: &str) -> String {
     if count == 1 {
@@ -221,66 +133,9 @@ impl App {
     /// The tasks quitting, `/new` or a rewind would end, as opposed to the
     /// tool tasks a turn owns. Counted the way `/tasks` lists them.
     pub(crate) fn running_background_tasks(&self) -> impl Iterator<Item = &Chat> {
-        self.chats.iter().filter(|chat| {
-            chat.plugin.is_some()
-                && chat.task_status() == TaskStatus::Working
-                && !self.is_wrapper(chat)
-        })
-    }
-
-    /// One rule decides what `/tasks` lists and what every count counts, so
-    /// they never disagree. A call that runs other tasks, like a moved batch,
-    /// is shown through them, since each one reports to the model on its own.
-    /// It counts as itself again when it still works but none of them does,
-    /// like right before its final reply, so no count misses running work.
-    fn is_wrapper(&self, chat: &Chat) -> bool {
-        let Some(id) = chat.task_id() else {
-            return false;
-        };
-        let working = |task: &Chat| task.task_status() == TaskStatus::Working;
-        let mut children = self
-            .chats
-            .iter()
-            .filter(|child| child.parent.as_ref().map(TaskParent::call) == Some(id))
-            .peekable();
-        children.peek().is_some() && (!working(chat) || children.any(working))
-    }
-
-    /// Subagent chats only, in chat order.
-    pub(crate) fn task_states(&self) -> impl Iterator<Item = TaskState<'_>> {
-        self.chats.iter().filter_map(|chat| {
-            Some(TaskState {
-                id: chat.task_id()?,
-                name: &chat.name,
-                status: chat.task_status(),
-                plugin: chat.plugin.as_ref(),
-            })
-        })
-    }
-
-    /// The same walk widened to every chat, so the main chat at index 0 lands
-    /// first on its own and no extra code path has to place it.
-    pub(crate) fn tasks(&self) -> Vec<TaskInfo> {
         self.chats
             .iter()
-            .enumerate()
-            .map(|(idx, chat)| TaskInfo {
-                id: chat.task_id_or_main(),
-                session: self.state.session.id,
-                name: chat.name.clone(),
-                status: chat.task_id().map(|_| chat.task_status()),
-                plugin: chat.plugin.clone(),
-                tool: chat
-                    .task_id()
-                    .and_then(|id| self.chats[MAIN_CHAT].tool_name(id)),
-                parent: chat.parent.as_ref().map(TaskParent::call).cloned(),
-                wrapper: self.is_wrapper(chat),
-                focused: idx == self.active_chat,
-                started_at: chat.clock.as_ref().and_then(TaskClock::started_at),
-                ended_at: chat.clock.as_ref().and_then(TaskClock::ended_at),
-                cost: chat.task_id().and(chat.cost),
-            })
-            .collect()
+            .filter(|chat| chat.plugin.is_some() && chat.task_status() == TaskStatus::Working)
     }
 
     /// The task whose transcript is on screen, in the ids `maki.task` uses.
@@ -311,72 +166,16 @@ impl App {
 
     /// Ends task `id` before its final result, if one ever comes. The user or
     /// the model stopped it, or the host lost it (`UiAction::PluginTaskEnded`).
-    /// The subagents it started go down with it, since their own end comes
-    /// later and would read as a plain finish.
     pub(crate) fn end_task(&mut self, id: &str, outcome: BackgroundOutcome) {
         let (ending, text) = tab_ending(outcome);
         for chat in &mut self.chats {
             let Some(task) = chat.task_id() else {
                 continue;
             };
-            let started_by_it =
-                matches!(&chat.parent, Some(TaskParent::Started(call)) if **call == *id);
-            if (**task == *id || started_by_it) && !chat.is_finished() {
+            if **task == *id && !chat.is_finished() {
                 chat.end_early(ending, text);
             }
         }
-    }
-
-    /// The picker sends the session its row came from. By the time the stop
-    /// lands the user may have switched to another session, where the same
-    /// task id can name a different task.
-    pub(crate) fn stop_task_in_session(&mut self, id: &str, session: &str) -> Result<(), String> {
-        if self.state.session.id.to_string() != session {
-            return Err(format!("{SESSION_CHANGED_ERR}{session}"));
-        }
-        self.stop_task(id)
-    }
-
-    /// Drops a finished subagent chat and its stored transcript, so a reload
-    /// cannot bring it back. A running task is refused, since its agent would
-    /// keep writing into a chat that is gone.
-    pub(crate) fn remove_task(&mut self, id: &str) -> Result<(), String> {
-        let pos = self.chat_of_task(id)?;
-        if pos == 0 {
-            return Err(MAIN_DELETE_ERR.to_owned());
-        }
-        if !self.chats[pos].is_finished() {
-            return Err(format!("{RUNNING_DELETE_ERR}{id}"));
-        }
-
-        self.remove_chat_at(pos);
-        self.state.session_mut().remove_subagent(id, |m| {
-            m.tool_uses()
-                .map(|(tool_id, _, _)| tool_id.to_owned())
-                .collect()
-        });
-        self.deleted_tasks.insert(id.to_owned());
-        Ok(())
-    }
-
-    /// Keeps the active chat and `chat_index` on the chats they pointed at.
-    fn remove_chat_at(&mut self, pos: usize) {
-        // Step off through `set_active_chat`, or the box keeps the removed
-        // chat's draft and the draft of the chat we land on stays parked.
-        if self.active_chat == pos {
-            self.set_active_chat(pos - 1);
-        }
-        self.chats.remove(pos);
-        if self.active_chat > pos {
-            self.active_chat -= 1;
-        }
-        self.chat_index.retain(|_, idx| {
-            let keep = *idx != pos;
-            if *idx > pos {
-                *idx -= 1;
-            }
-            keep
-        });
     }
 
     /// Tasks are looked up by id, never by position and never through
@@ -390,76 +189,5 @@ impl App {
             .iter()
             .position(|chat| chat.task_id().is_some_and(|task_id| &**task_id == id))
             .ok_or_else(|| format!("{UNKNOWN_TASK_ERR}{id}"))
-    }
-}
-
-/// What the last frame saw of a task: enough to announce its end once its
-/// tab is gone.
-struct SeenTask {
-    id: Arc<str>,
-    name: String,
-    status: TaskStatus,
-    plugin: Option<Arc<str>>,
-}
-
-/// The tasks of one session as the last frame saw them, keyed by id, because
-/// a session reset reuses positions.
-#[derive(Default)]
-pub(crate) struct TaskWatch {
-    session: Option<MakiId>,
-    tasks: Vec<SeenTask>,
-}
-
-impl TaskWatch {
-    /// Fires when a known task changes status, or when a new live task
-    /// appears. A task first seen already finished is recorded quietly, so a
-    /// restored session does not replay yesterday's tasks. A live task whose
-    /// tab went in between, as a rewind's stop takes it, ends as cancelled:
-    /// only a stop takes a live tab. A session swapped under the tab starts
-    /// over quietly, since `SessionReset` already speaks for the old one.
-    pub(crate) fn diff<'a>(
-        &mut self,
-        session: MakiId,
-        current: impl Iterator<Item = TaskState<'a>>,
-        mut emit: impl FnMut(TaskState<'_>),
-    ) {
-        if self.session.replace(session) != Some(session) {
-            self.tasks.clear();
-        }
-        let mut next = Vec::with_capacity(self.tasks.len());
-        for task in current {
-            let seen = self
-                .tasks
-                .iter()
-                .position(|seen| seen.id == *task.id)
-                .map(|at| self.tasks.swap_remove(at));
-            let announce = seen
-                .as_ref()
-                .map_or_else(|| task.status.is_live(), |seen| seen.status != task.status);
-            if announce {
-                emit(task);
-            }
-            let mut seen = seen.unwrap_or_else(|| SeenTask {
-                id: Arc::clone(task.id),
-                name: String::new(),
-                status: task.status,
-                plugin: None,
-            });
-            if seen.name != task.name {
-                task.name.clone_into(&mut seen.name);
-            }
-            seen.status = task.status;
-            seen.plugin = task.plugin.cloned();
-            next.push(seen);
-        }
-        for gone in self.tasks.drain(..).filter(|seen| seen.status.is_live()) {
-            emit(TaskState {
-                id: &gone.id,
-                name: &gone.name,
-                status: TaskStatus::Cancelled,
-                plugin: gone.plugin.as_ref(),
-            });
-        }
-        self.tasks = next;
     }
 }

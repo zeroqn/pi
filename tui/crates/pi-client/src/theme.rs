@@ -666,7 +666,6 @@ pub struct Theme {
     pub mode_build: Color,
     pub mode_plan: Color,
     pub mode_bash: Color,
-    pub queue: Style,
     pub plan_path: Style,
     pub status_notice: Style,
     pub status_retry_error: Style,
@@ -679,7 +678,6 @@ pub struct Theme {
     pub index_line_nr: Style,
     pub index_keyword: Style,
     pub shell_prefix: Style,
-    pub progress_bar: Style,
     pub scrollbar_thumb: Style,
 
     pub syntax: syntect::highlighting::Theme,
@@ -1152,7 +1150,6 @@ impl Theme {
             mode_build: derived_color("mode_build", &["keyword.storage.type", "keyword"]),
             mode_plan: derived_color("mode_plan", &["keyword", "keyword.storage.type"]),
             mode_bash: derived_color("mode_bash", &["function.builtin", "function"]),
-            queue: style("queue"),
             plan_path: style("plan_path"),
             status_notice: style("status_notice"),
             status_retry_error: style("status_retry_error"),
@@ -1169,14 +1166,6 @@ impl Theme {
             index_line_nr: derived_style("index_line_nr", &["comment"], Modifier::empty()),
             index_keyword: derived_style("index_keyword", &["keyword"], Modifier::empty()),
             shell_prefix: derived_style("shell_prefix", &["string"], Modifier::BOLD),
-            progress_bar: {
-                let s = style("progress_bar");
-                if s == Style::default() {
-                    style("accent")
-                } else {
-                    s
-                }
-            },
             scrollbar_thumb: {
                 // ListPicker paints highlighted rows over the scrollbar track,
                 // so the thumb carries its own bg instead of inheriting row

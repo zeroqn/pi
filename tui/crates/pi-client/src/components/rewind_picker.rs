@@ -198,7 +198,7 @@ impl RewindPicker {
             PickerAction::Consumed => RewindPickerAction::Consumed,
             PickerAction::Select(entry) => RewindPickerAction::Select(entry),
             PickerAction::Close => RewindPickerAction::Close,
-            PickerAction::Toggle(..) => RewindPickerAction::Consumed,
+            PickerAction::Toggle => RewindPickerAction::Consumed,
         }
     }
 
@@ -208,10 +208,6 @@ impl RewindPicker {
 }
 
 impl Overlay for RewindPicker {
-    fn is_prompting(&self) -> bool {
-        false
-    }
-
     fn is_open(&self) -> bool {
         self.is_open()
     }
