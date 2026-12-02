@@ -23,9 +23,12 @@ Layout for a machine where `pi` is the client: `bin/pi` (wrapper), `bin/rpi` (th
 
 ```sh
 nix develop            # rust, node 22, and nix/runtime.nix's Bun (the one with --aot)
-aot-host               # pi's dist, then `bun build --compile --aot` -> results/pi/pi
-cargo build --release && rpi   # the client drives the host this shell built
+just host              # pi's dist, then `bun build --compile --aot --plugins` -> results/pi/pi
+just rpi               # cargo build --release -p pi-client -> target/release/rpi
+rpi                    # the client drives the host this shell built
 ```
+
+`just` alone runs both recipes. Outside the shell a recipe re-enters it with `nix develop --command`.
 
 Run `rpi` **in that shell**: it is an interactive terminal client, and the shell is where it finds both
 `PI_TUI_HOST` and the binary you built. Scripted and non-interactive callers go through a shell of their

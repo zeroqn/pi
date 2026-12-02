@@ -103,6 +103,8 @@
             pkgs.rustc
             pkgs.rustfmt
             pkgs.clippy
+            # The Justfile beside this flake: `just rpi` and `just host`.
+            pkgs.just
             pkgs.nodejs_22
             pkgs.git
             pkgs.python3
@@ -185,7 +187,7 @@
               # No host built yet: the client uses `pi` on PATH, and `aot-host` builds this one.
               echo "pi-tui: no AOT host at $PI_TUI_OUT/pi yet — rpi will use $(command -v pi || echo 'pi on PATH')"
             fi
-            echo "pi-tui: aot-host | aot-release | tui-release | aot-smoke | onnxruntime-check | bun-pin-update | cargo build"
+            echo "pi-tui: just | aot-host | aot-release | tui-release | aot-smoke | onnxruntime-check | bun-pin-update | cargo build"
 
             # The interactive shell is fish. `nix develop` has no knob for this: it runs nixpkgs'
             # bashInteractive and overrides `SHELL` in the environment it builds (nix's src/nix/develop.cc),

@@ -1,0 +1,23 @@
+# extensions/tui: the client and the AOT host it drives, as two commands.
+#
+# Both need the dev shell (the canary Bun with `--aot`, node 22, cargo). Run `just <recipe>` inside
+# `nix develop`; a recipe re-enters the shell itself when `just` runs outside it.
+
+# `nix develop --command`, unless this process is already inside the shell: `PI_TUI_RUNTIME` is an
+# attribute of the dev shell (flake.nix), so it is set there and nowhere else.
+nx := if env_var_or_default("PI_TUI_RUNTIME", "") == "" { "nix develop --command" } else { "" }
+
+# The tree's own script, not the `aot-host` on PATH: the dev shell installs only the script, and the
+# `--plugins` list it defaults to (`nix/aot-plugins.txt`) sits beside this one. Same file either way.
+aot_host := "./nix/aot-host.sh"
+
+# Both: the client, then the host it drives.
+default: rpi host
+
+# The release client: target/release/rpi, as tui-release packages it.
+rpi:
+    {{nx}} cargo build --release -p pi-client
+
+# The AOT host: results/pi/pi, with the 15 built-ins in nix/aot-plugins.txt compiled in.
+host:
+    {{nx}} {{aot_host}} --plugins
