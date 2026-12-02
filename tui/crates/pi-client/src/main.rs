@@ -15,7 +15,8 @@
 //! 3. **Then hand over to the event loop**, which owns input, painting, the request channel and the
 //!    connection still in flight.
 //!
-//! Flags: `--help`, `--version`, a trailing prompt that is submitted on the first frame, and the session
+//! Flags: `--help`, `--version` (the version, then the commit it was built from), a trailing prompt that is
+//! submitted on the first frame, and the session
 //! flags — `--continue` (`-c`, or `PI_TUI_CONTINUE=1`) for the newest session of this directory, `--resume
 //! [path]` for a named one and `--resume` alone for the picker. Everything else is environment:
 //! `PI_TUI_HOST` (the command line to run instead of `pi --mode rpc`) and `PI_TUI_REPLAY` (a recorded JSONL
@@ -108,7 +109,12 @@ async fn async_main() -> Result<()> {
                 return Ok(());
             }
             "--version" | "-V" => {
-                println!("rpi {}", env!("CARGO_PKG_VERSION"));
+                // The commit is stamped at build time (`build.rs`), so a shipped binary can say what it was
+                // built from. A build that could not learn it prints the version alone.
+                match option_env!("RPI_COMMIT") {
+                    Some(commit) => println!("rpi {} ({commit})", env!("CARGO_PKG_VERSION")),
+                    None => println!("rpi {}", env!("CARGO_PKG_VERSION")),
+                }
                 return Ok(());
             }
             "--continue" | "-c" => cont = true,

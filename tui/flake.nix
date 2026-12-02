@@ -28,7 +28,16 @@
           ]);
       };
 
-      clientFor = system: (pkgsFor system).callPackage ./nix/package.nix { inherit src; };
+      # `commit` is what `rpi --version` prints after the version. `src` above is filtered without `.git`,
+      # so the build cannot ask git and the flake answers for it: the short revision, with `-dirty` when the
+      # tree this flake was read from is modified. A flake that is not a git checkout has neither, and the
+      # stamp is left out rather than guessed.
+      clientFor =
+        system:
+        (pkgsFor system).callPackage ./nix/package.nix {
+          inherit src;
+          commit = self.dirtyShortRev or self.shortRev or null;
+        };
 
       # AOT needs a Bun with `--aot`; see nix/runtime.nix for why that is a canary build.
       runtimeFor = system: (pkgsFor system).callPackage ./nix/runtime.nix { };

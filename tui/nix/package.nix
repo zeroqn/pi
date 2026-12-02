@@ -3,7 +3,7 @@
 # The host is not built here: it is `nix/aot-host.sh` in the dev shell (or any `pi` on PATH). A machine that has
 # only this package still works if a `pi` or `pi-host` is on PATH, because the client speaks `--mode rpc` to
 # whatever answers.
-{ lib, rustPlatform, src }:
+{ lib, rustPlatform, src, commit ? null }:
 
 rustPlatform.buildRustPackage {
   pname = "rpi";
@@ -24,6 +24,13 @@ rustPlatform.buildRustPackage {
   };
   # The crate tests read a recorded corpus that is not in the repository.
   doCheck = false;
+
+  # What `rpi --version` prints after the version. `src` is filtered without `.git`, so
+  # `crates/pi-client/build.rs` cannot ask git here and the flake passes its own revision instead. A
+  # `nix build` from a plain directory passes nothing, and the stamp is left out.
+  preBuild = lib.optionalString (commit != null) ''
+    export RPI_COMMIT=${commit}
+  '';
 
   # `pi` is the wrapper: it takes the name, and the client lives beside it as `rpi`.
   postInstall = ''
