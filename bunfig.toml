@@ -7,10 +7,14 @@
 # was migrated (2026-06-01, per that file's comment). On 2026-10-09 a bare run from this root held a
 # session's cell for 19 minutes at 4.7 GB before it was interrupted.
 #
-# Scoping discovery to `packages/` keeps that from happening. It does NOT make a bare root run equal
+# Scoping discovery to `packages/` and `builtin/` keeps that from happening. It does NOT make a bare root run equal
 # to `bun run test`: one process cannot give each package its own working directory, and the
 # packages' `mock.module` fakes are process-global, so a single-process run of all of them fails by
 # construction (measured: 10 failures, all "Unhandled error between tests — Export named X not found
 # in module '@earendil-works/pi-coding-agent'"). `bun run test` is the command to use.
+
+
+# Two roots, `packages/` and `builtin/`: the fifteen compiled-in extensions live in the second, and a bare
+# run must reach neither them nor `vendor/`. `.` would collect `vendor/` again.
 [test]
-root = "./packages"
+root = ["./packages", "./builtin"]

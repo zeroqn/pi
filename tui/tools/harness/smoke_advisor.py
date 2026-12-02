@@ -22,7 +22,7 @@ from harness import MODEL_ARGS, Tty, fake_model, pi_env, pi_home, workdir  # noq
 
 ANSI = re.compile(rb"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[=>78]")
 # .../extensions/tui/tools/harness/smoke_advisor.py -> the repo root is four levels up.
-ADVISOR = Path(__file__).resolve().parents[4] / "extensions/packages/advisor/index.ts"
+ADVISOR = Path(__file__).resolve().parents[4] / "extensions/builtin/advisor/index.ts"
 
 
 def screen(buf):

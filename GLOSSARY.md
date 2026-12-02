@@ -481,7 +481,7 @@ _Avoid_: queued, deferred mode, half-on
 ## MCP discovery
 
 The vocabulary of the two layers that let a cell-surface session learn which MCP servers exist — map
-`.scratch/mcp-discovery/`, and `packages/mcp-lazy`. The distinction the whole design turns on is between a
+`.scratch/mcp-discovery/`, and `builtin/mcp-lazy`. The distinction the whole design turns on is between a
 server the session is *told about* and a server that is *running*.
 
 **Discovery**:

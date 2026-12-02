@@ -21,6 +21,10 @@ name: aot-release
 # stop working, so a pin that names oven-sh's tag rots. Each release re-pins, downloads the archive it
 # verifies by hash, and uploads it; `nix/runtime.nix` prefers that release asset once the manifest carries it.
 #
+# The host carries this repository's fifteen compiled-in extensions (`builtin/`, listed in `nix/aot-plugins.txt`);
+# the tarball ships nothing beside them but the executable and its assets, because `packages/` is what the
+# machine installs and pi's discovery loads.
+#
 # What must pass before anything publishes: `nix/aot-smoke.sh` (the executable reports the version of its
 # manifest, and answers `get_state` over `--mode rpc`) and `tools/harness/smoke_host.py` (the client spawns
 # that host, a fake model answers, the answer is painted). A failing gate fails the run and leaves the pin,

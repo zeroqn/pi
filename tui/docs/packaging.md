@@ -186,6 +186,71 @@ Measured on pi 1.6.0, same tree, warm `pi --version`:
 No training profile is used. The receiver that would record one is Bun's own `--aot-record-order` /
 `--aot-order`, which is a later step, not a blocker.
 
+## Compiling this checkout's extensions in (`aot-host --plugins`)
+
+The host above compiles pi's own code only: every extension is then loaded from disk by jiti and runs in
+`--aot`'s interpreter, which is the slow path. `--plugins` makes the extensions part of the module graph, so
+the same `--aot` pass compiles them to machine code:
+
+```sh
+nix develop && aot-host --plugins            # nix/aot-host.sh --plugins
+```
+
+This repository splits its extensions by how they load, and the directories say which. `builtin/` holds the
+fifteen the host compiles in; `packages/` holds what pi loads from disk, which is `magic-context` today (plus
+`onnxruntime-node`, a helper rather than an extension). `package.json`'s `pi.extensions` names `packages/`
+alone, so pi's own discovery already loads exactly the disk half — no `-ne`/`-e` allowlist, and no flags
+shipped beside the host.
+
+- **The list is `nix/aot-plugins.txt`**, one line per extension: `name<TAB>entry` relative to this checkout
+  (`builtin/<name>/index.ts`).
+- **The entry is generated.** `aot-host.sh` writes `<pi>/packages/coding-agent/.aot-plugins/entry.ts` — pi's
+  own `main()`, with each extension as `{ name, builtin: true, replaceable: true, factory }`, the factory
+  `await import()`-ing its entry through a **literal** relative specifier. Under `--splitting` each plugin is
+  a chunk of its own, so one plugin's top-level code is one function; the compiler refuses a function over
+  256 KB, and a plugin that large would need splitting further.
+- **`builtin: true`** means `pi config` lists it and `-builtin:<name>` turns it off. **`replaceable: true`**
+  means an installed copy of the same extension, loaded from disk, registers first and the compiled-in one steps
+  aside — with both present, **both load** (measured: 16 disk copies cost 2,512 ms of interpreted jiti work on
+  top of the image). That duplication is what the directories prevent: nothing installs `builtin/`, because
+  `pi.extensions` does not name it.
+- **`magic-context` is not in the list.** It is prebuilt from the vendored submodule and its bundle contains
+  `import("@oh-my-pi/pi-tui/text/width")`-style host fallbacks, which stop the bundler at `Could not resolve`.
+  It keeps loading from disk (`--aot-allow-code-from-disk`), at the 300-380 ms its module load costs.
+- **Extension code must not read data files through `import.meta.url`.** In a compiled binary Bun rewrites
+  `new URL("./x.txt", import.meta.url)` to a `/$bunfs/...` path and does **not** embed the file, so a
+  `readFileSync` at module load throws and the extension is dropped (in RPC mode the run exits 1). `advisor`
+  was the only one: its prompt is now a text import
+  (`import PROMPT from "../prompts/advisor-system.txt" with { type: "text" }`), which Bun inlines under
+  `--compile` and pi's jiti loader transforms when the extension is loaded from disk.
+
+### Releasing it
+
+`nix/aot-release.sh` compiles the extensions in **by default** for this platform's tarball (`--no-plugins`
+builds a host without them, as before). Two things make that shippable:
+
+- **`aot-host.sh` links pi's own packages into the extensions checkout** when `--plugins` runs: each package
+  lists `@earendil-works/pi-tui`, `pi-ai`, `pi-agent-core` and `pi-coding-agent` as peer dependencies, so a
+  fresh CI checkout (no `node_modules`) could not resolve them, and an installed one would take an npm 1.5.0
+  copy instead of the host's. `$EXT_ROOT/node_modules/@earendil-works/<name>` becomes a symlink to
+  `$PI_DIR/packages/<dir>`, as `pi`'s own workspace does.
+- **The tarball holds the executable and its assets, nothing more.** The fifteen are inside it; the disk half
+  is whatever the machine installs from this repository (`pi install .` gives `magic-context` and its
+  dependencies), which pi's discovery then loads. A released host therefore needs no argv of its own, and
+  nothing on the build machine's paths.
+
+Measured on pi 1.6.0, same tree:
+
+| Build | executable | extension load (`PI_TIMING=1`) |
+|---|---|---|
+| extensions from disk, `--aot` | 219 MB | 2,512 ms for 16 |
+| 15 compiled in, `--aot --splitting` | 286 MB | 52-92 ms for 15 (three runs; 41 ms on an idle probe build) |
+
+Same JIT-off runtime, one 5,000,000-iteration loop in an extension body: **3.7 ms** compiled in,
+**58.5 ms** loaded from disk. The loop and the load both show the interpreter being left behind, which is the
+point of compiling extensions in; start-up itself is not measurably different (both hosts answer
+`pi --version` in the same 250-350 ms range under load).
+
 ## The client's own startup budget
 
 C-8 in `acceptance.md`: client + host <= 250 ms with the bytecode host, <= 100 ms with an AOT host, and the
@@ -205,8 +270,34 @@ bench measured 37-98 ms wall including process start.
 - `bin/pi --replay ...` refuses a non-TTY with 0 bytes on stdout and one line on stderr; `bin/pi --help`
   prints pi's own help.
 - The AOT executable on its own: `pi -ne --mode rpc` answers `get_state`.
+- `aot-host --plugins`: 15 extensions compiled in (286 MB), `PI_TIMING=1` load 41 ms, `get_commands` answers
+  with `/advisor`, `/btw`, `/rsi`, `/zg-*`, `/fff-*`, `/readonly`, `/ssh-grant`, and no load failures.
+- The split, on a host built from `builtin/`: with an agent directory whose discovery is `magic-context` alone
+  (the shape `pi.extensions` now describes), magic-context loads from disk (157 ms import, 46 ms factory) and
+  the fifteen run from the image — `TOTAL: 226ms` — and a live turn in the kernel answers (`42 ok`).
+- The release, end to end short of `nix build`: `aot-release.sh` (plugins on) produced
+  `pi-aot-1.6.0-x86_64-linux.tar.gz` (98.6 MB); extracting it and running the `prebuilt.nix` wrapper by hand
+  gave `--version` 1.6.0 and the fifteen builtins with no argv beyond the caller's.
+- `advisor`'s text import loads three ways: `bun run`, a `--compile --aot` binary, and pi's jiti loader
+  (verified with a throwaway extension under the built host). `@pydantic/monty`'s napi addon also loads in a
+  `--aot` binary.
+- A live turn on the `--plugins` host, `--mode rpc`, deepseek: the `python` tool ran `print(6*7)` and
+  `await bash("echo from-shell")` inside one cell and answered `42 from-shell` — code-mode's kernel and
+  tool-bridge's host functions, both compiled in. `ask_user_question` from inside a cell raised the host's
+  `extension_ui_request` (`method: "select"`), so the contributor reaches the UI layer too.
+  To run it, `PI_CODING_AGENT_DIR` must hold the provider's `models.json` as well as `auth.json`: this
+  machine's `deepseek` provider is a LAN gateway (`models.json` names its `baseUrl`), and without it pi
+  falls back to the public endpoint and the key is rejected with 401.
 
 **Not verified, said plainly**
+
+- The questionnaire's answer round trip: the dialog is raised from inside the cell, but a bare RPC harness
+  that answers `extension_ui_response` did not see the cell return within its window. A client that renders
+  the dialog (the Rust client's job) is what closes that loop.
+- Extension packages keep their own `@earendil-works/*` devDependency (1.5.0) in `node_modules`, and a
+  compiled-in extension resolves to that copy, not the host's 1.6.0 modules — a second copy inside the binary.
+  Pi-Bolt avoids it by copying the packages into a staging folder and rewriting those specifiers; that is not
+  done here, and it is the next piece of work if class identity across the boundary turns out to matter.
 
 - A full interactive turn on a real terminal, with a model answering, through the wrapper.
 - `nix build` inside `extensions/` (a git tree) with these files untracked: Nix only sees tracked files,

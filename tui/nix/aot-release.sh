@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Builds this platform's AOT release artifacts: pi, compiled ahead of time, and the Bun that compiled it.
 #
-# Usage: aot-release.sh [--pi DIR] [--stage DIR] [--from DIR]
+# Usage: aot-release.sh [--pi DIR] [--stage DIR] [--from DIR] [--no-plugins]
 #   --pi DIR      the pi tree the host is built from (default: $PI_REPO, else ../pi)
 #   --stage DIR   where the artifacts are written (default: $ROOT/results/release)
 #   --from DIR    package this AOT build instead of compiling (a previous aot-host output)
+#   --no-plugins  build a host without this checkout's extensions (the default compiles them in)
 # Environment:
 #   RELEASE_URL   where the assets will be served from (default: the OWNER/REPO placeholder)
 #   MANIFEST_OUT  write this platform's entry for nix/manifest.nix to that file
+#   PI_TUI_EXTENSIONS  the extensions checkout the host's plugins come from (default: this one)
 #
 # Two artifacts, one release stream (tag `pi-v<pi version>`), because both follow pi's releases:
-#   pi-aot-<pi version>-<platform>.tar.gz    pi, package.json, theme/, assets/, export-html/, docs/,
-#                                            examples/, native/, photon_rs_bg.wasm, LICENSE
+#   pi-aot-<pi version>-<platform>.tar.gz    pi, its assets, and LICENSE. The compiled-in extensions are in
+#                                            the executable; `packages/` extensions load from disk as usual
 #   bun-aot-<pin version>-<platform>.zip      the Bun archive that host was compiled with, hash-checked
 #
 # The Rust client is its own stream: `tui-release.sh`, tag `tui-v<client version>`.
@@ -23,12 +25,14 @@ set -euo pipefail
 PI_DIR="${PI_REPO:-}"
 STAGE=""
 FROM=""
+PLUGINS=1
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--pi) PI_DIR="$2"; shift ;;
 	--stage) STAGE="$2"; shift ;;
 	--from) FROM="$2"; shift ;;
+	--no-plugins) PLUGINS=0 ;;
 	-h | --help) sed -n '2,18p' "$0"; exit 0 ;;
 	*) echo "aot-release: unknown option $1" >&2; exit 2 ;;
 	esac
@@ -67,7 +71,11 @@ else
 	rm -rf "$HOST_DIR"
 	AOT_HOST="$(command -v aot-host || echo "$ROOT/nix/aot-host.sh")"
 	[ -x "$AOT_HOST" ] || die "no aot-host (run from nix develop)"
-	PI_DIR="$PI_DIR" PI_TUI_OUT="$HOST_DIR" "$AOT_HOST" --pi "$PI_DIR" --out "$HOST_DIR"
+	if [ "$PLUGINS" = 1 ]; then
+		PI_DIR="$PI_DIR" PI_TUI_OUT="$HOST_DIR" "$AOT_HOST" --pi "$PI_DIR" --out "$HOST_DIR" --plugins
+	else
+		PI_DIR="$PI_DIR" PI_TUI_OUT="$HOST_DIR" "$AOT_HOST" --pi "$PI_DIR" --out "$HOST_DIR"
+	fi
 fi
 PI_VERSION="$(node -p "require('$HOST_DIR/package.json').version")"
 [ -n "$PI_VERSION" ] || die "no package.json in $HOST_DIR"

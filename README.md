@@ -5,22 +5,22 @@ two are forks.
 
 | Extension | |
 | --- | --- |
-| [`code-mode`](packages/code-mode) | The Python kernel; one tool replaces pi's tool surface. |
-| [`rlm`](packages/rlm) | Delegation (children) and the agent-side seams, inside that kernel. |
-| [`host-bridge`](packages/host-bridge) | The composition root: the one client of code mode's registry, and what asks each contributor for a session. |
-| [`skill-bridge`](packages/skill-bridge) | pi's own skills, and a provider store's, on a code-mode surface — one block, one call form. |
-| [`rsi`](packages/rsi) | Background loop learns reusable skills from sessions and maintains them. |
-| [`web-access`](packages/web-access) | `web_search`/`fetch_content` host functions for the kernel, plus the untrusted-web-content guard. |
-| [`zvec-grep`](packages/zvec-grep) | `zvec_grep_search`/`zvec_grep_rg` host functions for the kernel, plus the `/zg-*` index commands. |
-| [`fff-search`](packages/fff-search) | [FFF](https://github.com/dmtrKovalenko/fff)'s index behind a cell's `grep`/`find`, when a cell asks for it (`fuzzy=True`). |
-| [`advisor`](packages/advisor) | `advisor()` in a cell: escalate to a stronger reviewer model, ported from rpiv-advisor. `/advisor` picks the model. |
-| [`btw`](packages/btw) | `btw(question)` in a cell: this session's side thread, ported from @narumitw/pi-btw. Nothing it says enters the main conversation. |
-| [`ask-user-question`](packages/ask-user-question) | `ask_user_question()` in a cell: the questionnaire, ported from rpiv-ask-user-question. Root sessions only. |
-| [`tool-bridge`](packages/tool-bridge) | Another extension's published pi tools, callable from inside a cell as `await tool(...)`. |
-| [`readonly-mode`](packages/readonly-mode) | Query-only mode: removes writer tools, gates bash, injects a prompt. |
-| [`mcp-lazy`](packages/mcp-lazy) | Replaces pi's MCP extension: a server connects only when a cell names one of its tools. |
-| [`magic-context`](packages/magic-context) | Forked. Cross-session memory and context management for pi. **Prebuilt** — see below. |
-| [`pi-fff`](packages/pi-fff) | Forked. [FFF](https://github.com/dmtrKovalenko/fff)'s indexed search, with the finder published for a cell's `grep`/`find`. **Prebuilt** — see below. |
+| [`code-mode`](builtin/code-mode) | The Python kernel; one tool replaces pi's tool surface. |
+| [`rlm`](builtin/rlm) | Delegation (children) and the agent-side seams, inside that kernel. |
+| [`host-bridge`](builtin/host-bridge) | The composition root: the one client of code mode's registry, and what asks each contributor for a session. |
+| [`skill-bridge`](builtin/skill-bridge) | pi's own skills, and a provider store's, on a code-mode surface — one block, one call form. |
+| [`rsi`](builtin/rsi) | Background loop learns reusable skills from sessions and maintains them. |
+| [`web-access`](builtin/web-access) | `web_search`/`fetch_content` host functions for the kernel, plus the untrusted-web-content guard. |
+| [`zvec-grep`](builtin/zvec-grep) | `zvec_grep_search`/`zvec_grep_rg` host functions for the kernel, plus the `/zg-*` index commands. |
+| [`fff-search`](builtin/fff-search) | [FFF](https://github.com/dmtrKovalenko/fff)'s index behind a cell's `grep`/`find`, when a cell asks for it (`fuzzy=True`). |
+| [`advisor`](builtin/advisor) | `advisor()` in a cell: escalate to a stronger reviewer model, ported from rpiv-advisor. `/advisor` picks the model. |
+| [`btw`](builtin/btw) | `btw(question)` in a cell: this session's side thread, ported from @narumitw/pi-btw. Nothing it says enters the main conversation. |
+| [`ask-user-question`](builtin/ask-user-question) | `ask_user_question()` in a cell: the questionnaire, ported from rpiv-ask-user-question. Root sessions only. |
+| [`tool-bridge`](builtin/tool-bridge) | Another extension's published pi tools, callable from inside a cell as `await tool(...)`. |
+| [`readonly-mode`](builtin/readonly-mode) | Query-only mode: removes writer tools, gates bash, injects a prompt. |
+| [`mcp-lazy`](builtin/mcp-lazy) | Replaces pi's MCP extension: a server connects only when a cell names one of its tools. |
+| [`magic-context`](packages/magic-context) | Forked. Cross-session memory and context management for pi. **Prebuilt, and the one loaded from disk** — see below. |
+| [`pi-fff`](builtin/pi-fff) | Forked. [FFF](https://github.com/dmtrKovalenko/fff)'s indexed search, with the finder published for a cell's `grep`/`find`. **Prebuilt, compiled in** — see below. |
 
 Thirteen of them compose into one code-mode runtime. `code-mode` owns the kernel and the `python` tool, and
 `host-bridge` is the composition root — the one client of code-mode's registry, and what asks each
@@ -35,6 +35,28 @@ Uninstall any contributor and the kernel still runs, with fewer names in it; uni
 `code-mode` and the others say so instead of half-working. The other two — `magic-context` and `pi-fff` —
 are independent: they are forks of somebody else's package, and one of them (`pi-fff`) is a *supplier*
 rather than a contributor, publishing the finder another package turns into a cell's engine.
+
+## `builtin/` and `packages/`
+
+The two directories are the split between compiled and loaded, and nothing else:
+
+- **`builtin/`** holds the fifteen extensions the AOT host compiles into its executable. Their names are
+  `builtin:<name>` inside that host, `-builtin:<name>` disables one, and they cost no module load at start.
+  They are **not** in `pi.extensions`, so a stock `pi` does not see them at all: this repository's
+  extensions are supported on the AOT host, which is what `tui/` builds.
+- **`packages/`** holds what pi loads from disk. Today that is `magic-context` (a prebuilt bundle that
+  cannot be compiled in — see below) and `onnxruntime-node`, a helper that is not an extension.
+  `pi.extensions` names these alone, so discovery finds exactly them.
+
+Adding an extension to `builtin/` means adding it to `tui/nix/aot-plugins.txt` too; keeping one in
+`packages/` means adding it to `pi.extensions`. An extension in `builtin/` that is also installed as a
+package loads from disk as well (pi lets the disk copy replace the builtin), which is the duplication this
+layout exists to avoid.
+
+**One transition, once:** an already-installed git copy keeps the manifest it was installed with. A machine
+that installed this repository before the split still lists all sixteen, so reinstall it after the push
+(`pi update`, or remove and `pi install git:github.com/zeroqn/pi`) — otherwise the AOT host loads the
+fifteen from disk in addition to its own copies.
 
 ## Setup
 
@@ -58,13 +80,14 @@ directory, which they need: their `mock.module` fakes are process-global. A bare
 root is a different thing, and not a safe one: it collects every `*.test.*` under the working
 directory, which includes `vendor/magic-context`'s suite, and a nested `bunfig.toml` is never read
 from above, so those tests would run without the preload that keeps them off the live database.
-`bunfig.toml` scopes a stray bare run to `packages/`.
+`bunfig.toml` scopes a stray bare run to `packages/` and `builtin/`.
 
-Install one at a time, or the whole set from the root manifest:
+Installation is for the disk-loaded part only. `pi install .` from this repository's root installs
+`magic-context`, the one extension `pi.extensions` names; the fifteen in `builtin/` are compiled into the
+AOT host instead (`tui/nix/aot-plugins.txt`), so there is nothing for pi to install:
 
 ```bash
-pi install ./packages/rlm      # one package
-pi install .                   # or this repo's root, whose manifest declares all fifteen
+pi install .                   # this repo's root: magic-context, plus its dependencies
 ```
 
 ## The forks
@@ -100,7 +123,7 @@ git -C vendor/fff fetch upstream main
 git -C vendor/fff rebase FETCH_HEAD
 ```
 
-**`packages/pi-fff/` is generated from it**, by
+**`builtin/pi-fff/` is generated from it**, by
 [`.github/workflows/fff.yml`](.github/workflows/fff.yml), for the same reason magic-context's is: a git
 install never initialises submodules. The build is one `bun build` bundle with the native SDK left
 external, and the workflow refuses to commit a bundle that does not carry the finder slot. Its `version`

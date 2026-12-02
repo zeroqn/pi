@@ -5,7 +5,7 @@
     "": {
       "name": "pi-extensions",
     },
-    "packages/advisor": {
+    "builtin/advisor": {
       "name": "pi-advisor",
       "version": "0.1.0",
       "devDependencies": {
@@ -20,7 +20,7 @@
         "@earendil-works/pi-tui": "*",
       },
     },
-    "packages/ask-user-question": {
+    "builtin/ask-user-question": {
       "name": "pi-ask-user-question",
       "version": "0.1.0",
       "dependencies": {
@@ -36,7 +36,7 @@
         "@earendil-works/pi-tui": "*",
       },
     },
-    "packages/btw": {
+    "builtin/btw": {
       "name": "pi-btw",
       "version": "0.1.0",
       "devDependencies": {
@@ -51,7 +51,7 @@
         "@earendil-works/pi-tui": "*",
       },
     },
-    "packages/code-mode": {
+    "builtin/code-mode": {
       "name": "pi-code-mode",
       "version": "0.0.1",
       "dependencies": {
@@ -62,7 +62,7 @@
         "typescript": "^5.8.0",
       },
     },
-    "packages/fff-search": {
+    "builtin/fff-search": {
       "name": "fff-search",
       "version": "0.1.0",
       "devDependencies": {
@@ -71,12 +71,119 @@
         "typescript": "^5.8.0",
       },
     },
-    "packages/host-bridge": {
+    "builtin/host-bridge": {
       "name": "pi-host-bridge",
       "version": "0.1.0",
       "devDependencies": {
         "@types/node": "^22.20.0",
         "typescript": "^5.8.0",
+      },
+    },
+    "builtin/mcp-lazy": {
+      "name": "pi-mcp-lazy",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.5.0",
+        "@types/node": "^22.20.0",
+        "typescript": "^5.8.0",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+      },
+    },
+    "builtin/pi-fff": {
+      "name": "pi-fff-prebuilt",
+      "version": "0.11.1-nightly.3fb89d6",
+      "dependencies": {
+        "@ff-labs/fff-bun": "0.11.0",
+        "@ff-labs/fff-node": "0.11.0",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+        "@earendil-works/pi-tui": "*",
+        "@sinclair/typebox": "*",
+      },
+    },
+    "builtin/readonly-mode": {
+      "name": "readonly-mode",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.5.0",
+        "@types/node": "^22.20.0",
+        "typescript": "^5.8.0",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+      },
+    },
+    "builtin/rlm": {
+      "name": "@rlm/pi-python-kernel",
+      "version": "0.0.1",
+      "devDependencies": {
+        "@pydantic/monty": "1.6.0",
+        "@types/node": "^24.0.0",
+        "typescript": "^5.8.0",
+      },
+      "peerDependencies": {
+        "pi-code-mode": "*",
+        "pi-tool-bridge": "*",
+      },
+    },
+    "builtin/rsi": {
+      "name": "rsi",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.5.0",
+        "typescript": "^5.8.0",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+      },
+    },
+    "builtin/skill-bridge": {
+      "name": "pi-skill-bridge",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@pydantic/monty": "1.6.0",
+        "@types/node": "^22.20.0",
+        "typescript": "^5.8.0",
+      },
+    },
+    "builtin/tool-bridge": {
+      "name": "pi-tool-bridge",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/node": "^22.20.0",
+        "typescript": "^5.8.0",
+      },
+    },
+    "builtin/web-access": {
+      "name": "pi-web-access",
+      "version": "0.1.0",
+      "dependencies": {
+        "@mozilla/readability": "^0.6.0",
+        "linkedom": "^0.18.13",
+        "turndown": "^7.2.4",
+        "unpdf": "^1.8.1",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.2",
+        "@types/node": "^22.20.3",
+        "@types/turndown": "^5.0.6",
+        "typescript": "^7.0.2",
+      },
+    },
+    "builtin/zvec-grep": {
+      "name": "zvec-grep",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.5.0",
+        "@types/bun": "^1.4.2",
+        "@types/node": "^22.20.0",
+        "typescript": "^5.8.0",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
       },
     },
     "packages/magic-context": {
@@ -100,118 +207,11 @@
         "@earendil-works/pi-tui": "*",
       },
     },
-    "packages/mcp-lazy": {
-      "name": "pi-mcp-lazy",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@earendil-works/pi-coding-agent": "^1.5.0",
-        "@types/node": "^22.20.0",
-        "typescript": "^5.8.0",
-      },
-      "peerDependencies": {
-        "@earendil-works/pi-coding-agent": "*",
-      },
-    },
     "packages/onnxruntime-node": {
       "name": "onnxruntime-node",
       "version": "1.24.3",
       "dependencies": {
         "onnxruntime-common": "1.24.3",
-      },
-    },
-    "packages/pi-fff": {
-      "name": "pi-fff-prebuilt",
-      "version": "0.11.1-nightly.3fb89d6",
-      "dependencies": {
-        "@ff-labs/fff-bun": "0.11.0",
-        "@ff-labs/fff-node": "0.11.0",
-      },
-      "peerDependencies": {
-        "@earendil-works/pi-coding-agent": "*",
-        "@earendil-works/pi-tui": "*",
-        "@sinclair/typebox": "*",
-      },
-    },
-    "packages/readonly-mode": {
-      "name": "readonly-mode",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@earendil-works/pi-coding-agent": "^1.5.0",
-        "@types/node": "^22.20.0",
-        "typescript": "^5.8.0",
-      },
-      "peerDependencies": {
-        "@earendil-works/pi-coding-agent": "*",
-      },
-    },
-    "packages/rlm": {
-      "name": "@rlm/pi-python-kernel",
-      "version": "0.0.1",
-      "devDependencies": {
-        "@pydantic/monty": "1.6.0",
-        "@types/node": "^24.0.0",
-        "typescript": "^5.8.0",
-      },
-      "peerDependencies": {
-        "pi-code-mode": "*",
-        "pi-tool-bridge": "*",
-      },
-    },
-    "packages/rsi": {
-      "name": "rsi",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@earendil-works/pi-coding-agent": "^1.5.0",
-        "typescript": "^5.8.0",
-      },
-      "peerDependencies": {
-        "@earendil-works/pi-coding-agent": "*",
-      },
-    },
-    "packages/skill-bridge": {
-      "name": "pi-skill-bridge",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@pydantic/monty": "1.6.0",
-        "@types/node": "^22.20.0",
-        "typescript": "^5.8.0",
-      },
-    },
-    "packages/tool-bridge": {
-      "name": "pi-tool-bridge",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@types/node": "^22.20.0",
-        "typescript": "^5.8.0",
-      },
-    },
-    "packages/web-access": {
-      "name": "pi-web-access",
-      "version": "0.1.0",
-      "dependencies": {
-        "@mozilla/readability": "^0.6.0",
-        "linkedom": "^0.18.13",
-        "turndown": "^7.2.4",
-        "unpdf": "^1.8.1",
-      },
-      "devDependencies": {
-        "@types/bun": "^1.4.2",
-        "@types/node": "^22.20.3",
-        "@types/turndown": "^5.0.6",
-        "typescript": "^7.0.2",
-      },
-    },
-    "packages/zvec-grep": {
-      "name": "zvec-grep",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@earendil-works/pi-coding-agent": "^1.5.0",
-        "@types/bun": "^1.4.2",
-        "@types/node": "^22.20.0",
-        "typescript": "^5.8.0",
-      },
-      "peerDependencies": {
-        "@earendil-works/pi-coding-agent": "*",
       },
     },
   },
@@ -410,7 +410,7 @@
 
     "@pydantic/monty-win32-x64-msvc": ["@pydantic/monty-win32-x64-msvc@1.6.0", "", { "os": "win32", "cpu": "x64" }, "sha512-4zb9wcQoexLa0AJh0Vv2R4nOv38kHyu1XymOKSuV6i9E8BIiNq92qYRJ8+aV25SkFJkB00uw8iI9gKbge7KN4g=="],
 
-    "@rlm/pi-python-kernel": ["@rlm/pi-python-kernel@workspace:packages/rlm"],
+    "@rlm/pi-python-kernel": ["@rlm/pi-python-kernel@workspace:builtin/rlm"],
 
     "@silvia-odwyer/photon-node": ["@silvia-odwyer/photon-node@0.3.4", "", {}, "sha512-bnly4BKB3KDTFxrUIcgCLbaeVVS8lrAkri1pEzskpmxu9MdfGQTy8b8EgcD83ywD3RPMsIulY8xJH5Awa+t9fA=="],
 
@@ -562,7 +562,7 @@
 
     "fetch-blob": ["fetch-blob@3.2.0", "", { "dependencies": { "node-domexception": "^1.0.0", "web-streams-polyfill": "^3.0.3" } }, "sha512-7yAQpD2UMJzLi1Dqv7qFYnPbaPx7ZfFK6PiIxQ4PfkGPyNyl2Ugx+a/umUonmKqjhM4DnfbMvdX6otXq83soQQ=="],
 
-    "fff-search": ["fff-search@workspace:packages/fff-search"],
+    "fff-search": ["fff-search@workspace:builtin/fff-search"],
 
     "ffi-rs": ["ffi-rs@1.3.7", "", { "optionalDependencies": { "@yuuang/ffi-rs-android-arm64": "1.3.7", "@yuuang/ffi-rs-darwin-arm64": "1.3.7", "@yuuang/ffi-rs-darwin-x64": "1.3.7", "@yuuang/ffi-rs-linux-arm-gnueabihf": "1.3.7", "@yuuang/ffi-rs-linux-arm64-gnu": "1.3.7", "@yuuang/ffi-rs-linux-arm64-musl": "1.3.7", "@yuuang/ffi-rs-linux-x64-gnu": "1.3.7", "@yuuang/ffi-rs-linux-x64-musl": "1.3.7", "@yuuang/ffi-rs-win32-arm64-msvc": "1.3.7", "@yuuang/ffi-rs-win32-ia32-msvc": "1.3.7", "@yuuang/ffi-rs-win32-x64-msvc": "1.3.7" } }, "sha512-5MMZQS2t/6f/ec3sx0f51gBcKGZPGfolPAW04lvLOSYnr7gmOKs8YzH1Rh+34WGO+VtcgcTuxaUUoJLcR4Tirg=="],
 
@@ -640,27 +640,27 @@
 
     "path-key": ["path-key@3.1.1", "", {}, "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q=="],
 
-    "pi-advisor": ["pi-advisor@workspace:packages/advisor"],
+    "pi-advisor": ["pi-advisor@workspace:builtin/advisor"],
 
-    "pi-ask-user-question": ["pi-ask-user-question@workspace:packages/ask-user-question"],
+    "pi-ask-user-question": ["pi-ask-user-question@workspace:builtin/ask-user-question"],
 
-    "pi-btw": ["pi-btw@workspace:packages/btw"],
+    "pi-btw": ["pi-btw@workspace:builtin/btw"],
 
-    "pi-code-mode": ["pi-code-mode@workspace:packages/code-mode"],
+    "pi-code-mode": ["pi-code-mode@workspace:builtin/code-mode"],
 
-    "pi-fff-prebuilt": ["pi-fff-prebuilt@workspace:packages/pi-fff"],
+    "pi-fff-prebuilt": ["pi-fff-prebuilt@workspace:builtin/pi-fff"],
 
-    "pi-host-bridge": ["pi-host-bridge@workspace:packages/host-bridge"],
+    "pi-host-bridge": ["pi-host-bridge@workspace:builtin/host-bridge"],
 
     "pi-magic-context-prebuilt": ["pi-magic-context-prebuilt@workspace:packages/magic-context"],
 
-    "pi-mcp-lazy": ["pi-mcp-lazy@workspace:packages/mcp-lazy"],
+    "pi-mcp-lazy": ["pi-mcp-lazy@workspace:builtin/mcp-lazy"],
 
-    "pi-skill-bridge": ["pi-skill-bridge@workspace:packages/skill-bridge"],
+    "pi-skill-bridge": ["pi-skill-bridge@workspace:builtin/skill-bridge"],
 
-    "pi-tool-bridge": ["pi-tool-bridge@workspace:packages/tool-bridge"],
+    "pi-tool-bridge": ["pi-tool-bridge@workspace:builtin/tool-bridge"],
 
-    "pi-web-access": ["pi-web-access@workspace:packages/web-access"],
+    "pi-web-access": ["pi-web-access@workspace:builtin/web-access"],
 
     "proper-lockfile": ["proper-lockfile@4.1.2", "", { "dependencies": { "graceful-fs": "^4.2.4", "retry": "^0.12.0", "signal-exit": "^3.0.2" } }, "sha512-TjNPblN4BwAWMXU8s9AEz4JmQxnD1NNL7bNOY/AKUzyamc379FWASUhc/K1pL2noVb+XmZKLL68cjzLsiOAMaA=="],
 
@@ -674,11 +674,11 @@
 
     "quickjs-wasi": ["quickjs-wasi@3.6.2", "", {}, "sha512-FCqGtGOrMgzUiIrMNMA2YnsOxCNwo31dzqXvclXUC6xeT35NJLKXQJsvbeCTjvoFAwZgEAPg8U6+KAPDGXn8Mg=="],
 
-    "readonly-mode": ["readonly-mode@workspace:packages/readonly-mode"],
+    "readonly-mode": ["readonly-mode@workspace:builtin/readonly-mode"],
 
     "retry": ["retry@0.12.0", "", {}, "sha512-9LkiTwjUh6rT555DtE9rTX+BKByPfrMzEAtnlEtdEwr3Nkffwiihqe2bWADg+OQRjt9gl6ICdmB/ZFDCGAtSow=="],
 
-    "rsi": ["rsi@workspace:packages/rsi"],
+    "rsi": ["rsi@workspace:builtin/rsi"],
 
     "safe-buffer": ["safe-buffer@5.2.1", "", {}, "sha512-rp3So07KcdmmKbGvgaNxQSJr7bGVSVk5S9Eq1F+ppbRo70+YeaDxkw5Dd8NPN+GD6bjnYm2VuPuCXmpuYvmCXQ=="],
 
@@ -722,7 +722,7 @@
 
     "zod": ["zod@4.6.5", "", {}, "sha512-v5l/aFXZQeai4awLbOpSoHecE9UiMrnfx75tEXLjNonXVARxQ5mOeipTjROUchszUNCqnE+hqAMujRsRHsut2Q=="],
 
-    "zvec-grep": ["zvec-grep@workspace:packages/zvec-grep"],
+    "zvec-grep": ["zvec-grep@workspace:builtin/zvec-grep"],
 
     "@aws-sdk/credential-provider-sso/@aws-sdk/token-providers": ["@aws-sdk/token-providers@3.1129.0", "", { "dependencies": { "@aws-sdk/core": "^3.978.0", "@aws-sdk/nested-clients": "^3.997.45", "@aws-sdk/types": "^3.974.5", "@smithy/core": "^3.33.3", "@smithy/types": "^4.17.2", "tslib": "^2.6.2" } }, "sha512-Sbl3rpzQdsG4ZK2zh0JWUYyZPKKorJlVOddA2T0DVbKJFrsW8J6wgnslxxUH04+WaBMr4A1HzJZvZX0xUvkniA=="],
 

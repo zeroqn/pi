@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Regenerates packages/pi-fff from the vendor/fff submodule and commits the result back to main. The
+  # Regenerates builtin/pi-fff from the vendor/fff submodule and commits the result back to main. The
   # submodule is the single source of truth; this directory is generated.
   prebuilt:
     # Only main is rebuilt into, and only a push or a dispatch reaches it.
@@ -50,7 +50,7 @@ jobs:
             const { execFileSync } = require("node:child_process");
             const fs = require("node:fs");
             const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
-            const stamp = read("packages/pi-fff/package.json").builtFrom?.commit;
+            const stamp = read("builtin/pi-fff/package.json").builtFrom?.commit;
             const pin = execFileSync("git", ["rev-parse", "HEAD:vendor/fff"], { encoding: "utf8" }).trim();
             const stale = stamp !== pin;
             fs.appendFileSync(process.env.GITHUB_OUTPUT, "stale=" + stale + "\n");
@@ -79,15 +79,15 @@ jobs:
         if: steps.stale.outputs.stale == 'true'
         run: |
           set -euo pipefail
-          bun build vendor/fff/packages/pi-fff/src/index.ts \
+          bun build vendor/fff/builtin/pi-fff/src/index.ts \
             --target=node --format=esm \
-            --outfile=packages/pi-fff/index.js \
+            --outfile=builtin/pi-fff/index.js \
             --external '@ff-labs/fff-node' \
             --external '@ff-labs/fff-bun' \
             --external '@earendil-works/pi-coding-agent' \
             --external '@earendil-works/pi-tui' \
             --external '@sinclair/typebox'
-          cp vendor/fff/packages/pi-fff/pi-fff.schema.json packages/pi-fff/
+          cp vendor/fff/builtin/pi-fff/pi-fff.schema.json builtin/pi-fff/
 
       # The artifact-level proof that this is the fork and not upstream: without the slot the prebuilt
       # would still build, still test, and silently offer no engine to a cell.
@@ -95,11 +95,11 @@ jobs:
         if: steps.stale.outputs.stale == 'true'
         run: |
           set -euo pipefail
-          if ! grep -q 'pi-fff:finder' packages/pi-fff/index.js; then
+          if ! grep -q 'pi-fff:finder' builtin/pi-fff/index.js; then
             echo "::error::the bundle carries no pi-fff:finder slot - is vendor/fff still the fork's branch?"
             exit 1
           fi
-          grep -q 'engine-only' packages/pi-fff/index.js
+          grep -q 'engine-only' builtin/pi-fff/index.js
           echo "the engine slot and the engine-only mode are in the bundle"
 
       # The version is upstream's own rule for a commit that is not a release tag, reimplemented in
@@ -127,7 +127,7 @@ jobs:
             if ([major, minor, patch].some(Number.isNaN)) throw new Error("unparseable base version " + base);
             const shortCommit = g("rev-parse", "--short", "HEAD");
             const version = major + "." + minor + "." + (patch + 1) + "-nightly." + shortCommit;
-            const p = "packages/pi-fff/package.json";
+            const p = "builtin/pi-fff/package.json";
             const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
             pkg.version = version;
             pkg.builtFrom = {
@@ -151,13 +151,13 @@ jobs:
         run: |
           set -euo pipefail
           echo "rebuilt=false" >> "$GITHUB_OUTPUT"
-          if git diff --quiet -- packages/pi-fff bun.lock; then
+          if git diff --quiet -- builtin/pi-fff bun.lock; then
             echo "no change; nothing to commit"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add packages/pi-fff bun.lock
+          git add builtin/pi-fff bun.lock
           git commit -m "chore(fff): rebuild the prebuilt plugin
 
           Built from vendor/fff at $(git -C vendor/fff rev-parse --short HEAD).
@@ -204,7 +204,7 @@ jobs:
             const { execFileSync } = require("node:child_process");
             const fs = require("node:fs");
             const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
-            const pkgPath = "packages/pi-fff/package.json";
+            const pkgPath = "builtin/pi-fff/package.json";
             const built = read(pkgPath).builtFrom;
             if (!built?.commit) throw new Error(pkgPath + " has no builtFrom.commit");
             // Resolve the pin from the commit rather than from the working tree.
@@ -214,11 +214,11 @@ jobs:
             const pin = execFileSync("git", ["rev-parse", "HEAD:vendor/fff"], { encoding: "utf8" }).trim();
             if (built.commit !== pin) {
               throw new Error(
-                "packages/pi-fff was built from " + built.commit.slice(0, 8) +
+                "builtin/pi-fff was built from " + built.commit.slice(0, 8) +
                 " but vendor/fff is pinned at " + pin.slice(0, 8) +
                 ". The prebuilt job above rebuilds it on push to main, so this means the rebuild " +
                 "could not commit - check its log. On a pull request, merging is what triggers the " +
-                "rebuild. To rebuild locally: see packages/pi-fff/README.md");
+                "rebuild. To rebuild locally: see builtin/pi-fff/README.md");
             }
             // The version is a pure function of the stamp, so it is recomputed here rather than
             // trusted - the built directory is generated, and a hand-edit of its version would

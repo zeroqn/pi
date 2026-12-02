@@ -1,0 +1,25 @@
+# Extensions `aot-host.sh --plugins` compiles into the host, one per line: name<TAB>entry relative to the
+# extensions root (PI_TUI_EXTENSIONS, default the checkout this script sits in).
+#
+# The name is the builtin the host reports (`builtin:<name>`), so it must not collide with pi's own builtins
+# (`mcp`, `codemode`, `tool-search`, `llama.cpp`) and is what `-builtin:<name>` disables.
+#
+# `magic-context` is deliberately absent: it is prebuilt from the vendored submodule, ships a bundle whose
+# `import("@oh-my-pi/pi-tui/...")` host fallbacks stop the bundler, and is updated by a rebuild of its own.
+# It stays in `packages/`, the directory that is loaded from disk, and is the only entry `pi.extensions` in
+# ../package.json names — so a host that runs pi's own discovery loads exactly it.
+advisor	builtin/advisor/index.ts
+ask-user-question	builtin/ask-user-question/index.ts
+btw	builtin/btw/index.ts
+code-mode	builtin/code-mode/index.ts
+fff-search	builtin/fff-search/index.ts
+host-bridge	builtin/host-bridge/index.ts
+mcp-lazy	builtin/mcp-lazy/index.ts
+pi-fff	builtin/pi-fff/index.js
+readonly-mode	builtin/readonly-mode/index.ts
+rlm	builtin/rlm/index.ts
+rsi	builtin/rsi/index.ts
+skill-bridge	builtin/skill-bridge/index.ts
+tool-bridge	builtin/tool-bridge/index.ts
+web-access	builtin/web-access/host.ts
+zvec-grep	builtin/zvec-grep/index.ts

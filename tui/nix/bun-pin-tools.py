@@ -40,7 +40,9 @@ def claim(text):
                 r"    (\S+) = \{\n"
                 r'      asset = "(.+)";\n'
                 r'      hash = "(.+)";\n'
-                r'      etag = "(.+)";\n',
+                # `(.*)`: a pin this checkout generated before any release has an empty etag, and an
+            # unparseable pin fails every reader of it (`aot-release`, `runtime.nix`) rather than one.
+            r'      etag = "(.*)";\n',
                 text,
             )
         },
