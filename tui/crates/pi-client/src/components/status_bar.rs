@@ -25,6 +25,11 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::repaint::{Cadence, Dirty};
 
 const TRUNCATE_PREFIX: &str = "..";
+/// Rows the extension-status block may grow to under the bar. A cap rather than "as many as it needs":
+/// three extensions at a narrow width want three rows, one each, which is this client's own set
+/// (`mc:`, `rlm:`, `zg:`), and a runaway list of keys must not eat the transcript. Past it, the
+/// remaining statuses share the last row and are cut there, as one row always was.
+const MAX_STATUS_ROWS: usize = 3;
 const CWD_MODEL_SEPARATOR: &str = "  ";
 const FAST_LABEL: &str = " [fast]";
 const WORKFLOW_LABEL: &str = " [workflow]";
@@ -78,7 +83,8 @@ pub struct StatusBarContext<'a> {
 
 pub struct StatusBar {
     flash: Option<(String, Instant)>,
-    /// Extension statuses by key, rendered on their own row under the bar, as pi's footer does.
+    /// Extension statuses by key, rendered on their own rows under the bar — one row where pi's footer
+    /// spends one, more when they do not fit, so a narrow terminal cannot hide the last key's facts.
     ///
     /// Sorted by key when drawn (pi's own footer sorts with `localeCompare`), which makes the row's
     /// order independent of which extension reported first.
@@ -193,27 +199,51 @@ impl StatusBar {
         self.statuses.clear();
     }
 
-    /// Whether the bar owes a third row.
-    pub fn has_statuses(&self) -> bool {
-        !self.statuses.is_empty()
+    /// How many rows the statuses take at {width}, so the caller sizes the area they are drawn in.
+    pub fn status_height(&self, width: u16) -> u16 {
+        self.status_rows(width).len() as u16
     }
 
-    /// The third row: every key's text in key order, joined by a space, cut to {width} with an ellipsis.
-    /// pi's own footer draws extension statuses on exactly this row, sorted by key.
-    fn status_row(&self, width: u16) -> Option<Line<'static>> {
-        if self.statuses.is_empty() {
-            return None;
+    /// Extension statuses, packed onto whole rows: every key's text in key order, as many per row as
+    /// fit, never split between two rows.
+    ///
+    /// pi's own footer spends exactly **one** row and cuts the tail of the join. This spends up to
+    /// [`MAX_STATUS_ROWS`] instead, because the facts at the end of that join are the ones that move:
+    /// rlm's `ch:` / `bg:` / `run:` clause only exists while work is live, and a narrow terminal used to
+    /// lose it to whichever extension happened to sort earlier (`mc:` before it, `zg:` after). A fact
+    /// pi cuts off, this draws on its own row — the client may show more than pi, never less.
+    ///
+    /// Two cuts survive the single-row version, so the footer stays bounded: a status wider than the
+    /// whole width keeps a row to itself and is cut to it, and past [`MAX_STATUS_ROWS`] every remaining
+    /// status shares the last row and is cut there.
+    fn status_rows(&self, width: u16) -> Vec<Line<'static>> {
+        let width = usize::from(width);
+        if self.statuses.is_empty() || width == 0 {
+            return Vec::new();
         }
-        let joined = self
-            .statuses
-            .values()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let text = truncate_head(&joined, usize::from(width));
-        (!text.is_empty()).then(|| {
-            Line::from(Span::styled(text.into_owned(), theme::current().status_dim))
-        })
+        let style = theme::current().status_dim;
+        let mut rows: Vec<String> = Vec::new();
+        for text in self.statuses.values() {
+            let fits_last = rows
+                .last()
+                .is_some_and(|last| last.width() + 1 + text.width() <= width);
+            if fits_last {
+                let last = rows.last_mut().expect("a row that fits the text");
+                last.push(' ');
+                last.push_str(text);
+            } else if rows.len() < MAX_STATUS_ROWS {
+                rows.push(text.clone());
+            } else {
+                let last = rows.last_mut().expect("the cap means a row exists");
+                last.push(' ');
+                last.push_str(text);
+            }
+        }
+        rows.into_iter()
+            .map(|row| truncate_head(&row, width).into_owned())
+            .filter(|row| !row.is_empty())
+            .map(|row| Line::from(Span::styled(row, style)))
+            .collect()
     }
 
     /// The one way a message leaves the line, so none can leave it without
@@ -232,8 +262,8 @@ impl StatusBar {
     }
 
     pub fn view(&self, frame: &mut Frame, area: Rect, ctx: &StatusBarContext) {
-        // The bar is one row; extension statuses get the row under it, which is where pi's own footer
-        // puts them. `area` is two rows only when there is a status to draw.
+        // The bar is one row; extension statuses get the rows under it, which is where pi's own footer
+        // puts them — one row usually, more when the statuses do not fit across the width.
         let [area, status_area] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
         let mut left_spans = Vec::new();
@@ -407,8 +437,9 @@ impl StatusBar {
             Paragraph::new(Line::from(right_spans)).alignment(Alignment::Right),
             right_area,
         );
-        if let Some(row) = self.status_row(status_area.width) {
-            frame.render_widget(Paragraph::new(row), status_area);
+        let rows = self.status_rows(status_area.width);
+        if !rows.is_empty() {
+            frame.render_widget(Paragraph::new(rows), status_area);
         }
     }
 }
@@ -648,11 +679,17 @@ mod tests {
 
     /// The bar in a two-row terminal: its own line, then the row extension statuses get.
     fn draw_rows(bar: &StatusBar, ctx: &StatusBarContext<'_>) -> [String; 2] {
+        let rows = draw_tall(bar, ctx, 2);
+        [rows[0].clone(), rows[1].clone()]
+    }
+
+    /// The bar in a terminal of {height} rows: its own line, then every row the statuses spill onto.
+    fn draw_tall(bar: &StatusBar, ctx: &StatusBarContext<'_>, height: u16) -> Vec<String> {
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(BAR_WIDTH, 2)).unwrap();
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(BAR_WIDTH, height)).unwrap();
         terminal.draw(|f| bar.view(f, f.area(), ctx)).unwrap();
         let buf = terminal.backend().buffer();
-        [row_text(buf, 0), row_text(buf, 1)]
+        (0..height).map(|y| row_text(buf, y)).collect()
     }
 
     /// Reading back through the transcript is the one state the footer spends words on: it names the key
@@ -721,7 +758,69 @@ mod tests {
         for (i, status) in statuses.iter().enumerate() {
             bar.set_status(&format!("k{i}"), Some(status));
         }
-        bar.status_row(width).map(|line| line.to_string()).unwrap_or_default()
+        bar.status_rows(width)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    /// Whole statuses pack onto rows and spill over rather than being cut: nothing is lost while there
+    /// is a row left to give, which is what keeps rlm's live-work clause visible at a narrow width.
+    #[test]
+    fn statuses_pack_onto_whole_rows() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        bar.set_status("a", Some("first status"));
+        bar.set_status("b", Some("second status"));
+        bar.set_status("c", Some("third status"));
+        // 12 + 1 + 13 = 26 cells: two fit at 30, the third does not.
+        let rows: Vec<String> = bar.status_rows(30).iter().map(ToString::to_string).collect();
+        assert_eq!(rows, ["first status second status", "third status"]);
+        assert_eq!(bar.status_height(30), 2);
+        // At 18 not even two fit, so every status keeps its own row.
+        let rows: Vec<String> = bar.status_rows(18).iter().map(ToString::to_string).collect();
+        assert_eq!(rows, ["first status", "second status", "third status"]);
+        assert_eq!(bar.status_height(18), 3);
+    }
+
+    /// A status wider than the whole row still gets a row of its own, cut to the width: an extension
+    /// that writes a paragraph cannot take the row below it away from the others.
+    #[test]
+    fn a_status_wider_than_the_row_is_cut_on_its_own_row() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        bar.set_status("a", Some("a status far wider than any row this bar has"));
+        bar.set_status("b", Some("short"));
+        let rows: Vec<String> = bar.status_rows(20).iter().map(ToString::to_string).collect();
+        assert_eq!(rows, ["a status far wide...", "short"], "{rows:?}");
+    }
+
+    /// Past the cap the rest share the last row and are cut there, so a list of keys cannot grow the
+    /// footer without a bound and the keys before it stay whole.
+    #[test]
+    fn past_the_row_cap_the_rest_share_the_last_row() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        for i in 0..12 {
+            bar.set_status(&format!("k{i:02}"), Some(&format!("status {i}")));
+        }
+        let rows: Vec<String> = bar.status_rows(10).iter().map(ToString::to_string).collect();
+        assert_eq!(rows.len(), MAX_STATUS_ROWS, "{rows:?}");
+        assert_eq!(rows[0], "status 0");
+        assert_eq!(bar.status_height(10), MAX_STATUS_ROWS as u16, "the cap is what the layout is told");
+        assert!(rows[MAX_STATUS_ROWS - 1].ends_with("..."), "the spilled tail is cut: {rows:?}");
+    }
+
+    /// The spilled status rows are drawn under the bar, not just measured: the layout height and the
+    /// painter must agree, or a wrapped status would be cut by the area that holds it.
+    #[test]
+    fn spilled_status_rows_are_drawn_under_the_bar() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        let wide = "x".repeat(100);
+        bar.set_status("a", Some(&format!("first {wide}")));
+        bar.set_status("b", Some(&format!("second {wide}")));
+        let ctx = context(&Status::Idle, None, false, false);
+        let rows = draw_tall(&bar, &ctx, 3);
+        assert!(rows[1].starts_with("first "), "{rows:?}");
+        assert!(rows[2].starts_with("second "), "{rows:?}");
     }
 
     /// A restricted folder says so for the whole session: the startup card is

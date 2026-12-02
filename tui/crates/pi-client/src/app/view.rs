@@ -140,9 +140,10 @@ impl App {
 
     fn compute_layout(&self, area: Rect) -> ViewLayout {
         // The full-width status bar comes first, so the panel below only ever
-        // deals with the content region above it. Extension statuses get the row
-        // under the bar, which is where pi's own footer draws them.
-        let status_height = if self.status_bar.has_statuses() { 2 } else { 1 };
+        // deals with the content region above it. Extension statuses get the rows
+        // under the bar, which is where pi's own footer draws them: one row when
+        // they fit across the width, more when they do not.
+        let status_height = 1 + self.status_bar.status_height(area.width);
         let [content, status_area] =
             Layout::vertical([Constraint::Min(1), Constraint::Length(status_height)]).areas(area);
 
