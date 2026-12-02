@@ -51,7 +51,8 @@ if [ -n "$FROM" ]; then
 	RPI_BIN="$FROM"
 else
 	echo "==> rpi $CLIENT_VERSION (cargo build --release)"
-	(cd "$ROOT" && cargo build --release --quiet -p pi-tui)
+	# The crate is `pi-client` and its binary is `rpi`; `-p pi-tui` matched nothing and every release died here.
+	(cd "$ROOT" && cargo build --release --quiet -p pi-client)
 	RPI_BIN="$(cd "$ROOT" && cargo metadata --format-version 1 --no-deps --quiet |
 		python3 -c 'import json,sys;print(json.load(sys.stdin)["target_directory"])')/release/rpi"
 fi
