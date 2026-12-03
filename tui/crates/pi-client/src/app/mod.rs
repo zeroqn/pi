@@ -1182,6 +1182,19 @@ impl App {
     }
 
     pub(crate) fn handle_submit(&mut self, mut sub: Submission) -> Vec<Action> {
+        // The palette is the command *name* menu and shuts at the first space, so a built-in whose
+        // arguments are in the box arrives here as a line rather than a row. It runs in the client, with
+        // them, the way its row did. An image in the box keeps the line the host's: a command takes none,
+        // and dropping what the user attached is not this route's to decide.
+        let builtin = if sub.images.is_empty() {
+            self.command_palette.command_line(&sub.text)
+        } else {
+            None
+        };
+        if let Some(cmd) = builtin {
+            self.set_active_chat(MAIN_CHAT);
+            return self.execute_command(cmd);
+        }
         // A completed host command lands in the box under the name the palette lists it by, which carries
         // the client's own scope: the host expands the command line itself, and no scope is part of it.
         if let Some(line) = self.command_palette.host_command_line(&sub.text) {
@@ -1483,20 +1496,75 @@ mod tests {
             "Multi-agent deep research",
         )]));
 
-        for ch in "/skill:deep a".chars() {
+        for ch in "/skill:deep".chars() {
             app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
 
         assert_eq!(
             input_value(&app),
-            "/user:skill:deep-research a",
-            "only the command word moved: the arguments the user typed are still behind it"
+            "/user:skill:deep-research ",
+            "the name the row holds, with the space its arguments start after"
         );
         assert!(app.queue.is_empty(), "nothing went out");
         assert!(
             !app.command_palette.is_active(&app.input_box.buffer),
             "the menu is done, so the next Enter is the composer's"
+        );
+    }
+
+    /// What the menu must not do: come back on the prompt typed behind a completed name. `Tab` wrote
+    /// `/user:skill:deep-research `, the space ends the name menu, and the text after it is the user's.
+    #[tokio::test]
+    async fn typing_behind_a_completion_leaves_the_menu_shut() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.set_commands(Arc::from([CustomCommand::host_command(
+            "skill:deep-research",
+            "Multi-agent deep research",
+        )]));
+
+        for ch in "/skill:deep".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        for ch in " research the diff".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+
+        assert!(
+            !app.command_palette.is_active(&app.input_box.buffer),
+            "the arguments are the user's to type, not another search for the name"
+        );
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.queue.text_messages(),
+            vec!["/skill:deep-research research the diff".to_string()],
+            "the next Enter is the composer's send of what the box shows"
+        );
+    }
+
+    /// A built-in whose arguments are typed reaches the client's own run of it, from the submit: the
+    /// palette shut at the space, so no row is left to run the argument the user typed.
+    #[tokio::test]
+    async fn a_builtins_typed_arguments_run_from_the_submit() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+
+        for ch in "/compact keep the failing test names".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        let actions = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        match actions.as_slice() {
+            [Action::Compact(Some(instructions))] => {
+                assert_eq!(instructions, "keep the failing test names")
+            }
+            _ => panic!("the typed arguments did not reach /compact"),
+        }
+        assert!(
+            app.queue.is_empty(),
+            "a built-in is the client's, not a prompt for the host"
         );
     }
 

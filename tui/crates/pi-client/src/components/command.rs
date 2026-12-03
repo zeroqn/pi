@@ -200,7 +200,6 @@ enum CommandType {
 
 struct CommandItem {
     name: String,
-    max_args: usize,
     command_type: CommandType,
 }
 
@@ -223,7 +222,6 @@ pub struct CommandPalette {
     custom: Arc<[CustomCommand]>,
     nucleo: Nucleo<CommandItem>,
     matcher: Matcher,
-    current_arg_count: usize,
     current_bang: bool,
 }
 
@@ -238,7 +236,6 @@ impl CommandPalette {
             custom: custom_commands,
             nucleo,
             matcher: Matcher::new(Config::DEFAULT),
-            current_arg_count: 0,
             current_bang: false,
         }
     }
@@ -261,13 +258,11 @@ impl CommandPalette {
     fn items(custom_commands: &[CustomCommand]) -> impl Iterator<Item = CommandItem> + '_ {
         let builtins = BUILTIN_COMMANDS.iter().map(|cmd| CommandItem {
             name: cmd.name.to_string(),
-            max_args: cmd.max_args,
             command_type: CommandType::Builtin(cmd),
         });
         let prompt_commands =
             PromptCommand::catalog(custom_commands).map(|(i, command)| CommandItem {
                 name: command.slash_name(),
-                max_args: if command.takes_args() { usize::MAX } else { 0 },
                 command_type: match command {
                     PromptCommand::Custom(_) => CommandType::Custom(i),
                 },
@@ -313,7 +308,7 @@ impl CommandPalette {
                 if let Some(done) = self.completion_owed(input) {
                     return CommandAction::Complete(done);
                 }
-                match self.confirm(input.value()) {
+                match self.confirm() {
                     Some(cmd) => {
                         self.close();
                         CommandAction::Execute(cmd)
@@ -332,16 +327,13 @@ impl CommandPalette {
     /// The completion Enter owes the box instead of running the row under the cursor: a command the
     /// client has to hand arguments to, chosen while the box holds nothing but its name.
     ///
-    /// A built-in keeps its Enter — `/model` opens a picker and `/compact` with no guidance is a whole
-    /// command — and so does a name whose arguments are already typed, which says what to run. What is
-    /// left is a `prompt` template or a host command, whose arguments the host is waiting for: Enter fills
-    /// the name in and leaves the send to the composer's next Enter, which the palette does not answer.
+    /// A built-in keeps its Enter: what no arguments mean is its handler's business, and `/model` opens a
+    /// picker while `/compact` with no guidance is a whole command. What is left is a `prompt` template or
+    /// a host command, whose arguments the host is waiting for: Enter fills the name in and leaves the
+    /// send to the composer's next Enter, which the palette does not answer.
     fn completion_owed(&self, input: &TextBuffer) -> Option<Completion> {
         let item = self.filtered.get(self.selected)?;
-        if !matches!(item.command_type, CommandType::Custom(_))
-            || !self.item_has_args(item)
-            || self.current_arg_count > 0
-        {
+        if !matches!(item.command_type, CommandType::Custom(_)) || !self.item_has_args(item) {
             return None;
         }
         self.completion(input)
@@ -349,36 +341,21 @@ impl CommandPalette {
 
     /// The box with the command word swapped for the row under the cursor, and the caret after the name.
     ///
-    /// Only the word moves. A line the user typed under the command, or text left after it, stays where it
-    /// is; the name takes a space when nothing follows it, so the caret lands where arguments begin.
+    /// Only the word moves, and indentation in front of it stays, because a box with anything behind the
+    /// word has no list to complete from. A name that reads arguments takes the space that starts them, so
+    /// the caret lands where the arguments begin.
     fn completion(&self, input: &TextBuffer) -> Option<Completion> {
         let item = self.filtered.get(self.selected)?;
         let value = input.value();
         let start = value.len() - value.trim_start().len();
-        let end = value[start..]
-            .find(char::is_whitespace)
-            .map_or(value.len(), |at| start + at);
-        let rest = &value[end..];
 
         let mut name = self.item_name(item);
         if self.current_bang {
             name.push('!');
         }
-        // A name that reads arguments and has none behind it takes the space that starts them.
-        let space = if rest.is_empty() && self.item_has_args(item) {
-            " "
-        } else {
-            ""
-        };
-        // Behind a separator the box already has, the caret goes its far side: typing there adds to the
-        // arguments instead of splitting the space or the line from the name.
-        let past = rest
-            .chars()
-            .next()
-            .filter(|c| c.is_whitespace())
-            .map_or(0, char::len_utf8);
-        let text = format!("{}{name}{space}{rest}", &value[..start]);
-        let caret = start + name.len() + space.len() + past;
+        let space = if self.item_has_args(item) { " " } else { "" };
+        let text = format!("{}{name}{space}", &value[..start]);
+        let caret = start + name.len() + space.len();
         Some(Completion { text, caret })
     }
 
@@ -415,15 +392,6 @@ impl CommandPalette {
         !self.filtered.is_empty()
     }
 
-    /// `sync` always leaves a row picked, so a test that wants an Enter the
-    /// palette swallows has to catch up with {input} and take the pick away
-    /// by hand.
-    #[cfg(test)]
-    pub(crate) fn unselect(&mut self, input: &TextBuffer) {
-        self.follow(input);
-        self.selected = self.filtered.len();
-    }
-
     /// The box keeps one buffer for life and its version only climbs, so a
     /// version we have seen means text we already matched.
     fn follow(&mut self, input: &TextBuffer) {
@@ -435,22 +403,26 @@ impl CommandPalette {
     }
 
     fn sync(&mut self, input: &str) {
-        let Some(stripped) = sent_text(input).strip_prefix(COMMAND_PREFIX) else {
-            self.filtered.clear();
-            self.current_arg_count = 0;
-            self.current_bang = false;
+        // Read untrimmed at its end: the space a completion writes behind the name is what ends the
+        // list, and [`sent_text`] would erase it.
+        let Some(stripped) = input.trim_start().strip_prefix(COMMAND_PREFIX) else {
+            self.close();
             return;
         };
+        // The list is the command *name* menu, and a space after the word starts its arguments: a name the
+        // box already has behind a separator is finished, so `/skill:name now` and the `/skill:name ` a
+        // completion wrote leave the menu shut. pi's own provider answers the same way — behind a space it
+        // offers argument completions only, and none of these commands has any. A submitted line carries
+        // the arguments, and [`Self::command_line`] is what reads them.
+        if stripped.contains(char::is_whitespace) {
+            self.close();
+            return;
+        }
 
-        let parts: Vec<&str> = stripped.split_whitespace().collect();
-        let raw_word = parts.first().copied().unwrap_or(stripped);
-        let (cmd_word, bang) = raw_word
+        let (cmd_word, bang) = stripped
             .strip_suffix('!')
-            .map_or((raw_word, false), |word| (word, true));
+            .map_or((stripped, false), |word| (word, true));
         self.current_bang = bang;
-        // Read off the trimmed text, so a space after the last word is no
-        // argument yet and the palette stays on the command Enter would run.
-        self.current_arg_count = parts.len().saturating_sub(1);
 
         self.nucleo.pattern.reparse(
             0,
@@ -475,9 +447,9 @@ impl CommandPalette {
                 self.filtered.insert(0, exact);
                 self.selected = 0;
             }
-            // The command exists but this input ruled it out: too many args, or
-            // a bang it does not read. Its fuzzy neighbors are still here and
-            // Enter would run one, so `/cd a b` would launch `/packupdate`.
+            // The command exists but the bang ruled it out. Its fuzzy neighbors
+            // are still here and Enter would run one, so `/exit!` would launch
+            // `/packupdate`.
             None if self.find_item(&typed).is_some() => self.filtered.clear(),
             None => {}
         }
@@ -506,9 +478,6 @@ impl CommandPalette {
             let cmd_item = &item.data;
             let col = &item.matcher_columns[0];
 
-            if self.current_arg_count > cmd_item.max_args {
-                continue;
-            }
             if self.current_bang
                 && !matches!(cmd_item.command_type, CommandType::Builtin(command) if command.bang)
             {
@@ -539,7 +508,6 @@ impl CommandPalette {
     pub fn close(&mut self) {
         self.filtered.clear();
         self.scroll_offset = 0;
-        self.current_arg_count = 0;
         self.current_bang = false;
     }
 
@@ -599,16 +567,46 @@ impl CommandPalette {
         }
     }
 
-    fn confirm(&self, input: &str) -> Option<ParsedCommand> {
+    /// The row under the cursor as the line Enter runs. The box holds nothing but the name — the list
+    /// shuts at the first space — so this line carries no arguments: [`Self::command_line`] reads those,
+    /// from a line the composer submits.
+    pub fn confirm(&self) -> Option<ParsedCommand> {
         let item = self.filtered.get(self.selected)?;
-        let name = self.item_name(item);
-        let args = sent_text(input)
-            .strip_prefix('/')
-            .and_then(|s| s.split_once(char::is_whitespace))
-            .map(|(_, a)| a.trim())
-            .unwrap_or("");
         Some(ParsedCommand {
-            name,
+            name: self.item_name(item),
+            args: String::new(),
+        })
+    }
+
+    /// A submitted line, read as a command the client runs itself: its first word names a built-in, and
+    /// the words after it are no more than that built-in takes.
+    ///
+    /// The list shuts at the first space, so the arguments a built-in was given never reach the palette.
+    /// They arrive here, on the line Enter sends. A line naming no built-in is not this route's — a
+    /// `prompt` template, a host command and a message all go on to the host — and neither is one with
+    /// more arguments than its command takes, or with a bang that command does not read: those stay lines
+    /// the host reports on.
+    pub fn command_line(&self, raw: &str) -> Option<ParsedCommand> {
+        let text = sent_text(raw).strip_prefix(COMMAND_PREFIX)?;
+        let (word, args) = match text.split_once(char::is_whitespace) {
+            Some((word, rest)) => (word, rest.trim()),
+            None => (text, ""),
+        };
+        let (name, bang) = word
+            .strip_suffix('!')
+            .map_or((word, false), |word| (word, true));
+        let typed = format!("{COMMAND_PREFIX}{name}");
+        let command = BUILTIN_COMMANDS
+            .iter()
+            .find(|command| command.name.eq_ignore_ascii_case(&typed))?;
+        if bang && !command.bang {
+            return None;
+        }
+        if args.split_whitespace().count() > command.max_args {
+            return None;
+        }
+        Some(ParsedCommand {
+            name: command.name.to_string(),
             args: args.to_string(),
         })
     }
@@ -837,7 +835,7 @@ mod tests {
     #[test]
     fn confirm_when_inactive_returns_none() {
         let p = CommandPalette::new(Arc::from([]));
-        assert!(p.confirm("").is_none());
+        assert!(p.confirm().is_none());
     }
 
     #[test]
@@ -848,59 +846,68 @@ mod tests {
         assert_eq!(p.selected, p.filtered.len() - 1);
     }
 
-    #[test]
-    fn sync_filters_on_first_word_only() {
-        let p = synced("/cd ~/foo");
-        assert!(p.is_open());
-        let name = p.item_name(&p.filtered[0]);
-        assert_eq!(name, "/cd");
+    /// The list is the name menu: a space after the word is where the arguments begin, and a name the box
+    /// already holds is finished. pi's own provider answers the same way, offering argument completions
+    /// behind a space rather than the command list again.
+    #[test_case("/cd", true             ; "a_name_with_no_arguments")]
+    #[test_case(" /cd", true            ; "a_name_after_a_space")]
+    #[test_case("/reload!", true        ; "a_name_with_a_bang")]
+    #[test_case("/cd ", false           ; "a_space_after_the_name")]
+    #[test_case("/cd ~/foo", false      ; "arguments_on_the_name")]
+    #[test_case("/cd  ~/foo", false     ; "a_double_space_and_arguments")]
+    #[test_case("/help me", false       ; "an_argument_a_zero_arg_name_does_not_read")]
+    #[test_case("/compact keep the failing test names", false ; "guidance_behind_the_name")]
+    #[test_case("/user:fix now", false  ; "a_host_command_with_an_argument")]
+    #[test_case("/project:review some args", false ; "a_template_with_arguments")]
+    fn the_list_shuts_at_the_first_space(input: &str, expect_active: bool) {
+        let p = synced_with_custom(input, sample_custom());
+        assert_eq!(p.is_open(), expect_active, "{input}");
     }
 
-    #[test_case("/help ", true      ; "zero_arg_help_with_space")]
-    #[test_case(" /help", true      ; "zero_arg_help_after_a_space")]
-    #[test_case("/help me", false   ; "zero_arg_help_with_an_arg")]
-    #[test_case("/compact ", true   ; "compact_stays_active_with_space")]
-    #[test_case("/cd ", true        ; "one_arg_cmd_with_space")]
-    #[test_case("/cd ~/foo", true   ; "one_arg_cmd_mid_arg")]
-    #[test_case("/cd  ~/foo", true  ; "one_arg_cmd_double_space")]
-    #[test_case("/cd ~/foo ", true  ; "one_arg_cmd_second_space")]
-    #[test_case("/cd ~/foo bar", false ; "one_arg_cmd_two_args")]
-    #[test_case("/compact keep the failing test names", true ; "many_args_stays_active")]
-    fn sync_respects_nargs(input: &str, expect_active: bool) {
-        let p = synced(input);
-        assert_eq!(p.is_open(), expect_active);
-    }
-
-    #[test]
-    fn custom_command_with_args_stays_active() {
-        let p = synced_with_custom("/project:review some args", sample_custom());
-        assert!(p.is_open());
-    }
-
-    #[test]
-    fn custom_command_without_args_hides_on_an_arg() {
-        let p = synced_with_custom("/user:fix now", sample_custom());
-        assert!(!p.is_open());
-    }
-
-    #[test_case("/cd", "/cd", ""              ; "no_args")]
-    #[test_case("/cd ~/foo", "/cd", "~/foo"   ; "with_args")]
-    #[test_case("/CD ~/foo", "/cd", "~/foo"   ; "case_insensitive")]
-    #[test_case("/compact ", "/compact", ""   ; "whitespace_only_args_are_empty")]
-    #[test_case("/cmp", "/compact", ""    ; "fuzzy-match-1")]
-    #[test_case("/cpt", "/compact", ""    ; "fuzzy-match-2")]
-    #[test_case("/compact keep the failing test names", "/compact", "keep the failing test names" ; "multi_word_args")]
-    fn confirm_parses_args(input: &str, expected_name: &str, expected_args: &str) {
+    #[test_case("/cd", "/cd"             ; "no_args")]
+    #[test_case("/CD", "/cd"             ; "case_insensitive")]
+    #[test_case("/cmp", "/compact"       ; "fuzzy-match-1")]
+    #[test_case("/cpt", "/compact"       ; "fuzzy-match-2")]
+    fn confirm_runs_the_row_under_the_cursor(input: &str, expected_name: &str) {
         let mut p = CommandPalette::new(Arc::from([]));
         p.sync(input);
-        let cmd = p.confirm(input).unwrap();
+        let cmd = p.confirm().unwrap();
         assert_eq!(cmd.name, expected_name);
-        assert_eq!(cmd.args, expected_args);
+        assert_eq!(cmd.args, "");
+    }
+
+    /// The arguments a built-in takes, read off a submitted line: the list shut at the space, so this is
+    /// where `/compact keep the failing test names` becomes the command `/compact` runs with.
+    #[test_case("/cd", "/cd", ""                         ; "no_args")]
+    #[test_case("/cd ~/foo", "/cd", "~/foo"              ; "with_args")]
+    #[test_case("/CD ~/foo", "/cd", "~/foo"              ; "case_insensitive")]
+    #[test_case("/compact ", "/compact", ""              ; "whitespace_only_args_are_empty")]
+    #[test_case("/compact keep the failing test names", "/compact", "keep the failing test names" ; "multi_word_args")]
+    #[test_case("/packupdate! ++lockfile demo", "/packupdate", "++lockfile demo" ; "a_bang_is_not_the_name_nor_the_args")]
+    fn command_line_reads_the_arguments_a_builtin_takes(input: &str, name: &str, args: &str) {
+        let palette = CommandPalette::new(Arc::from([]));
+        let cmd = palette.command_line(input).unwrap();
+        assert_eq!(cmd.name, name);
+        assert_eq!(cmd.args, args);
+    }
+
+    /// A name the client does not own, a fuzzy neighbor of one it does, an argument count a command does
+    /// not take, and a bang it does not read: all of them stay lines the host reports on.
+    #[test_case("exit" ; "not_a_command_line")]
+    #[test_case("/user:fix" ; "a_host_command")]
+    #[test_case("/project:review some args" ; "a_template")]
+    #[test_case("/cmp" ; "a_fuzzy_neighbor")]
+    #[test_case("/help me" ; "more_args_than_help_takes")]
+    #[test_case("/cd one two" ; "more_args_than_cd_takes")]
+    #[test_case("/exit!" ; "a_bang_exit_does_not_read")]
+    fn command_line_leaves_the_rest_to_the_host(input: &str) {
+        let palette = CommandPalette::new(Arc::from([]));
+        assert!(palette.command_line(input).is_none(), "{input}");
     }
 
     /// Choosing a command that reads arguments completes it instead of running it: the box holds
-    /// `/name ` with the caret after the space, and the user types them. A second Enter — the box now ends
-    /// in a space, which is the user saying "nothing more" — runs it.
+    /// `/name ` with the caret after the space, and the user types them. The space also ends the list,
+    /// so the send is the composer's next Enter and the app settles the palette with the box it wrote.
     #[test]
     fn enter_on_a_custom_command_that_reads_arguments_completes_it() {
         let mut palette = synced_with_custom("/project:review", sample_custom());
@@ -919,62 +926,20 @@ mod tests {
             _ => panic!("a command with arguments must not run on a bare name"),
         }
 
-        // `Tab` leaves the name and that space in the box, and the user never typed either: Enter holds
-        // them again rather than treating the space as "nothing more to say" and sending the command.
         buffer.set_value("/project:review ");
-        match palette.handle_key(key(KeyCode::Enter), &buffer) {
-            CommandAction::Complete(done) => assert_eq!(done.text, "/project:review "),
-            _ => panic!("the name `Tab` completed is not the user saying it is done"),
-        }
-
-        // The app settles the palette with the box it just wrote, which is what leaves the next Enter to
-        // the input: the box holds the command, and the send is the user's.
         palette.settle(&buffer);
-        assert!(!palette.is_active(&buffer), "the palette stays shut until the text changes");
+        assert!(!palette.is_active(&buffer), "a completion is the list's last word");
     }
 
-    /// The other half: once the arguments are in the box, Enter runs them rather than completing again —
-    /// a rule that only looked at "is there a space" would wipe what the user typed.
-    #[test]
-    fn enter_runs_a_custom_command_whose_arguments_are_typed() {
-        let mut palette = synced_with_custom("/project:review src/main.rs", sample_custom());
-        let buffer = TextBuffer::new("/project:review src/main.rs".into());
-        assert_eq!(palette.item_name(&palette.filtered[0]), "/project:review");
-        match palette.handle_key(key(KeyCode::Enter), &buffer) {
-            CommandAction::Execute(cmd) => {
-                assert_eq!(cmd.name, "/project:review");
-                assert_eq!(cmd.args, "src/main.rs");
-            }
-            _ => panic!("typed arguments are what Enter runs"),
-        }
-    }
-
-    /// Only the command word moves. Text the user typed behind it — arguments already in the box, a line
-    /// under the command — stays where it is, because `Tab` completing a name is no reason to lose it.
+    /// Only the command word moves, and the indentation in front of it stays: the list shuts at the first
+    /// space, so a box `Tab` completes holds nothing behind the word.
     #[test_case("/proj" => "/project:review " ; "name_only_gets_a_space")]
-    #[test_case("/proj a b" => "/project:review a b" ; "arguments_stay_behind_it")]
-    #[test_case("/proj\nsecond line" => "/project:review\nsecond line" ; "a_line_under_it_stays")]
     #[test_case("  /proj" => "  /project:review " ; "indentation_stays")]
-    fn tab_completes_the_word_and_keeps_the_rest(input: &str) -> String {
+    fn tab_completes_the_word_and_keeps_its_indentation(input: &str) -> String {
         let mut palette = synced_with_custom(input, sample_custom());
         let buffer = TextBuffer::new(input.into());
         match palette.handle_key(key(KeyCode::Tab), &buffer) {
             CommandAction::Complete(done) => done.text,
-            _ => panic!("Tab completes the row under the cursor"),
-        }
-    }
-
-    /// The caret lands after the name, so the arguments already in the box are typed after it.
-    #[test]
-    fn the_caret_sits_where_the_arguments_begin() {
-        let mut palette = synced_with_custom("/proj a b", sample_custom());
-        let buffer = TextBuffer::new("/proj a b".into());
-        match palette.handle_key(key(KeyCode::Tab), &buffer) {
-            CommandAction::Complete(done) => {
-                assert_eq!(done.text, "/project:review a b");
-                assert_eq!(&done.text[..done.caret], "/project:review ");
-                assert_eq!(&done.text[done.caret..], "a b");
-            }
             _ => panic!("Tab completes the row under the cursor"),
         }
     }
@@ -1032,9 +997,9 @@ mod tests {
         let mut p = CommandPalette::new(custom);
         p.sync("/project:review");
         assert!(p.is_open());
-        let cmd = p.confirm("/project:review some-file.rs").unwrap();
+        let cmd = p.confirm().unwrap();
         assert_eq!(cmd.name, "/project:review");
-        assert_eq!(cmd.args, "some-file.rs");
+        assert_eq!(cmd.args, "");
     }
 
     #[test]
@@ -1087,21 +1052,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_bang_is_not_part_of_the_command_name_or_its_arguments() {
-        let input = "/packupdate! ++lockfile demo";
-        let command = synced(input).confirm(input).unwrap();
-        assert_eq!(command.name, "/packupdate");
-        assert_eq!(command.args, "++lockfile demo");
-    }
-
-    /// A full name the input rules out empties the palette instead of leaving
-    /// its fuzzy neighbors, which Enter would then run.
-    #[test_case("/packdel! demo", true ; "bang_on_a_command_that_reads_one")]
+    /// A full name the bang rules out empties the palette instead of leaving its fuzzy neighbors, which
+    /// Enter would then run.
     #[test_case("/reload!", true        ; "bang_on_reload")]
-    #[test_case("/exit!", false        ; "bang_on_a_command_that_ignores_it")]
-    #[test_case("/cd one two", false   ; "more_args_than_the_command_takes")]
-    fn bang_and_arg_count_decide_what_the_palette_offers(input: &str, active: bool) {
+    #[test_case("/packdel!", true       ; "bang_on_a_command_that_reads_one")]
+    #[test_case("/exit!", false         ; "bang_on_a_command_that_ignores_it")]
+    fn a_bang_decides_what_the_palette_offers(input: &str, active: bool) {
         assert_eq!(synced(input).is_open(), active);
     }
 
@@ -1119,6 +1075,9 @@ mod tests {
 
         input.set_value("hello");
         assert!(!p.is_active(&input));
+
+        input.set_value("/help ");
+        assert!(!p.is_active(&input), "a space ends the name menu");
     }
 
     fn many_custom(n: usize) -> Arc<[CustomCommand]> {
