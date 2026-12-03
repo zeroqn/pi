@@ -52551,7 +52551,8 @@ function maybeFireHistorian(args) {
     cacheNamespace: `pi:${sessionId}`,
     emergencyTailScale,
     recovery: historianStateSnapshot.needsEmergencyRecovery,
-    liftLivePromptFloor
+    liftLivePromptFloor,
+    taggerFloor: args.taggerFloor
   }));
   const resolveRunnablePiBoundarySnapshot = (stale) => {
     const liftLivePromptFloor = stale?.liftLivePromptFloor === true;
