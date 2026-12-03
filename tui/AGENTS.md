@@ -12,7 +12,7 @@ fact is the bug this tree keeps producing — the screen ends where a stale copy
 | fact | authority | copy |
 |---|---|---|
 | which turns exist, in order, and what the model continues from | pi's session file | the tab's `StoredSession` |
-| the input draft, the queue, plan mode and its path, thinking intent, per-model cost rows, subagent tabs | the client's log (`SessionMeta`) | none |
+| the input draft, the queue, thinking intent, per-model cost rows, subagent tabs | the client's log (`SessionMeta`) | none |
 | the session's name | the client, pushed with `set_session_name` | pi's `session_info` entry |
 
 **The decider writes.** A copy may read, may be wrong, and loses every disagreement. A change that makes

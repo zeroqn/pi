@@ -111,7 +111,6 @@ strikethrough      = { fg = "comment", modifiers = ["crossed_out"] }
 code_block         = { fg = "foreground" }
 horizontal_rule    = { fg = "selection" }
 table_border       = { fg = "comment" }
-plan_rule          = { fg = "purple", modifiers = ["bold"] }
 diff_old           = { bg = "#332028" }
 diff_new           = { bg = "#1e3028" }
 diff_old_emphasis  = { bg = "#4a2b34" }
@@ -143,7 +142,6 @@ status_dim         = { fg = "comment_lighter" }
 error              = { fg = "red" }
 keybind_desc       = { fg = "foreground" }
 queue              = { fg = "purple" }
-plan_path          = { fg = "orange", modifiers = ["bold"] }
 status_notice      = { fg = "orange" }
 status_retry_error = { fg = "red" }
 status_retry_info  = { fg = "comment" }

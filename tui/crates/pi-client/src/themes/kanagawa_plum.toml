@@ -121,7 +121,6 @@ tool_dim           = { fg = "comment" }
 error              = { fg = "red" }
 status_dim         = { fg = "comment" }
 strikethrough      = { fg = "comment", modifiers = ["crossed_out"] }
-plan_rule          = { fg = "pink", modifiers = ["bold"] }
 diff_old           = { bg = "#2b1922" }
 diff_new           = { bg = "#22271e" }
 diff_old_emphasis  = { bg = "#3e232c" }
@@ -146,7 +145,6 @@ todo_cancelled     = { fg = "red", modifiers = ["crossed_out"] }
 input_border       = { fg = "comment" }
 keybind_desc       = { fg = "foreground" }
 queue              = { fg = "purple" }
-plan_path          = { fg = "orange", modifiers = ["bold"] }
 status_notice      = { fg = "orange" }
 status_retry_error = { fg = "red" }
 status_retry_info  = { fg = "comment" }

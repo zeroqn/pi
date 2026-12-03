@@ -18,8 +18,7 @@ use super::{
     NoticeDetail, ToolRole, ToolStatus, code_view::SectionFlags,
 };
 use crate::animation::spinner_str;
-use crate::components::keybindings::key;
-use crate::markdown::{hr_line, plain_lines, text_to_lines, truncate_output};
+use crate::markdown::{plain_lines, text_to_lines, truncate_output};
 use crate::render_worker::RenderWorker;
 use crate::selection::{DocPos, RowPos, Selection};
 use crate::splash::{ColorTransition, Splash};
@@ -1190,21 +1189,12 @@ fn message_style(role: &DisplayRole) -> RoleStyle {
     }
 }
 
-/// A plan message draws its own rule and path instead of the role label.
-fn message_label(msg: &DisplayMessage, style: &RoleStyle) -> &'static str {
-    if msg.plan_path.is_some() {
-        ""
-    } else {
-        style.label
-    }
-}
-
 /// Starts with the label the reader sees, so a query for "you>" or
 /// "thinking>" lands on it too. Collapsed thinking draws its header from the
 /// same label, so it needs no case of its own.
 fn message_search_text(msg: &DisplayMessage) -> String {
     let style = message_style(&msg.role);
-    format!("{}{}", message_label(msg, &style), msg.text)
+    format!("{}{}", style.label, msg.text)
 }
 
 struct MessageView {
@@ -1238,7 +1228,7 @@ fn message_view(msg: &DisplayMessage, mode: ThinkingLines, width: u16) -> Messag
             collapsed: true,
         };
     }
-    let mut lines = build_message_lines(msg, &style, body, width);
+    let mut lines = build_message_lines(msg, &style, body);
     if matches!(msg.role, DisplayRole::Notice)
         && let Some(detail) = &msg.detail
     {
@@ -1288,23 +1278,22 @@ fn notice_detail_lines(detail: &NoticeDetail, width: u16) -> impl Iterator<Item 
     })
 }
 
-/// Builds ratatui lines for a non-Tool message shown in full at the given
+/// Builds ratatui lines for a non-Tool message shown in full at the body
 /// width. Shared by `rebuild_line_cache` (new messages) and
 /// `reflow_text_segment` (stale-on-resize messages) so both paths produce
-/// identical segments. Plan rules span the full `width`, prose the `body`.
+/// identical segments.
 fn build_message_lines(
     msg: &DisplayMessage,
     style: &RoleStyle,
     body: u16,
-    width: u16,
 ) -> Vec<Line<'static>> {
-    let prefix = message_label(msg, style);
+    let prefix = style.label;
     let text = if !msg.images.is_empty() && msg.text == IMAGE_PLACEHOLDER {
         ""
     } else {
         &msg.text
     };
-    let mut lines = if style.use_markdown {
+    let lines = if style.use_markdown {
         text_to_lines(
             text,
             prefix,
@@ -1316,28 +1305,5 @@ fn build_message_lines(
     } else {
         plain_lines(text, prefix, style.text_style, style.label_style())
     };
-    if let Some(pp) = &msg.plan_path {
-        if !msg.text.is_empty() {
-            let rule = hr_line(width, theme::current().plan_rule);
-            lines.insert(0, rule.clone());
-            lines.push(rule);
-        } else {
-            lines.clear();
-        }
-        if !msg.text.is_empty() {
-            lines.push(Line::from(""));
-        }
-        lines.push(Line::from(Span::styled(
-            pp.to_owned(),
-            theme::current().plan_path,
-        )));
-        lines.push(Line::from(Span::styled(
-            format!(
-                "{} to open in editor ($VISUAL / $EDITOR)",
-                key::OPEN_EDITOR.label
-            ),
-            theme::current().tool_dim,
-        )));
-    }
     lines
 }

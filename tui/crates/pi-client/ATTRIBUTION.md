@@ -58,9 +58,10 @@ Deleted, not stubbed: each one is welded to a maki subsystem pi has no counterpa
 | `components/plan_form.rs` | 759 | Luau plan mode — a plan form has no pi dialect behind it |
 | `text_buffer/syntax.rs` | 322 | tree-sitter via maki-lua — the plugin language is not carried |
 
-The rest of the crate's declared cuts — maki's `fast`/`workflow`/plan-mode toggles and `AgentInput.prompt`
+The rest of the crate's declared cuts — maki's `fast`/`workflow` toggles and `AgentInput.prompt`
 (an MCP prompt reference) — land with ticket 06 (furniture-scope), because they are fields of the app layer
-rather than files.
+rather than files. Plan mode itself was cut at the same time: the `[PLAN]`/`[BUILD]` badge and its session
+fields are gone, and `Tab` now sends `pi-readonly-mode`'s `/readonly` command instead.
 
 ## Per-file origin
 

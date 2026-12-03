@@ -128,7 +128,6 @@ todo_in_progress   = { fg = "yellow" }
 todo_pending       = { fg = "comment" }
 todo_cancelled     = { fg = "red", modifiers = ["crossed_out"] }
 table_border       = { fg = "comment" }
-plan_rule          = { fg = "purple", modifiers = ["bold"] }
 item_selected      = { fg = "background", bg = "blue" }
 item               = { fg = "blue" }
 item_desc          = { fg = "comment" }
@@ -141,7 +140,6 @@ keybind_key        = { fg = "cyan", modifiers = ["bold"] }
 keybind_desc       = { fg = "foreground" }
 keybind_section    = { fg = "blue", modifiers = ["bold"] }
 queue              = { fg = "purple" }
-plan_path          = { fg = "orange", modifiers = ["bold"] }
 status_notice      = { fg = "yellow" }
 status_retry_error = { fg = "red" }
 status_retry_info  = { fg = "comment" }

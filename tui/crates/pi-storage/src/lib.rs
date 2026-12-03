@@ -7,8 +7,8 @@
 //! wrote itself — plus pi's own store, which [`pi_sessions`] reads for the rows a
 //! `pi` process wrote. Session paths, the single-writer claim on one, the meta
 //! record every session carries, the per-project input history, the last model
-//! and theme, the trusted-folder vocabulary and the plans directory are all the
-//! client's own storage layer, and every one of them has a caller.
+//! and theme, and the trusted-folder vocabulary make up the client's own storage
+//! layer, and every one of them has a caller.
 //!
 //! What is deliberately absent, because maki's agent runtime is: the auth store,
 //! the frame/plugin-side session data, the intern table, stdin plumbing and the
@@ -21,7 +21,6 @@ pub mod log;
 pub mod model;
 pub mod paths;
 pub mod pi_sessions;
-pub mod plans;
 pub mod sessions;
 pub mod theme;
 pub mod trusted_folders;

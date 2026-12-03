@@ -585,7 +585,6 @@ pub fn history_to_display(
                                 tool_output,
                                 live_output: None,
                                 annotation,
-                                plan_path: None,
                                 timestamp: None,
                                 turn_usage: None,
                                 truncated_lines,

@@ -38,7 +38,7 @@ const TIPS: &[Tip] = &[
         key::EDIT_INPUT.label,
         "to write your prompt in $EDITOR",
     ),
-    ("Tab", "to toggle plan mode"),
+    ("Tab", "to toggle read-only mode"),
     ("Esc Esc", "to rewind to an earlier prompt"),
     ("!cmd", "to run a shell command and share its output"),
     (

@@ -634,7 +634,6 @@ pub struct Theme {
     pub heading: Style,
     pub list_marker: Style,
     pub horizontal_rule: Style,
-    pub plan_rule: Style,
     pub table_border: Style,
     pub diff_old: Style,
     pub diff_new: Style,
@@ -664,9 +663,8 @@ pub struct Theme {
     pub keybind_desc: Style,
     pub keybind_section: Style,
     pub mode_build: Color,
-    pub mode_plan: Color,
+    pub mode_read_only: Color,
     pub mode_bash: Color,
-    pub plan_path: Style,
     pub status_notice: Style,
     pub status_retry_error: Style,
     pub status_retry_info: Style,
@@ -1093,7 +1091,6 @@ impl Theme {
                 Modifier::empty(),
             ),
             horizontal_rule: style("horizontal_rule"),
-            plan_rule: style("plan_rule"),
             table_border: style("table_border"),
             diff_old: style("diff_old"),
             diff_new: style("diff_new"),
@@ -1148,9 +1145,8 @@ impl Theme {
             keybind_desc: style("keybind_desc"),
             keybind_section: style("keybind_section"),
             mode_build: derived_color("mode_build", &["keyword.storage.type", "keyword"]),
-            mode_plan: derived_color("mode_plan", &["keyword", "keyword.storage.type"]),
+            mode_read_only: derived_color("mode_read_only", &["keyword", "keyword.storage.type"]),
             mode_bash: derived_color("mode_bash", &["function.builtin", "function"]),
-            plan_path: style("plan_path"),
             status_notice: style("status_notice"),
             status_retry_error: style("status_retry_error"),
             status_retry_info: style("status_retry_info"),
@@ -1274,7 +1270,7 @@ mod tests {
     fn dracula_derivations() {
         let t = dracula();
         assert_eq!(t.mode_build, Color::Rgb(0x8b, 0xe9, 0xfd));
-        assert_eq!(t.mode_plan, Color::Rgb(0xff, 0x79, 0xc6));
+        assert_eq!(t.mode_read_only, Color::Rgb(0xff, 0x79, 0xc6));
         assert_eq!(t.heading.fg, Some(Color::Rgb(0x8b, 0xe9, 0xfd)));
         assert!(t.heading.add_modifier.contains(Modifier::BOLD));
         assert_eq!(t.inline_code.fg, Some(Color::Rgb(0x50, 0xfa, 0x7b)));
@@ -1541,7 +1537,7 @@ background = "#282a36"
 "##;
         let theme = Theme::from_toml(toml).unwrap();
         assert_eq!(theme.mode_build, Color::Rgb(0x8b, 0xe9, 0xfd));
-        assert_eq!(theme.mode_plan, Color::Rgb(0xff, 0x79, 0xc6));
+        assert_eq!(theme.mode_read_only, Color::Rgb(0xff, 0x79, 0xc6));
         assert_eq!(theme.heading.fg, Some(Color::Rgb(0x8b, 0xe9, 0xfd)));
         assert!(theme.heading.add_modifier.contains(Modifier::BOLD));
         assert_eq!(theme.inline_code.fg, Some(Color::Rgb(0x50, 0xfa, 0x7b)));

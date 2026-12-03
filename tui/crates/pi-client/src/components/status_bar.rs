@@ -199,6 +199,12 @@ impl StatusBar {
         self.statuses.clear();
     }
 
+    /// Whether an extension holds this key right now. The footer badge reads the read-only mode this way,
+    /// so the badge and the guard the extension actually applies cannot disagree.
+    pub fn has_status(&self, key: &str) -> bool {
+        self.statuses.contains_key(key)
+    }
+
     /// How many rows the statuses take at {width}, so the caller sizes the area they are drawn in.
     pub fn status_height(&self, width: u16) -> u16 {
         self.status_rows(width).len() as u16
@@ -281,7 +287,9 @@ impl StatusBar {
             ));
         }
 
-        left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
+        if !ctx.mode_label.is_empty() {
+            left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
+        }
 
         if let Some(name) = ctx.chat_name {
             left_spans.push(Span::styled(

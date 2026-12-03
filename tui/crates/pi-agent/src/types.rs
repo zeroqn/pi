@@ -207,8 +207,8 @@ pub struct ToolDoneEvent {
     pub output: Arc<ToolOutput>,
     pub is_error: bool,
     pub annotation: Option<String>,
-    /// The file the call wrote, from its arguments (`args.path` on `write`/`edit`), which is how a plan
-    /// write is recognised. pi's `details` does not carry it.
+    /// The file the call wrote, from its arguments (`args.path` on `write`/`edit`). pi's `details` does
+    /// not carry it.
     pub written_path: Option<String>,
     /// Wall-clock length of the call, from `tool_execution_end`'s `durationMs`.
     pub duration_ms: u64,
@@ -238,12 +238,6 @@ impl ToolDoneEvent {
 
     pub fn ran_for(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.duration_ms)
-    }
-
-    /// Whether this call wrote `path`, error-free.
-    pub fn wrote_to(&self, path: &std::path::Path) -> bool {
-        self.written_path()
-            .is_some_and(|written| std::path::Path::new(written) == path)
     }
 
     pub fn written_path(&self) -> Option<&str> {

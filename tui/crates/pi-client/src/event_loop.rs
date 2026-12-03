@@ -982,9 +982,8 @@ impl<'t> EventLoop<'t> {
                 rt.app.tick_background();
             }
         }
-        // A plan form row outlives the key press that picked it: its handler
-        // runs on the Lua thread, and the built-in outcome the row kept
-        // follows only once that answers.
+        // A built-in's own follow-up lands here: a key or a palette row queues
+        // the action, and the next frame dispatches it.
         for i in 0..self.sessions.len() {
             let actions = std::mem::take(&mut self.sessions[i].app.pending_actions);
             self.dispatch(i, actions);
@@ -1558,6 +1557,17 @@ impl<'t> EventLoop<'t> {
             Action::Compact(instructions) => {
                 self.send_command(idx, Command::Compact { instructions });
             }
+            // The read-only switch is the host's `/readonly` extension command. It goes straight to the
+            // driver, not through the queue: pi runs an extension command before a turn starts and answers
+            // `handled`, so no queue event would ever take the entry back out.
+            Action::ToggleReadOnly => self.send_command(
+                idx,
+                Command::Prompt {
+                    text: crate::app::readonly::READ_ONLY_COMMAND.to_string(),
+                    images: Vec::new(),
+                    delivery: Delivery::Start,
+                },
+            ),
             Action::ShellCommand {
                 id,
                 command,
@@ -1576,9 +1586,6 @@ impl<'t> EventLoop<'t> {
                     cancel,
                     rt.app.ui_config.shell.clone(),
                 );
-            }
-            Action::OpenEditor(path) => {
-                self.open_editor(idx, &path);
             }
             Action::OpenUrl(url) => {
                 spawn_blocking(move || {
@@ -1607,19 +1614,6 @@ impl<'t> EventLoop<'t> {
                 self.focus.on_resume();
             }
             Action::ManualExit => self.sessions[idx].notifications.on_manual_exit(),
-        }
-    }
-
-    /// Hands a file to the user's editor and takes the terminal back afterwards. Only the plan goes here:
-    /// every other edit is the host's `edit` tool.
-    fn open_editor(&mut self, idx: usize, path: &std::path::Path) {
-        let result = {
-            let _pause = self.input.pause();
-            terminal::open_in_editor(path, self.terminal)
-        };
-        self.focus.on_resume();
-        if let Err(e) = result {
-            self.sessions[idx].app.flash(e);
         }
     }
 

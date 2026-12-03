@@ -1,14 +1,10 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pi_providers::{Model, ModelTier, ThinkingConfig, TokenUsage};
-use pi_storage::StateDir;
-use pi_storage::sessions::{SessionClaim, StoredMode};
+use pi_storage::sessions::SessionClaim;
 
 use crate::{AppSession, OpenSession};
-
-use super::mode::{Mode, PlanState};
 
 pub(crate) struct SessionState {
     /// Shared with the writer thread, so a checkpoint is just a refcount bump.
@@ -34,9 +30,6 @@ pub(crate) struct SessionState {
     /// until such a turn lands.
     pub subsidised_list_cost: Option<f64>,
     pub context_size: u32,
-    pub mode: Mode,
-    pub plan: PlanState,
-    pub warnings: Vec<String>,
     pub thinking: ThinkingConfig,
     pub pending_thinking: Option<ThinkingConfig>,
     pub workflow: bool,
@@ -48,8 +41,6 @@ pub(crate) struct SessionState {
     /// file pi has not created, and for one written before the field existed.
     pub host_session: Option<String>,
 }
-
-const PLAN_FILE_MISSING_WARNING: &str = "Plan file was deleted \u{2014} started a new plan";
 
 /// The badge and the request both read the same gate, so neither can
 /// advertise a level this model lacks. `pending` is what the user asked for
@@ -70,36 +61,10 @@ impl SessionState {
     /// again here is exactly how the app and the agent used to drift apart, so
     /// this adopts what it is handed and stays the only writer of
     /// `session.model`. Drawn, sent and stored then agree for free.
-    pub fn from_session(open: OpenSession, model: &Model, storage: &StateDir) -> Self {
+    pub fn from_session(open: OpenSession, model: &Model) -> Self {
         let OpenSession { mut session, claim } = open;
         session.set_model(model.spec());
         let model = model.clone();
-
-        let mode = match session.meta.mode {
-            Some(StoredMode::Plan) => Mode::Plan,
-            _ => Mode::Build,
-        };
-
-        let mut warnings = Vec::new();
-
-        let mut plan = match &session.meta.plan_path {
-            Some(p) if Path::new(p).exists() => {
-                if session.meta.plan_written {
-                    PlanState::Ready(PathBuf::from(p))
-                } else {
-                    PlanState::Drafting(PathBuf::from(p))
-                }
-            }
-            Some(_) => {
-                warnings.push(PLAN_FILE_MISSING_WARNING.into());
-                PlanState::None
-            }
-            None => PlanState::None,
-        };
-
-        if mode == Mode::Plan {
-            plan.allocate_path(storage);
-        }
 
         // Saved model may differ from the live one (updated, removed, etc), so
         // reconcile before anyone reads the toggles or prices history with them.
@@ -142,9 +107,6 @@ impl SessionState {
             cost,
             subsidised_list_cost,
             context_size,
-            mode,
-            plan,
-            warnings,
             host_session,
         }
     }
@@ -164,20 +126,12 @@ impl SessionState {
     }
 }
 
-impl From<Mode> for StoredMode {
-    fn from(mode: Mode) -> Self {
-        match mode {
-            Mode::Build => StoredMode::Build,
-            Mode::Plan => StoredMode::Plan,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::components::test_model;
     use pi_providers::ThinkingSupport;
+    use pi_storage::StateDir;
     use pi_storage::sessions::{Effort, SessionClaim, SessionError, SessionLog, StoredThinking};
     use test_case::test_case;
 
@@ -199,14 +153,7 @@ mod tests {
     fn resumed(session: AppSession, model: &Model) -> SessionState {
         let tmp = tempfile::tempdir().unwrap();
         let storage = StateDir::from_path(tmp.path().to_path_buf());
-        SessionState::from_session(OpenSession::claimed(session, &storage), model, &storage)
-    }
-
-    fn make_plan_session(mode: Option<StoredMode>, plan_path: Option<String>) -> AppSession {
-        let mut session = AppSession::new("test-model", "/tmp");
-        session.meta.mode = mode;
-        session.meta.plan_path = plan_path;
-        session
+        SessionState::from_session(OpenSession::claimed(session, &storage), model)
     }
 
     /// A resumed session opens on the bill its rows recorded, not on its counters re-priced with whatever
@@ -261,86 +208,18 @@ mod tests {
     }
 
     #[test]
-    fn plan_mode_without_path_allocates_path() {
-        let tmp = tempfile::tempdir().unwrap();
-        let storage = StateDir::from_path(tmp.path().to_path_buf());
-        let session = make_plan_session(Some(StoredMode::Plan), None);
-        let state = SessionState::from_session(
-            OpenSession::claimed(session, &storage),
-            &test_model(),
-            &storage,
-        );
-        assert_eq!(state.mode, Mode::Plan);
-        assert!(state.plan.path().is_some(), "plan path should be allocated");
-    }
-
-    #[test]
-    fn plan_mode_with_missing_file_allocates_new_path_and_warns() {
-        let tmp = tempfile::tempdir().unwrap();
-        let storage = StateDir::from_path(tmp.path().to_path_buf());
-        let session =
-            make_plan_session(Some(StoredMode::Plan), Some("/nonexistent/plan.md".into()));
-        let state = SessionState::from_session(
-            OpenSession::claimed(session, &storage),
-            &test_model(),
-            &storage,
-        );
-        assert_eq!(state.mode, Mode::Plan);
-        let path = state.plan.path().expect("plan path should be allocated");
-        assert_ne!(path, Path::new("/nonexistent/plan.md"));
-        assert_eq!(state.warnings.len(), 1);
-        assert_eq!(state.warnings[0], PLAN_FILE_MISSING_WARNING);
-    }
-
-    #[test]
-    fn plan_mode_with_existing_file_preserves_path() {
-        let tmp = tempfile::tempdir().unwrap();
-        let storage = StateDir::from_path(tmp.path().to_path_buf());
-        let plan_file = tmp.path().join("existing-plan.md");
-        std::fs::write(&plan_file, "# Plan").unwrap();
-        let session = make_plan_session(
-            Some(StoredMode::Plan),
-            Some(plan_file.to_string_lossy().into_owned()),
-        );
-        let state = SessionState::from_session(
-            OpenSession::claimed(session, &storage),
-            &test_model(),
-            &storage,
-        );
-        assert_eq!(state.mode, Mode::Plan);
-        assert_eq!(state.plan.path(), Some(plan_file.as_path()));
-    }
-
-    #[test]
     fn from_session_adopts_the_model_it_is_given() {
         let tmp = tempfile::tempdir().unwrap();
         let storage = StateDir::from_path(tmp.path().to_path_buf());
         let resolved = test_model();
-        let mut session = make_plan_session(Some(StoredMode::Build), None);
+        let mut session = AppSession::new("test-model", "/tmp");
         session.model = "openai/gpt-5".into();
 
-        let state = SessionState::from_session(
-            OpenSession::claimed(session, &storage),
-            &resolved,
-            &storage,
-        );
+        let state =
+            SessionState::from_session(OpenSession::claimed(session, &storage), &resolved);
 
         assert_eq!(state.model.spec(), resolved.spec());
         assert_eq!(state.session.model, resolved.spec());
-    }
-
-    #[test]
-    fn build_mode_does_not_allocate_path() {
-        let tmp = tempfile::tempdir().unwrap();
-        let storage = StateDir::from_path(tmp.path().to_path_buf());
-        let session = make_plan_session(Some(StoredMode::Build), None);
-        let state = SessionState::from_session(
-            OpenSession::claimed(session, &storage),
-            &test_model(),
-            &storage,
-        );
-        assert_eq!(state.mode, Mode::Build);
-        assert!(state.plan.path().is_none());
     }
 
     /// pi's wire says only whether a model reasons, so a pick of one that does not silences the level
@@ -413,7 +292,6 @@ mod tests {
     #[test_case(true ; "new_model_voids_the_append_cursor")]
     fn adopting_a_model_rewrites_the_header_only_when_the_spec_moves(adopt_other: bool) {
         let tmp = tempfile::tempdir().unwrap();
-        let storage = StateDir::from_path(tmp.path().to_path_buf());
         let mut model = test_model();
         let session = AppSession::new(&model.spec(), "/tmp");
         let claim = SessionClaim::acquire_in(session.id, tmp.path()).unwrap();
@@ -428,7 +306,6 @@ mod tests {
                 claim: claim.clone(),
             },
             &model,
-            &storage,
         );
 
         match log.append(&claim, &state.session) {

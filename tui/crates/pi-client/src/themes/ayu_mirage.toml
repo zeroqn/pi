@@ -130,7 +130,6 @@ tool_dim           = { fg = "comment" }
 error              = { fg = "red" }
 status_dim         = { fg = "comment" }
 strikethrough      = { fg = "comment", modifiers = ["crossed_out"] }
-plan_rule          = { fg = "orange", modifiers = ["bold"] }
 code_block         = { fg = "foreground" }
 horizontal_rule    = { fg = "comment" }
 table_border       = { fg = "comment" }
@@ -155,7 +154,6 @@ keybind_section    = { fg = "blue", modifiers = ["bold"] }
 input_border       = { fg = "comment" }
 keybind_desc       = { fg = "foreground" }
 queue              = { fg = "purple" }
-plan_path          = { fg = "yellow", modifiers = ["bold"] }
 status_notice      = { fg = "orange" }
 status_retry_error = { fg = "red" }
 status_retry_info  = { fg = "comment" }

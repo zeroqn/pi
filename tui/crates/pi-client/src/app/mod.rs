@@ -7,7 +7,7 @@
 mod agent_events;
 mod commands;
 mod image_paste;
-pub(crate) mod mode;
+pub(crate) mod readonly;
 mod mouse;
 mod queue;
 mod session;
@@ -72,7 +72,6 @@ use tokio::sync::oneshot;
 
 pub(crate) use queue::QueuedMessage;
 use image_paste::PastedContent;
-pub(crate) use mode::{Mode, PlanState, PlanTrigger};
 pub(crate) use queue::MessageQueue;
 use session::Sent;
 pub(crate) use session::session_has_content;
@@ -86,7 +85,6 @@ const EXIT_WORD: &str = "exit";
 const EXIT_COMMAND: &str = "/exit";
 const FLASH_CANCEL: &str = "Press esc again to stop...";
 const FLASH_REWIND: &str = "Press esc again to rewind...";
-const FLASH_NO_PLAN: &str = "No plan file";
 /// A provider login is pi's own business: the plugin seam carried the login
 /// picker that used to run it from here.
 pub(crate) const PROVIDER_LOGIN_HINT_MSG: &str =
@@ -187,7 +185,6 @@ pub(crate) enum Notification {
     TurnComplete { response: Option<String> },
     AuthenticationRequired,
     QuestionRequested,
-    PlanReady,
     AgentError { message: String },
 }
 impl Notification {
@@ -201,7 +198,6 @@ impl Notification {
             Self::TurnComplete { .. } => "Turn complete",
             Self::AuthenticationRequired => "Authentication required",
             Self::QuestionRequested => "Question requested",
-            Self::PlanReady => "Plan ready",
             Self::AgentError { .. } => "Agent error",
         }
     }
@@ -213,7 +209,6 @@ impl Notification {
                 .unwrap_or_else(|| "Agent turn complete".into()),
             Self::AuthenticationRequired => "Authentication required".into(),
             Self::QuestionRequested => "Question requested".into(),
-            Self::PlanReady => "Plan ready".into(),
             Self::AgentError { message } => message.clone(),
         }
     }
@@ -335,7 +330,7 @@ impl App {
         custom_commands: Arc<[pi_agent::command::CustomCommand]>,
     ) -> Self {
         scrollbar::set_enabled(ui_config.scrollbar);
-        let state = SessionState::from_session(session, model, &storage);
+        let state = SessionState::from_session(session, model);
         let flash = ui_config.flash_duration();
         let mut input_box = InputBox::new(
             InputHistory::load(
@@ -798,10 +793,6 @@ impl App {
                 SessionPickerAction::Close => vec![],
             }),
             KeyboardOwner::Chat => {
-                if key::PLAN_TOGGLE.matches(key) && self.plan_toggle_ready() {
-                    return Some(self.run_builtin(BuiltinAction::PlanToggle));
-                }
-
                 // The command palette is the host's overlay over the chat
                 // input, so it is answered here with the rest of them rather
                 // than below the claims.
@@ -847,10 +838,6 @@ impl App {
         }
     }
 
-    fn plan_toggle_ready(&self) -> bool {
-        self.state.mode == Mode::Plan && self.state.plan.is_ready()
-    }
-
     /// What a default key runs, and what the command palette runs. The `bool`
     /// says whether the action did anything, so a caller can try something
     /// else when it did not.
@@ -873,24 +860,6 @@ impl App {
             BuiltinAction::Help => {
                 self.toggle_prompt(self.help_modal.is_open(), |app| app.help_modal.toggle());
                 true
-            }
-            BuiltinAction::PlanToggle => {
-                let ready = self.plan_toggle_ready();
-                if ready {
-                    self.open_prompt(|app| {
-                        app.toggle_mode();
-                    });
-                }
-                ready
-            }
-            BuiltinAction::PlanEditor => {
-                return match self.state.plan.path() {
-                    Some(p) => (true, vec![Action::OpenEditor(p.to_path_buf())]),
-                    None => {
-                        self.flash(FLASH_NO_PLAN.into());
-                        (false, vec![])
-                    }
-                };
             }
             BuiltinAction::EditInput => return (true, vec![Action::EditInputInEditor]),
             BuiltinAction::PopQueue => {
@@ -948,7 +917,7 @@ impl App {
     ///    keyboard sees it first, and a host dialog can always be cancelled.
     /// 2. [`Self::dispatch_overlay`]: the holder of the keyboard, in
     ///    [`KeyboardOwner`] order, which for the chat includes the `/` command
-    ///    list and `<C-t>` on a ready plan.
+    ///    list.
     /// 3. maki's built-in keys and the chat input, [`Self::handle_builtin_key`].
     fn handle_key(&mut self, key: KeyEvent) -> Vec<Action> {
         self.clear_selection_unless_pending_copy();
@@ -999,7 +968,6 @@ impl App {
     fn handle_chat_key(&mut self, key: KeyEvent, mode: InputMode) -> Vec<Action> {
         if !self.chat_accepts_input() {
             return match key.code {
-                KeyCode::Tab if !self.is_bash_input() => self.toggle_mode(),
                 KeyCode::Esc => {
                     self.last_esc = None;
                     self.set_active_chat(MAIN_CHAT);
@@ -1037,8 +1005,6 @@ impl App {
         if is_ctrl(&key) {
             if key::POP_QUEUE.matches(key) {
                 return self.run_builtin(BuiltinAction::PopQueue);
-            } else if key::OPEN_EDITOR.matches(key) {
-                return self.run_builtin(BuiltinAction::PlanEditor);
             } else if key::SEARCH.matches(key) {
                 return self.run_builtin(BuiltinAction::Search);
             } else if key::FILE_PICKER.matches(key) {
@@ -1075,7 +1041,7 @@ impl App {
                         self.active_chat().scroll(-1);
                         vec![]
                     }
-                    KeyCode::Tab if !self.is_bash_input() => self.toggle_mode(),
+                    KeyCode::Tab if !self.is_bash_input() => self.toggle_read_only(),
                     KeyCode::Esc => self.handle_esc(working),
                     _ => vec![],
                 }
@@ -1318,8 +1284,7 @@ impl App {
         if self.turn_awaits_auth() {
             return Some(Notification::AuthenticationRequired);
         }
-        (self.status != Status::Streaming && self.state.mode == Mode::Plan)
-            .then_some(Notification::PlanReady)
+        None
     }
 
     pub fn has_modal_overlay(&self) -> bool {
@@ -1635,5 +1600,54 @@ mod tests {
             !app.active_chat().auto_scroll(),
             "reading from the top unpins the view"
         );
+    }
+
+    /// `Tab` on an empty box is the read-only switch. The host's `/readonly` command is the only route, so
+    /// it leaves as the driver command and never as a queued prompt.
+    #[tokio::test]
+    async fn tab_on_an_empty_box_toggles_read_only() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.set_commands(Arc::from([CustomCommand::host_command(
+            "readonly",
+            "Toggle read-only mode",
+        )]));
+
+        let actions = app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+
+        assert!(
+            matches!(actions.as_slice(), [Action::ToggleReadOnly]),
+            "the switch leaves as the driver command"
+        );
+        assert!(app.queue.is_empty(), "the switch is a command, not a prompt");
+        assert_eq!(app.status_bar.flash_text(), None);
+    }
+
+    /// Without the extension's command there is nothing safe to send: a `/readonly` the host does not
+    /// register would reach the model as ordinary text. The switch says so and stays off, and the badge
+    /// follows the status line the extension publishes.
+    #[tokio::test]
+    async fn the_read_only_switch_is_off_without_the_extensions_command() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+
+        let actions = app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+
+        assert!(actions.is_empty(), "nothing reaches the host");
+        assert!(
+            app.status_bar
+                .flash_text()
+                .is_some_and(|text| text.contains("/readonly")),
+            "the refusal names the missing command"
+        );
+        assert_eq!(app.badge().0.as_ref(), "");
+
+        app.status_bar
+            .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, Some("read-only"));
+        assert_eq!(app.badge().0.as_ref(), "[READ-ONLY]");
+
+        app.status_bar
+            .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, None);
+        assert_eq!(app.badge().0.as_ref(), "");
     }
 }

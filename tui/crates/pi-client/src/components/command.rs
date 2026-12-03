@@ -28,8 +28,6 @@ pub enum BuiltinAction {
     FilePicker,
     Search,
     Help,
-    PlanToggle,
-    PlanEditor,
     EditInput,
     PopQueue,
     PrevChat,
@@ -616,6 +614,16 @@ impl CommandPalette {
     /// instead of running the closest neighbor.
     fn find_item(&self, name: &str) -> Option<CommandItem> {
         Self::items(&self.custom).find(|item| item.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether `{name}` is a command the client can send, by the name the wire uses rather than the
+    /// scoped one the palette lists (`/user:name`): a caller that sends the command itself has no scope
+    /// to offer. Case-blind, like the palette's own matching.
+    pub fn has_command(&self, name: &str) -> bool {
+        let wire = name.strip_prefix(COMMAND_PREFIX).unwrap_or(name);
+        self.custom
+            .iter()
+            .any(|cmd| cmd.name.eq_ignore_ascii_case(wire))
     }
 
     pub fn find_custom_command(&self, display_name: &str) -> Option<&CustomCommand> {

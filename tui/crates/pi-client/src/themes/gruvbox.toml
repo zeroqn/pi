@@ -106,7 +106,6 @@ assistant_prefix   = { fg = "orange" }
 tool_bg            = { bg = "#1d2021" }
 tool_prefix        = { fg = "foreground", modifiers = ["bold"] }
 strikethrough      = { fg = "comment", modifiers = ["crossed_out"] }
-plan_rule          = { fg = "orange", modifiers = ["bold"] }
 diff_old           = { bg = "#3c1f1f" }
 diff_new           = { bg = "#1f3c1f" }
 diff_old_emphasis  = { bg = "#5c2e2e" }
@@ -142,7 +141,6 @@ keybind_section    = { fg = "blue", modifiers = ["bold"] }
 input_border       = { fg = "comment" }
 keybind_desc       = { fg = "foreground" }
 queue              = { fg = "purple" }
-plan_path          = { fg = "orange", modifiers = ["bold"] }
 status_notice      = { fg = "orange" }
 status_retry_error = { fg = "red" }
 status_retry_info  = { fg = "comment" }

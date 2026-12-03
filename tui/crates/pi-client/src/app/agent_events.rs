@@ -4,7 +4,7 @@ use pi_agent::{AgentEvent, Envelope, ToolDoneEvent};
 use pi_providers::{TokenUsage, add_cost};
 use pi_storage::sessions::StoredTokenUsage;
 
-use super::{App, ERROR_BUBBLE_MAX_CHARS, MAIN_CHAT, MISSING_TOOL_COMPLETION, Mode, PlanTrigger};
+use super::{App, ERROR_BUBBLE_MAX_CHARS, MAIN_CHAT, MISSING_TOOL_COMPLETION};
 use crate::app::tasks::TaskOutcome;
 use crate::chat::{ChatEventResult, DONE_TEXT, ERROR_TEXT};
 use crate::components::choice_prompt::Ask;
@@ -85,11 +85,6 @@ impl App {
     }
 
     fn record_tool_done(&mut self, done: &ToolDoneEvent) {
-        if self.state.mode == Mode::Plan
-            && self.state.plan.path().is_some_and(|pp| done.wrote_to(pp))
-        {
-            self.transition_plan(PlanTrigger::WriteDone);
-        }
         self.state
             .session_mut()
             .insert_tool_output(done.id.clone(), done.output.clone());

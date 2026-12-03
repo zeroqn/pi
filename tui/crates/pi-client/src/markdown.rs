@@ -142,10 +142,6 @@ pub struct Truncated<'a> {
     pub skipped: usize,
 }
 
-pub(crate) fn hr_line(width: u16, style: Style) -> Line<'static> {
-    Line::from(Span::styled(render::hr_text(width), style))
-}
-
 fn prefix_span(prefix: &str, style: Style) -> Span<'static> {
     Span::styled(prefix.to_owned(), style.add_modifier(Modifier::BOLD))
 }

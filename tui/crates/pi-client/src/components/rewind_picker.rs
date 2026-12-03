@@ -326,7 +326,7 @@ mod tests {
     fn context_update() -> Message {
         Message {
             kind: MessageKind::ContextUpdate,
-            ..Message::user("plan mode".into())
+            ..Message::user("context update".into())
         }
     }
 

@@ -21,7 +21,7 @@ use pi_storage::sessions::{
 use crate::{AppSession, OpenSession};
 
 use super::session_state::SessionState;
-use super::{App, MAIN_CHAT, Mode, PlanState, Status};
+use super::{App, MAIN_CHAT, Status};
 
 /// The shortest gap between two writes that carry only UI state.
 const SOFT_SAVE_DELAY: Duration = Duration::from_millis(1000);
@@ -33,7 +33,6 @@ const NO_SESSIONS_MSG: &str = "No saved sessions yet";
 /// header in every file this writer produces, so this is generous by an order of magnitude.
 const FIRST_PROMPT_HEAD: usize = 64 * 1024;
 pub(super) const FORK_EMPTY_MSG: &str = "Nothing to fork, the copy would be empty";
-const FORK_FAILED_MSG: &str = "Fork failed";
 
 /// What `App::checkpoint` last handed to the writer: which session, how far
 /// along it was, and when. The id is part of it because a session swapped into
@@ -49,7 +48,7 @@ pub(super) struct Sent {
 
 /// The one content check. `App::checkpoint` saves a session only when this
 /// holds, and the shutdown report asks the same question, so the report and the
-/// disk never disagree. A draft, a queue or plan mode used to count too, and
+/// disk never disagree. A draft or a queue used to count too, and
 /// every tab that had one showed up in the picker as another empty session.
 pub(crate) fn session_has_content(session: &AppSession) -> bool {
     !session.messages().is_empty()
@@ -145,9 +144,6 @@ impl App {
         let draft = self.main_draft();
         let has_draft = !draft.is_empty();
         SessionMeta {
-            mode: Some(state.mode.into()),
-            plan_path: state.plan.path().map(|p| p.to_string_lossy().into_owned()),
-            plan_written: state.plan.is_ready(),
             // pi owns the rules and enforces them; this client has no rule engine and no `--yolo`, so the
             // two stored fields keep their empty answers rather than describing a policy nobody applies.
             session_rules: Vec::new(),
@@ -324,9 +320,6 @@ impl App {
     pub(crate) fn restore_resumed_session(&mut self) {
         self.restore_display();
         self.flush_restored_queue();
-        for w in self.state.warnings.drain(..) {
-            self.status_bar.flash(w);
-        }
     }
 
     /// `/new` swaps a fresh session under this tab, `Ctrl-N` spawns a new tab
@@ -342,12 +335,9 @@ impl App {
             &self.storage,
         );
         open.session.meta = SessionMeta {
-            mode: Some(self.state.mode.into()),
             thinking: Some(self.state.thinking_intent().into()),
             fast: false,
             workflow: self.state.workflow,
-            plan_path: None,
-            plan_written: false,
             session_rules: Vec::new(),
             context_size: 0,
             input_draft: None,
@@ -369,10 +359,6 @@ impl App {
         self.state.token_usage = TokenUsage::default();
         self.state.cost = None;
         self.state.context_size = 0;
-        self.state.plan = PlanState::None;
-        if self.state.mode == Mode::Plan {
-            self.enter_plan();
-        }
         // Swapping the claim is what gives the old session back: the snapshot
         // `checkpoint_now` just queued holds its own clone until it lands.
         let OpenSession { session, claim } = self.blank_session();
@@ -423,13 +409,7 @@ impl App {
             return vec![];
         }
         let claim = SessionClaim::fresh(&self.storage);
-        let mut session = match copy.fork(claim.id(), &self.state.session.cwd, &self.storage) {
-            Ok(session) => session,
-            Err(e) => {
-                self.status_bar.flash(format!("{FORK_FAILED_MSG}: {e}"));
-                return vec![];
-            }
-        };
+        let mut session = copy.fork(claim.id(), &self.state.session.cwd);
         // Without this a young session forks into "fork of New session".
         session.update_title_if_default(None);
         session.set_title(format!("{FORK_TITLE_PREFIX}{}", session.title));
@@ -628,10 +608,7 @@ impl App {
     /// catalogue names it, so `model` is only a fallback for a spec nothing lists yet.
     pub(crate) fn apply_loaded_session(&mut self, open: OpenSession, model: &Model) {
         self.checkpoint_now();
-        self.state = SessionState::from_session(open, model, &self.storage);
-        for w in self.state.warnings.drain(..) {
-            self.status_bar.flash(w);
-        }
+        self.state = SessionState::from_session(open, model);
         self.reset_ui_chrome();
         self.restore_display();
     }

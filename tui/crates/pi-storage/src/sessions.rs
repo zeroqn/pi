@@ -538,14 +538,6 @@ pub fn add_cost(total: &mut Option<f64>, addend: Option<f64>) {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionMeta {
     #[serde(default)]
-    pub mode: Option<StoredMode>,
-    #[serde(default)]
-    pub plan_path: Option<String>,
-    /// The plan was shown for review. Older builds set it on the first write,
-    /// and the name stays so their session files still load.
-    #[serde(default)]
-    pub plan_written: bool,
-    #[serde(default)]
     pub session_rules: Vec<StoredRule>,
     #[serde(default)]
     pub context_size: u32,
@@ -610,13 +602,6 @@ pub enum StoredWriters {
     /// line.
     #[serde(other)]
     Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StoredMode {
-    Build,
-    Plan,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

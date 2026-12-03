@@ -41,8 +41,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::fs;
-use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -51,11 +49,10 @@ use pi_storage::StateDir;
 use pi_storage::StorageError;
 use pi_storage::id::{MakiId, SessionRef};
 use pi_storage::now_epoch;
-use pi_storage::plans::new_plan_path;
 use pi_storage::sessions::{
     CURSOR_AHEAD, LoadedSession, SESSIONS_DIR, SealedBy, SessionClaim, SessionDocument,
     SessionError, SessionHeader as StoredSessionHeader, SessionMeta, SessionMetaRecord,
-    SessionRecord, StoredMode, StoredSubagent, StoredThinking, StoredTokenUsage, WriteCursor,
+    SessionRecord, StoredSubagent, StoredThinking, StoredTokenUsage, WriteCursor,
     jsonl_path, load_session, next_epoch, normalize_title, on_disk_messages, remove_session,
     title_from,
 };
@@ -121,8 +118,8 @@ pub struct StoredSession {
     subagent_messages: HashMap<String, Arc<Vec<Message>>>,
     subagents: Vec<StoredSubagent>,
     usage_by_model: HashMap<String, StoredTokenUsage>,
-    /// The part the tab mirrors from its own live state: mode, plan, draft,
-    /// queue, thinking. Handed over whole through [`Self::set_meta`], never
+    /// The part the tab mirrors from its own live state: the draft, queue and
+    /// thinking. Handed over whole through [`Self::set_meta`], never
     /// written field by field, so a checkpoint cannot save a half-swept meta.
     pub meta: SessionMeta,
     pub created_at: u64,
@@ -161,10 +158,7 @@ impl StoredSession {
             subagent_messages: HashMap::new(),
             subagents: Vec::new(),
             usage_by_model: HashMap::new(),
-            meta: SessionMeta {
-                mode: Some(StoredMode::Build),
-                ..SessionMeta::default()
-            },
+            meta: SessionMeta::default(),
             created_at: now,
             updated_at: now,
             revision: 0,
@@ -249,28 +243,16 @@ impl StoredSession {
     /// Everything the transcript needs to render travels along, tool outputs and
     /// subagent histories included. Spending does not: the fork is billed for the
     /// turns it runs, and counting the original's again would bill them twice.
-    /// Queued prompts stay behind, or both tabs would run them, and the plan is
-    /// copied into a file of its own, or planning in one would overwrite the
-    /// other's.
-    pub fn fork(mut self, id: MakiId, cwd: &str, dir: &StateDir) -> Result<Self, StorageError> {
+    /// Queued prompts stay behind, or both tabs would run them.
+    pub fn fork(mut self, id: MakiId, cwd: &str) -> Self {
         self.meta.queued_messages.clear();
-        if let Some(plan_path) = &mut self.meta.plan_path {
-            let own_path = new_plan_path(dir)?;
-            // A plan-mode session that has not written its plan yet has no file.
-            if let Err(e) = fs::copy(&*plan_path, &own_path)
-                && e.kind() != ErrorKind::NotFound
-            {
-                return Err(e.into());
-            }
-            *plan_path = own_path.to_string_lossy().into_owned();
-        }
         self.id = id;
         self.cwd = cwd.into();
         self.token_usage = TokenUsage::default();
         self.usage_by_model.clear();
         self.created_at = now_epoch();
         self.rewrite_messages();
-        Ok(self)
+        self
     }
 
     pub fn push_message(&mut self, msg: Message) {
@@ -748,7 +730,6 @@ pub struct SessionHeader {
     /// Empty until a turn picks one.
     pub model: String,
     pub title: String,
-    pub mode: Option<StoredMode>,
     pub thinking: Option<StoredThinking>,
     pub fast: bool,
     pub usage: TokenUsage,
@@ -767,7 +748,6 @@ impl SessionHeader {
             cwd: session.cwd.clone(),
             model: session.model.clone(),
             title: session.title.clone(),
-            mode: session.meta.mode,
             thinking: session.meta.thinking,
             fast: session.meta.fast,
             usage: session.token_usage,
@@ -810,6 +790,7 @@ impl Resumed {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
 
     use pi_storage::sessions::archives_of;

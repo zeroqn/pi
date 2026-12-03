@@ -354,7 +354,7 @@ impl App {
         let opts = chat.opts.unwrap_or(RequestOptions {
             thinking: self.state.thinking.shown(&self.state.model),
         });
-        let (mode_label, mode_style) = self.mode_label();
+        let (mode_label, mode_style) = self.badge();
         let ctx = StatusBarContext {
             status: &self.status,
             motion: self.status_motion(),

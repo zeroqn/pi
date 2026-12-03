@@ -114,7 +114,6 @@ assistant          = { fg = "foreground" }
 thinking           = { fg = "comment", modifiers = ["italic"] }
 strikethrough      = { fg = "comment", modifiers = ["crossed_out"] }
 code_block         = { fg = "foreground" }
-plan_rule          = { fg = "rose", modifiers = ["bold"] }
 horizontal_rule    = { fg = "comment" }
 table_border       = { fg = "comment" }
 tool_bg            = { bg = "background_2" }
@@ -148,7 +147,6 @@ todo_in_progress   = { fg = "gold" }
 todo_pending       = { fg = "comment" }
 todo_cancelled     = { fg = "love", modifiers = ["crossed_out"] }
 queue              = { fg = "iris" }
-plan_path          = { fg = "gold", modifiers = ["bold"] }
 status_notice      = { fg = "gold" }
 status_retry_error = { fg = "love" }
 status_retry_info  = { fg = "comment" }

@@ -105,7 +105,6 @@ tool_dim            = { fg = "light-gray" }
 error               = { fg = "red" }
 status_dim          = { fg = "light-gray" }
 strikethrough       = { fg = "light-gray", modifiers = ["crossed_out"] }
-plan_rule           = { fg = "magenta", modifiers = ["bold"] }
 horizontal_rule     = { fg = "light-gray" }
 table_border        = { fg = "light-gray" }
 diff_old            = { fg = "red" }
@@ -132,7 +131,6 @@ keybind_key         = { fg = "cyan", modifiers = ["bold"] }
 keybind_desc        = { fg = "foreground" }
 keybind_section     = { fg = "magenta", modifiers = ["bold"] }
 queue               = { fg = "magenta" }
-plan_path           = { fg = "yellow", modifiers = ["bold"] }
 status_notice       = { fg = "yellow" }
 status_retry_error  = { fg = "red" }
 status_retry_info   = { fg = "light-gray" }

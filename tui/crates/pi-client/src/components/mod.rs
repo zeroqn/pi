@@ -306,6 +306,8 @@ pub enum Action {
     UnassignTier(String, ModelTier),
     /// `/compact`: the host rewrites its own history, so the request is a `compact` command.
     Compact(Option<String>),
+    /// The read-only switch, sent as the host's own `/readonly` extension command.
+    ToggleReadOnly,
     /// A session the user picked from this client's own store: the tab opens that file and the host is
     /// told to follow it.
     SwitchSession(pi_storage::id::MakiId),
@@ -314,7 +316,6 @@ pub enum Action {
     OpenHostSession(PathBuf),
     /// `/new`: the host starts an empty session, so the tab and its conversation stay in step.
     NewSession,
-    OpenEditor(PathBuf),
     /// A URL to open in the user's browser, e.g. a provider's keys page.
     OpenUrl(String),
     EditInputInEditor,
@@ -395,7 +396,6 @@ pub struct DisplayMessage {
     pub tool_output: Option<Arc<ToolOutput>>,
     pub live_output: Option<String>,
     pub annotation: Option<String>,
-    pub plan_path: Option<String>,
     pub timestamp: Option<String>,
     pub turn_usage: Option<String>,
     pub truncated_lines: usize,
@@ -463,7 +463,6 @@ impl DisplayMessage {
             tool_output: None,
             live_output: None,
             annotation: None,
-            plan_path: None,
             timestamp: None,
             turn_usage: None,
             truncated_lines: 0,
