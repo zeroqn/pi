@@ -41,8 +41,6 @@ Keep both properties in any change here: **append** for the live case, so the lo
   the turns back. A fix forks on pi's side, or the picker goes.
 - **`/fork`** copies the client's view into a new session that has no pi conversation, so its first turns
   are the client's alone. That holds only until the first prompt; do not grow state that assumes it.
-- **`/reload`** hands the fresh host no `resume_host`, so the host opens a new pi session and the pointer
-  follows it while the transcript stays old. A reload resumes the focused tab's `host_session`.
 
 ## Where to look before you edit
 

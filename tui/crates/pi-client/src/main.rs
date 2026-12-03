@@ -39,7 +39,8 @@
 //!
 //! A `/reload` reconnects: the event loop's shutdown closes the pump's command channel, which kills the
 //! child's process group, so the next generation gets a fresh host. The tabs survive in memory, which is what
-//! the reload is for.
+//! the reload is for, and the focused one's pi file is switched in before the handshake, so the conversation
+//! continues in the file it was already in.
 
 use std::sync::Arc;
 
@@ -168,24 +169,12 @@ async fn async_main() -> Result<()> {
         let startup = first.take();
         // `--resume` with no path: the list opens over the first frame, not a guessed session.
         let open_picker = matches!(startup, Some(Startup::Pick));
-        let resume_host = match &startup {
-            // A session this client wrote: the pi file its record names, when that file is still there.
-            Some(Startup::Session(open)) => open
-                .session
-                .meta
-                .host_session
-                .as_ref()
-                .map(std::path::PathBuf::from)
-                .filter(|path| path.exists()),
-            // pi's own session: the host opens it, and the tab is built from what it then reports.
-            Some(Startup::Host(path)) => Some(path.clone()),
-            _ => None,
-        };
         // The tabs the UI opens with are the client's own knowledge: a reload carries them, a resumed
         // session brings its file, and a fresh one starts empty. The host's conversation lands on the tab
         // later, when it answers, which is what lets the first frame paint now: the event loop mirrors
         // whatever transcript the host holds into the tab, every frame it changes.
         let carried_tabs = carried.take();
+        let resume_host = resume_host(startup.as_ref(), carried_tabs.as_ref());
         let (sessions, focused) = match carried_tabs {
             Some((tabs, focused)) => (tabs, focused),
             None => {
@@ -245,6 +234,37 @@ async fn async_main() -> Result<()> {
                 carried = Some((tabs, focused));
             }
         }
+    }
+}
+
+/// The pi session file this generation's host is switched to before the handshake.
+///
+/// A resumed start names it: the pi file the tab's record keeps, or the one `--resume` named. A reload names
+/// it too, from the tab it hands back — only the focused tab gets a host, so its file is the one to reopen.
+/// Without that, the fresh host opens a session of its own and the tab goes on showing a conversation its
+/// host cannot continue: pi answers with an empty projection, and the first turn after the reload replaces
+/// the tab's transcript with it.
+fn resume_host(
+    startup: Option<&Startup>,
+    carried: Option<&(Vec<OpenSession>, usize)>,
+) -> Option<std::path::PathBuf> {
+    // The pointer is a path as the tab recorded it, and a file that is gone is no session to resume.
+    let recorded = |open: &OpenSession| {
+        open.session
+            .meta
+            .host_session
+            .as_ref()
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.exists())
+    };
+    match startup {
+        // A session this client wrote: the pi file its record names, when that file is still there.
+        Some(Startup::Session(open)) => recorded(open),
+        // pi's own session: the host opens it, and the tab is built from what it then reports.
+        Some(Startup::Host(path)) => Some(path.clone()),
+        _ => carried
+            .and_then(|(tabs, focused)| tabs.get(*focused))
+            .and_then(recorded),
     }
 }
 
@@ -320,4 +340,47 @@ fn continue_session(storage: &StateDir, cwd: &std::path::Path) -> Result<Startup
     let open = OpenSession::load(summary.id, storage)
         .map_err(|error| eyre!("cannot open {}: {error}", summary.id))?;
     Ok(Startup::Session(open))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tab whose record names `host_session`, built the way the tabs a reload hands back are: an
+    /// in-memory session one generation carried into the next.
+    fn tab(storage: &StateDir, host_session: Option<&std::path::Path>) -> OpenSession {
+        let mut open = OpenSession::fresh(&no_model_spec(), "/tmp", storage);
+        open.session.meta.host_session =
+            host_session.map(|path| path.to_string_lossy().into_owned());
+        open
+    }
+
+    #[test]
+    fn a_reload_resumes_the_focused_tabs_host_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = StateDir::from_path(tmp.path().to_path_buf());
+        let pi_file = tmp.path().join("pi-session.jsonl");
+        std::fs::write(&pi_file, "{}\n").unwrap();
+        let carried = (vec![tab(&storage, None), tab(&storage, Some(&pi_file))], 1);
+
+        assert_eq!(
+            resume_host(None, Some(&carried)),
+            Some(pi_file),
+            "the reload's host must open the conversation the focused tab already shows"
+        );
+    }
+
+    #[test]
+    fn a_reload_of_a_tab_with_no_pi_session_starts_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = StateDir::from_path(tmp.path().to_path_buf());
+        let gone = tmp.path().join("deleted-session.jsonl");
+        let carried = (vec![tab(&storage, Some(&gone))], 0);
+
+        assert_eq!(
+            resume_host(None, Some(&carried)),
+            None,
+            "a file that is gone is no session to resume, and a fresh one is what a resumed start does"
+        );
+    }
 }
