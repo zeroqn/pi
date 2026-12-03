@@ -177,7 +177,9 @@
             # with "could not start the host (…): No such file or directory", so an unbuilt host leaves the
             # variable unset and the client falls back to the `pi` on PATH.
             if [ -x "$PI_TUI_OUT/pi" ]; then
-              export PI_TUI_HOST="''${PI_TUI_HOST:-$PI_TUI_OUT/pi}"
+              # The client takes this line as its whole argv and adds no mode, so the mode is part of it:
+              # a bare path made `rpi` spawn the host in pi's default mode, which never answers `get_state`.
+              export PI_TUI_HOST="''${PI_TUI_HOST:-$PI_TUI_OUT/pi --mode rpc}"
             else
               unset PI_TUI_HOST 2>/dev/null || true
             fi
