@@ -4,6 +4,7 @@ pub(crate) mod code_view;
 pub mod command;
 pub(crate) mod extension_widgets;
 pub(crate) mod file_picker;
+pub(crate) mod fork_picker;
 pub(crate) mod form;
 pub(crate) mod help_modal;
 pub mod input;
@@ -13,7 +14,6 @@ pub mod messages;
 pub(crate) mod modal;
 pub(crate) mod model_picker;
 pub mod queue_panel;
-pub(crate) mod rewind_picker;
 pub(crate) mod scrollbar;
 pub(crate) mod search_modal;
 pub(crate) mod session_picker;
@@ -38,7 +38,6 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::OpenSession;
 use crate::styled::BufferSnapshot;
 
 pub(crate) use pi_providers::IMAGE_PLACEHOLDER;
@@ -297,9 +296,7 @@ pub enum Action {
         id: String,
         value: Option<String>,
     },
-    /// A copy of this session, to run beside it and take the focus.
-    OpenFork(Box<OpenSession>),
-    /// The rewind picker's fork, sent as pi's own `fork`: the tab adopts the branch pi cuts before the
+    /// The fork picker's fork, sent as pi's own `fork`: the tab adopts the branch pi cuts before the
     /// prompt `prompt`, counted `from_end` back from the newest so a compaction cannot shift it.
     ForkOnHost {
         from_end: usize,

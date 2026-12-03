@@ -129,7 +129,7 @@ the session store; ticket 06, furniture-scope, for the rest). The class is prove
 | `components/permission_prompt.rs` | 822 | 7 | E | maki_config ToolKey + permissions/TrustState |
 | `components/progress_bar.rs` | 193 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
 | `components/queue_panel.rs` | 148 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
-| `components/rewind_picker.rs` | 484 | 3 | E | maki_agent ContentBlock/USER_CANCEL_MARKER |
+| `components/rewind_picker.rs` | 484 | 3 | E | maki_agent ContentBlock/USER_CANCEL_MARKER · now `fork_picker.rs`: the rows name a prompt for pi's own `fork`, and nothing is cut |
 | `components/scrollbar.rs` | 209 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
 | `components/search_modal.rs` | 463 | 0 | U | zero maki_agent/config/providers/storage/lua refs |
 | `components/split_layout.rs` | 217 | 1 | E | maki_lua ref in doc/import · **deleted after the fork**: only `MIN_CHAT_ROWS` was reached, and it moved to `app/view.rs` |

@@ -297,17 +297,6 @@ impl<T: PickerItem> ListPicker<T> {
         self.error_text = text.map(|text| format!("{ERROR_LABEL}{text}"));
     }
 
-    /// A line in the error style that is not a failure, such as a question
-    /// to confirm before acting.
-    pub fn set_alert_text(&mut self, text: Option<String>) {
-        self.error_text = text;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn alert_text(&self) -> Option<&str> {
-        self.error_text.as_deref()
-    }
-
     /// A dim line under the list, for state that is not an item.
     pub fn set_notice(&mut self, notice: Option<&'static str>) {
         if let Some(s) = self.state.as_mut() {

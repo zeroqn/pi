@@ -66,7 +66,7 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
     },
     BuiltinCommand {
         name: "/fork",
-        description: "Fork this session and switch to the copy",
+        description: "Fork at an earlier prompt and switch to the branch",
         max_args: 0,
         bang: false,
     },

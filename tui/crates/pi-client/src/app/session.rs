@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -7,15 +5,15 @@ use std::time::{Duration, Instant};
 use crate::app::tasks::{TaskClock, TaskOutcome};
 use crate::components::session_picker::{epoch_now, merge_rows};
 use crate::chat::{Chat, DONE_TEXT, history_to_display};
-use crate::components::rewind_picker::{RewindEntry, drops_receipt};
+use crate::components::fork_picker::ForkEntry;
 use crate::components::Action;
 use crate::components::extension_widgets::ExtensionWidgets;
-use pi_providers::{Model, RequestOptions, TokenUsage, estimate_message_tokens};
+use pi_providers::{Model, RequestOptions, TokenUsage};
 use pi_storage::id::MakiId;
 use pi_storage::pi_sessions;
 use pi_storage::sessions::{
-    SESSIONS_DIR, SessionClaim, SessionMeta, StoredSubagent, first_user_text_head, jsonl_path,
-    scan_sessions, title_from,
+    SESSIONS_DIR, SessionMeta, StoredSubagent, first_user_text_head, jsonl_path, scan_sessions,
+    title_from,
 };
 
 use crate::{AppSession, OpenSession};
@@ -32,7 +30,6 @@ const NO_SESSIONS_MSG: &str = "No saved sessions yet";
 /// How much of a file `first_user_text_head` may read. The first prompt is the first record after the
 /// header in every file this writer produces, so this is generous by an order of magnitude.
 const FIRST_PROMPT_HEAD: usize = 64 * 1024;
-pub(super) const FORK_EMPTY_MSG: &str = "Nothing to fork, the copy would be empty";
 
 /// What `App::checkpoint` last handed to the writer: which session, how far
 /// along it was, and when. The id is part of it because a session swapped into
@@ -52,25 +49,6 @@ pub(super) struct Sent {
 /// every tab that had one showed up in the picker as another empty session.
 pub(crate) fn session_has_content(session: &AppSession) -> bool {
     !session.messages().is_empty()
-}
-
-/// Cuts the transcript right before `turn_index` and returns what is left of
-/// `context_size`. The one place a cut is made, so the transcript and the gauge
-/// it leaves cannot disagree.
-fn truncate_to_turn(session: &mut AppSession, turn_index: usize, context_size: u32) -> u32 {
-    // The live size came from the provider, so it also counts the system
-    // prompt and the tool schemas, a baseline the estimator cannot see.
-    // Subtract only what we drop, or the gauge collapses until the next
-    // turn measures it again. An emptied history is a fresh session though,
-    // baseline included.
-    let estimate = |messages: &[pi_providers::Message]| {
-        estimate_message_tokens(messages).min(u64::from(u32::MAX)) as u32
-    };
-    let baseline = context_size.saturating_sub(estimate(session.messages()));
-    session.truncate_messages(turn_index);
-    session.prune_orphans(|m| m.tool_uses().map(|(id, _, _)| id.to_owned()).collect());
-    let kept = estimate(session.messages());
-    if kept == 0 { 0 } else { baseline + kept }
 }
 
 impl App {
@@ -99,8 +77,9 @@ impl App {
         session.set_token_usage(usage);
 
         if !session_has_content(&self.state.session) {
-            // A rewind to the first prompt empties a session already on disk,
-            // which the picker would otherwise still offer to resume.
+            // A session with nothing in it is not written, and one that was
+            // written before it emptied is removed: the picker offers files, and
+            // an empty one is a row nobody can use.
             let id = self.state.session.id;
             if self.last_sent.take_if(|last| last.id == id).is_some() {
                 self.storage_writer
@@ -170,7 +149,7 @@ impl App {
     /// Mirrors every subagent tab into the session meta. Walks `chats`, not
     /// `chat_index`: that one is a per-turn routing cache, and a finished
     /// task dropped from it must still come back on reload. Called only
-    /// where the meta is read, every checkpoint and a rewind, so no
+    /// where the meta is read, every checkpoint, so no
     /// transition has to remember it.
     fn sync_subagents(&mut self) {
         let subagents = self
@@ -372,32 +351,12 @@ impl App {
         );
     }
 
-    /// `/fork` copies the session under a fresh id. The event loop opens the
-    /// copy as a session of its own and focuses it, so this one keeps running
-    /// in the background, untouched.
-    pub(super) fn fork_session(&mut self) -> Vec<Action> {
-        // The last frame's snapshot still has `/fork` in the input box, and it
-        // can miss what the agent wrote since, so take a fresh one.
-        self.checkpoint_now();
-        let copy = AppSession::clone(&self.state.session);
-        if !session_has_content(&copy) {
-            self.status_bar.flash(FORK_EMPTY_MSG.into());
-            return vec![];
-        }
-        let claim = SessionClaim::fresh(&self.storage);
-        let mut session = copy.fork(claim.id(), &self.state.session.cwd);
-        // Without this a young session forks into "fork of New session".
-        session.update_title_if_default(None);
-        session.set_title(format!("{FORK_TITLE_PREFIX}{}", session.title));
-        vec![Action::OpenFork(Box::new(OpenSession { session, claim }))]
-    }
-
-    /// The rewind picker's fork, asked of pi. Which turns exist is pi's fact, so
+    /// The fork picker's fork, asked of pi. Which turns exist is pi's fact, so
     /// the branch is pi's own `fork`: it cuts the conversation before the chosen
     /// prompt into a session file of its own and leaves the original as it was,
-    /// which is the "rewind that left it alone" this gesture promises. The event
+    /// which is the "fork that left it alone" this gesture promises. The event
     /// loop sends it, and the tab adopts what the new session then holds.
-    pub(super) fn fork_to(&mut self, entry: RewindEntry) -> Vec<Action> {
+    pub(super) fn fork_to(&mut self, entry: ForkEntry) -> Vec<Action> {
         vec![Action::ForkOnHost {
             from_end: entry.prompt_from_end,
             prompt: entry.prompt_text,
@@ -405,8 +364,8 @@ impl App {
     }
 
     /// The tab is pi's fork now. The prompt the fork branched from goes back into
-    /// the composer, the way a rewind leaves it, and the copy is titled like the
-    /// client's own `/fork` so the picker tells the two apart.
+    /// the composer, and the branch is titled after the session it left so the
+    /// picker tells the two apart.
     pub(crate) fn adopt_fork(&mut self, parent_title: &str, prompt: &str) {
         self.state
             .session_mut()
@@ -414,74 +373,17 @@ impl App {
         self.restore_input(prompt);
     }
 
-    /// Each running task, keyed by the call whose receipt a rewind would drop.
-    fn background_task_names(&self) -> Vec<(Arc<str>, String)> {
-        self.running_background_tasks()
-            .filter_map(|chat| Some((Arc::clone(chat.receipt()?), chat.name.clone())))
-            .collect()
-    }
-
-    pub(super) fn open_rewind_picker(&mut self) -> Vec<Action> {
-        let running = self.background_task_names();
-        match self
-            .rewind_picker
-            .open(self.state.session.messages(), &running)
-        {
+    /// `/fork` and `Esc Esc`: the prompts pi can branch at, newest first. A row
+    /// names a turn and the pick forks there, so this opens a list and decides
+    /// nothing.
+    pub(super) fn open_fork_picker(&mut self) -> Vec<Action> {
+        match self.fork_picker.open(self.state.session.messages()) {
             Ok(()) => vec![],
             Err(msg) => {
                 self.status_bar.flash(msg);
                 vec![]
             }
         }
-    }
-
-    /// A task whose receipt the rewind drops is stopped first: its result
-    /// would answer a call the model no longer made. The mailbox forgets
-    /// every such receipt before that, so neither the result of a stop nor a
-    /// notice still queued reaches the next run. Its late events find no tab
-    /// to bring back. Every other task keeps its tab as it was, ending and
-    /// all, and its receipt row in the rebuilt main chat keeps its badge.
-    pub(super) fn rewind_to(&mut self, entry: RewindEntry) -> Vec<Action> {
-        let messages = self.state.session.messages();
-        let dropped: HashSet<Arc<str>> = self
-            .chats
-            .iter()
-            .filter_map(Chat::task_id)
-            .filter(|id| drops_receipt(messages, entry.turn_index, id))
-            .cloned()
-            .collect();
-        for id in &dropped {
-            let _ = self.stop_task(id);
-        }
-        let actions: Vec<Action> = Vec::new();
-        let badges = self.chats[MAIN_CHAT].background_badges();
-        let deleted = mem::take(&mut self.deleted_tasks);
-
-        // The prune and the rebuild below read the meta.
-        self.sync_subagents();
-        let measured = self.state.context_size;
-        let session = self.state.session_mut();
-        let context_size = truncate_to_turn(session, entry.turn_index, measured);
-        session.update_title_if_default(None);
-        self.state.context_size = context_size;
-
-        // A tool task still running belongs to a turn that is over.
-        self.reset_ui_chrome_keeping(|chat| {
-            chat.task_id().is_some_and(|id| !dropped.contains(id))
-                && (chat.plugin.is_some() || chat.is_finished())
-        });
-        self.deleted_tasks = deleted;
-        self.deleted_tasks
-            .extend(dropped.iter().map(|id| id.to_string()));
-        self.restore_display();
-        for badge in badges {
-            let id = badge.id.clone();
-            self.chats[MAIN_CHAT].set_tool_background(&id, badge);
-        }
-
-        self.restore_input(&entry.prompt_text);
-
-        actions
     }
 
     /// The first prompt names the session, and the name is the one the picker draws: storage keeps the
@@ -496,7 +398,7 @@ impl App {
         self.state.session_mut().update_title_if_default(Some(text));
     }
 
-    /// Puts back a draft from disk or a rewound turn.
+    /// Puts back a draft from disk, or the prompt a fork branched from.
     fn restore_input(&mut self, text: &str) {
         self.input_box.set_input(text);
         self.input_box.buffer.move_to_end();
@@ -679,8 +581,7 @@ mod tests {
         app.state.session_mut().push_message(answered("one"));
         app.state.session_mut().push_message(said("second"));
 
-        let actions = app.fork_to(RewindEntry {
-            turn_index: 0,
+        let actions = app.fork_to(ForkEntry {
             prompt_preview: "1: first".into(),
             prompt_text: "first".into(),
             prompt_from_end: 1,

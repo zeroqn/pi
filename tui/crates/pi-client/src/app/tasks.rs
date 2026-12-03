@@ -10,7 +10,7 @@ use serde::Serialize;
 use strum::IntoStaticStr;
 
 use crate::app::App;
-use crate::chat::{CANCELLED_TEXT, Chat, DONE_TEXT, ERROR_TEXT, LOST_TEXT};
+use crate::chat::{CANCELLED_TEXT, DONE_TEXT, ERROR_TEXT, LOST_TEXT};
 use crate::components::{BackgroundOutcome, DisplayRole};
 
 /// Nothing can be moved off a turn any more: a move asked the plugin host
@@ -120,24 +120,7 @@ pub(super) fn tab_ending(outcome: BackgroundOutcome) -> (TaskOutcome, &'static s
     }
 }
 
-/// {one} when {count} is 1, else {count} followed by {many_suffix}.
-pub(crate) fn count_phrase(count: usize, one: &str, many_suffix: &str) -> String {
-    if count == 1 {
-        one.to_owned()
-    } else {
-        format!("{count}{many_suffix}")
-    }
-}
-
 impl App {
-    /// The tasks quitting, `/new` or a rewind would end, as opposed to the
-    /// tool tasks a turn owns. Counted the way `/tasks` lists them.
-    pub(crate) fn running_background_tasks(&self) -> impl Iterator<Item = &Chat> {
-        self.chats
-            .iter()
-            .filter(|chat| chat.plugin.is_some() && chat.task_status() == TaskStatus::Working)
-    }
-
     /// The task whose transcript is on screen, in the ids `maki.task` uses.
     pub(crate) fn active_task_id(&self) -> Arc<str> {
         self.chats[self.active_chat].task_id_or_main()

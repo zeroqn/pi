@@ -1748,7 +1748,7 @@ mod tests {
         assert_eq!(buf.cursor_byte(), 0);
     }
 
-    /// `$EDITOR` output, a restored draft and a rewind prompt all come back
+    /// `$EDITOR` output, a restored draft and a fork prompt all come back
     /// through here, and none of them is a plugin write. A tab-indented
     /// prompt has to reach the model as the user wrote it.
     #[test_case("a\tb"    ; "tabs")]

@@ -1,5 +1,5 @@
 //! Elm-style `update(Msg) -> Vec<Action>`; side effects are dispatched by the caller.
-//! Double-esc: first esc flashes a hint, second within `flash_duration` cancels/rewinds.
+//! Double-esc: first esc flashes a hint, second within `flash_duration` cancels or forks.
 //! `run_id` invalidates in-flight agent events. Only a cancel bumps it now: with
 //! no in-process loop there is nothing to start, so the bump that used to open a
 //! run is the driver's, when it sends a prompt. Everything else only reads it.
@@ -39,7 +39,7 @@ use crate::components::keybindings::key;
 use crate::components::model_picker::{ModelPicker, ModelPickerAction, PickerMemory};
 use crate::components::extension_widgets::ExtensionWidgets;
 use crate::components::choice_prompt::{ChoiceAction, ChoicePrompt};
-use crate::components::rewind_picker::{RewindPicker, RewindPickerAction};
+use crate::components::fork_picker::{ForkPicker, ForkPickerAction};
 use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
 use crate::components::session_picker::{SessionPicker, SessionPickerAction, SessionSource};
@@ -84,7 +84,7 @@ const MAIN_CHAT: usize = 0;
 const EXIT_WORD: &str = "exit";
 const EXIT_COMMAND: &str = "/exit";
 const FLASH_CANCEL: &str = "Press esc again to stop...";
-const FLASH_REWIND: &str = "Press esc again to rewind...";
+const FLASH_FORK: &str = "Press esc again to fork...";
 /// A provider login is pi's own business: the plugin seam carried the login
 /// picker that used to run it from here.
 pub(crate) const PROVIDER_LOGIN_HINT_MSG: &str =
@@ -129,7 +129,7 @@ enum KeyboardOwner {
     Search,
     FilePicker,
     Queue,
-    RewindPicker,
+    ForkPicker,
     ThemePicker,
     ModelPicker,
     SessionPicker,
@@ -268,7 +268,7 @@ pub struct App {
     pub(super) theme_picker: ThemePicker,
     pub(super) model_picker: ModelPicker,
     pub(super) session_picker: SessionPicker,
-    pub(super) rewind_picker: RewindPicker,
+    pub(super) fork_picker: ForkPicker,
     pub(super) alert_modal: AlertModal,
     pub(super) help_modal: HelpModal,
     pub(super) usage_modal: UsageModal,
@@ -351,7 +351,7 @@ impl App {
             theme_picker: ThemePicker::new(),
             model_picker: ModelPicker::new(available_models).sharing(picker_memory),
             session_picker: SessionPicker::new(),
-            rewind_picker: RewindPicker::new(),
+            fork_picker: ForkPicker::new(),
             alert_modal: AlertModal::new(),
             help_modal: HelpModal::new(),
             usage_modal: UsageModal::new(),
@@ -597,7 +597,7 @@ impl App {
                 }
             };
         }
-        try_picker!(self.rewind_picker);
+        try_picker!(self.fork_picker);
         try_picker!(self.model_picker);
         try_picker!(self.file_picker);
         let zone = self.zone_at(row, column)?.zone;
@@ -767,11 +767,10 @@ impl App {
                     Vec::new()
                 })
             }
-            KeyboardOwner::RewindPicker => Some(match self.rewind_picker.handle_key(key) {
-                RewindPickerAction::Consumed => vec![],
-                RewindPickerAction::Select(entry) => self.rewind_to(entry),
-                RewindPickerAction::Fork(entry) => self.fork_to(entry),
-                RewindPickerAction::Close => vec![],
+            KeyboardOwner::ForkPicker => Some(match self.fork_picker.handle_key(key) {
+                ForkPickerAction::Consumed => vec![],
+                ForkPickerAction::Fork(entry) => self.fork_to(entry),
+                ForkPickerAction::Close => vec![],
             }),
             KeyboardOwner::ThemePicker => Some(match self.theme_picker.handle_key(key) {
                 ThemePickerAction::Consumed => vec![],
@@ -980,7 +979,7 @@ impl App {
     ///
     /// While the agent in front works, `Esc` drops a selection and arms the
     /// cancel in the same press, so stopping a turn never takes a second
-    /// press. Idle, it only drops the selection, so it never arms the rewind.
+    /// press. Idle, it only drops the selection, so it never arms the fork.
     fn handle_chat_key(&mut self, key: KeyEvent, mode: InputMode) -> Vec<Action> {
         if !self.chat_accepts_input() {
             return match key.code {
@@ -1084,14 +1083,14 @@ impl App {
             } else if working {
                 self.handle_cancel()
             } else {
-                self.open_rewind_picker()
+                self.open_fork_picker()
             };
         }
         self.last_esc = Some(Instant::now());
         let hint = if in_subagent || working {
             FLASH_CANCEL
         } else {
-            FLASH_REWIND
+            FLASH_FORK
         };
         self.status_bar.flash(hint.to_owned());
         vec![]
@@ -1257,7 +1256,7 @@ impl App {
             KeyboardOwner::Usage => &self.usage_modal,
             KeyboardOwner::Search => &self.search_modal,
             KeyboardOwner::FilePicker => &self.file_picker,
-            KeyboardOwner::RewindPicker => &self.rewind_picker,
+            KeyboardOwner::ForkPicker => &self.fork_picker,
             KeyboardOwner::ThemePicker => &self.theme_picker,
             KeyboardOwner::ModelPicker => &self.model_picker,
             KeyboardOwner::SessionPicker => &self.session_picker,
@@ -1274,7 +1273,7 @@ impl App {
             KeyboardOwner::Usage => &mut self.usage_modal,
             KeyboardOwner::Search => &mut self.search_modal,
             KeyboardOwner::FilePicker => &mut self.file_picker,
-            KeyboardOwner::RewindPicker => &mut self.rewind_picker,
+            KeyboardOwner::ForkPicker => &mut self.fork_picker,
             KeyboardOwner::ThemePicker => &mut self.theme_picker,
             KeyboardOwner::ModelPicker => &mut self.model_picker,
             KeyboardOwner::SessionPicker => &mut self.session_picker,
@@ -1448,7 +1447,7 @@ impl App {
                 self.refresh_search_matches();
             }
             KeyboardOwner::FilePicker => self.file_picker.handle_paste(text),
-            KeyboardOwner::RewindPicker => self.rewind_picker.handle_paste(text),
+            KeyboardOwner::ForkPicker => self.fork_picker.handle_paste(text),
             KeyboardOwner::ThemePicker => self.theme_picker.handle_paste(text),
             KeyboardOwner::ModelPicker => self.model_picker.handle_paste(text),
             KeyboardOwner::SessionPicker => self.session_picker.handle_paste(text),

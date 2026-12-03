@@ -14,7 +14,7 @@ use super::tool_display::{
     notice_style, outcome_glyph, search_text_for, thinking_style, truncate_to_header, user_style,
 };
 use super::{
-    BackgroundBadge, DisplayMessage, DisplayRole, IMAGE_PLACEHOLDER,
+    DisplayMessage, DisplayRole, IMAGE_PLACEHOLDER,
     NoticeDetail, ToolRole, ToolStatus, code_view::SectionFlags,
 };
 use crate::animation::spinner_str;
@@ -292,17 +292,6 @@ impl MessagesPanel {
         msg.tool_output = Some(event.output);
         msg.live_output = None;
         self.rebuild_tool_segment(&event.id);
-    }
-
-    pub fn set_tool_background(&mut self, tool_id: &str, badge: BackgroundBadge) {
-        self.update_tool(tool_id, |msg| msg.background = Some(badge));
-    }
-
-    pub fn background_badges(&self) -> Vec<BackgroundBadge> {
-        self.messages
-            .iter()
-            .filter_map(|m| m.background.clone())
-            .collect()
     }
 
     pub fn update_tool_summary(&mut self, tool_id: &str, summary: &str) {

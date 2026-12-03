@@ -78,7 +78,7 @@ impl App {
             KeyboardOwner::TextPrompt => dialog,
             KeyboardOwner::Search
             | KeyboardOwner::FilePicker
-            | KeyboardOwner::RewindPicker
+            | KeyboardOwner::ForkPicker
             | KeyboardOwner::ThemePicker
             | KeyboardOwner::ModelPicker
             | KeyboardOwner::SessionPicker => picker,
@@ -285,11 +285,8 @@ impl App {
                 self.file_picker.view(frame, full),
             );
         }
-        if self.rewind_picker.is_open() {
-            record(
-                KeyboardOwner::RewindPicker,
-                self.rewind_picker.view(frame, full),
-            );
+        if self.fork_picker.is_open() {
+            record(KeyboardOwner::ForkPicker, self.fork_picker.view(frame, full));
         }
         if self.theme_picker.is_open() {
             record(

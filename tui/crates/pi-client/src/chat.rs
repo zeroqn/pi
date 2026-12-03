@@ -8,7 +8,7 @@ use crate::app::tasks::{TaskClock, TaskOutcome, TaskStatus};
 use crate::components::input::Draft;
 use crate::components::messages::{ClickOutcome, MessagesPanel, ScrollPos};
 use crate::components::{
-    BackgroundBadge, BackgroundOutcome, DisplayMessage, DisplayRole, NoticeDetail, ToolRole,
+    BackgroundOutcome, DisplayMessage, DisplayRole, NoticeDetail, ToolRole,
     ToolStatus,
 };
 use crate::markdown::truncate_output;
@@ -123,8 +123,8 @@ impl Chat {
         }
     }
 
-    /// A plugin task that still answers to its plugin: it outlives a rewind or
-    /// a reload of the chrome.
+    /// A plugin task that still answers to its plugin: it outlives a switch, a
+    /// fork or a reload of the chrome.
     pub(crate) fn is_live_plugin_task_of(&self, session: MakiId) -> bool {
         self.plugin.is_some()
             && !self.is_finished()
@@ -355,11 +355,6 @@ impl Chat {
         self.mark_finished(outcome, text);
     }
 
-    /// The call whose receipt the model holds for this task.
-    pub(crate) fn receipt(&self) -> Option<&Arc<str>> {
-        self.task_id()
-    }
-
     /// Ends the transcript with the bubble [`TaskOutcome::role`] picks. A chat
     /// only ever grows one ending, but a caller who knows more than the one who
     /// got here first rewrites it in place. See [`TaskOutcome::refines`].
@@ -393,14 +388,6 @@ impl Chat {
 
     pub fn set_tool_turn_usage(&mut self, tool_id: &str, usage: String) {
         self.messages_panel.set_tool_turn_usage(tool_id, usage);
-    }
-
-    pub(crate) fn set_tool_background(&mut self, tool_id: &str, badge: BackgroundBadge) {
-        self.messages_panel.set_tool_background(tool_id, badge);
-    }
-
-    pub(crate) fn background_badges(&self) -> Vec<BackgroundBadge> {
-        self.messages_panel.background_badges()
     }
 
     pub fn load_messages(&mut self, msgs: Vec<DisplayMessage>) {

@@ -265,7 +265,7 @@ impl Message {
         self.kind == MessageKind::ContextUpdate
     }
 
-    /// The first `text` block, the way a title or a rewind row reads a prompt.
+    /// The first `text` block, the way a title or a fork row reads a prompt.
     pub fn user_text(&self) -> Option<&str> {
         self.first_text_content()
     }

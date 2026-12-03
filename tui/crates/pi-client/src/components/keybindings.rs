@@ -123,7 +123,7 @@ pub enum KeybindContext {
     Streaming,
     Picker,
     FormInput,
-    RewindPicker,
+    ForkPicker,
     ThemePicker,
     ModelPicker,
     QueueFocus,
@@ -140,7 +140,7 @@ impl KeybindContext {
             Self::Streaming => "While Streaming",
             Self::Picker => "Pickers",
             Self::FormInput => "Form",
-            Self::RewindPicker => "Rewind Picker",
+            Self::ForkPicker => "Fork Picker",
             Self::ThemePicker => "Theme Picker",
             Self::ModelPicker => "Model Picker",
             Self::QueueFocus => "Queue",
@@ -152,7 +152,7 @@ impl KeybindContext {
 
     pub const fn parent(self) -> Option<KeybindContext> {
         match self {
-            Self::RewindPicker
+            Self::ForkPicker
             | Self::ThemePicker
             | Self::ModelPicker
             | Self::QueueFocus
@@ -353,7 +353,7 @@ pub const KEYBINDS: &[Keybind] = &[
         "Restore queued messages to the editor",
         Ctx::Editing,
     ),
-    single("Esc Esc", "Rewind", Ctx::Editing),
+    single("Esc Esc", "Fork at an earlier prompt", Ctx::Editing),
     single(
         key::EDIT_INPUT.label,
         "Edit input in external editor",
@@ -393,10 +393,11 @@ pub const KEYBINDS: &[Keybind] = &[
         "Scroll half page up / down",
         Ctx::Picker,
     ),
-    single(
-        key::FORK.label,
-        "Fork up to the selected prompt and switch to it",
-        Ctx::RewindPicker,
+    // One action, two keys: `Enter` is the pick, and `Ctrl-F` is the chord the picker has always had.
+    kb(
+        KeyLabel::Multi(&["Enter", key::FORK.label]),
+        "Fork at the selected prompt and switch to the branch",
+        Ctx::ForkPicker,
     ),
     single("Enter", "Remove item", Ctx::QueueFocus),
     single("Tab", "Complete command", Ctx::CommandPalette),

@@ -31,7 +31,7 @@ impl App {
                 self.open_session_picker();
                 vec![]
             }
-            "/fork" => self.fork_session(),
+            "/fork" => self.open_fork_picker(),
             "/queue" => {
                 self.queue.set_focus();
                 vec![]

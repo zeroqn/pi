@@ -37,17 +37,16 @@ Keep both properties in any change here: **append** for the live case, so the lo
 
 ## Known violations of the rule
 
-- **Rewind** (`App::rewind_to`, the picker's Enter) cuts the tab's list and tells pi nothing, so pi's next
-  projection puts the turns back: the next `message_end` appends them, and a resume reads them from pi's
-  file. pi's wire has no command that moves the leaf (`/tree` is a built-in TUI command), so a fix needs a
-  pi-side seam, or the row goes.
-- **`/fork`** copies the client's view into a new session that has no pi conversation, so its first turns
-  are the client's alone. That holds only until the first prompt; do not grow state that assumes it. The
-  picker's fork (Ctrl-F) is not this one: it sends pi's own `fork` (`driver::fork_at`), and the tab adopts
-  the branch pi cut, which leaves the original on disk for `/resume`.
+None. The gestures that used to decide turns themselves are pi's now, and none of them is a cut:
+
+- **`Esc Esc` and `/fork`** open the fork picker, whose rows name prompts. A pick sends pi's own `fork`
+  (`driver::fork_at`), which branches the session before that prompt into a file of its own, and the tab
+  adopts the branch while the original stays on disk for `/resume`.
+- **In-place rewind does not exist here.** pi's wire has no command that moves the leaf (`/tree` is a
+  built-in TUI command), and the client does not pretend: it cuts nothing, so nothing has to be put back.
 
 ## Where to look before you edit
 
 - `crates/pi-client/src/main.rs` module doc: the two stores, and which resume shape follows from which.
-- `crates/pi-client/src/app/session.rs`: the mirror, the checkpoint, the rewind and fork gestures.
+- `crates/pi-client/src/app/session.rs`: the mirror, the checkpoint and the fork gesture.
 - `crates/pi-client/src/driver/state.rs`: what the wire's answers mean, and the transcript counter.

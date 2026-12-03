@@ -121,7 +121,7 @@ impl InputBox {
     /// Shift with a motion selects in either mode, since selecting edits
     /// nothing. It runs before the history keys, so Shift+Up on the first
     /// line never swaps out the text being selected. `Esc` with a selection
-    /// only drops it, so it never arms the rewind.
+    /// only drops it, so it never arms the fork.
     pub fn handle_key(&mut self, key: KeyEvent, mode: InputMode) -> InputAction {
         self.follow_cursor = true;
         let insert = mode == InputMode::Insert;
@@ -434,7 +434,7 @@ impl InputBox {
         self.pending_images.push(source);
     }
 
-    /// A whole prompt no plugin wrote: a restored draft, a rewind prompt, a queue
+    /// A whole prompt no plugin wrote: a restored draft, a fork prompt, a queue
     /// taken back with `<alt+up>`. The text lands verbatim, because the user
     /// composed it elsewhere and it is what the model would be sent. It is
     /// another prompt even when it reads the same, so the marks of the old one go

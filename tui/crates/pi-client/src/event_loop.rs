@@ -1160,11 +1160,6 @@ impl<'t> EventLoop<'t> {
         self.focused = idx;
     }
 
-    fn push_runtime(&mut self, rt: SessionRuntime) -> usize {
-        self.sessions.push(rt);
-        self.sessions.len() - 1
-    }
-
     /// Handles one input event plus any leftover produced while coalescing
     /// bursts of scroll/drag events.
     fn handle_input(&mut self, raw: Event) {
@@ -1429,7 +1424,7 @@ impl<'t> EventLoop<'t> {
             .flash(FORKED_MSG.replace("{key}", key::SESSIONS.label));
     }
 
-    /// The rewind picker's fork, asked of pi. The tab is not touched here: `fork` replaces the host's whole
+    /// The picker's fork, asked of pi. The tab is not touched here: `fork` replaces the host's whole
     /// session object, so the tab is rebuilt from the new session once its conversation is read.
     fn fork_on_host(&mut self, idx: usize, from_end: usize, prompt: String) {
         let Some(commands) = self.sessions[idx].commands.clone() else {
@@ -1589,17 +1584,6 @@ impl<'t> EventLoop<'t> {
             .unwrap_or_else(|| self.sessions[self.focused].app.state.model.clone())
     }
 
-    /// The fork runs on the model of the session it came from.
-    fn open_fork(&mut self, idx: usize, open: OpenSession) {
-        let model = self.sessions[idx].app.state.model.clone();
-        let fork = self.push_runtime(self.ctx.spawn_runtime(open, &model));
-        self.set_focused(fork);
-        let id = self.sessions[self.focused].id();
-        pi_otel::emit::session_started(pi_otel::emit::START_FRESH, Some(&id.to_string()));
-        self.focused_app()
-            .flash(FORKED_MSG.replace("{key}", key::SESSIONS.label));
-    }
-
     fn handle_action(&mut self, idx: usize, action: Action) {
         match action {
             // Esc stopped the tab's own drawing in `App`; the host has to be told too, or its run keeps
@@ -1633,7 +1617,6 @@ impl<'t> EventLoop<'t> {
                     },
                 );
             }
-            Action::OpenFork(open) => self.open_fork(idx, *open),
             Action::ForkOnHost { from_end, prompt } => self.fork_on_host(idx, from_end, prompt),
             // `/resume`'s pick: the tab takes that session, and the host follows it to the pi file the
             // session records. Loading reads the whole file, so it happens off this thread.

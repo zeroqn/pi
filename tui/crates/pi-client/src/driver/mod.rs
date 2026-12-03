@@ -367,7 +367,7 @@ pub(crate) async fn open_host_session(
 ///
 /// `fork` replaces the whole session object with a new session file, so the conversation is two further
 /// requests in the order a resume uses — the same shape as [`open_host_session`]. The original pi file
-/// is left as it was, which is what makes the gesture "a rewind that left the original alone".
+/// is left as it was, which is what makes the gesture "a fork that left the original alone".
 pub(crate) async fn fork_at(
     commands: &UnboundedSender<Outgoing>,
     from_end: usize,

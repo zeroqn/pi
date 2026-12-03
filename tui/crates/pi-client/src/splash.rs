@@ -39,7 +39,7 @@ const TIPS: &[Tip] = &[
         "to write your prompt in $EDITOR",
     ),
     ("Tab", "to toggle read-only mode"),
-    ("Esc Esc", "to rewind to an earlier prompt"),
+    ("Esc Esc", "to fork from an earlier prompt"),
     ("!cmd", "to run a shell command and share its output"),
     (
         "!!cmd",
