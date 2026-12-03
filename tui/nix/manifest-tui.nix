@@ -11,5 +11,5 @@
 #     };
 #   }
 #
-# Empty until the first client release; `nix build .#rpi-bin` then says so.
+# Empty until the first client release; `nix build .#rpi-prebuilt` then says so.
 { }

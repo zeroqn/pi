@@ -1,6 +1,10 @@
-# extensions/tui: the client and the AOT host it drives, as two commands.
+# extensions/tui: the client, the AOT host it drives, and each one's dev build — four commands, two lanes.
 #
-# Both need the dev shell (the canary Bun with `--aot`, node 22, cargo). Run `just <recipe>` inside
+# The nix lane compiles into the store: `nix build .#pi` builds the host from the `pi-src` input with this
+# tree's extensions compiled in, `nix build .#rpi` builds the client. The dev lane keeps the fast loop:
+# `cargo build` for the client, `nix/aot-host.sh` for the host, both writing into this directory.
+#
+# All four need the dev shell (the canary Bun with `--aot`, node 22, cargo). Run `just <recipe>` inside
 # `nix develop`; a recipe re-enters the shell itself when `just` runs outside it.
 
 # `nix develop --command`, unless this process is already inside the shell: `PI_TUI_RUNTIME` is an
@@ -11,13 +15,22 @@ nx := if env_var_or_default("PI_TUI_RUNTIME", "") == "" { "nix develop --command
 # `--plugins` list it defaults to (`nix/aot-plugins.txt`) sits beside this one. Same file either way.
 aot_host := "./nix/aot-host.sh"
 
-# Both: the client, then the host it drives.
-default: rpi host
+default: rpi pi
 
-# The release client: target/release/rpi, as tui-release packages it.
+# The release client, compiled by nix: `nix build .#rpi` -> ./result-rpi/bin/rpi.
 rpi:
+    {{nx}} nix build .#rpi -o result-rpi
+
+# The AOT host, compiled by nix: `nix build .#pi` -> ./result-pi/bin/pi, with the builtins in
+# `nix/aot-plugins.txt` compiled in. Build a working pi checkout with
+# `nix build .#pi --override-input pi-src path:<checkout>`.
+pi:
+    {{nx}} nix build .#pi -o result-pi
+
+# The dev client: target/release/rpi, as the shell's `client -> ...` line names it.
+rpi-dev:
     {{nx}} cargo build --release -p pi-client
 
-# The AOT host: results/pi/pi, with the 15 built-ins in nix/aot-plugins.txt compiled in.
-host:
+# The dev host: results/pi, the AOT host with the builtins compiled in — what the shell exposes as `pi`.
+pi-dev:
     {{nx}} {{aot_host}} --plugins

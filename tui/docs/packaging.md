@@ -17,10 +17,10 @@ load-bearing: a machine with only the stock pi still works, because the client s
 whatever answers.
 
 The client resolves the same host on its own when the wrapper is not in front of it: `PI_TUI_HOST` as one
-command line, else `pi` on PATH in RPC mode. That is how a `nix develop` shell points a bare `rpi` at the
-host it just built, without a wrapper and without baking a store path into the client. The wrapper exports
-that variable rather than passing a flag: the client has no host flag since v1 retired (`--pi` became the
-first prompt instead of the host, which is why `bin/pi` used to run the wrong host).
+command line, else `pi` on PATH in RPC mode. That is how running the client inside a `nix develop` shell
+reaches the host it just built, without a wrapper and without baking a store path into the client. The
+wrapper exports that variable rather than passing a flag: the client has no host flag since v1 retired
+(`--pi` became the first prompt instead of the host, which is why `bin/pi` used to run the wrong host).
 
 ## Releases: two streams, gated and attested
 
@@ -54,18 +54,22 @@ inputs.pi-tui = {
 };
 
 # then, for the platform you build on:
-pi-tui.packages.x86_64-linux.pi-aot    # pi, ahead of time: bin/pi, libexec/pi/pi, share/pi
-pi-tui.packages.x86_64-linux.rpi-bin   # rpi + the wrapper, from the client's own release
-pi-tui.packages.x86_64-linux.bun-aot   # the Bun the host was compiled with
+pi-tui.packages.x86_64-linux.pi            # pi, compiled by this flake: ./pi + assets, bin/pi wrapper
+pi-tui.packages.x86_64-linux.rpi           # rpi + the wrapper, compiled by this flake
+pi-tui.packages.x86_64-linux.pi-prebuilt   # the same host, downloaded: bin/pi, libexec/pi/pi, share/pi
+pi-tui.packages.x86_64-linux.rpi-prebuilt  # rpi + the wrapper, from the client's own release
+pi-tui.packages.x86_64-linux.bun-aot       # the Bun the host was compiled with
 ```
 
-An attribute exists **only for a platform that manifest carries**, so a downstream lock taken before a
-release has `rpi` and `bun-aot` but no prebuilt host. `pi-aot` installs the executable in `libexec` and the
-assets in `share`, and its `bin/pi` sets `PI_PACKAGE_DIR` at the second — the one-artifact rule as a store
-layout. Everything installed from a release goes through `nix/prebuilt.nix`, which patches the interpreter
-for this store.
+`pi` and `rpi` are **built**: `nix/pi-local.nix` compiles the host from the `pi-src` input with this
+tree's extensions in (`--override-input pi-src path:<checkout>` builds a working pi tree), and
+`nix/package.nix` compiles the client. The two `-prebuilt` names exist **only for a platform the manifest
+carries**, so a downstream lock taken before a release has `rpi` and `bun-aot` but no prebuilt host.
+`pi-prebuilt` installs the executable in `libexec` and the assets in `share`, and its `bin/pi` sets
+`PI_PACKAGE_DIR` at the second — the one-artifact rule as a store layout. Everything installed from a
+release goes through `nix/prebuilt.nix`, which patches the interpreter for this store.
 
-`pi-aot`'s `bin/pi` also exports `ONNXRUNTIME_LIB_PATH` and a `LD_LIBRARY_PATH` entry carrying
+`pi-prebuilt`'s `bin/pi` also exports `ONNXRUNTIME_LIB_PATH` and a `LD_LIBRARY_PATH` entry carrying
 `packages.onnxruntime-shim`, so a consumer of this flake's host gets Magic Context's native embeddings
 without a dev shell: the host embeds the canary Bun above (>= 1.4), the plugin takes the `native` path, and
 what it loads is the binding `../packages/onnxruntime-node` ships. Both exports have to be in the launching

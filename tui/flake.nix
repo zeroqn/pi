@@ -4,8 +4,16 @@
   # pi's own flake pins this revision, so both trees share a nixpkgs and a toolchain.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/3ed67ec0a4d3c7ab4ae1f04f8ee8df07bfa506a2";
 
+  # The pi tree `packages.pi` compiles: `flake = false`, so it arrives as source alone (no second nixpkgs
+  # and no overlay). A working checkout is a one-line override, and no machine-specific path is baked in:
+  #   nix build .#pi --override-input pi-src path:/workspace/pi/pi
+  inputs.pi-src = {
+    url = "github:earendil-works/pi/25190b72c195ce6502103ecba55064eade1f188b";
+    flake = false;
+  };
+
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, pi-src }:
     let
       systems = [
         "x86_64-linux"
@@ -37,6 +45,41 @@
         (pkgsFor system).callPackage ./nix/package.nix {
           inherit src;
           commit = self.dirtyShortRev or self.shortRev or null;
+        };
+
+      # The extensions repository this flake's `tui/` sits in — the parent of the flake's own source, which a
+      # flake cannot reach through `self` (self is `tui/`). Everything a build does not read back is filtered
+      # out, `tui/` included: the host needs `builtin/` and the root `package.json`/`bun.lock`.
+      extensionsSource = nixpkgs.lib.cleanSourceWith {
+        src = ../.;
+        filter =
+          path: type:
+          !(builtins.elem (builtins.baseNameOf path) [
+            "node_modules"
+            "vendor"
+            "target"
+            "results"
+            ".git"
+            ".scratch"
+            "tui"
+          ]);
+      };
+
+      # The hash `nix/pi-local.nix` needs for the extensions' Bun dependency tree: `bun.lock` has no importer
+      # in nixpkgs, so it is one fixed output. `nix build .#pi` reports the hash while this is a fake one.
+      bunDepsHash = "sha256-5lakeIP7+rHWr2Bb3zCF/FjaGgMy5dg0kbMowB+hbQA=";
+
+      # The AOT host this flake compiles: pi from the `pi-src` input, this tree's extensions compiled in by
+      # `nix/aot-host.sh --plugins`. A working pi checkout is a one-line override:
+      #   nix build .#pi --override-input pi-src path:/workspace/pi/pi
+      hostFor =
+        system:
+        (pkgsFor system).callPackage ./nix/pi-local.nix {
+          runtime = runtimeFor system;
+          piSource = pi-src;
+          onnxruntime = (pkgsFor system).onnxruntime;
+          onnxruntimeShim = if hasShim system then shimFor system else null;
+          inherit extensionsSource bunDepsHash;
         };
 
       # AOT needs a Bun with `--aot`; see nix/runtime.nix for why that is a canary build.
@@ -83,28 +126,13 @@
             installPhase = "install -Dm755 $src $out/bin/${lib.removeSuffix extension name}";
           };
 
-          # `rpi` for the shell: the client you built, found where cargo put it. It is a launcher and not
-          # the binary because the binary does not exist until `cargo build --release`, and it lives on
-          # PATH as a package rather than as a shellHook export so `nix develop --command rpi` works too
-          # (that mode never runs the hook — the same reason PI_TUI_RUNTIME is an attribute above).
-          clientLauncher = pkgs.writeShellScriptBin "rpi" ''
-            set -eu
-            # The shell's own target directory, then the tree the caller is standing in: `target/` from
-            # extensions/tui, `../target` from nix/, `../../target` from tools/harness.
-            for dir in "''${CARGO_TARGET_DIR:-}" "$PWD/target" "$PWD/../target" "$PWD/../../target"; do
-              [ -n "$dir" ] || continue
-              if [ -x "$dir/release/rpi" ]; then exec "$dir/release/rpi" "$@"; fi
-            done
-            echo "rpi: no built client. Run 'cargo build --release' in extensions/tui." >&2
-            echo "rpi: looked in ''${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR }$PWD/target $PWD/../target $PWD/../../target" >&2
-            exit 127
-          '';
         in
         pkgs.mkShell {
           name = "pi-tui";
 
-          # An attribute, not a `shellHook` export: `nix develop --command` builds its environment from the
-          # derivation and never runs the hook, and a script in a shell must find the runtime too.
+          # An attribute, not only a `shellHook` export: the derivation's environment is the reliable one, and
+          # a script in a shell must find the runtime too. (Measured 2026-12-03 on nix 2.34.9, `--command` does
+          # run the hook as well — older Nix did not — so this is the belt to the hook's braces.)
           PI_TUI_RUNTIME = "${runtime}/bin/bun";
 
           packages = [
@@ -112,7 +140,7 @@
             pkgs.rustc
             pkgs.rustfmt
             pkgs.clippy
-            # The Justfile beside this flake: `just rpi` and `just host`.
+            # The Justfile beside this flake: `just rpi`/`just pi` (nix) and `just rpi-dev`/`just pi-dev` (this tree).
             pkgs.just
             pkgs.nodejs_22
             pkgs.git
@@ -134,7 +162,6 @@
             (script "onnxruntime-check.sh" ".sh")
             (script "bun-pin-update.sh" ".sh")
             (script "bun-pin-tools.py" ".py")
-            clientLauncher
           ]
           # Appended rather than placed in the list above: `lib.optional` answers a *list*, so as a list
           # element it became a nested list, which nixpkgs 26.05 warns about and will refuse. What Magic
@@ -172,11 +199,13 @@
             # vendored member and the Magic Context chunk from.
             export PI_TUI_EXTENSIONS="''${PI_TUI_EXTENSIONS:-$(cd "$PWD/.." 2>/dev/null && pwd || true)}"
             export PI_TUI_OUT="''${PI_TUI_OUT:-$PWD/results/pi}"
-            # Every client in this shell drives the host this shell builds, not whatever `pi` is on PATH —
-            # but only once that host exists. Pointing at a file nothing has built made `rpi` die at startup
-            # with "could not start the host (…): No such file or directory", so an unbuilt host leaves the
-            # variable unset and the client falls back to the `pi` on PATH.
+            # The builtins in `nix/aot-plugins.txt` exist in one executable only: the host `just pi-dev` builds
+            # here, which `--plugins` compiles them into. A released `pi-prebuilt` from `nix/manifest.nix` carries
+            # none until a release is dispatched, because the plugin compile landed after the current pin was
+            # published. So this host is the shell's `pi` while it exists, and `rpi` drives it: prepending its
+            # directory puts `pi` on PATH, where the client looks when `PI_TUI_HOST` is unset.
             if [ -x "$PI_TUI_OUT/pi" ]; then
+              export PATH="$PI_TUI_OUT''${PATH:+:$PATH}"
               # The client takes this line as its whole argv and adds no mode, so the mode is part of it:
               # a bare path made `rpi` spawn the host in pi's default mode, which never answers `get_state`.
               export PI_TUI_HOST="''${PI_TUI_HOST:-$PI_TUI_OUT/pi --mode rpc}"
@@ -184,19 +213,22 @@
               unset PI_TUI_HOST 2>/dev/null || true
             fi
 
-            # No CARGO_TARGET_DIR override: `cargo build --release` writes `./target` where it is run, which
-            # is extensions/tui per this README, and the `rpi` launcher looks there (and one and two
-            # directories up) with `$CARGO_TARGET_DIR` honoured first. The shell used to name no target
-            # directory at all, so the binary landed somewhere nothing knew and `rpi` was not a command.
+            # The client has two lanes and the shell serves the dev one. `cargo build --release -p pi-client`
+            # writes `./target` where it is run, which is extensions/tui per this README, so the shell names
+            # no target directory and puts no `rpi` on PATH: a command that looked for the binary would have
+            # to guess which directory the caller stands in, and would silently run a stale copy. The nix
+            # lane is `nix run .#rpi` (or `nix build .#rpi`), which compiles this tree into the store and
+            # needs no directory at all.
 
             echo "pi-tui: bun $("$PI_TUI_RUNTIME" --version), node $(node --version)"
             echo "pi-tui: PI_REPO=''${PI_REPO:-<unset>} PI_TUI_OUT=$PI_TUI_OUT"
-            echo "pi-tui: rpi -> the client cargo builds here (cargo build --release)"
+            echo "pi-tui: client -> ./target/release/rpi (just rpi), or nix run .#rpi for the store build"
             if [ -x "$PI_TUI_OUT/pi" ]; then
-              echo "pi-tui: PI_TUI_HOST=$PI_TUI_HOST"
+              echo "pi-tui: pi -> $PI_TUI_OUT/pi (AOT, the builtins compiled in), and PI_TUI_HOST names it"
             else
-              # No host built yet: the client uses `pi` on PATH, and `aot-host` builds this one.
-              echo "pi-tui: no AOT host at $PI_TUI_OUT/pi yet — rpi will use $(command -v pi || echo 'pi on PATH')"
+              # Nothing here carries the builtins yet, and a `pi` on PATH may be one that loads them from disk
+              # or none at all — so name the build rather than let a turn silently run the wrong host.
+              echo "pi-tui: no host at $PI_TUI_OUT/pi yet — run 'just pi-dev' for the AOT host with the builtins"
             fi
             echo "pi-tui: just | aot-host | aot-release | tui-release | aot-smoke | onnxruntime-check | bun-pin-update | cargo build"
 
@@ -220,7 +252,8 @@
     in
     {
       # The release artifacts of nix/manifest.nix, installed without compiling anything, and the source
-      # build of the client. `pi-aot` and `rpi-bin` appear only for a platform that has been released.
+      # build of the client. `pi` and `rpi` compile here; their `-prebuilt` names appear only for a released
+      # platform.
       packages = forAll (
         system:
         let
@@ -237,20 +270,24 @@
           releasedTui = manifestTui.${system} or { };
         in
         {
+          # The host compiled here and the client built here; the two `-prebuilt` names are the release
+          # artifacts, downloaded and installable without a compile.
+          pi = hostFor system;
           rpi = clientFor system;
-          default = clientFor system;
+          # `.#` is the host, the same thing `apps.default` runs; the client is `.#rpi`.
+          default = hostFor system;
           bun-aot = runtimeFor system;
         }
         // nixpkgs.lib.optionalAttrs (hasShim system) {
-          # The ABI shim `.#pi-aot`'s wrapper exports, and what `onnxruntime-check` runs against.
+          # The ABI shim `.#pi-prebuilt`'s wrapper exports, and what `onnxruntime-check` runs against.
           onnxruntime-shim = shimFor system;
         }
         // nixpkgs.lib.optionalAttrs (released ? piAot) {
-          pi-aot = prebuilt.mkPiAot released.piAot;
+          pi-prebuilt = prebuilt.mkPiAot released.piAot;
         }
         // nixpkgs.lib.optionalAttrs (releasedTui ? piTui) {
           # The client's own stream: released independently of pi, see nix/manifest-tui.nix.
-          rpi-bin = prebuilt.mkPiTui releasedTui.piTui;
+          rpi-prebuilt = prebuilt.mkPiTui releasedTui.piTui;
         }
       );
 
@@ -261,13 +298,18 @@
       apps = forAll (system: {
         default = {
           type = "app";
-          program = "${(clientFor system)}/bin/pi";
-          meta.description = "The Rust pi client";
+          program = "${(hostFor system)}/bin/pi";
+          meta.description = "pi, compiled ahead of time with this repository's extensions built in";
         };
         rpi = {
           type = "app";
           program = "${(clientFor system)}/bin/rpi";
           meta.description = "The Rust pi client, without the wrapper";
+        };
+        pi = {
+          type = "app";
+          program = "${(hostFor system)}/bin/pi";
+          meta.description = "pi, compiled ahead of time with this repository's extensions built in";
         };
       });
 

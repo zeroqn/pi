@@ -4,7 +4,7 @@
 # ONNX Runtime, and the fork's own transformers chunk returns real 384-dimension vectors.
 #
 # Usage: onnxruntime-check [--host DIR] [--models DIR] [--repo DIR]
-#   --host DIR     a `.#pi-aot` installation (a `bin/pi`, or a bare `pi` + package.json beside it). Adds the
+#   --host DIR     a `.#pi-prebuilt` installation (a `bin/pi`, or a bare `pi` + package.json beside it). Adds
 #                  host leg: the same proof inside that host's own process, loaded as an extension, which
 #                  proves the runtime Magic Context actually runs on — its embedded Bun, the mapped shim,
 #                  the resolved member — with the proof transcript written to a file
@@ -18,7 +18,7 @@
 #                  executable doesn't include the Bun command line"), hence the extension route.
 #
 # The environment must carry the shim for the first leg: the dev shell exports LD_LIBRARY_PATH and
-# ONNXRUNTIME_LIB_PATH, and a `.#pi-aot` `bin/pi` exports both itself. Nothing here sets them — a missing
+# ONNXRUNTIME_LIB_PATH, and a `.#pi-prebuilt` `bin/pi` exports both itself. Nothing here sets them — a missing
 # shim is the loud failure this checks for, not something to paper over.
 set -euo pipefail
 
@@ -67,7 +67,7 @@ pass "the binding asks for libonnxrtabi24.so.1"
 SHIM="$(printf '%s' "${LD_LIBRARY_PATH:-}" | tr ':' '\n' | while read -r d; do
 	[ -f "$d/libonnxrtabi24.so.1" ] && { echo "$d"; break; }
 done)"
-[ -n "$SHIM" ] || die "no libonnxrtabi24.so.1 on LD_LIBRARY_PATH (enter the dev shell, or run a pi-aot bin/pi)"
+[ -n "$SHIM" ] || die "no libonnxrtabi24.so.1 on LD_LIBRARY_PATH (enter the dev shell, or run a prebuilt host's bin/pi)"
 readelf -V "$SHIM/libonnxrtabi24.so.1" | grep -q 'Name: VERS_1.24.3' ||
 	die "$SHIM/libonnxrtabi24.so.1 does not define VERS_1.24.3"
 pass "the shim at $SHIM defines VERS_1.24.3"

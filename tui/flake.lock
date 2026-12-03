@@ -16,9 +16,27 @@
         "type": "github"
       }
     },
+    "pi-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795179779,
+        "narHash": "sha256-tuIGrffewiIf9DNaDAJsJg/G8PSvZVgDByeocVi5/jI=",
+        "owner": "earendil-works",
+        "repo": "pi",
+        "rev": "25190b72c195ce6502103ecba55064eade1f188b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "earendil-works",
+        "repo": "pi",
+        "rev": "25190b72c195ce6502103ecba55064eade1f188b",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "pi-src": "pi-src"
       }
     }
   },

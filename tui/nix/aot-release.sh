@@ -18,7 +18,7 @@
 #
 # The Rust client is its own stream: `tui-release.sh`, tag `tui-v<client version>`.
 #
-# On a NixOS host the tarball's interpreter is not there: install it through the flake (`packages.pi-aot`),
+# On a NixOS host the tarball's interpreter is not there: install it through the flake (`packages.pi-prebuilt`),
 # which patches it, rather than unpacking the tarball by hand.
 set -euo pipefail
 

@@ -21,22 +21,12 @@
 }:
 
 let
-  # Magic Context's local embeddings, as the two exports a `bin/pi` wrapper carries: the host embeds a
-  # Bun >= 1.4, so the plugin takes the `native` path and loads the binding
-  # `../packages/onnxruntime-node` ships. That binding is vendored for `linux/x64` alone and asks the loader
-  # for `libonnxrtabi24.so.1`, which only this flake's ABI shim provides — so the exports exist on the one
-  # platform that has both, and every other platform's wrapper names neither package.
-  #
-  # `LD_LIBRARY_PATH` names the shim's directory (the only place the binding's `NEEDED
-  # libonnxrtabi24.so.1` is satisfied) plus libstdc++/libgcc_s for its other needs;
-  # `ONNXRUNTIME_LIB_PATH` names the *real* library's directory, which the shim forwards to. Both are read
-  # by a *process* at start, so they belong here and not in the extension: glibc snapshots
-  # `LD_LIBRARY_PATH` before any JavaScript runs. `''${LD_LIBRARY_PATH:+:…}` keeps an inherited search path
-  # below the two entries this adds.
-  embeddingExports = lib.optionalString (onnxruntimeShim != null) ''
-    export ONNXRUNTIME_LIB_PATH="${onnxruntime}/lib"
-    export LD_LIBRARY_PATH="${onnxruntimeShim}/lib:${stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  '';
+  # The two exports a `bin/pi` wrapper carries, shared with `nix/pi-local.nix` so a built host and a
+  # downloaded one launch with the same environment: `nix/embedding-exports.nix`.
+  embeddingExports = import ./embedding-exports.nix {
+    inherit lib stdenv onnxruntime;
+    inherit onnxruntimeShim;
+  };
 
   # The AOT executable needs glibc at run time, and its interpreter is rewritten for this store.
   commonAttrs = { url, hash }: {
@@ -81,7 +71,7 @@ in
           #
           # The line between the package directory and the `exec` is `embeddingExports` above: Magic
           # Context's native embeddings, on the platform whose binding exists. That is also what makes the
-          # shim a reference of this output, so installing `.#pi-aot` installs it too.
+          # shim a reference of this output, so installing `.#pi-prebuilt` installs it too.
           cat > $out/bin/pi <<'WRAPPER'
 #!/bin/sh
 export PI_PACKAGE_DIR="@out@/share/pi"

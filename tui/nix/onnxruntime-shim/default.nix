@@ -13,7 +13,7 @@
 # ahead-of-time pi host this flake builds and installs carries it: the host embeds the canary
 # Bun this flake pins (>= 1.4), Magic Context's resolver therefore takes the *native* path, and
 # what it loads is the binding `extensions/packages/onnxruntime-node` ships. Two consumers
-# export the environment it needs — this flake's dev shell, and the `.#pi-aot` wrapper.
+# export the environment it needs — this flake's dev shell, and the `.#pi-prebuilt` wrapper.
 #
 # The file is named after the *binding's* ABI, not after the library it stands in
 # for, and both halves of that name are deliberate: a file named
@@ -59,7 +59,7 @@ stdenv.mkDerivation {
   '';
 
   # `$out/lib`, because that is the directory the loader is fed: the dev shell prepends
-  # it to `LD_LIBRARY_PATH` and `nix/prebuilt.nix`'s `bin/pi` wrapper for `.#pi-aot` does
+  # it to `LD_LIBRARY_PATH` and `nix/prebuilt.nix`'s `bin/pi` wrapper for `.#pi-prebuilt` does
   # the same, so the host and this repo's extensions inherit it. `ONNXRUNTIME_LIB_PATH`
   # names the *other* directory — the pinned library's, which this shim forwards to —
   # and both of those set it as well.

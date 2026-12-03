@@ -19,45 +19,71 @@ this package builds the client and AOT-compiles a stock pi behind it (`nix devel
 Layout for a machine where `pi` is the client: `bin/pi` (wrapper), `bin/rpi` (the client),
 `bin/pi-host` (the host). See `docs/packaging.md` and `nix/package.nix`.
 
-`flake.nix` builds the client (`nix build .#rpi`) and gives the shell that builds the host:
+`flake.nix` builds both programs, and gives the shell that builds the host. Two lanes, and each program has
+one command in each:
+
+**The nix lane** — what a release carries, compiled by nix into the store, from any directory:
 
 ```sh
-nix develop            # rust, node 22, and nix/runtime.nix's Bun (the one with --aot)
-just host              # pi's dist, then `bun build --compile --aot --plugins` -> results/pi/pi
-just rpi               # cargo build --release -p pi-client -> target/release/rpi
-rpi                    # the client drives the host this shell built
+just rpi                   # nix build .#rpi    -> ./result-rpi/bin/rpi
+just pi                    # nix build .#pi     -> ./result-pi/bin/pi, the builtins compiled in
+nix run .#rpi               # build, then run the client from the store
 ```
 
-`just` alone runs both recipes. Outside the shell a recipe re-enters it with `nix develop --command`.
+`.#pi` compiles the `pi-src` input (upstream pi, pinned in `flake.lock`) with this repository's extensions
+compiled in. A working pi checkout is one override:
 
-Run `rpi` **in that shell**: it is an interactive terminal client, and the shell is where it finds both
-`PI_TUI_HOST` and the binary you built. Scripted and non-interactive callers go through a shell of their
-own — `nix develop --command bash -c 'rpi …'`. Plain `nix develop --command rpi …` runs the client as
-nix's own child process, where its terminal reader gets no usable input and it exits after its first frame.
+```sh
+nix build .#pi --override-input pi-src path:/workspace/pi/pi
+```
+
+**The dev lane** — the fast loop, in this directory:
+
+```sh
+nix develop                # rust, node 22, and nix/runtime.nix's Bun (the one with --aot)
+just pi-dev                # nix/aot-host.sh --plugins -> results/pi/pi
+just rpi-dev               # cargo build --release -p pi-client -> target/release/rpi
+./target/release/rpi       # the client drives the host this shell built
+```
+
+`just` alone builds both (`rpi`, then `pi`). Outside the shell a recipe re-enters it with
+`nix develop --command`.
+
+The shell puts no `rpi` on `PATH`: the binary does not exist until `cargo build`, and a command that looked
+for it could only guess which directory you stand in. Run `./target/release/rpi` from `extensions/tui`.
+It is an interactive terminal client, and this shell is where it finds `PI_TUI_HOST`. Scripted and
+non-interactive callers go through a shell of their own — `nix develop --command bash -c './target/release/rpi …'`.
+Plain `nix develop --command ./target/release/rpi …` runs the client as nix's own child process, where its
+terminal reader gets no usable input and it exits after its first frame.
+
+The shell's `pi` is the host `just pi-dev` built (`results/pi/pi`), which `--plugins` compiles the fifteen
+extensions in `nix/aot-plugins.txt` into. They exist in that executable alone: a `pi-prebuilt` from
+`nix/manifest.nix` carries none until a release is dispatched, because the plugin compile landed after the
+current pin was published. The client drives that host too — `PI_TUI_HOST` names it, never a `pi` that lacks
+the builtins — and a shell without a build says so instead.
 
 The shell also exports what Magic Context's local embeddings need — `LD_LIBRARY_PATH` carrying the shim and
-`ONNXRUNTIME_LIB_PATH` naming the nixpkgs ONNX Runtime it forwards to — and `.#pi-aot`'s `bin/pi` exports
+`ONNXRUNTIME_LIB_PATH` naming the nixpkgs ONNX Runtime it forwards to — and `.#pi-prebuilt`'s `bin/pi` exports
 both itself, so installing the host installs the shim with it. Both are `x86_64-linux` only, because the
 binding they load is vendored for `linux/x64` alone (`packages/onnxruntime-node`).
 `onnxruntime-check --host $PI_TUI_OUT/pi` proves the seam end to end: a 384-dimension embedding from the
 plugin's own chunk, on the shell's Bun and inside the host's own process.
 
-Released builds skip all of that: `packages.pi-aot` and `packages.bun-aot` come from the agent's stream
-(`nix/manifest.nix`, tag `pi-v<pi version>`), and `packages.rpi-bin` from the client's own stream
+Released builds skip all of that: `packages.pi-prebuilt` and `packages.bun-aot` come from the agent's stream
+(`nix/manifest.nix`, tag `pi-v<pi version>`), and `packages.rpi-prebuilt` from the client's own stream
 (`nix/manifest-tui.nix`, tag `tui-v<client version>`). `nix/bun-pin.nix` pins the Bun canary the host is
 compiled with. See `docs/packaging.md`.
 
 ```sh
-cargo build --release && rpi                      # `rpi` is on PATH inside the shell
-./tools/harness/smoke_host.py --binary "$(command -v rpi)"   # the client drives a live `pi --mode rpc`
-./tools/harness/echo_probe.py --binary $BIN --replay ../../.scratch/tui-rust/fixtures/code.jsonl \
-  --pace-ms 2 --repeat 200 --keys 200 --stats /tmp/stats.json
+cargo build --release                             # -> target/release/rpi, this directory
+./tools/harness/smoke_host.py --binary target/release/rpi   # the client drives a live `pi --mode rpc`
+./tools/harness/echo_probe.py --binary target/release/rpi \
+  --replay ../../.scratch/tui-rust/fixtures/code.jsonl --pace-ms 2 --repeat 200 --keys 200 \
+  --stats /tmp/stats.json
 ```
 
-The shell puts an `rpi` on `PATH` that runs the client you built: `cargo build --release` in this
-directory, then plain `rpi`. It finds the binary in `./target` (or one and two directories up, so
-`nix develop --command rpi` works from `nix/` and `tools/harness/` too) and honours `CARGO_TARGET_DIR`
-first if you set one. Nothing has to be copied or found by hand.
+Every harness takes `--binary`, and it is the client you built — `target/release/rpi`, or a store build
+when you are checking a released one. Nothing has to be copied or found by hand.
 
 ## The corpus
 
