@@ -55,8 +55,8 @@ pub(crate) fn session_has_content(session: &AppSession) -> bool {
 }
 
 /// Cuts the transcript right before `turn_index` and returns what is left of
-/// `context_size`. Rewind and fork both go through here so they never disagree
-/// about what a cut leaves behind.
+/// `context_size`. The one place a cut is made, so the transcript and the gauge
+/// it leaves cannot disagree.
 fn truncate_to_turn(session: &mut AppSession, turn_index: usize, context_size: u32) -> u32 {
     // The live size came from the provider, so it also counts the system
     // prompt and the tool schemas, a baseline the estimator cannot see.
@@ -376,34 +376,10 @@ impl App {
     /// copy as a session of its own and focuses it, so this one keeps running
     /// in the background, untouched.
     pub(super) fn fork_session(&mut self) -> Vec<Action> {
-        self.fork_session_with(|_| {})
-    }
-
-    /// The rewind picker's fork. The copy stops right before the chosen prompt
-    /// and keeps that prompt as its draft, so it feels like a rewind that left
-    /// the original alone.
-    pub(super) fn fork_to(&mut self, entry: RewindEntry) -> Vec<Action> {
-        self.fork_session_with(|forked| {
-            // A receipt the copy drops was never made there, so its id must
-            // not come back as a lost notice.
-            let mut pending = mem::take(&mut forked.meta.pending_background);
-            pending.retain(|id| !drops_receipt(forked.messages(), entry.turn_index, id));
-            forked.meta.pending_background = pending;
-            // The agent restores its gauge from this, and the full size on a
-            // short copy would auto compact it on its first prompt.
-            let context_size = forked.meta.context_size;
-            forked.meta.context_size = truncate_to_turn(forked, entry.turn_index, context_size);
-            forked.meta.input_draft_writers = None;
-            forked.meta.input_draft = Some(entry.prompt_text);
-        })
-    }
-
-    fn fork_session_with(&mut self, adjust: impl FnOnce(&mut AppSession)) -> Vec<Action> {
         // The last frame's snapshot still has `/fork` in the input box, and it
         // can miss what the agent wrote since, so take a fresh one.
         self.checkpoint_now();
-        let mut copy = AppSession::clone(&self.state.session);
-        adjust(&mut copy);
+        let copy = AppSession::clone(&self.state.session);
         if !session_has_content(&copy) {
             self.status_bar.flash(FORK_EMPTY_MSG.into());
             return vec![];
@@ -414,6 +390,28 @@ impl App {
         session.update_title_if_default(None);
         session.set_title(format!("{FORK_TITLE_PREFIX}{}", session.title));
         vec![Action::OpenFork(Box::new(OpenSession { session, claim }))]
+    }
+
+    /// The rewind picker's fork, asked of pi. Which turns exist is pi's fact, so
+    /// the branch is pi's own `fork`: it cuts the conversation before the chosen
+    /// prompt into a session file of its own and leaves the original as it was,
+    /// which is the "rewind that left it alone" this gesture promises. The event
+    /// loop sends it, and the tab adopts what the new session then holds.
+    pub(super) fn fork_to(&mut self, entry: RewindEntry) -> Vec<Action> {
+        vec![Action::ForkOnHost {
+            from_end: entry.prompt_from_end,
+            prompt: entry.prompt_text,
+        }]
+    }
+
+    /// The tab is pi's fork now. The prompt the fork branched from goes back into
+    /// the composer, the way a rewind leaves it, and the copy is titled like the
+    /// client's own `/fork` so the picker tells the two apart.
+    pub(crate) fn adopt_fork(&mut self, parent_title: &str, prompt: &str) {
+        self.state
+            .session_mut()
+            .set_title(format!("{FORK_TITLE_PREFIX}{parent_title}"));
+        self.restore_input(prompt);
     }
 
     /// Each running task, keyed by the call whose receipt a rewind would drop.
@@ -669,5 +667,44 @@ mod tests {
             "a host with no conversation leaves the tab's transcript alone"
         );
         assert_eq!(mirror(&app), rewritten);
+    }
+
+    /// The picker's fork names the branch by counting prompts back from the newest, because that is the
+    /// index pi's own fork list is addressed by; the wire request is the event loop's to send.
+    #[tokio::test]
+    async fn the_pickers_fork_names_the_turn_by_its_distance_from_the_newest() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.state.session_mut().push_message(said("first"));
+        app.state.session_mut().push_message(answered("one"));
+        app.state.session_mut().push_message(said("second"));
+
+        let actions = app.fork_to(RewindEntry {
+            turn_index: 0,
+            prompt_preview: "1: first".into(),
+            prompt_text: "first".into(),
+            prompt_from_end: 1,
+        });
+
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [Action::ForkOnHost { from_end: 1, prompt }] if prompt == "first"
+            ),
+            "the fork is pi's to make, at the row the picker named"
+        );
+    }
+
+    /// The tab is pi's branch now: the prompt it was cut at goes back into the composer, and the copy says
+    /// which session it came from so the picker can list both.
+    #[tokio::test]
+    async fn a_fork_adopts_its_parents_name_and_the_prompt_it_branched_from() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+
+        app.adopt_fork("first", "the prompt");
+
+        assert_eq!(app.state.session.title, format!("{FORK_TITLE_PREFIX}first"));
+        assert_eq!(app.input_box.draft_text(), "the prompt");
     }
 }

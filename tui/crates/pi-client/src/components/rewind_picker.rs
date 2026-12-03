@@ -54,6 +54,9 @@ pub struct RewindEntry {
     pub turn_index: usize,
     pub prompt_preview: String,
     pub prompt_text: String,
+    /// How many prompts come after this one, counting from the newest: the index pi's own fork list is
+    /// addressed by, because a compaction drops the head of that list and of these rows alike.
+    pub prompt_from_end: usize,
 }
 
 impl PickerItem for RewindEntry {
@@ -122,10 +125,15 @@ impl RewindPicker {
                 turn_index: sent_from,
                 prompt_preview: preview,
                 prompt_text: full_text.to_owned(),
+                prompt_from_end: 0,
             });
         }
         if entries.is_empty() {
             return Err(NO_TURNS_MSG.into());
+        }
+        let total = entries.len();
+        for (index, entry) in entries.iter_mut().enumerate() {
+            entry.prompt_from_end = total - 1 - index;
         }
         entries.reverse();
         self.stops = entries
@@ -328,6 +336,28 @@ mod tests {
             kind: MessageKind::ContextUpdate,
             ..Message::user("context update".into())
         }
+    }
+
+    /// The picker's own row order is newest first, and `prompt_from_end` is what pi's fork list is
+    /// counted from: the newest prompt is 0 wherever the transcript starts after a compaction.
+    #[test]
+    fn rows_count_their_prompt_back_from_the_newest() {
+        let mut picker = RewindPicker::new();
+        let msgs = vec![
+            user_msg("first"),
+            assistant_msg(),
+            user_msg("second"),
+            assistant_msg(),
+            user_msg("third"),
+        ];
+        picker.open(&msgs, &[]).unwrap();
+        assert_eq!(picker.picker.selected_item().unwrap().prompt_from_end, 0);
+        press(&mut picker, KeyCode::Down);
+        assert_eq!(picker.picker.selected_item().unwrap().prompt_from_end, 1);
+        press(&mut picker, KeyCode::Down);
+        let oldest = picker.picker.selected_item().unwrap();
+        assert_eq!(oldest.prompt_from_end, 2);
+        assert_eq!(oldest.prompt_text, "first");
     }
 
     /// Left behind, an update would sit in front of whatever is sent next,

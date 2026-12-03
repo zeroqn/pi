@@ -76,21 +76,25 @@ pub(crate) enum Command {
     NewSession,
     /// `set_session_name`: pi appends a `session_info` entry, it does not rename a field.
     SetSessionName { name: String },
-    /// `get_tree`: pi's entry tree with a `leafId`, the ids `Fork` addresses.
+    /// `get_fork_messages`: the user messages a `fork` can address, each with pi's entry id.
     ///
-    /// No widget sends it yet, which is why it is allowed to be unconstructed: the carried rewind
-    /// picker's rows are this client's messages, and pi's entry ids appear in none of them, so a
-    /// pi-side fork needs the timestamp-to-entry mapping the picker does not have. The variant is here
-    /// because the session set is one vocabulary and its wire shape is pinned by a test, not because
-    /// something currently half-uses it.
-    #[allow(dead_code)]
-    GetTree,
+    /// This is the mapping a picker row needs. The rows are this client's own messages, which carry no
+    /// entry ids, so the entry is chosen by counting prompts back from the newest — the one index a
+    /// compaction cannot shift, because it drops the head of both lists.
+    GetForkMessages,
     /// `fork`: branch pi's session before a user-message entry into a session file of its own.
     ///
-    /// Unconstructed for the same reason as [`Self::GetTree`]: the copy the carried `/fork` makes is
-    /// this client's own session, and it names no pi entry.
-    #[allow(dead_code)]
+    /// It replaces the whole session object with a new one, so the answer is a *signal to refetch* plus
+    /// the text the fork branches from (pi's editor puts that back, and so does this client's composer).
+    /// `cancelled: true` means a `session_before_fork` extension handler vetoed it and nothing changed.
     Fork { entry_id: String },
+    /// `get_tree`: pi's entry tree with a `leafId`, the ids `Fork` addresses.
+    ///
+    /// Nothing sends it: the picker's rows are this client's messages, and a branch it does not draw is
+    /// a screen the carried renderer has no shape for. The variant is here because the session set is
+    /// one vocabulary and its wire shape is pinned by a test, not because something half-uses it.
+    #[allow(dead_code)]
+    GetTree,
     /// Tokens, cost and context usage for the session.
     SessionStats,
     /// The answer to an `extension_ui_request`, which is the only command with no response of its own.
@@ -149,8 +153,9 @@ impl Command {
             Self::SwitchSession { .. } => "switch_session",
             Self::NewSession => "new_session",
             Self::SetSessionName { .. } => "set_session_name",
-            Self::GetTree => "get_tree",
+            Self::GetForkMessages => "get_fork_messages",
             Self::Fork { .. } => "fork",
+            Self::GetTree => "get_tree",
             Self::SessionStats => "get_session_stats",
             Self::ExtensionUi { .. } => "extension_ui_response",
         }
@@ -207,8 +212,9 @@ impl Command {
             Self::SetSessionName { name } => {
                 json!({ "id": id, "type": "set_session_name", "name": name })
             }
-            Self::GetTree => json!({ "id": id, "type": "get_tree" }),
+            Self::GetForkMessages => json!({ "id": id, "type": "get_fork_messages" }),
             Self::Fork { entry_id } => json!({ "id": id, "type": "fork", "entryId": entry_id }),
+            Self::GetTree => json!({ "id": id, "type": "get_tree" }),
             Self::SessionStats => json!({ "id": id, "type": "get_session_stats" }),
             // The dialog id is the request's own, and the host's answer to it is the extension's promise
             // resolving rather than a `response` line.
@@ -364,11 +370,15 @@ mod tests {
             Command::SetSessionName { name: "renamed".into() }.encode("r3"),
             json!({ "id": "r3", "type": "set_session_name", "name": "renamed" })
         );
-        assert_eq!(Command::GetTree.encode("r4"), json!({ "id": "r4", "type": "get_tree" }));
+        assert_eq!(
+            Command::GetForkMessages.encode("r4"),
+            json!({ "id": "r4", "type": "get_fork_messages" })
+        );
         assert_eq!(
             Command::Fork { entry_id: "abc12345".into() }.encode("r5"),
             json!({ "id": "r5", "type": "fork", "entryId": "abc12345" })
         );
+        assert_eq!(Command::GetTree.encode("r6"), json!({ "id": "r6", "type": "get_tree" }));
         // Every one of them is answered with a `response` line, which is how a switch learns a
         // `session_before_switch` handler vetoed it.
         for command in [

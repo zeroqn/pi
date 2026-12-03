@@ -359,6 +359,99 @@ pub(crate) async fn open_host_session(
     Ok(host)
 }
 
+/// Fork pi's session before a user message, and answer the conversation the new session holds.
+///
+/// The picker's rows are this client's own messages and carry no entry ids, so `get_fork_messages` is
+/// what names the entry: `from_end` counts prompts back from the newest, the index a compaction cannot
+/// shift, and the prompt's text is the check that the row really is that entry.
+///
+/// `fork` replaces the whole session object with a new session file, so the conversation is two further
+/// requests in the order a resume uses — the same shape as [`open_host_session`]. The original pi file
+/// is left as it was, which is what makes the gesture "a rewind that left the original alone".
+pub(crate) async fn fork_at(
+    commands: &UnboundedSender<Outgoing>,
+    from_end: usize,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<HostSession, String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+
+    let (request, reply) = Outgoing::ask(Command::GetForkMessages);
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before get_fork_messages".to_string())?;
+    let list = answer(reply, deadline).await?;
+    let entries = list
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let entry_id = fork_entry(entries, from_end, prompt)?;
+
+    let (request, reply) = Outgoing::ask(Command::Fork { entry_id });
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before the fork".to_string())?;
+    let signal = answer(reply, deadline).await?;
+    if signal.get("cancelled").and_then(Value::as_bool) == Some(true) {
+        return Err("the host refused the fork: an extension vetoed it".to_string());
+    }
+
+    let mut host = HostSession::default();
+    let (request, reply) = Outgoing::ask(Command::GetState);
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before get_state".to_string())?;
+    host.apply_state(&answer(reply, deadline).await?);
+    let (request, reply) = Outgoing::ask(Command::GetMessages);
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before get_messages".to_string())?;
+    host.apply_messages(&answer(reply, deadline).await?);
+    Ok(host)
+}
+
+/// The message a picker row that pi cannot place is refused with.
+const NO_SUCH_TURN: &str = "pi has no such turn to fork from any more";
+/// Matched by text alone would fork at the wrong turn, so an entry pi cannot line up is refused.
+const NO_SUCH_PROMPT: &str = "pi's fork list does not hold that prompt, so nothing was forked";
+
+/// The entry id `fork` takes for a picker row: the prompt counted `from_end` back.
+///
+/// The count runs from the end because a compaction drops the head of pi's entries and of the picker's
+/// rows alike, so the tail is the part both lists agree on. The text is a check, not a key: a row that
+/// does not read as that entry is refused rather than forked at a turn the user did not pick, and the
+/// one fallback is a prompt pi lists exactly once (an extension rewrote the text the picker holds).
+fn fork_entry(entries: &[Value], from_end: usize, prompt: &str) -> Result<String, String> {
+    let listed: Vec<(&str, &str)> = entries
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("entryId").and_then(Value::as_str)?;
+            let text = entry
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some((id, text))
+        })
+        .collect();
+    let at = listed.len().checked_sub(1 + from_end).ok_or(NO_SUCH_TURN)?;
+    let chosen = if listed[at].1 == prompt {
+        Some(at)
+    } else {
+        let mut named = listed
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, text))| *text == prompt);
+        match (named.next(), named.next()) {
+            (Some((i, _)), None) => Some(i),
+            _ => None,
+        }
+    };
+    chosen
+        .map(|i| listed[i].0.to_owned())
+        .ok_or_else(|| NO_SUCH_PROMPT.to_string())
+}
+
 /// Read-modify-write the shared session.
 fn update(session: &state::SharedSession, apply: impl Fn(&mut HostSession)) {
     session.rcu(|current| {
@@ -569,11 +662,11 @@ impl Pump {
         let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
         let command = value.get("command").and_then(Value::as_str).unwrap_or_default();
         self.apply_response(command, value);
-        // `switch_session` and `new_session` replace the host's whole session object, so everything
-        // cached from the old one is stale. They answer with a signal rather than data (a switch answers
+        // `switch_session`, `new_session` and `fork` replace the host's whole session object, so
+        // everything cached from the old one is stale. They answer with a signal rather than data (a switch answers
         // `cancelled` alone), so the refetch is the command's real payload and it is the pump's to send:
         // the tab's next frame reads the new file, name and message count from the shared session.
-        if matches!(command, "switch_session" | "new_session")
+        if matches!(command, "switch_session" | "new_session" | "fork")
             && value.get("success").and_then(Value::as_bool) != Some(false)
         {
             self.on_command(Outgoing::tell(Command::GetState));
@@ -796,6 +889,7 @@ pub(crate) async fn join_all(tasks: Vec<AbortOnDropHandle<()>>, timeout: Duratio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use std::time::Instant;
 
     /// A short bound so a scripted host that never answers costs a second, not twenty.
@@ -954,5 +1048,110 @@ mod tests {
             "{events:?}"
         );
         assert!(events.iter().any(|event| matches!(event, AgentEvent::Done { .. })), "{events:?}");
+    }
+
+    /// A command channel whose host is a canned list of `data` objects, one per request in order, and
+    /// which records the encoded requests that went out. `fork_at` is a sequence of asks with no host
+    /// behind it, so this is the whole host it needs.
+    fn scripted_host(answers: Vec<Value>) -> (UnboundedSender<Outgoing>, Arc<Mutex<Vec<Value>>>) {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Outgoing>();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&sent);
+        tokio::spawn(async move {
+            let mut answers = answers.into_iter();
+            while let Some(outgoing) = rx.recv().await {
+                recorded.lock().unwrap().push(outgoing.command.encode("r"));
+                if let Some(reply) = outgoing.reply {
+                    let data = answers.next().expect("one answer for each request sent");
+                    let _ = reply.send(Ok(data));
+                }
+            }
+        });
+        (tx, sent)
+    }
+
+    fn fork_list() -> Value {
+        serde_json::json!({"messages": [
+            {"entryId": "e1", "text": "first"},
+            {"entryId": "e2", "text": "second"},
+        ]})
+    }
+
+    /// The row that is one prompt back is `e1`, and the answer is the fork's own conversation: the tab
+    /// adopts that, not the session it left.
+    #[tokio::test]
+    async fn a_fork_takes_the_entry_the_row_names_and_answers_the_new_session() {
+        let (commands, sent) = scripted_host(vec![
+            fork_list(),
+            serde_json::json!({"text": "first", "cancelled": false}),
+            serde_json::json!({"sessionId": "s", "sessionFile": "/tmp/fork.jsonl", "messageCount": 1}),
+            serde_json::json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "first"}]}]}),
+        ]);
+        let host = fork_at(&commands, 1, "first", Duration::from_secs(5)).await.expect("a fork");
+
+        assert_eq!(host.session_file.as_deref(), Some(std::path::Path::new("/tmp/fork.jsonl")));
+        assert_eq!(host.messages.len(), 1, "the fork's conversation, as the host projects it");
+        let sent = sent.lock().unwrap();
+        let types: Vec<&str> = sent.iter().filter_map(|line| line["type"].as_str()).collect();
+        assert_eq!(
+            types,
+            ["get_fork_messages", "fork", "get_state", "get_messages"],
+            "the conversation is two requests after the fork, the way a resume reads one"
+        );
+        assert_eq!(sent[1]["entryId"], "e1", "one prompt back is the older entry");
+    }
+
+    /// A fork an extension vetoed changed nothing, so it is an error and not a new session.
+    #[tokio::test]
+    async fn a_vetoed_fork_is_an_error_and_asks_for_nothing_more() {
+        let (commands, sent) = scripted_host(vec![
+            fork_list(),
+            serde_json::json!({"text": "first", "cancelled": true}),
+        ]);
+        let error = fork_at(&commands, 1, "first", Duration::from_secs(5)).await.unwrap_err();
+        assert!(error.contains("vetoed"), "{error}");
+        assert_eq!(sent.lock().unwrap().len(), 2, "no refetch after a refusal");
+    }
+
+    /// A row pi cannot place is refused before the fork goes out: forking at the wrong turn would say the
+    /// user chose a point they did not.
+    #[test_case::test_case(5, "first" ; "past_the_oldest")]
+    #[test_case::test_case(0, "third" ; "a_prompt_pi_does_not_list")]
+    fn a_row_pi_cannot_place_is_refused(from_end: usize, prompt: &str) {
+        let list = fork_list();
+        let entries = list["messages"].as_array().unwrap();
+        assert!(fork_entry(entries, from_end, prompt).is_err());
+    }
+
+    /// The count runs from the end, and the text is the check that the row is that entry.
+    #[test_case::test_case(0, "second", "e2" ; "the_newest")]
+    #[test_case::test_case(1, "first", "e1" ; "one_back")]
+    fn a_row_names_its_entry(from_end: usize, prompt: &str, expected: &str) {
+        let list = fork_list();
+        let entries = list["messages"].as_array().unwrap();
+        assert_eq!(fork_entry(entries, from_end, prompt).unwrap(), expected);
+    }
+
+    /// A prompt an extension rewrote is not at the index the picker counted, so one prompt that pi lists
+    /// exactly once is still found; two candidates are ambiguous and refused.
+    #[test]
+    fn a_rewritten_prompt_is_found_by_its_only_text() {
+        let rewritten = serde_json::json!({"messages": [
+            {"entryId": "e1", "text": "expand: the real prompt"},
+            {"entryId": "e2", "text": "second"},
+        ]});
+        let rewritten = rewritten["messages"].as_array().unwrap();
+        assert_eq!(fork_entry(rewritten, 1, "expand: the real prompt").unwrap(), "e1");
+
+        let twice = serde_json::json!({"messages": [
+            {"entryId": "e1", "text": "same"},
+            {"entryId": "e2", "text": "same"},
+            {"entryId": "e3", "text": "second"},
+        ]});
+        let twice = twice["messages"].as_array().unwrap();
+        assert!(
+            fork_entry(twice, 0, "same").is_err(),
+            "the newest row reads \"same\" where pi lists \"second\", and two entries would answer: no turn is named"
+        );
     }
 }

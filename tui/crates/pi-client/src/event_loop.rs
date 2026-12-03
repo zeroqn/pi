@@ -360,6 +360,14 @@ impl Focus {
 enum Adopted {
     Client(MakiId, Result<OpenSession, String>),
     Host(std::path::PathBuf, Result<crate::driver::state::HostSession, String>),
+    /// A fork the picker asked pi for: the tab that asked, the title it had, the prompt the branch was
+    /// cut at, and the conversation the new session holds.
+    Forked {
+        tab: usize,
+        parent: String,
+        prompt: String,
+        outcome: Result<crate::driver::state::HostSession, String>,
+    },
 }
 
 struct SessionRuntime {
@@ -820,6 +828,12 @@ impl<'t> EventLoop<'t> {
             Wake::Warn(warning) => self.focused_app().flash(warning),
             Wake::Adopt(Adopted::Client(id, outcome)) => self.adopt_session(id, outcome),
             Wake::Adopt(Adopted::Host(path, outcome)) => self.adopt_host_session(path, outcome),
+            Wake::Adopt(Adopted::Forked {
+                tab,
+                parent,
+                prompt,
+                outcome,
+            }) => self.adopt_forked_session(tab, &parent, &prompt, outcome),
             Wake::Connect(answer) => self.adopt_connection(answer),
         }
         Ok(())
@@ -1330,6 +1344,31 @@ impl<'t> EventLoop<'t> {
             }
         };
         let idx = self.focused;
+        let name = host.name.clone();
+        self.take_host_tab(idx, host, path);
+        // The host's name when it has one; otherwise the prompt that would have named the session, which is
+        // in the conversation the tab just took. A tab left on "New session" writes that default to the
+        // picker's next row, and the pi row whose title it stood for is the one this tab hides.
+        match name {
+            Some(name) => self.sessions[idx].app.state.session_mut().set_title(name),
+            None => self.sessions[idx]
+                .app
+                .state
+                .session_mut()
+                .update_title_if_default(None),
+        }
+    }
+
+    /// The tab becomes {host}'s session: a client session with nothing of its own — the conversation is
+    /// pi's — the host's messages drawn by the one function that draws them, and the host's file as the
+    /// pointer the next checkpoint records. The picker's pi row and the picker's fork differ only in what
+    /// they put on top of this, a name or a fork's title and draft.
+    fn take_host_tab(
+        &mut self,
+        idx: usize,
+        host: crate::driver::state::HostSession,
+        path: std::path::PathBuf,
+    ) {
         // The catalogue's copy of the model when it lists one: the host's own answer carries the wire's
         // pricing, and the picker's footer reads the same rows every other tab does.
         let model = host
@@ -1353,18 +1392,67 @@ impl<'t> EventLoop<'t> {
         rt.title_pushed = false;
         rt.app.apply_loaded_session(open, &model);
         // The pointer is written now rather than left to the next checkpoint: the file moved under the tab
-        // when the switch landed, and a checkpoint before that would record the one it left.
+        // when the switch or the fork landed, and a checkpoint before that would record the one it left.
         rt.app.state.host_session = Some(path.to_string_lossy().into_owned());
         rt.host_file_seen = Some(path);
         rt.transcript_seen = host.transcript;
         rt.app.adopt_host_history(&host.messages);
-        // The host's name when it has one; otherwise the prompt that would have named the session, which is
-        // in the conversation the tab just took. A tab left on "New session" writes that default to the
-        // picker's next row, and the pi row whose title it stood for is the one this tab hides.
-        match host.name.clone() {
-            Some(name) => rt.app.state.session_mut().set_title(name),
-            None => rt.app.state.session_mut().update_title_if_default(None),
-        }
+    }
+
+    /// The picker's fork arrived: pi branched the session before the prompt the user chose into a file of
+    /// its own, and the tab becomes that branch. The original is untouched on disk — it is what `/resume`
+    /// offers — so this is a switch into the copy rather than a cut of this tab's conversation.
+    fn adopt_forked_session(
+        &mut self,
+        idx: usize,
+        parent: &str,
+        prompt: &str,
+        outcome: Result<crate::driver::state::HostSession, String>,
+    ) {
+        let host = match outcome {
+            Ok(host) => host,
+            Err(error) => {
+                self.sessions[idx].app.flash(error);
+                return;
+            }
+        };
+        let Some(path) = host.session_file.clone() else {
+            self.sessions[idx]
+                .app
+                .flash("the host named no session file for the fork".into());
+            return;
+        };
+        self.take_host_tab(idx, host, path);
+        self.sessions[idx].app.adopt_fork(parent, prompt);
+        self.sessions[idx]
+            .app
+            .flash(FORKED_MSG.replace("{key}", key::SESSIONS.label));
+    }
+
+    /// The rewind picker's fork, asked of pi. The tab is not touched here: `fork` replaces the host's whole
+    /// session object, so the tab is rebuilt from the new session once its conversation is read.
+    fn fork_on_host(&mut self, idx: usize, from_end: usize, prompt: String) {
+        let Some(commands) = self.sessions[idx].commands.clone() else {
+            self.sessions[idx].app.flash(NO_HOST_MSG.into());
+            return;
+        };
+        let adopt = self.adopt_tx.clone();
+        let parent = self.sessions[idx].app.state.session.title.clone();
+        tokio::spawn(async move {
+            let outcome = crate::driver::fork_at(
+                &commands,
+                from_end,
+                &prompt,
+                crate::driver::HANDSHAKE_TIMEOUT,
+            )
+            .await;
+            let _ = adopt.send(Adopted::Forked {
+                tab: idx,
+                parent,
+                prompt,
+                outcome,
+            });
+        });
     }
 
     /// The picked session arrived. The tab takes it through [`App::apply_loaded_session`] — the same path
@@ -1546,6 +1634,7 @@ impl<'t> EventLoop<'t> {
                 );
             }
             Action::OpenFork(open) => self.open_fork(idx, *open),
+            Action::ForkOnHost { from_end, prompt } => self.fork_on_host(idx, from_end, prompt),
             // `/resume`'s pick: the tab takes that session, and the host follows it to the pi file the
             // session records. Loading reads the whole file, so it happens off this thread.
             Action::SwitchSession(id) => self.open_session(id),

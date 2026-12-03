@@ -37,10 +37,14 @@ Keep both properties in any change here: **append** for the live case, so the lo
 
 ## Known violations of the rule
 
-- **Rewind** (`App::rewind_to`) cuts the tab's list and tells pi nothing, so pi's next projection puts
-  the turns back. A fix forks on pi's side, or the picker goes.
+- **Rewind** (`App::rewind_to`, the picker's Enter) cuts the tab's list and tells pi nothing, so pi's next
+  projection puts the turns back: the next `message_end` appends them, and a resume reads them from pi's
+  file. pi's wire has no command that moves the leaf (`/tree` is a built-in TUI command), so a fix needs a
+  pi-side seam, or the row goes.
 - **`/fork`** copies the client's view into a new session that has no pi conversation, so its first turns
-  are the client's alone. That holds only until the first prompt; do not grow state that assumes it.
+  are the client's alone. That holds only until the first prompt; do not grow state that assumes it. The
+  picker's fork (Ctrl-F) is not this one: it sends pi's own `fork` (`driver::fork_at`), and the tab adopts
+  the branch pi cut, which leaves the original on disk for `/resume`.
 
 ## Where to look before you edit
 

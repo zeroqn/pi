@@ -299,6 +299,12 @@ pub enum Action {
     },
     /// A copy of this session, to run beside it and take the focus.
     OpenFork(Box<OpenSession>),
+    /// The rewind picker's fork, sent as pi's own `fork`: the tab adopts the branch pi cuts before the
+    /// prompt `prompt`, counted `from_end` back from the newest so a compaction cannot shift it.
+    ForkOnHost {
+        from_end: usize,
+        prompt: String,
+    },
     /// `set_model`, by `provider/id`. The host applies it; the client moves its own tab in step.
     ChangeModel(String),
     /// The client's own role for a model in its picker. pi has no tiers, so this is client state.
