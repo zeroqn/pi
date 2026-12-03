@@ -1,5 +1,9 @@
 //! The footer badge and the read-only switch.
 //!
+//! The badge has three labels: `[BASH]` while the box holds a shell line,
+//! `[READ-ONLY]` while the extension says the mode is on, and `[BUILD]` otherwise.
+//! `[PLAN]` went with plan mode, which pi's wire could not express.
+//!
 //! Read-only mode is `pi-readonly-mode`'s, not this client's: the switch sends
 //! the extension's `/readonly` command and the badge reads the status line the
 //! extension publishes back. Nothing here keeps its own copy of the answer — a
@@ -54,7 +58,7 @@ impl App {
         } else if self.read_only() {
             "[READ-ONLY]".into()
         } else {
-            "".into()
+            "[BUILD]".into()
         };
         let style = Style::new()
             .fg(self.effective_mode_color())

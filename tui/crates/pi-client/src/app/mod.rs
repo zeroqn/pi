@@ -1640,7 +1640,11 @@ mod tests {
                 .is_some_and(|text| text.contains("/readonly")),
             "the refusal names the missing command"
         );
-        assert_eq!(app.badge().0.as_ref(), "");
+        assert_eq!(
+            app.badge().0.as_ref(),
+            "[BUILD]",
+            "the default is the build label"
+        );
 
         app.status_bar
             .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, Some("read-only"));
@@ -1648,6 +1652,10 @@ mod tests {
 
         app.status_bar
             .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, None);
-        assert_eq!(app.badge().0.as_ref(), "");
+        assert_eq!(
+            app.badge().0.as_ref(),
+            "[BUILD]",
+            "the extension cleared its status, so the label is back"
+        );
     }
 }

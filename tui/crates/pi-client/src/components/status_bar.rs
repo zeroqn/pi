@@ -287,9 +287,7 @@ impl StatusBar {
             ));
         }
 
-        if !ctx.mode_label.is_empty() {
-            left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
-        }
+        left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
 
         if let Some(name) = ctx.chat_name {
             left_spans.push(Span::styled(
