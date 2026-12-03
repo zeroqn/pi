@@ -1558,14 +1558,17 @@ export function statusLine(mounted: boolean, live: number, tokens?: number, stal
  * What a session's own work-in-flight looks like in the footer, when there is any.
  *
  * - `run:` — the session's own call, with its age and, when it declared one, **the bound it will be
- *   killed at** (`run: bun test 4m/10m`). Without that denominator an age says only *old*; with it, it
- *   says *nearly out of time*.
+ *   killed at** (`run: 4m/10m`). Without that denominator an age says only *old*; with it, it says
+ *   *nearly out of time*.
  * - `cell:` — a cell driving with no call to name, against the kernel's own feed budget. This is the
  *   spin, the shape `calls` cannot see (09).
- * - `bg:` — shells the cell is not waiting on. One names itself; several name the **worst** and count
- *   the rest, the same shape the stale clause uses so a session with eight of them keeps one line.
+ * - `bg:` — shells the cell is not waiting on: **when they die**, and how many there are when there is
+ *   more than one (`bg: 3 running · worst 19m/2h`), the counted shape the stale clause uses so a
+ *   session with eight of them keeps one line.
  *
- * A shell with no age (`null` — restarted, or finished elsewhere) prints without one rather than as `0s`.
+ * No clause names the command it describes. The transcript cell that started the call is one screen
+ * above and shows it in full, so a 32-character truncation of the same text bought nothing on a line
+ * repainted every 30 s; what only the footer knows is the clock.
  */
 function flightClauses(flight?: Flight): string {
 	if (!flight) return "";
@@ -1578,32 +1581,35 @@ function flightClauses(flight?: Flight): string {
 	 */
 	const shellBound = (shell: { timeout_s: number | null; lease_s?: number | null }) =>
 		bound(shell.timeout_s) || bound(shell.lease_s);
+	/**
+	 * A shell's countdown, and nothing else: the age it has run and the deadline it dies at.
+	 *
+	 * A shell with no age (`null` — restarted, or finished elsewhere) prints the deadline it still has
+	 * rather than a false `0s`, and `running` when it has neither clock to read.
+	 */
+	const countdown = (shell: { age_ms: number | null; timeout_s: number | null; lease_s?: number | null }): string => {
+		const deadline = shellBound(shell);
+		if (shell.age_ms === null) return deadline === "" ? "running" : `under ${deadline.slice(1)}`;
+		return `${ageText(shell.age_ms / 1000)}${deadline}`;
+	};
 	const clauses: string[] = [];
 	if (flight.call) {
-		clauses.push(`run: ${shortCommand(flight.call.detail)} ${ageText(flight.call.age_ms / 1000)}${bound(flight.call.timeout_s)}`);
+		clauses.push(`run: ${ageText(flight.call.age_ms / 1000)}${bound(flight.call.timeout_s)}`);
 	}
 	if (flight.cell) {
 		clauses.push(`cell: ${ageText(flight.cell.age_ms / 1000)}/${ageText(flight.cell.budget_s)}`);
 	}
 	const shells = flight.backgrounds ?? [];
 	if (shells.length === 1) {
-		const only = shells[0]!;
-		clauses.push(`bg: ${shortCommand(only.command)}${only.age_ms === null ? "" : ` ${ageText(only.age_ms / 1000)}`}${shellBound(only)}`);
+		clauses.push(`bg: ${countdown(shells[0]!)}`);
 	} else if (shells.length > 1) {
-		// The oldest first: an age is only useful as *how long*, so the worst is the largest one.
+		// The number is said because a session holding several must not read one clock as its only shell;
+		// and the oldest is the one worth a clock — an age is only useful as *how long*.
 		const worst = [...shells].sort((a, b) => (b.age_ms ?? -1) - (a.age_ms ?? -1))[0]!;
-		clauses.push(
-			`bg: ${shells.length} running · worst ${shortCommand(worst.command)}${worst.age_ms === null ? "" : ` ${ageText(worst.age_ms / 1000)}`}${shellBound(worst)}`,
-		);
+		const oldest = countdown(worst);
+		clauses.push(`bg: ${shells.length} running${oldest === "running" ? "" : ` · worst ${oldest}`}`);
 	}
 	return clauses.length > 0 ? ` · ${clauses.join(" · ")}` : "";
-}
-
-/** A command as the footer shows it: its first line, short enough to leave the rest of the line readable. */
-function shortCommand(text: string | undefined): string {
-	const first = (text ?? "").split("\n")[0]!.trim();
-	if (first === "") return "?";
-	return first.length > 32 ? `${first.slice(0, 32)}…` : first;
 }
 
 /** A model-chosen name, short enough for a footer: the line is read every turn. */
@@ -1641,12 +1647,17 @@ export type StaleSummary = { count: number; name: string; idle_seconds: number }
  * kernel would be worse than a silent one.
  */
 export type Flight = {
-	/** The session's oldest call in flight: what it is doing, how long, and the bound it declared. */
+	/**
+	 * The session's oldest call in flight: how long it has run, and the bound it declared. `detail`
+	 * (the call's own few words) rides along because it is what identifies the call; the footer does
+	 * not print it.
+	 */
 	call?: { detail?: string; age_ms: number; timeout_s: number | null };
 	/**
 	 * Shells the session is holding that are still running. `lease_s` is the deadline a shell whose
 	 * caller declared **no** bound has (code mode's `BackgroundInfo.lease_s`), so a leased shell still
-	 * prints a denominator rather than only an age.
+	 * prints a denominator rather than only an age. `command` is the shell's identity, kept for a
+	 * reader that needs to know which one — the footer prints the clocks, not the command.
 	 */
 	backgrounds?: Array<{ command: string; age_ms: number | null; timeout_s: number | null; lease_s?: number | null }>;
 	/** A cell driving with no call to name — the shape a spin has. */

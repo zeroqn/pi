@@ -1264,13 +1264,14 @@ describe("the footer's own work in flight (long-work tickets 04 and 09)", () => 
 		expect(statusLine(true, 0, undefined, undefined, {})).toBe("rlm: code-mode (monty)");
 
 		// The session's own call, with the bound it will be killed at — the denominator is the point:
-		// "4m" is only an age, "4m/10m" is nearly out of time.
+		// "4m" is only an age, "4m/10m" is nearly out of time. Its own words stay out of the line: the
+		// transcript cell that made the call is one screen above and shows them in full.
 		expect(statusLine(true, 0, undefined, undefined, { call: { detail: "bun test", age_ms: 240_000, timeout_s: 600 } })).toBe(
-			"rlm: code-mode (monty) · run: bun test 4m/10m",
+			"rlm: code-mode (monty) · run: 4m/10m",
 		);
 		// Unbounded is the default, so it prints no denominator.
 		expect(statusLine(true, 0, undefined, undefined, { call: { detail: "bun test", age_ms: 240_000, timeout_s: null } })).toBe(
-			"rlm: code-mode (monty) · run: bun test 4m",
+			"rlm: code-mode (monty) · run: 4m",
 		);
 
 		// A cell with nothing to name: the spin, which `calls` cannot see (09).
@@ -1278,10 +1279,11 @@ describe("the footer's own work in flight (long-work tickets 04 and 09)", () => 
 			"rlm: code-mode (monty) · cell: 51m/1h",
 		);
 
-		// One shell names itself; several name the worst and count the rest, like the stale clause.
+		// One shell is a countdown, never a command: several **say how many** and clock the oldest, so a
+		// session holding three cannot read one clock as its only shell.
 		expect(
 			statusLine(true, 0, undefined, undefined, { backgrounds: [{ command: "bun test", age_ms: 1_140_000, timeout_s: null }] }),
-		).toBe("rlm: code-mode (monty) · bg: bun test 19m");
+		).toBe("rlm: code-mode (monty) · bg: 19m");
 		expect(
 			statusLine(true, 0, undefined, undefined, {
 				backgrounds: [
@@ -1290,35 +1292,48 @@ describe("the footer's own work in flight (long-work tickets 04 and 09)", () => 
 					{ command: "mid", age_ms: 300_000, timeout_s: null },
 				],
 			}),
-		).toBe("rlm: code-mode (monty) · bg: 3 running · worst slow 19m");
+		).toBe("rlm: code-mode (monty) · bg: 3 running · worst 19m");
 		// A shell whose age this process cannot vouch for (a restore, or a handle that ended elsewhere)
-		// prints without one rather than as `0s`, which would be a false answer.
+		// prints no age rather than a false `0s`.
 		expect(statusLine(true, 0, undefined, undefined, { backgrounds: [{ command: "restored", age_ms: null, timeout_s: null }] })).toBe(
-			"rlm: code-mode (monty) · bg: restored",
+			"rlm: code-mode (monty) · bg: running",
 		);
+		// It still has the deadline it declared, which is the one thing that can be said about it.
+		expect(
+			statusLine(true, 0, undefined, undefined, { backgrounds: [{ command: "restored", age_ms: null, timeout_s: 7200 }] }),
+		).toBe("rlm: code-mode (monty) · bg: under 2h");
+		// Several with no clock at all: the count is the whole answer.
+		expect(
+			statusLine(true, 0, undefined, undefined, {
+				backgrounds: [
+					{ command: "a", age_ms: null, timeout_s: null },
+					{ command: "b", age_ms: null, timeout_s: null },
+				],
+			}),
+		).toBe("rlm: code-mode (monty) · bg: 2 running");
 
 		// A leased shell declared no bound and has a deadline anyway (`.scratch/bg-lease/REPORT.md`): the
 		// denominator is the lease's countdown, because the question the number answers is *when it dies*.
 		expect(
 			statusLine(true, 0, undefined, undefined, { backgrounds: [{ command: "run-e-stress.sh", age_ms: 3_600_000, timeout_s: null, lease_s: 600 }] }),
-		).toBe("rlm: code-mode (monty) · bg: run-e-stress.sh 1h/10m");
+		).toBe("rlm: code-mode (monty) · bg: 1h/10m");
 		// A declared bound is the caller's own promise and wins over any lease.
 		expect(
 			statusLine(true, 0, undefined, undefined, { backgrounds: [{ command: "bun test", age_ms: 240_000, timeout_s: 7200, lease_s: 600 }] }),
-		).toBe("rlm: code-mode (monty) · bg: bun test 4m/2h");
+		).toBe("rlm: code-mode (monty) · bg: 4m/2h");
 		// An older code mode answers no `lease_s` at all, which is the same shape as one with no deadline.
 		expect(
 			statusLine(true, 0, undefined, undefined, { backgrounds: [{ command: "bun test", age_ms: 240_000, timeout_s: null }] }),
-		).toBe("rlm: code-mode (monty) · bg: bun test 4m");
+		).toBe("rlm: code-mode (monty) · bg: 4m");
 	});
 
-	it("keeps one order, and a long command short", () => {
+	it("keeps one order, and a long command no longer widens the line", () => {
 		const line = statusLine(true, 2, 141_400, { count: 1, name: "worst", idle_seconds: 68_400 }, {
 			cell: { age_ms: 120_000, budget_s: 3600 },
 			backgrounds: [{ command: "b".repeat(50), age_ms: 3_600_000, timeout_s: 7200 }],
 		});
 		expect(line).toBe(
-			`rlm: code-mode (monty) ch: 2 running · cell: 2m/1h · bg: ${"b".repeat(32)}… 1h/2h · 1 stale: worst 19h · 141k tok`,
+			"rlm: code-mode (monty) ch: 2 running · cell: 2m/1h · bg: 1h/2h · 1 stale: worst 19h · 141k tok",
 		);
 	});
 });

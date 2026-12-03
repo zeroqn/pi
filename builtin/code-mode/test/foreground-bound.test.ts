@@ -77,7 +77,7 @@ describe("the default bound, stated once", () => {
 	});
 
 	it("is what the activity reader publishes for a call that declared nothing", () => {
-		// The footer prints `run: <command> <age>/<bound>` (`long-work` 04), and the denominator has to be
+		// The footer prints `run: <age>/<bound>` (`long-work` 04), and the denominator has to be
 		// the bound the call will really be killed at — an undeclared foreground call has one now.
 		const declare = hostDeclarers(600).bash_host;
 		expect(declare?.([{ command: "nix build", timeout: null, background: false }])?.timeout_s).toBe(600);

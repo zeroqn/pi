@@ -362,7 +362,7 @@ export function createRlm(pi: any, childContext: ChildKernelContext | null) {
 
 	/**
 	 * The last repaint of a turn (`.scratch/long-work` ticket 04, amended after the live E1 run): the
-	 * heartbeat's 30 s granularity meant a stale `run: … 20s` outlived an Esc by up to a tick — the cell
+	 * heartbeat's 30 s granularity meant a stale `run: 20s` outlived an Esc by up to a tick — the cell
 	 * was gone and the line still named it. The end of the run is the moment the line can be made true
 	 * without polling any faster, and `renderStatus` is repaint-on-change, so a session whose state did
 	 * not move repaints nothing at all.

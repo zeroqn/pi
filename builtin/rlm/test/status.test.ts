@@ -136,7 +136,7 @@ describe("the footer line", () => {
 
 	it("repaints when a run ends, so a stale clause does not outlive the cell by a tick", async () => {
 		// The live E1 run measured this gap (`.scratch/long-work` ticket 04): six seconds after Esc the
-		// line still read `run: bash -c 'echo $$ …' 20s`, because nothing repainted at the *end* of a cell
+		// line still read `run: 20s`, because nothing repainted at the *end* of a cell
 		// — only on the next 30 s tick. `agent_end` is that moment.
 		const statuses: Array<[string, string]> = [];
 		const ctx = fakeCtx(statuses, "/tmp/rlm-status-end.jsonl");
