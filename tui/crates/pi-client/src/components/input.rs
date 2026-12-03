@@ -452,6 +452,18 @@ impl InputBox {
         });
     }
 
+    /// [`Self::rewrite_input`] with the caret put back, at byte {caret} of
+    /// {s}. A completion that keeps the arguments already in the box leaves
+    /// the caret where the command name ends, not at the end of the line.
+    pub fn rewrite_input_at(&mut self, s: &str, caret: usize) {
+        self.rewrite_input(s);
+        let caret = caret.min(s.len());
+        let y = self.buffer.line_of(caret);
+        let line_start = self.buffer.line_range(y).start;
+        let x = s[line_start..caret].chars().count();
+        self.buffer.set_cursor(y, x);
+    }
+
     /// `false` when there is no older entry to recall.
     pub fn history_up(&mut self) -> bool {
         self.follow_cursor = true;

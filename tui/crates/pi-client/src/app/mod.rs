@@ -831,9 +831,16 @@ impl App {
                 self.set_active_chat(MAIN_CHAT);
                 PaletteKey::Handled(self.execute_command(cmd))
             }
-            CommandAction::Complete(text) => {
-                self.input_box.rewrite_input(&text);
-                self.input_box.buffer.move_to_end();
+            CommandAction::Complete(done) => {
+                // An unchanged box is left alone, so the caret `Tab` already put after the name stays there
+                // instead of being recomputed from a text that never moved.
+                if done.text != self.input_box.buffer.value() {
+                    self.input_box.rewrite_input_at(&done.text, done.caret);
+                }
+                // A completion is the palette's last word, as `Esc` is: pi's editor cancels its menu the
+                // moment `Tab` or `Enter` applies a row, and an Enter after a completion is the composer's
+                // send of what the box shows, not the palette's run of a row the user cannot see any more.
+                self.command_palette.settle(&self.input_box.buffer);
                 PaletteKey::Handled(vec![])
             }
             CommandAction::Passthrough => PaletteKey::Passthrough,
@@ -1174,7 +1181,12 @@ impl App {
         Sending::of(text, has_images)
     }
 
-    pub(crate) fn handle_submit(&mut self, sub: Submission) -> Vec<Action> {
+    pub(crate) fn handle_submit(&mut self, mut sub: Submission) -> Vec<Action> {
+        // A completed host command lands in the box under the name the palette lists it by, which carries
+        // the client's own scope: the host expands the command line itself, and no scope is part of it.
+        if let Some(line) = self.command_palette.host_command_line(&sub.text) {
+            sub.text = line;
+        }
         let sending = self.sending(&sub.text, !sub.images.is_empty());
         self.retry_auth();
         match sending {
@@ -1456,8 +1468,65 @@ fn sync_search_highlight(modal: &SearchModal, chat: &mut Chat) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench_support::app;
+    use crate::bench_support::{app, input_value};
+    use pi_agent::command::CustomCommand;
     use pi_storage::StateDir;
+
+    /// `Tab` applies the row and cancels the menu, the way pi's editor does: the composer keeps the
+    /// completed line, and the palette leaves the next Enter to it.
+    #[tokio::test]
+    async fn tab_applies_the_row_and_closes_the_menu() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.set_commands(Arc::from([CustomCommand::host_command(
+            "skill:deep-research",
+            "Multi-agent deep research",
+        )]));
+
+        for ch in "/skill:deep a".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+
+        assert_eq!(
+            input_value(&app),
+            "/user:skill:deep-research a",
+            "only the command word moved: the arguments the user typed are still behind it"
+        );
+        assert!(app.queue.is_empty(), "nothing went out");
+        assert!(
+            !app.command_palette.is_active(&app.input_box.buffer),
+            "the menu is done, so the next Enter is the composer's"
+        );
+    }
+
+    /// Enter on a bare name that reads arguments fills it in instead of running it, so the arguments the
+    /// host waits for are the user's to type. The send waits for an Enter the palette no longer answers.
+    #[tokio::test]
+    async fn enter_on_a_bare_name_holds_it_for_the_arguments() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.set_commands(Arc::from([CustomCommand::host_command(
+            "skill:deep-research",
+            "Multi-agent deep research",
+        )]));
+
+        for ch in "/skill:deep".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let completed = "/user:skill:deep-research ";
+        assert_eq!(input_value(&app), completed, "Enter completes the name it lists");
+        assert!(app.queue.is_empty(), "nothing went out");
+
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(
+            app.queue.text_messages(),
+            vec!["/skill:deep-research".to_string()],
+            "the send is the command line the host expands, without the client's own scope"
+        );
+    }
 
     /// pi's own tui scrolls to the transcript end on `ctrl+end`, so the key
     /// reaches the scroll rather than the composer's line end.

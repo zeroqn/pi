@@ -177,10 +177,18 @@ pub struct ParsedCommand {
     pub args: String,
 }
 
+/// The box after a completion: the row's name where the command word was, and where the caret belongs —
+/// just after the name, so whatever the user typed behind it stays behind it.
+pub struct Completion {
+    pub text: String,
+    /// A byte offset into [`Self::text`].
+    pub caret: usize,
+}
+
 pub enum CommandAction {
     Consumed,
     Execute(ParsedCommand),
-    Complete(String),
+    Complete(Completion),
     Passthrough,
 }
 
@@ -302,9 +310,8 @@ impl CommandPalette {
                 // same completion `Tab` applies, which leaves `/name ` in the box with the caret after it.
                 // Running it here instead is how an extension command sent an empty prompt — the body it
                 // would have rendered from never crossed the wire.
-                if let Some(text) = self.completes_before_running(input.value()) {
-                    self.close();
-                    return CommandAction::Complete(text);
+                if let Some(done) = self.completion_owed(input) {
+                    return CommandAction::Complete(done);
                 }
                 match self.confirm(input.value()) {
                     Some(cmd) => {
@@ -314,20 +321,10 @@ impl CommandPalette {
                     None => CommandAction::Consumed,
                 }
             }
-            KeyCode::Tab => {
-                if let Some(item) = self.filtered.get(self.selected) {
-                    let mut text = self.item_name(item);
-                    if self.current_bang {
-                        text.push('!');
-                    }
-                    if self.item_has_args(item) {
-                        text.push(' ');
-                    }
-                    CommandAction::Complete(text)
-                } else {
-                    CommandAction::Consumed
-                }
-            }
+            KeyCode::Tab => match self.completion(input) {
+                Some(done) => CommandAction::Complete(done),
+                None => CommandAction::Consumed,
+            },
             _ => CommandAction::Passthrough,
         }
     }
@@ -336,24 +333,77 @@ impl CommandPalette {
     /// client has to hand arguments to, chosen while the box holds nothing but its name.
     ///
     /// A built-in keeps its Enter — `/model` opens a picker and `/compact` with no guidance is a whole
-    /// command — and so does a name followed by a space, which is the user saying "nothing more". What is
-    /// left is a `prompt` template or a host command, whose arguments the host is waiting for.
-    fn completes_before_running(&self, raw: &str) -> Option<String> {
+    /// command — and so does a name whose arguments are already typed, which says what to run. What is
+    /// left is a `prompt` template or a host command, whose arguments the host is waiting for: Enter fills
+    /// the name in and leaves the send to the composer's next Enter, which the palette does not answer.
+    fn completion_owed(&self, input: &TextBuffer) -> Option<Completion> {
         let item = self.filtered.get(self.selected)?;
-        if !matches!(item.command_type, CommandType::Custom(_)) || !self.item_has_args(item) {
+        if !matches!(item.command_type, CommandType::Custom(_))
+            || !self.item_has_args(item)
+            || self.current_arg_count > 0
+        {
             return None;
         }
-        // Arguments already typed are what Enter runs, and the space after a completed name is the user
-        // saying there are none.
-        if self.current_arg_count > 0 || raw.ends_with(char::is_whitespace) {
-            return None;
-        }
-        let mut text = self.item_name(item);
+        self.completion(input)
+    }
+
+    /// The box with the command word swapped for the row under the cursor, and the caret after the name.
+    ///
+    /// Only the word moves. A line the user typed under the command, or text left after it, stays where it
+    /// is; the name takes a space when nothing follows it, so the caret lands where arguments begin.
+    fn completion(&self, input: &TextBuffer) -> Option<Completion> {
+        let item = self.filtered.get(self.selected)?;
+        let value = input.value();
+        let start = value.len() - value.trim_start().len();
+        let end = value[start..]
+            .find(char::is_whitespace)
+            .map_or(value.len(), |at| start + at);
+        let rest = &value[end..];
+
+        let mut name = self.item_name(item);
         if self.current_bang {
-            text.push('!');
+            name.push('!');
         }
-        text.push(' ');
-        Some(text)
+        // A name that reads arguments and has none behind it takes the space that starts them.
+        let space = if rest.is_empty() && self.item_has_args(item) {
+            " "
+        } else {
+            ""
+        };
+        // Behind a separator the box already has, the caret goes its far side: typing there adds to the
+        // arguments instead of splitting the space or the line from the name.
+        let past = rest
+            .chars()
+            .next()
+            .filter(|c| c.is_whitespace())
+            .map_or(0, char::len_utf8);
+        let text = format!("{}{name}{space}{rest}", &value[..start]);
+        let caret = start + name.len() + space.len() + past;
+        Some(Completion { text, caret })
+    }
+
+    /// The app applied a completion: the menu is done, as pi's editor cancels it on `Tab` and `Enter`, so
+    /// the palette stays shut until the text changes, the way `Esc` leaves it. Reading the version here is
+    /// what keeps it shut — `follow` would otherwise reopen it on the text the completion itself produced,
+    /// and the next Enter would run a row instead of sending what the box shows.
+    pub fn settle(&mut self, input: &TextBuffer) {
+        self.close();
+        self.synced_version = Some(input.version());
+    }
+
+    /// The command line the host accepts for a name this palette completed into the box.
+    ///
+    /// Host commands are listed under a scope the client adds for its own display (`/user:skill:foo`), and
+    /// pi knows no such prefix: it expands `/skill:foo`, its own prompt templates and an extension's
+    /// command itself. So a submitted scoped name becomes the line the row would have sent — what
+    /// [`CustomCommand::render`] builds, arguments and all.
+    pub fn host_command_line(&self, raw: &str) -> Option<String> {
+        let text = sent_text(raw);
+        let (name, args) = match text.split_once(char::is_whitespace) {
+            Some((name, args)) => (name, args.trim()),
+            None => (text, ""),
+        };
+        Some(self.find_custom_command(name)?.render(args))
     }
 
     pub fn is_active(&mut self, input: &TextBuffer) -> bool {
@@ -862,18 +912,25 @@ mod tests {
         );
 
         match palette.handle_key(key(KeyCode::Enter), &buffer) {
-            CommandAction::Complete(text) => assert_eq!(text, "/project:review "),
+            CommandAction::Complete(done) => {
+                assert_eq!(done.text, "/project:review ");
+                assert_eq!(done.caret, "/project:review ".len());
+            }
             _ => panic!("a command with arguments must not run on a bare name"),
         }
 
+        // `Tab` leaves the name and that space in the box, and the user never typed either: Enter holds
+        // them again rather than treating the space as "nothing more to say" and sending the command.
         buffer.set_value("/project:review ");
         match palette.handle_key(key(KeyCode::Enter), &buffer) {
-            CommandAction::Execute(cmd) => {
-                assert_eq!(cmd.name, "/project:review");
-                assert_eq!(cmd.args, "", "the arguments really are empty");
-            }
-            _ => panic!("a name followed by a space is the user saying it is done"),
+            CommandAction::Complete(done) => assert_eq!(done.text, "/project:review "),
+            _ => panic!("the name `Tab` completed is not the user saying it is done"),
         }
+
+        // The app settles the palette with the box it just wrote, which is what leaves the next Enter to
+        // the input: the box holds the command, and the send is the user's.
+        palette.settle(&buffer);
+        assert!(!palette.is_active(&buffer), "the palette stays shut until the text changes");
     }
 
     /// The other half: once the arguments are in the box, Enter runs them rather than completing again —
@@ -890,6 +947,58 @@ mod tests {
             }
             _ => panic!("typed arguments are what Enter runs"),
         }
+    }
+
+    /// Only the command word moves. Text the user typed behind it — arguments already in the box, a line
+    /// under the command — stays where it is, because `Tab` completing a name is no reason to lose it.
+    #[test_case("/proj" => "/project:review " ; "name_only_gets_a_space")]
+    #[test_case("/proj a b" => "/project:review a b" ; "arguments_stay_behind_it")]
+    #[test_case("/proj\nsecond line" => "/project:review\nsecond line" ; "a_line_under_it_stays")]
+    #[test_case("  /proj" => "  /project:review " ; "indentation_stays")]
+    fn tab_completes_the_word_and_keeps_the_rest(input: &str) -> String {
+        let mut palette = synced_with_custom(input, sample_custom());
+        let buffer = TextBuffer::new(input.into());
+        match palette.handle_key(key(KeyCode::Tab), &buffer) {
+            CommandAction::Complete(done) => done.text,
+            _ => panic!("Tab completes the row under the cursor"),
+        }
+    }
+
+    /// The caret lands after the name, so the arguments already in the box are typed after it.
+    #[test]
+    fn the_caret_sits_where_the_arguments_begin() {
+        let mut palette = synced_with_custom("/proj a b", sample_custom());
+        let buffer = TextBuffer::new("/proj a b".into());
+        match palette.handle_key(key(KeyCode::Tab), &buffer) {
+            CommandAction::Complete(done) => {
+                assert_eq!(done.text, "/project:review a b");
+                assert_eq!(&done.text[..done.caret], "/project:review ");
+                assert_eq!(&done.text[done.caret..], "a b");
+            }
+            _ => panic!("Tab completes the row under the cursor"),
+        }
+    }
+
+    /// The line the host accepts for a name the palette completed: its own, without the scope the client
+    /// lists it under, and with the arguments the client's own commands render into their body.
+    #[test]
+    fn a_scoped_name_submits_as_the_command_line_the_host_expands() {
+        let host = Arc::from([CustomCommand::host_command("skill:deep-research", "Research")]);
+        let palette = synced_with_custom("/user:skill:deep-research", host);
+        assert_eq!(
+            palette.host_command_line("/user:skill:deep-research now").as_deref(),
+            Some("/skill:deep-research now")
+        );
+
+        let palette = synced_with_custom("/project:review src", sample_custom());
+        assert_eq!(
+            palette.host_command_line("/project:review src/main.rs").as_deref(),
+            Some("Review src/main.rs")
+        );
+        assert!(
+            palette.host_command_line("/help").is_none(),
+            "a built-in is the client's, not a line for the host"
+        );
     }
 
     /// A command that reads no arguments runs on the first Enter.
