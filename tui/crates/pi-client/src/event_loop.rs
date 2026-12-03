@@ -1521,6 +1521,9 @@ impl<'t> EventLoop<'t> {
                 self.send_command(idx, Command::ClearQueue);
                 self.send_command(idx, Command::Abort);
             }
+            // `<alt+up>` already took the tab's queue back to the composer, so the host drops what it
+            // still holds as a queued steer rather than delivering it out from under the composer.
+            Action::ClearQueue => self.send_command(idx, Command::ClearQueue),
             // A `select`/`confirm` answer states the wire's own field: the picked option's string for a
             // list, `confirmed` for a yes/no, `cancelled` when the user dismissed it.
             Action::AnswerChoice { id, answer } => {

@@ -306,6 +306,9 @@ pub enum Action {
     UnassignTier(String, ModelTier),
     /// `/compact`: the host rewrites its own history, so the request is a `compact` command.
     Compact(Option<String>),
+    /// `<alt+up>`: the client took its queue back to the composer, and the host drops what it still
+    /// holds as a queued `steer` so the withdrawal cannot deliver the same text twice.
+    ClearQueue,
     /// The read-only switch, sent as the host's own `/readonly` extension command.
     ToggleReadOnly,
     /// A session the user picked from this client's own store: the tab opens that file and the host is

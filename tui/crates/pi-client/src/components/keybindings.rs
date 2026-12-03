@@ -87,6 +87,12 @@ pub mod key {
         label: mod_key!("Home"),
     };
     pub const POP_QUEUE: Bind = ctrl_bind!("Q");
+    /// pi's `app.message.dequeue`. pi's own default, and the one the queue panel has always hinted.
+    pub const DEQUEUE: Bind = Bind {
+        code: KeyCode::Up,
+        modifiers: KeyModifiers::ALT,
+        label: "Alt+Up",
+    };
     pub const DELETE_WORD: Bind = ctrl_bind!("W");
     pub const SEARCH: Bind = ctrl_bind!("F");
     pub const FORK: Bind = ctrl_bind!("F");
@@ -342,6 +348,11 @@ pub const KEYBINDS: &[Keybind] = &[
         Ctx::Editing,
     ),
     single(key::POP_QUEUE.label, "Pop queue", Ctx::Editing),
+    single(
+        key::DEQUEUE.label,
+        "Restore queued messages to the editor",
+        Ctx::Editing,
+    ),
     single("Esc Esc", "Rewind", Ctx::Editing),
     single(
         key::EDIT_INPUT.label,

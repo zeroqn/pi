@@ -107,6 +107,14 @@ impl Translator {
         self.running
     }
 
+    /// The client withdrew the host's queue itself (`clear_queue`). The `queue_update` that follows is
+    /// that withdrawal, not the host taking the messages, so nothing is reported as consumed: the texts
+    /// are back in the composer, and a bubble for each would say they went out.
+    pub(crate) fn forget_queue(&mut self) {
+        self.steering.clear();
+        self.follow_up.clear();
+    }
+
     /// Translate one stdout line into the events it carries. An event pi sends that the client does not
     /// render produces nothing, which is most of them: a session event with no carried consumer is not an
     /// error, it is a line this client has no row for.
@@ -918,6 +926,24 @@ mod tests {
         let taken = translator.translate(&json!({"type":"queue_update","steering":[],"followUp":[]}));
         assert!(matches!(&taken[0], AgentEvent::QueueItemConsumed { text, .. } if text == "do X"));
         assert!(matches!(&taken[1], AgentEvent::QueueDrained));
+    }
+
+    /// `<alt+up>` sends `clear_queue`, and the host answers it with the `queue_update` that empties its
+    /// arrays. That is the client's own withdrawal: the text is in the composer, so no bubble may claim
+    /// the host took it.
+    #[test]
+    fn a_client_side_withdrawal_is_not_a_consumption() {
+        let mut translator = translator();
+        let queued = translator.translate(&json!({
+            "type": "queue_update", "steering": ["do X"], "followUp": []
+        }));
+        assert!(queued.is_empty(), "an arrival draws nothing: {queued:?}");
+
+        translator.forget_queue();
+        let cleared = translator.translate(&json!({
+            "type": "queue_update", "steering": [], "followUp": []
+        }));
+        assert!(cleared.is_empty(), "a withdrawal is not a send: {cleared:?}");
     }
 
     #[test]

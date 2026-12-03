@@ -11,7 +11,17 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 const ELLIPSIS: &str = "...";
 const QUEUE_LABEL: &str = " Queue ";
-const FOCUSED_HINT: &str = " - Enter to delete";
+/// The keys that act on the queue, written at the end of the front row. Both labels come from the binds, so
+/// a rebound key moves the hint with it.
+const FRONT_HINT: &[&str] = &[
+    " - ",
+    key::POP_QUEUE.label,
+    " to delete · ",
+    key::DEQUEUE.label,
+    " to edit all",
+];
+const FOCUSED_HINT: &[&str] = &[" - Enter to delete"];
+const NO_HINT: &[&str] = &[];
 
 pub struct QueueEntry<'a> {
     pub text: Cow<'a, str>,
@@ -36,17 +46,14 @@ pub fn view(frame: &mut Frame, area: Rect, entries: &[QueueEntry], focus: Option
         .enumerate()
         .map(|(i, entry)| {
             let flat = entry.text.replace('\n', " ");
-            let (style, hint_parts) = if focus == Some(i) {
-                (theme::current().queue_delete, ("", FOCUSED_HINT, ""))
+            let (style, hint) = if focus == Some(i) {
+                (theme::current().queue_delete, FOCUSED_HINT)
             } else if i == 0 {
-                (
-                    Style::new().fg(entry.color),
-                    (" - ", key::POP_QUEUE.label, " to delete"),
-                )
+                (Style::new().fg(entry.color), FRONT_HINT)
             } else {
-                (Style::new().fg(entry.color), ("", "", ""))
+                (Style::new().fg(entry.color), NO_HINT)
             };
-            truncate_line(&flat, content_width, style, hint_parts)
+            truncate_line(&flat, content_width, style, hint)
         })
         .collect();
 
@@ -72,10 +79,10 @@ fn truncate_line(
     text: &str,
     max_width: usize,
     style: Style,
-    hint: (&'static str, &'static str, &'static str),
+    hint: &'static [&'static str],
 ) -> Line<'static> {
     let hint_style = theme::current().tool_dim;
-    let hint_len = hint.0.len() + hint.1.len() + hint.2.len();
+    let hint_len: usize = hint.iter().map(|part| part.len()).sum();
     let available = max_width.saturating_sub(hint_len);
 
     let (text_span, ellipsis) = if text.len() <= available {
@@ -90,11 +97,11 @@ fn truncate_line(
 
     let mut spans = vec![text_span];
     spans.extend(ellipsis);
-    if hint_len > 0 {
-        spans.push(Span::styled(hint.0, hint_style));
-        spans.push(Span::styled(hint.1, hint_style));
-        spans.push(Span::styled(hint.2, hint_style));
-    }
+    spans.extend(
+        hint.iter()
+            .filter(|part| !part.is_empty())
+            .map(|part| Span::styled(*part, hint_style)),
+    );
     Line::from(spans)
 }
 
@@ -104,6 +111,16 @@ mod tests {
 
     use test_case::test_case;
 
+    /// The tip on the front row is built from the binds, so it names the key that removes the message and the
+    /// key that takes it back for editing, and a rebind cannot leave it naming the old one.
+    #[test]
+    fn the_front_row_names_both_queue_keys() {
+        let hint = FRONT_HINT.concat();
+        assert!(hint.contains(key::POP_QUEUE.label), "{hint}");
+        assert!(hint.contains(key::DEQUEUE.label), "{hint}");
+        assert!(hint.ends_with("to edit all"), "{hint}");
+    }
+
     #[test]
     fn height_includes_borders() {
         assert_eq!(height(0), 0);
@@ -111,8 +128,8 @@ mod tests {
         assert_eq!(height(3), 5);
     }
 
-    const HINT: (&str, &str, &str) = (" - hint", "", "");
-    const NO_HINT: (&str, &str, &str) = ("", "", "");
+    const HINT: &[&str] = &[" - hint"];
+    const NO_HINT: &[&str] = &[];
     fn style() -> Style {
         Style::new().fg(theme::current().foreground)
     }
@@ -137,7 +154,7 @@ mod tests {
     fn truncate_line_cases(
         input: &str,
         width: usize,
-        hint: (&'static str, &'static str, &'static str),
+        hint: &'static [&'static str],
         expected: &[&str],
     ) {
         assert_eq!(

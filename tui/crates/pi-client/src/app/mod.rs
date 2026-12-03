@@ -738,20 +738,34 @@ impl App {
                 }
             }),
             KeyboardOwner::Queue => {
-                match key.code {
-                    KeyCode::Up => self.queue.move_focus_up(),
-                    KeyCode::Down => self.queue.move_focus_down(),
-                    KeyCode::Enter => {
-                        self.queue.remove_focused();
+                // A deleted row the host already holds goes with `clear_queue`: the host would deliver it
+                // after the user deleted it, which is the one thing a delete must not do.
+                let delivered = match key.code {
+                    KeyCode::Up => {
+                        self.queue.move_focus_up();
+                        false
                     }
-                    KeyCode::Esc => self.queue.unfocus(),
-                    _ if key::QUIT.matches(key) => self.queue.unfocus(),
-                    _ if key::POP_QUEUE.matches(key) => {
-                        self.queue.remove(0);
+                    KeyCode::Down => {
+                        self.queue.move_focus_down();
+                        false
                     }
-                    _ => {}
-                }
-                Some(vec![])
+                    KeyCode::Enter => self.queue.remove_focused(),
+                    KeyCode::Esc => {
+                        self.queue.unfocus();
+                        false
+                    }
+                    _ if key::QUIT.matches(key) => {
+                        self.queue.unfocus();
+                        false
+                    }
+                    _ if key::POP_QUEUE.matches(key) => self.queue.remove(0),
+                    _ => false,
+                };
+                Some(if delivered {
+                    vec![Action::ClearQueue]
+                } else {
+                    Vec::new()
+                })
             }
             KeyboardOwner::RewindPicker => Some(match self.rewind_picker.handle_key(key) {
                 RewindPickerAction::Consumed => vec![],
@@ -863,7 +877,9 @@ impl App {
             }
             BuiltinAction::EditInput => return (true, vec![Action::EditInputInEditor]),
             BuiltinAction::PopQueue => {
-                self.pop_active_queue();
+                if self.pop_active_queue() {
+                    return (true, vec![Action::ClearQueue]);
+                }
                 true
             }
             BuiltinAction::PrevChat => {
@@ -1015,6 +1031,12 @@ impl App {
                 self.input_box.handle_key(key, mode);
             }
             return vec![];
+        }
+
+        // pi's `app.message.dequeue`: the queued messages go back to the composer. It runs before the
+        // input box, whose `Up` on the first line would recall history and leave the queue in place.
+        if key::DEQUEUE.matches(key) {
+            return self.restore_queue_to_editor();
         }
 
         let working = self.active_chat_working();
@@ -1656,6 +1678,95 @@ mod tests {
             app.badge().0.as_ref(),
             "[BUILD]",
             "the extension cleared its status, so the label is back"
+        );
+    }
+
+    /// `<alt+up>` is pi's dequeue and reaches the queue, not the input box: an `Up` would recall the sent
+    /// text from history and leave the original pending, so an edit would go out beside it rather than
+    /// replace it.
+    #[tokio::test]
+    async fn alt_up_takes_the_queue_back_to_the_composer() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        for ch in "wire the picker rows".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.queue.text_messages(),
+            vec!["wire the picker rows".to_string()],
+            "the typed line is waiting"
+        );
+
+        let actions = app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+
+        assert_eq!(input_value(&app), "wire the picker rows");
+        assert!(
+            app.queue.is_empty(),
+            "the composer owns the text now, so the queue must not keep a copy"
+        );
+        assert!(
+            actions.is_empty(),
+            "nothing was delivered, so the host holds nothing to withdraw"
+        );
+    }
+
+    /// Ctrl+Q drops the front of the panel. A front the host already holds is withdrawn with
+    /// `clear_queue`, or deleting the row would still send its text.
+    #[tokio::test]
+    async fn dropping_a_delivered_queue_row_withdraws_it_on_the_host() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.submit_prompt(QueuedMessage {
+            text: "wire the picker rows".into(),
+            ..QueuedMessage::default()
+        });
+        app.mark_queued_prompt_delivered();
+
+        let actions = app.handle_key(key::POP_QUEUE.to_key_event());
+
+        assert!(app.queue.is_empty(), "the row is gone");
+        assert!(
+            matches!(actions.as_slice(), [Action::ClearQueue]),
+            "the host must not deliver the message the user deleted"
+        );
+    }
+
+    /// A row the host never received goes without a command: nothing on the host holds it.
+    #[tokio::test]
+    async fn dropping_an_undelivered_queue_row_asks_the_host_for_nothing() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.submit_prompt(QueuedMessage {
+            text: "wire the picker rows".into(),
+            ..QueuedMessage::default()
+        });
+
+        let actions = app.handle_key(key::POP_QUEUE.to_key_event());
+
+        assert!(app.queue.is_empty(), "the row is gone");
+        assert!(actions.is_empty(), "the host never held it");
+    }
+
+    /// With nothing waiting, `<alt+up>` says so instead of recalling history: the key means one thing, as
+    /// it does in pi, and `Up` is still there for the history.
+    #[tokio::test]
+    async fn alt_up_with_nothing_queued_recalls_no_history() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        for ch in "sent earlier".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.queue.clear();
+        assert!(input_value(&app).is_empty(), "the composer was cleared by the send");
+
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+
+        assert_eq!(input_value(&app), "", "no recall under the dequeue key");
+        assert_eq!(
+            app.status_bar.flash_text(),
+            Some("No queued messages to restore")
         );
     }
 }

@@ -543,6 +543,11 @@ impl Pump {
 
     fn on_command(&mut self, outgoing: Outgoing) {
         let command = outgoing.command;
+        // A `clear_queue` the client sends is a withdrawal, so the `queue_update` it makes the host emit
+        // empties the translator's copy without reporting a consumption for the withdrawn texts.
+        if matches!(command, Command::ClearQueue) {
+            self.translator.forget_queue();
+        }
         let name = command.name();
         if !command.expects_answer() {
             self.host.send(command.encode(""));

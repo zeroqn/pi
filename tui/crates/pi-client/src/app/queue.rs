@@ -18,6 +18,7 @@ use crate::components::queue_panel::QueueEntry;
 use crate::theme;
 
 pub(crate) const EMPTY_PROMPT_ERR: &str = "prompt is empty";
+const NO_QUEUE_MSG: &str = "No queued messages to restore";
 
 pub(crate) enum SubmitOutcome {
     Queued,
@@ -30,7 +31,8 @@ pub(crate) struct QueuedMessage {
     pub(crate) text: String,
     pub(crate) images: Vec<ImageSource>,
     /// Already written to the host as a `steer`/`follow_up`, and waiting there. It stays in the panel (it is
-    /// pending on the host, which is true) until the host's `queue_update` reports it consumed.
+    /// pending on the host, which is true) until the host's `queue_update` reports it consumed — or until
+    /// the client takes it back, which is the one case that also has to send `clear_queue`.
     pub(crate) delivered: bool,
     /// The thinking level the message is queued with. pi takes it per session rather than per prompt, so
     /// the driver applies it with `set_thinking_level` before it delivers.
@@ -97,16 +99,27 @@ impl MessageQueue {
         self.entries.len()
     }
 
-    pub(crate) fn remove(&mut self, index: usize) {
-        if index < self.entries.len() {
-            self.entries.remove(index);
-            self.clamp_focus();
-        }
+    /// Removes the row at {index}, and answers whether the host still holds it: the delivery pass sends
+    /// only the front and waits for it, so a delivered entry is always the front, and deleting that row
+    /// without withdrawing it would send the message the user just deleted.
+    pub(crate) fn remove(&mut self, index: usize) -> bool {
+        let Some(removed) = self.entries.remove(index) else {
+            return false;
+        };
+        self.clamp_focus();
+        removed.delivered
     }
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.focus = None;
+    }
+
+    /// Every message still waiting, front first, and the queue emptied. `<alt+up>` puts them back in the
+    /// composer, so the caller is the one that decides what a taken message becomes.
+    fn take_all(&mut self) -> Vec<QueuedMessage> {
+        self.focus = None;
+        self.entries.drain(..).collect()
     }
 
     pub(crate) fn focus(&self) -> Option<usize> {
@@ -137,9 +150,10 @@ impl MessageQueue {
         }
     }
 
-    pub(crate) fn remove_focused(&mut self) {
-        if let Some(sel) = self.focus {
-            self.remove(sel);
+    pub(crate) fn remove_focused(&mut self) -> bool {
+        match self.focus {
+            Some(sel) => self.remove(sel),
+            None => false,
         }
     }
 
@@ -218,9 +232,13 @@ impl App {
         }
     }
 
-    pub(super) fn pop_active_queue(&mut self) {
+    /// Ctrl+Q: the front of the panel leaves, and the `bool` says the host still holds it, see
+    /// [`MessageQueue::remove`].
+    pub(super) fn pop_active_queue(&mut self) -> bool {
         if self.is_main_chat() {
-            self.queue.pop_front();
+            self.queue.remove(0)
+        } else {
+            false
         }
     }
 
@@ -237,6 +255,48 @@ impl App {
         // The transcript gains its first user row here, so this is where a session gets its name.
         self.name_session_from_first_prompt(&text);
         self.main_chat().show_user_message(text, images);
+    }
+
+    /// `<alt+up>`, pi's `app.message.dequeue`: every message still waiting goes back into the composer,
+    /// in the order it would have been delivered, in front of what is already typed there.
+    ///
+    /// A message the host already holds (it was delivered as a queued `steer`) is withdrawn with
+    /// `clear_queue`, or the same text would arrive twice: once from the host's queue, once from the
+    /// composer. The client's own copies are the only ones with the images, so they go back too.
+    pub(super) fn restore_queue_to_editor(&mut self) -> Vec<Action> {
+        let waiting = self.queue.take_all();
+        if waiting.is_empty() {
+            self.flash(NO_QUEUE_MSG.into());
+            return Vec::new();
+        }
+        let count = waiting.len();
+        let delivered = waiting.iter().any(|msg| msg.delivered);
+        let queued = waiting
+            .iter()
+            .map(|msg| msg.text.as_str())
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let typed = self.input_box.draft_text();
+        let combined = [queued, typed]
+            .into_iter()
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        self.input_box.set_input(&combined);
+        self.input_box.buffer.move_to_end();
+        for msg in waiting {
+            for image in msg.images {
+                self.input_box.attach_image(image);
+            }
+        }
+        let plural = if count == 1 { "" } else { "s" };
+        self.flash(format!("Restored {count} queued message{plural} to editor"));
+        if delivered {
+            vec![Action::ClearQueue]
+        } else {
+            Vec::new()
+        }
     }
 
     /// The front of the client's queue, for the driver's delivery pass.
@@ -336,5 +396,73 @@ mod tests {
         app.on_queue_item_consumed(PROMPT.into(), Vec::new());
 
         assert_eq!(app.state.session.title, PROMPT);
+    }
+
+    /// `<alt+up>` is a withdraw, not a second send: the waiting text comes back to the composer, in
+    /// delivery order and in front of what the user had typed, and the message the host already holds is
+    /// dropped with `clear_queue` so the same text cannot reach the model twice.
+    #[tokio::test]
+    async fn restoring_the_queue_moves_it_to_the_composer_and_withdraws_a_delivered_steer() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app_in(&dir);
+
+        app.submit_prompt(QueuedMessage {
+            text: PROMPT.into(),
+            ..QueuedMessage::default()
+        });
+        app.mark_queued_prompt_delivered();
+        app.submit_prompt(QueuedMessage {
+            text: LATER.into(),
+            ..QueuedMessage::default()
+        });
+        app.input_box.set_input(LATER);
+
+        let actions = app.restore_queue_to_editor();
+
+        assert_eq!(
+            app.input_box.buffer.value(),
+            format!("{PROMPT}\n\n{LATER}\n\n{LATER}"),
+            "the queue, then the draft it was typed over"
+        );
+        assert!(app.queue.is_empty(), "the panel must not keep the original too");
+        assert!(
+            matches!(actions.as_slice(), [Action::ClearQueue]),
+            "the host holds the steer, so it is told to drop it"
+        );
+        assert_eq!(
+            app.status_bar.flash_text(),
+            Some("Restored 2 queued messages to editor")
+        );
+    }
+
+    /// An idle tab's queue is the client's alone, so nothing has to be withdrawn on the host.
+    #[tokio::test]
+    async fn restoring_an_undelivered_queue_asks_the_host_for_nothing() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app_in(&dir);
+
+        app.submit_prompt(QueuedMessage {
+            text: PROMPT.into(),
+            ..QueuedMessage::default()
+        });
+
+        let actions = app.restore_queue_to_editor();
+
+        assert_eq!(app.input_box.buffer.value(), PROMPT);
+        assert!(app.queue.is_empty());
+        assert!(actions.is_empty(), "the host never held it");
+    }
+
+    /// pi's own answer to the gesture, and the one thing it must not do: write the typed draft away.
+    #[tokio::test]
+    async fn restoring_nothing_leaves_the_composer_and_says_so() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app_in(&dir);
+        app.input_box.set_input(LATER);
+
+        let actions = app.restore_queue_to_editor();
+
+        assert_eq!(app.input_box.buffer.value(), LATER, "the draft is untouched");
+        assert!(actions.is_empty());
     }
 }

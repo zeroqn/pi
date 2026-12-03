@@ -434,12 +434,14 @@ impl InputBox {
         self.pending_images.push(source);
     }
 
-    /// A whole prompt no plugin wrote: a restored draft, a rewind prompt. The
-    /// text lands verbatim, because the user composed it elsewhere and it is
-    /// what the model would be sent. It is another prompt even when it reads
-    /// the same, so the marks of the old one go, see
-    /// [`TextBuffer::swap_prompt`].
+    /// A whole prompt no plugin wrote: a restored draft, a rewind prompt, a queue
+    /// taken back with `<alt+up>`. The text lands verbatim, because the user
+    /// composed it elsewhere and it is what the model would be sent. It is
+    /// another prompt even when it reads the same, so the marks of the old one go
+    /// (see [`TextBuffer::swap_prompt`]) and the history recall ends: browsing
+    /// on from here would put the old draft back over the new text.
     pub fn set_input(&mut self, s: &str) {
+        self.history_index = None;
         self.buffer.set_value(s);
     }
 
