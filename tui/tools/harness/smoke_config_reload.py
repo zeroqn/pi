@@ -12,7 +12,9 @@ bytes the client writes afterwards:
 
 `--watch poll` runs the same checks with the file watcher off, which is how a mount where inotify events
 never arrive behaves: the 500 ms poll is then the only mechanism, and the latency says so. `--agent-dir`
-puts the config on a named filesystem — run it twice, on a local one and a virtiofs one, to compare.
+puts the config on a named filesystem — run it twice, on a local one and a virtiofs one, to compare. The
+directory the script makes *inside* it is removed at the end (`--keep` leaves it); nothing the caller
+names is ever deleted.
 
     ./smoke_config_reload.py --binary target/debug/rpi
     ./smoke_config_reload.py --binary target/debug/rpi --watch poll --agent-dir /home/dev/.pi/reload-test
@@ -94,9 +96,9 @@ def wait_for(master, buf, needle, since, seconds=PATIENCE):
 
 
 def run(args, failures):
-    agent = args.agent_dir or tempfile.mkdtemp(prefix="rpi-config-reload-")
-    if args.agent_dir:
-        shutil.rmtree(agent, ignore_errors=True)
+    # A directory this script owns, on the filesystem `--agent-dir` names. The named directory itself is
+    # never removed: pointing it at a real agent directory has to cost nothing but a subdirectory.
+    agent = tempfile.mkdtemp(prefix="rpi-config-reload-", dir=args.agent_dir)
     state = os.path.join(agent, "state")
     config = os.path.join(agent, CONFIG)
     os.makedirs(os.path.dirname(config), exist_ok=True)
@@ -160,7 +162,7 @@ def run(args, failures):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
-        if not args.keep and args.agent_dir:
+        if not args.keep:
             shutil.rmtree(agent, ignore_errors=True)
     return failures
 
@@ -171,10 +173,11 @@ def main():
     ap.add_argument("--watch", default="event", choices=["event", "poll", "off"])
     ap.add_argument(
         "--agent-dir",
-        help="where to put the throwaway agent directory (default: a temp dir); point it at a mount "
-        "whose behaviour you want to record",
+        metavar="DIR",
+        help="a directory whose filesystem the config should land on: the throwaway agent directory is "
+        "made inside it (default: a temp dir, which is the client's own HOME)",
     )
-    ap.add_argument("--keep", action="store_true", help="keep the agent directory of a --agent-dir run")
+    ap.add_argument("--keep", action="store_true", help="leave the throwaway agent directory in place")
     args = ap.parse_args()
     failures = run(args, [])
     if failures:

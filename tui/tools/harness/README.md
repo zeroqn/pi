@@ -55,11 +55,12 @@ python3 long_transcript.py --build pi=pi --build client=extensions/tui/target/re
 the UI that is already on screen — the painted field, the status row, a `/reload`-only setting that
 says so, and a deleted file putting the defaults back. `--watch poll` runs it with the watcher off,
 which is how a mount that fires no inotify events behaves, and `--agent-dir` puts the config on a named
-filesystem, so a run says which mount it proved:
+filesystem, so a run says which mount it proved; the directory the script makes inside it is its own and
+is removed at the end (`--keep` leaves it), so nothing the caller names is ever written or deleted:
 
 ```sh
-python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi/reload-test
-python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi/reload-test --watch poll
+python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi
+python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi --watch poll
 ```
 
 ## Rules this harness exists to enforce
