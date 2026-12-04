@@ -35,6 +35,9 @@ a turn while the tab still reads an error. A retry is that case: pi keeps the at
 raw history and omits it from the projection (`_omitRecoveryAttempt`, with a `context_edit` whose
 replacement is null), so the mirror drops the last assistant row and every result for its own calls
 (`HostSession::omit_failed_attempt`) and the screen takes the short transcript when the retry ends.
+pi omits one more attempt — the response its overflow recovery runs from — and the `compaction_start` with
+reason `overflow` is what names it; a response that stopped cleanly is kept, because pi compacts without
+omitting what the model can continue from.
 
 Keep both properties in any change here: **append** for the live case, so the log stays a log, and
 **replace** for everything else, so a stale copy cannot survive a frame. Both are covered by the test

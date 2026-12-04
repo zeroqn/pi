@@ -69,6 +69,10 @@ pub struct HostSession {
     /// The projected conversation, in order. Seeded from `get_messages`, extended by `message_end` and by
     /// a `message` entry, and taken back at a retry, which [`Self::omit_failed_attempt`] explains.
     pub messages: Vec<Message>,
+    /// The `stopReason` of the newest assistant row, as its `message_end` reported it. pi omits an attempt
+    /// that the overflow path recovers from only while it did not stop cleanly — `willRetry` there is
+    /// `stopReason !== "stop"` — so a completed answer that merely overflowed stays a row.
+    last_stop: Option<String>,
     /// Bumped whenever [`Self::messages`] changes. A tab mirrors this conversation into its own session,
     /// and this is what tells it there is something to take without comparing two lists every frame.
     pub transcript: u64,
@@ -107,13 +111,15 @@ impl HostSession {
             .unwrap_or(0);
     }
 
-    /// `get_messages`'s `data`. Replaces the transcript: the host is the only authority on it.
+    /// `get_messages`'s `data`. Replaces the transcript: the host is the only authority on it, and the
+    /// rows it answers carry no stop reason for [`Self::last_stop`] to keep.
     pub fn apply_messages(&mut self, data: &Value) {
         self.messages = data
             .get("messages")
             .and_then(Value::as_array)
             .map(|messages| messages.iter().filter_map(super::translate::message_from_wire).collect())
             .unwrap_or_default();
+        self.last_stop = None;
         self.transcript += 1;
     }
 
@@ -177,6 +183,13 @@ impl HostSession {
         match value.get("type").and_then(Value::as_str) {
             Some("message_end") => {
                 if let Some(message) = value.get("message").and_then(super::translate::message_from_wire) {
+                    if message.role == Role::Assistant {
+                        self.last_stop = value
+                            .get("message")
+                            .and_then(|message| message.get("stopReason"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                    }
                     self.push_message(message);
                 }
             }
@@ -225,6 +238,9 @@ impl HostSession {
             // pi retries a turn whose stream died, and the retry is what omits the failed attempt
             // from the projection. See [`Self::omit_failed_attempt`].
             Some("auto_retry_start") => self.omit_failed_attempt(),
+            // pi's other omission: a response that overflowed or stopped short is dropped from the
+            // projection before the recovery compaction, and one that stopped cleanly is kept.
+            Some("compaction_start") => self.omit_overflowed_attempt(value),
             _ => {}
         }
     }
@@ -270,7 +286,24 @@ impl HostSession {
                 self.messages.push(message);
             }
         }
+        self.last_stop = None;
         self.transcript += 1;
+    }
+
+    /// [`Self::omit_failed_attempt`] for the recovery pi runs when a response overflowed the context or
+    /// stopped short: `_checkCompaction` omits that attempt and then compacts, and it compacts without
+    /// omitting one that stopped cleanly, because that one is an answer the model can continue from.
+    fn omit_overflowed_attempt(&mut self, value: &Value) {
+        if value.get("reason").and_then(Value::as_str) != Some("overflow") {
+            return;
+        }
+        let Some(stop) = self.last_stop.as_deref() else {
+            return;
+        };
+        if stop == "stop" {
+            return;
+        }
+        self.omit_failed_attempt();
     }
 
     /// One line for a startup notice: which session the host is on and which model. `None` until
@@ -711,5 +744,63 @@ mod tests {
         session.observe(&retry_started());
         assert!(session.messages.is_empty());
         assert_eq!(session.transcript, 0);
+    }
+
+    /// pi's overflow recovery omits the attempt that overflowed or stopped short, and then compacts. The
+    /// compaction is what names that omission on the wire, so the mirror drops the row there too.
+    #[test]
+    fn an_overflow_the_host_recovers_from_drops_the_attempt() {
+        let mut session = HostSession::default();
+        session.apply_messages(&json!({"messages": [
+            {"role":"user","content":[{"type":"text","text":"go"}],"timestamp":1}
+        ]}));
+        session.observe(&json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"text","text":"a truncated answer"}],
+            "model":"m","usage":{},"stopReason":"length","timestamp":2}}));
+        session.observe(&json!({"type":"compaction_start","reason":"overflow"}));
+
+        assert_eq!(
+            session.messages.len(),
+            1,
+            "the attempt goes before the compaction"
+        );
+        assert_eq!(session.transcript, 3, "a mirror has a take-back to make");
+    }
+
+    /// The other overflow case: the response stopped cleanly, overflow or not. pi compacts and keeps it,
+    /// because `agent.continue()` has nowhere to go from a completed answer, so the mirror keeps it too.
+    #[test]
+    fn a_completed_answer_that_overflowed_stays_a_row() {
+        let mut session = HostSession::default();
+        session.observe(&json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"text","text":"the whole answer"}],
+            "model":"m","usage":{},"stopReason":"stop","timestamp":1}}));
+        session.observe(&json!({"type":"compaction_start","reason":"overflow"}));
+        assert_eq!(session.messages.len(), 1);
+        assert_eq!(session.transcript, 1, "nothing to take back");
+    }
+
+    /// A threshold compaction summarizes older turns and omits nothing, so the newest answer stays.
+    #[test]
+    fn a_threshold_compaction_never_drops_the_newest_answer() {
+        let mut session = HostSession::default();
+        session.observe(&json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"text","text":"an attempt"}],
+            "model":"m","usage":{},"stopReason":"error","errorMessage":"overloaded","timestamp":1}}));
+        session.observe(&json!({"type":"compaction_start","reason":"threshold"}));
+        assert_eq!(session.messages.len(), 1);
+    }
+
+    /// The compaction that names the omission comes after the attempt's own row, and the recovery's
+    /// compaction answers `get_messages` later: the record it read is gone with the row either way.
+    #[test]
+    fn a_projection_forgets_the_stop_its_rows_do_not_carry() {
+        let mut session = HostSession::default();
+        session.observe(&json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"text","text":"an attempt"}],
+            "model":"m","usage":{},"stopReason":"error","errorMessage":"overloaded","timestamp":1}}));
+        session.apply_messages(&json!({"messages": []}));
+        session.observe(&json!({"type":"compaction_start","reason":"overflow"}));
+        assert!(session.messages.is_empty());
     }
 }
