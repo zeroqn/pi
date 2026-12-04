@@ -11,22 +11,26 @@
 //! | `Enter` | take the row; on Submit, send the set | a single-select answer is kept, then the walk advances |
 //! | `Space` | toggle, on a multi-select question | |
 //! | `n` | a note for this question, or the shared note on Submit | one line; Enter keeps it |
-//! | `Esc` | cancel the questionnaire, or close the note editor | |
-//! | `Ctrl+]` | fold to one row, so the transcript behind it can be read | while folded only this and `Esc` work |
+//! | `Esc`, `Ctrl-C` | cancel the questionnaire, or close the note editor | pi binds both to `tui.select.cancel` |
+//! | `Ctrl+]` | fold to one row, so the transcript behind it can be read | while folded only this and the cancel work |
 //!
 //! An answered question's tab carries a filled mark, and its answer travels in the result. A preview is drawn
 //! as text under the focused option: the side-by-side pane pi's TUI gives it has no room in a band.
+//!
+//! The cancel chord is the extension's own: `ask-user-question` routes keys through pi's keybindings, and
+//! `tui.select.cancel` binds `escape` and `ctrl+c` alike. So both keys decline, in every mode of the window, and
+//! only the notes editor turns the chord into "close the note" — which is the extension's notes mode.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 use serde_json::{Map, Value};
 
 use crate::components::keybindings::{fold_pressed, key};
-use crate::components::{folded_dialog_line, hint_line, is_ctrl, render_field, Overlay};
+use crate::components::{hint_line, is_ctrl, render_folded_row, render_field, Overlay};
 use crate::theme::{self, Theme};
 
 /// The `kind` `ask-user-question` sends its whole set under.
@@ -201,8 +205,7 @@ impl QuestionnairePrompt {
         if self.folded {
             // Folded, the window is one row: only the fold and the cancel are reachable, because an answer
             // given to a question nobody can see is not one the user took.
-            let cancel = event.code == KeyCode::Esc || (is_ctrl(&event) && event.code == KeyCode::Char('c'));
-            return if cancel { self.decline() } else { QuestionnaireAction::Consumed };
+            return if cancel_pressed(event) { self.decline() } else { QuestionnaireAction::Consumed };
         }
         if self.editor.is_some() {
             return self.edit_key(event);
@@ -211,7 +214,7 @@ impl QuestionnairePrompt {
             return QuestionnaireAction::Consumed;
         };
         match event.code {
-            KeyCode::Esc => self.decline(),
+            _ if cancel_pressed(event) => self.decline(),
             KeyCode::Left | KeyCode::BackTab => {
                 self.switch_tab(-1, &questions);
                 QuestionnaireAction::Consumed
@@ -265,6 +268,20 @@ impl QuestionnairePrompt {
     }
 
     fn edit_key(&mut self, event: KeyEvent) -> QuestionnaireAction {
+        let Some(kind) = self.editor.as_ref().map(|editor| editor.kind) else {
+            return QuestionnaireAction::Consumed;
+        };
+        // The extension's own split: in the notes editor the cancel chord closes the note, and everywhere else
+        // it ends the whole questionnaire, so a drafted answer is not lost to a key that means "cancel".
+        if cancel_pressed(event) {
+            return match kind {
+                EditorKind::Note => {
+                    self.editor = None;
+                    QuestionnaireAction::Consumed
+                }
+                EditorKind::Answer => self.decline(),
+            };
+        }
         let questions = self.snapshot().map(|(_, questions)| questions);
         let Some(editor) = self.editor.as_mut() else {
             return QuestionnaireAction::Consumed;
@@ -297,7 +314,6 @@ impl QuestionnairePrompt {
                     (EditorKind::Answer, None) => {}
                 }
             }
-            KeyCode::Esc => self.editor = None,
             KeyCode::Backspace => {
                 editor.text.pop();
             }
@@ -469,20 +485,24 @@ impl QuestionnairePrompt {
             return None;
         };
         if self.folded {
-            frame.render_widget(Paragraph::new(folded_dialog_line()), area);
+            render_folded_row(frame, area);
             return None;
         }
         let theme = theme::current();
         let inner = area.width.saturating_sub(2);
         let (lines, editor_row) = self.build_lines(&questions, &theme);
+        // The window floats over the transcript, and a Paragraph writes only the cells its own text reaches:
+        // without this the rows behind it run on past the end of every line it draws, which is what the first
+        // user test saw. Clearing alone is not enough — the window is a card and not a hole — so the block
+        // carries the window's background across the whole rect.
+        frame.render_widget(Clear, area);
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(theme.panel_border)
-            .style(Style::new().fg(theme.foreground));
-        frame.render_widget(
-            Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
-            area,
-        );
+            .style(Style::new().fg(theme.foreground).bg(theme::background()));
+        // Every line carries its own indent, so a wrapped continuation keeps it: `trim` would drop it and
+        // land the rest of a description against the left border.
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block), area);
         let (editor_row, editor) = (editor_row?, self.editor.as_ref()?);
         let row = Rect::new(area.x + 1, area.y + 1 + editor_row as u16, inner, 1);
         let prefix = match editor.kind {
@@ -695,9 +715,15 @@ impl QuestionnairePrompt {
         let theme = theme::current();
         let inner = width.saturating_sub(2);
         let (lines, _) = self.build_lines(&questions, &theme);
-        let count = Paragraph::new(lines).wrap(Wrap { trim: true }).line_count(inner) as u16;
+        let count = Paragraph::new(lines).wrap(Wrap { trim: false }).line_count(inner) as u16;
         count.saturating_add(2).min(MAX_ROWS)
     }
+}
+
+/// `Esc` and `Ctrl-C` are one chord, not two keys: pi binds both to `tui.select.cancel`, the extension routes
+/// its whole window through that binding, and this client answers the same in every mode of the window.
+fn cancel_pressed(event: KeyEvent) -> bool {
+    event.code == KeyCode::Esc || (is_ctrl(&event) && event.code == KeyCode::Char('c'))
 }
 
 impl Overlay for QuestionnairePrompt {
@@ -984,6 +1010,113 @@ mod tests {
         // And nothing travels for it: a window declined with no picks carries no answer at all.
         let (_, value) = answered(prompt.handle_key(key(KeyCode::Esc)));
         assert_eq!(value["answers"].as_array().expect("a list").len(), 0);
+    }
+
+    /// `Ctrl-C` is the cancel the extension itself listens for: it routes its window through pi's
+    /// keybindings, and `tui.select.cancel` binds `escape` and `ctrl+c` alike, so both keys decline — except
+    /// in the notes editor, where the chord closes the note and the question stays.
+    #[test]
+    fn ctrl_c_cancels_wherever_escape_does() {
+        let ctrl_c = || KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Enter)); // a decline carries what the user already answered
+        let (id, value) = answered(prompt.handle_key(ctrl_c()));
+        assert_eq!(id, "q1");
+        assert_eq!(value["cancelled"], Value::Bool(true));
+        assert_eq!(value["answers"][0]["answer"], Value::from("SQLite"));
+
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Right)); // Submit is the last tab
+        let (_, value) = answered(prompt.handle_key(ctrl_c()));
+        assert_eq!(value["cancelled"], Value::Bool(true));
+
+        let mut prompt = opened();
+        prompt.handle_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL)); // folded
+        let (_, value) = answered(prompt.handle_key(ctrl_c()));
+        assert_eq!(value["cancelled"], Value::Bool(true));
+
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Char('n'))); // the notes editor
+        prompt.handle_key(ctrl_c());
+        assert!(prompt.editor.is_none(), "the chord closes the note");
+        assert!(prompt.is_open(), "and leaves the question where it was");
+        assert!(!prompt.answered(0), "a closed note is not an answer");
+
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(key(KeyCode::Down)); // Type something.
+        prompt.handle_key(key(KeyCode::Enter));
+        for c in "mysql".chars() {
+            prompt.handle_key(key(KeyCode::Char(c)));
+        }
+        let (_, value) = answered(prompt.handle_key(ctrl_c()));
+        assert_eq!(value["cancelled"], Value::Bool(true), "the typed-answer editor cancels the set");
+        assert_eq!(value["answers"], serde_json::json!([]), "and the draft goes with it");
+
+        // Escape in that editor is the same chord, not a discard: the extension reads one key, not two.
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(key(KeyCode::Enter));
+        let (_, value) = answered(prompt.handle_key(key(KeyCode::Esc)));
+        assert_eq!(value["cancelled"], Value::Bool(true));
+    }
+
+    /// The window floats over the transcript, so it must cover it. A Paragraph writes only the cells its own
+    /// text reaches, so without clearing them first the transcript's rows run on past the end of every line
+    /// the window draws — which is what the first user test saw.
+    #[test]
+    fn the_window_covers_the_transcript_behind_it() {
+        let area = Rect::new(0, 0, 100, 24);
+        let transcript = Line::from(Span::raw("TRANSCRIPT-BLEED ".repeat(8)));
+        let mut prompt = opened();
+        let draw = |prompt: &QuestionnairePrompt| {
+            let height = prompt.height(area.width);
+            let rect = Rect::new(area.x, area.bottom() - height, area.width, height);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+                    .expect("a test backend");
+            terminal
+                .draw(|frame| {
+                    // The transcript, as the app paints it before any overlay goes over it.
+                    frame.render_widget(
+                        Paragraph::new(vec![transcript.clone(); area.height as usize]),
+                        area,
+                    );
+                    prompt.view(frame, rect);
+                })
+                .expect("the frame draws");
+            let buffer = terminal.backend().buffer();
+            let rows: Vec<String> = (rect.y..rect.bottom())
+                .map(|row| row_text(buffer, area.width, row))
+                .collect();
+            rows
+        };
+
+        let rows = draw(&prompt);
+        assert!(
+            rows.join("").contains("Which storage engine?"),
+            "the window draws its own text: {rows:?}"
+        );
+        for row in &rows {
+            assert!(!row.contains("TRANSCRIPT-BLEED"), "the transcript shows through: {row:?}");
+        }
+
+        // Folded to one row, that row covers what it lands on in the same way.
+        prompt.handle_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
+        let rows = draw(&prompt);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].contains("question hidden"));
+        assert!(!rows[0].contains("TRANSCRIPT-BLEED"), "the folded row shows through: {:?}", rows[0]);
+    }
+
+    /// One row of a buffer, as text, so a test asks what the user would see on it.
+    fn row_text(buffer: &ratatui::buffer::Buffer, width: u16, row: u16) -> String {
+        (0..width)
+            .filter_map(|col| buffer.cell(ratatui::layout::Position::new(col, row)))
+            .map(|cell| cell.symbol().chars().next().unwrap_or(' '))
+            .collect()
     }
 
     /// The Submit tab's `✓` is the set's state: it appears once every question has an answer, and the

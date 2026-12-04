@@ -51,7 +51,7 @@ use ratatui::widgets::Paragraph;
 use crate::components::form::{FORM_WRAP, render_form, selected_prefix};
 use crate::components::modal::BORDER;
 use crate::components::keybindings::{fold_pressed, key};
-use crate::components::{Overlay, folded_dialog_line, hint_line, is_ctrl};
+use crate::components::{Overlay, hint_line, is_ctrl, render_folded_row};
 use crate::theme;
 use crate::wrap;
 
@@ -388,7 +388,7 @@ impl ChoicePrompt {
             return None;
         }
         if self.folded {
-            frame.render_widget(Paragraph::new(folded_dialog_line()), area);
+            render_folded_row(frame, area);
             return None;
         }
         let title = modal_title(self.queue.front());
@@ -477,6 +477,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
+    use crate::components::folded_dialog_line;
 
     const ID: &str = "uuid-1";
 

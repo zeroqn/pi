@@ -23,6 +23,7 @@ on it now" once the grid has applied the cursor moves around it.
 import argparse
 import contextlib
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -33,6 +34,9 @@ from harness import MODEL_ARGS, Tty, fake_model, pi_env, pi_home, workdir  # noq
 from vt100 import Screen  # noqa: E402
 
 COLS, ROWS = 120, 40
+# The transcript rows the window floats over: a long answer's markers, and the words on each of them.
+LONG_ANSWER = re.compile(r"LONG-ANSWER-\d+")
+BEHIND = "transcript was showing"
 # The tab strip's own marks: an unanswered question, and one that has an answer.
 UNANSWERED = "▢"
 ANSWERED = "■"
@@ -197,7 +201,7 @@ def main():
 			# 3. The cell asks, and the window must not move the transcript: a row the transcript was
 			#    showing keeps its row, because the window floats over the newest rows.
 			tty.send(b"ASKCELL\r")
-			last, seen = live.screen.lines(), None
+			before, seen = live.screen.lines(), None
 			deadline = time.time() + 60
 			while time.time() < deadline:
 				live.pump(0.03)
@@ -205,11 +209,20 @@ def main():
 				if any(UNANSWERED in line and "Store" in line for line in now):
 					seen = now
 					break
-				last = now
-			row_before = next((i for i, line in enumerate(last) if "LONG-ANSWER-20" in line), None)
-			row_after = next((i for i, line in enumerate(seen or []) if "LONG-ANSWER-20" in line), None)
-			ok = row_before is not None and row_after is not None and 0 <= row_before - row_after <= 2
-			check(checks, f"the window does not move the transcript (row {row_before} -> {row_after})", ok, live)
+				before = now
+			live.pump(0.3)  # settle the frame: a repaint is several writes, and one snapshot can catch it half way
+			after = live.screen.lines()
+			row_of = lambda rows, needle: next((i for i, line in enumerate(rows) if needle in line), None)
+			needle = next((m for line in after for m in LONG_ANSWER.findall(line)), None)
+			ok = needle is not None and row_of(after, needle) == row_of(before, needle)
+			check(checks, f"the window does not move the transcript ({needle} keeps its row)", ok, live)
+
+			# 4. And the window covers what it floats over. A Paragraph writes only the cells its own text
+			#    reaches, so a dialog that does not clear first leaves the transcript's rows running on past
+			#    every line it draws — the first user test saw exactly that, and this is what proves it gone.
+			top = next((i for i, line in enumerate(after) if "┌" in line), None)
+			ok = top is not None and BEHIND in "\n".join(before[top:]) and BEHIND not in "\n".join(after[top:])
+			check(checks, "the window covers the rows behind it instead of painting over them", ok, live)
 
 			# 3. pi's window: one tab per question, the question under it, its options, and the Submit tab.
 			store = wait_row(live, UNANSWERED, "Store", timeout=20)
@@ -279,6 +292,19 @@ def main():
 			tty.send(b"\x1b")
 			check(checks, "Esc cancels the questionnaire and the cell returns",
 			      wait_for(live, "CELLANSWER True []", 60), live)
+
+			# 11. Ctrl-C is the other half of the cancel chord: `tui.select.cancel` binds `escape` and `ctrl+c`
+			#     alike, and the extension routes its whole window through that binding, so the client must
+			#     decline on either — and carry the answer the user already gave.
+			live.pump(2.0)
+			tty.send(b"CANCEL\r")
+			if not wait_for(live, "Which storage engine?", 60):
+				check(checks, "the third cell's window", False, live)
+			tty.send(b"\r")
+			time.sleep(0.3)
+			tty.send(b"\x03")
+			check(checks, "Ctrl-C cancels the questionnaire too, with the answer already given",
+			      wait_for(live, "CELLANSWER True ['SQLite']", 60), live)
 
 		finally:
 			with contextlib.suppress(OSError):

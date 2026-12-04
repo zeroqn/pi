@@ -38,7 +38,7 @@ use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Clear, Paragraph};
 
 use crate::styled::BufferSnapshot;
 
@@ -150,6 +150,16 @@ pub(crate) fn folded_dialog_line() -> Line<'static> {
         Span::styled(keybindings::key::FOLD.label, t.keybind_key),
         Span::styled(" to show it", t.tool_dim),
     ])
+}
+
+/// Paints [`folded_dialog_line`] into {area}, clearing what is under it first: a Paragraph writes only the
+/// cells its text reaches, so the transcript row it lands on would otherwise run on to the right of the hint.
+pub(crate) fn render_folded_row(frame: &mut Frame, area: Rect) {
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(folded_dialog_line()).style(Style::new().bg(crate::theme::background())),
+        area,
+    );
 }
 
 pub(crate) fn hint_line<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> Line<'static> {

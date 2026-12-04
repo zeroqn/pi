@@ -1,5 +1,5 @@
 use crate::components::Overlay;
-use crate::components::folded_dialog_line;
+use crate::components::render_folded_row;
 use crate::components::queue_panel;
 use crate::components::scrollbar::Thumbs;
 
@@ -257,7 +257,7 @@ impl App {
         // A folded text dialog says where it went on the transcript's last row, taking nothing from the
         // layout. Every branch below draws its own band, so this runs first and only when folded.
         if self.text_prompt.is_folded() {
-            frame.render_widget(Paragraph::new(folded_dialog_line()), folded_strip(layout));
+            render_folded_row(frame, folded_strip(layout));
         }
         // The questionnaire is the card's shape with tabs: it floats over the transcript's newest rows, takes
         // none of them, and folded it draws one row where its popup was.

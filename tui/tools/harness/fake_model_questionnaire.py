@@ -5,8 +5,8 @@
              `CELLANSWER <cancelled> <answers>`.
     BACKCELL a `python` call whose cell asks two single-select questions: the walk's back step and its menu
              need two of the same kind, and the printed line shows the answers after a revision.
-    CANCEL   a `python` call whose cell asks one question and prints the same line, for the run that
-             answers it with Esc.
+    CANCEL   a `python` call whose cell asks one question and prints the same line, for the two runs that
+             answer it with the cancel chord: one with Esc, one with Ctrl-C.
 
 Every other prompt is prose, so the harness can drive a second turn after either one. Streamed as one
 write: the questionnaire's timing is the client's and the host's, not the model's.

@@ -303,13 +303,18 @@ set and a `OnceLock`; the highlight bench measured 37-98 ms wall including proce
   falls back to the public endpoint and the key is rejected with 401.
 - The questionnaire, in pi's own window, through the client: `tools/harness/smoke_questionnaire.py` drives a
   cell's questions by keystrokes and reads the cell's own printed result, off the screen replayed through
-  `tools/harness/vt100.py` rather than scraped from the stream (23/23). The set arrives in one
+  `tools/harness/vt100.py` rather than scraped from the stream (25/25). The set arrives in one
   `custom_request` (kind `questionnaire`) — the generic channel added to pi's rpc mode — and the client draws
   the tab per question, the options, `n` notes, the Submit review and `Ctrl+]` collapse. A question does not
   move the transcript: a forty-row answer is on screen, the window appears, and the row the answer held keeps
-  its row — measured 10 → 10, where the pre-float client in `result-rpi` moved it 10 → 2. `←`/`→` walk the
+  its row — `LONG-ANSWER-10` stays on the row it had, where the pre-float client in `result-rpi` moved its
+  marker 10 → 2. The window covers the rows it floats over rather than painting on top of them: a Paragraph
+  writes only the cells its text reaches, so the client clears the rect and paints the window's background
+  first, and the check reads that no transcript row shows under the window's top border. `←`/`→` walk the
   questions, an answered tab is marked, Space toggles a multi-select row, the review shows every answer, and a
-  revision made after walking back is the one the cell returns. Esc declines with the answers already given.
+  revision made after walking back is the one the cell returns. Either cancel key declines and carries the
+  answers already given: `Esc` and `Ctrl-C`, which pi binds to `tui.select.cancel` alike and which the extension
+  routes its window through.
   The walked dialogs remain for every other rpc client (the `select`/`input` path, with its
   `← Previous question` / `≡ All questions` rows and `Alt+←`), and it is the path a client takes when it
   cancels the kind.
