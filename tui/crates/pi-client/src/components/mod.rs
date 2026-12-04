@@ -137,6 +137,19 @@ pub(crate) trait Overlay {
     }
 }
 
+/// The one row a folded host dialog leaves behind: the card or the popup is gone, the transcript has its
+/// rows, and the host is still blocked. Both dialogs draw this row, so the question reads the same
+/// wherever it came from, and it names the key that brings the dialog back.
+pub(crate) fn folded_dialog_line() -> Line<'static> {
+    let t = crate::theme::current();
+    Line::from(vec![
+        Span::styled("  question hidden", t.tool_dim),
+        Span::styled(" · ", t.tool_dim),
+        Span::styled(keybindings::key::FOLD.label, t.keybind_key),
+        Span::styled(" to show it", t.tool_dim),
+    ])
+}
+
 pub(crate) fn hint_line<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> Line<'static> {
     Line::from(hint_spans(pairs, "  "))
 }

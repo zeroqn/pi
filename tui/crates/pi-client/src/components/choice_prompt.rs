@@ -22,6 +22,12 @@
 //! | `Enter` | answer with the selected option, verbatim | answer `confirmed: true` |
 //! | `y`/`Y`, `n`/`N` | nothing | answer `true` / `false` |
 //! | `Esc`, `Ctrl-C` | cancel | cancel |
+//! | `Ctrl+]` | fold the card to one row, or unfold it | the same |
+//!
+//! A folded card leaves one row saying the question is hidden, and the transcript takes the rest: the
+//! host is still blocked, so the question must be readable behind it. `Ctrl+]` is the chord
+//! `ask-user-question` advertises in pi's own TUI, where it hides its overlay the same way, and while
+//! folded only that chord and the cancel keys reach the dialog — as pi's own hidden overlay takes `Esc`.
 //!
 //! One request is on the keyboard at a time; the rest wait counted on a queue line, as the text dialogs do.
 
@@ -36,7 +42,8 @@ use ratatui::widgets::Paragraph;
 
 use crate::components::form::{FORM_WRAP, render_form, selected_prefix};
 use crate::components::modal::BORDER;
-use crate::components::{Overlay, hint_line, is_ctrl};
+use crate::components::keybindings::{fold_pressed, key};
+use crate::components::{Overlay, folded_dialog_line, hint_line, is_ctrl};
 use crate::theme;
 use crate::wrap;
 
@@ -49,8 +56,13 @@ const SELECT_TITLE: &str = "Select";
 const CONFIRM_TITLE: &str = "Confirm";
 const WAITING_ONE: &str = "1 more request waiting";
 const WAITING_MANY: &str = "more requests waiting";
-const SELECT_HINTS: &[(&str, &str)] = &[("Enter", "Select"), ("Esc", "Cancel")];
-const CONFIRM_HINTS: &[(&str, &str)] = &[("Enter / y", "Yes"), ("n", "No"), ("Esc", "Cancel")];
+const SELECT_HINTS: &[(&str, &str)] = &[("Enter", "Select"), ("Esc", "Cancel"), (key::FOLD.label, "Hide")];
+const CONFIRM_HINTS: &[(&str, &str)] = &[
+    ("Enter / y", "Yes"),
+    ("n", "No"),
+    ("Esc", "Cancel"),
+    (key::FOLD.label, "Hide"),
+];
 
 /// One dialog the host is blocked on.
 #[derive(Debug, Clone)]
@@ -112,6 +124,9 @@ pub(crate) struct ChoicePrompt {
     selected: usize,
     /// First option row drawn, so a long list keeps the selection in view.
     top: usize,
+    /// `Ctrl+]` was pressed: the card is out of the way and the transcript has its rows. Owned per dialog,
+    /// so the next one arrives unfolded.
+    folded: bool,
 }
 
 impl Overlay for ChoicePrompt {
@@ -131,6 +146,8 @@ impl Overlay for ChoicePrompt {
     fn close(&mut self) {
         self.queue.clear();
         self.reset_entry();
+        // A dialog nobody answers must not leave the fold behind for the next one.
+        self.folded = false;
     }
 }
 
@@ -140,6 +157,7 @@ impl ChoicePrompt {
             queue: VecDeque::new(),
             selected: 0,
             top: 0,
+            folded: false,
         }
     }
 
@@ -159,13 +177,22 @@ impl ChoicePrompt {
         self.top = 0;
     }
 
-    /// One key: the selection moves, Enter answers, `Esc`/`Ctrl-C` cancel.
+    /// One key: the selection moves, Enter answers, `Esc`/`Ctrl-C` cancel, `Ctrl+]` folds the card.
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> ChoiceAction {
         let Some(ask) = self.queue.front() else {
             return ChoiceAction::Consumed;
         };
+        if fold_pressed(key) {
+            self.folded = !self.folded;
+            return ChoiceAction::Consumed;
+        }
+        // Cancelling works folded or not: the extension's `await` must never be left with no way out.
         if key.code == KeyCode::Esc || (is_ctrl(&key) && key.code == KeyCode::Char('c')) {
             return self.answer(ChoiceAnswer::Cancelled);
+        }
+        // Folded, the rows that answer the dialog are off screen, so nothing else reaches it.
+        if self.folded {
+            return ChoiceAction::Consumed;
         }
         if key
             .modifiers
@@ -240,6 +267,8 @@ impl ChoicePrompt {
             return ChoiceAction::Consumed;
         };
         self.reset_entry();
+        // The next question is a new one to read, so it opens on screen.
+        self.folded = false;
         ChoiceAction::Answer {
             id: ask.id().to_string(),
             answer,
@@ -325,6 +354,10 @@ impl ChoicePrompt {
         if !self.is_open() {
             return None;
         }
+        if self.folded {
+            frame.render_widget(Paragraph::new(folded_dialog_line()), area);
+            return None;
+        }
         let title = modal_title(self.queue.front());
         let t = theme::current();
         let width = area.width.saturating_sub(BORDER);
@@ -333,6 +366,9 @@ impl ChoicePrompt {
     }
 
     pub(crate) fn height(&self, width: u16) -> u16 {
+        if self.folded {
+            return 1;
+        }
         let inner_width = width.saturating_sub(BORDER);
         let para = Paragraph::new(self.build_lines(inner_width)).wrap(FORM_WRAP);
         para.line_count(inner_width) as u16 + 2
@@ -688,5 +724,106 @@ mod tests {
         assert!(!prompt.is_open());
         assert_eq!(prompt.waiting(), 0);
         assert!(prompt.build_lines(40).is_empty());
+    }
+
+    /// `Ctrl+]`, the chord `ask-user-question` advertises in pi's own TUI.
+    fn fold() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL)
+    }
+
+    /// A card of ten option rows leaves the transcript the app's floor of two, which is where the message
+    /// the question is about sits. The fold gives those rows back and the same chord returns the card.
+    #[test]
+    fn ctrl_bracket_folds_the_card_to_one_row_and_back() {
+        let mut prompt = select_prompt();
+        let tall = prompt.height(80);
+        assert!(tall > 1, "the card has rows to give: {tall}");
+
+        assert_eq!(prompt.handle_key(fold()), ChoiceAction::Consumed);
+        assert_eq!(prompt.height(80), 1, "one row says where the question went");
+        assert!(prompt.is_open(), "the host is still waiting on it");
+
+        assert_eq!(prompt.handle_key(fold()), ChoiceAction::Consumed);
+        assert_eq!(prompt.height(80), tall, "the card comes back the size it was");
+    }
+
+    /// Folded, the rows that answer the dialog are off screen, so nothing but the fold chord and the
+    /// cancel keys reaches it: a keystroke must not answer a question nobody is reading.
+    #[test]
+    fn a_folded_card_takes_only_the_fold_and_the_cancel_keys() {
+        let mut prompt = select_prompt();
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(fold());
+
+        assert_eq!(prompt.handle_key(key(KeyCode::Enter)), ChoiceAction::Consumed);
+        assert_eq!(prompt.handle_key(key(KeyCode::Char('j'))), ChoiceAction::Consumed);
+        assert_eq!(prompt.selected, 1, "the folded card moved nothing");
+        assert!(prompt.is_open(), "and answered nothing");
+
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Esc))),
+            (ID.to_string(), ChoiceAnswer::Cancelled),
+            "the way out of a host's await is never folded away"
+        );
+    }
+
+    /// The fold belongs to the question on screen. The next one arrives with its rows drawn, as pi's own
+    /// overlay does when the hidden one is answered.
+    #[test]
+    fn the_next_question_opens_unfolded() {
+        let mut prompt = select_prompt();
+        prompt.push(Ask::Confirm {
+            id: "uuid-2".into(),
+            title: "Proceed?".into(),
+            message: None,
+        });
+        prompt.handle_key(fold());
+        assert_eq!(
+            answered(prompt.handle_key(key(KeyCode::Esc))),
+            (ID.to_string(), ChoiceAnswer::Cancelled)
+        );
+        assert!(prompt.is_open(), "the confirm takes the panel");
+        assert!(prompt.height(60) > 1, "on screen, not folded");
+        assert!(rendered(&prompt).contains("Proceed?"));
+    }
+
+    /// The chord is advertised on the card, so the fold is discoverable without reading the keybindings:
+    /// pi's own TUI draws the same hint in the same place.
+    #[test]
+    fn the_card_advertises_the_fold_chord() {
+        for prompt in [select_prompt(), confirm_prompt()] {
+            let text = rendered(&prompt);
+            assert!(text.contains("Ctrl+]"), "{text}");
+            assert!(text.contains("Hide"), "{text}");
+        }
+        let row: String = folded_dialog_line()
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(row.contains("question hidden"), "{row}");
+        assert!(row.contains("Ctrl+]"), "the folded row says how to get back: {row}");
+    }
+
+    /// A terminal sends the chord two ways and a keyboard says it two ways: a Kitty terminal reports `Ctrl+]`
+    /// itself, a legacy one sends the one byte `0x1D` (crossterm's `Ctrl+5`), and a shifted `]` on a layout
+    /// that needs the shift layer is the same chord again. Any other modifier is a different key.
+    #[test]
+    fn the_fold_chord_reads_both_encodings_and_a_shift() {
+        let chords = [
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+        ];
+        for chord in chords {
+            let mut prompt = select_prompt();
+            assert_eq!(prompt.handle_key(chord), ChoiceAction::Consumed);
+            assert_eq!(prompt.height(80), 1, "{chord:?} folds the card");
+        }
+
+        let mut prompt = select_prompt();
+        let alt = KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL | KeyModifiers::ALT);
+        prompt.handle_key(alt);
+        assert!(prompt.height(80) > 1, "a Ctrl+Alt chord is not the fold");
     }
 }

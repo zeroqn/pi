@@ -1768,4 +1768,43 @@ mod tests {
             Some("No queued messages to restore")
         );
     }
+
+    /// The fold chord reaches whichever host dialog holds the keyboard, through the same routing every
+    /// other key takes: pi's overlay is hidden by its own listener, and this client owns the equivalent.
+    #[tokio::test]
+    async fn ctrl_bracket_folds_the_host_dialog_that_holds_the_keyboard() {
+        use crate::components::choice_prompt::Ask;
+
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.choice_prompt.push(Ask::Select {
+            id: "q1".into(),
+            title: "[Storage] Which engine?".into(),
+            options: vec!["1. SQLite — one file".into(), "2. Postgres — a server".into()],
+        });
+        let fold = KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL);
+
+        assert!(app.handle_key(fold).is_empty(), "the fold sends the host nothing");
+        assert_eq!(app.choice_prompt.height(80), 1, "the card is one row");
+        assert!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+                .is_empty(),
+            "a folded card answers nothing"
+        );
+        assert!(app.choice_prompt.is_open(), "the host is still waiting");
+
+        assert!(app.handle_key(fold).is_empty());
+        assert!(app.choice_prompt.height(80) > 1, "the card is back in full");
+
+        // The questionnaire asks one dialog at a time, so the choice card is gone when an `input` arrives.
+        app.close_all_overlays();
+        app.text_prompt
+            .push("e1".into(), "Type your answer:".into(), None, None, false);
+        assert!(app.handle_key(fold).is_empty());
+        assert!(app.text_prompt.is_folded(), "the popup folds too");
+        assert!(
+            !app.has_modal_overlay(),
+            "a folded popup covers nothing, so it blocks no click behind it"
+        );
+    }
 }

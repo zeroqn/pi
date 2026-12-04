@@ -26,10 +26,16 @@
 //! | `Enter` | answer with the text | answer with the text |
 //! | `Alt-Enter`, `Ctrl-Enter`, `Ctrl-Shift-Enter`, `Ctrl-J` | newline | newline |
 //! | `Esc`, `Ctrl-C` | cancel | cancel |
+//! | `Ctrl+]` | fold the popup, or unfold it | the same |
 //! | anything else | the buffer's own editing keys | the buffer's own editing keys |
 //!
 //! A newline in `input` is this client's extension: pi's own TUI draws that dialog as one line, and an
 //! answer with a line break in it is still a string on the wire.
+//!
+//! The popup covers the middle of the screen, which is where the message being answered sits, so `Ctrl+]`
+//! folds it away: the transcript takes the screen, the composer keeps its band under a row saying the
+//! question is hidden, and `Ctrl+]` brings the popup back. While folded only that chord and the cancel
+//! keys reach the dialog, as pi's own hidden overlay takes `Esc`.
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -43,7 +49,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::components::keybindings::key;
+use crate::components::keybindings::{fold_pressed, key};
 use crate::components::modal::{BORDER, Modal, inset};
 use crate::components::{Caret, Overlay, field_line, hint_footer, painted_caret};
 use crate::text_buffer::{TextBuffer, is_newline_key};
@@ -91,11 +97,19 @@ pub(crate) struct TextPrompt {
     buffer: TextBuffer,
     /// First field row drawn, so a field taller than its window keeps the caret in view.
     top: usize,
+    /// `Ctrl+]` was pressed: the popup is out of the way and the transcript has the screen. Owned per
+    /// dialog, so the next one arrives unfolded.
+    folded: bool,
 }
 
 impl Overlay for TextPrompt {
     fn is_open(&self) -> bool {
         !self.queue.is_empty()
+    }
+
+    /// Folded, the popup is off screen, so a click behind it is the transcript's again.
+    fn is_modal(&self) -> bool {
+        !self.folded
     }
 
     /// Only a cancel or a session reset reaches this, and the dialog takes every key while it holds a
@@ -104,6 +118,8 @@ impl Overlay for TextPrompt {
     fn close(&mut self) {
         self.queue.clear();
         self.reset_entry();
+        // A dialog nobody answers must not leave the fold behind for the next one.
+        self.folded = false;
     }
 }
 
@@ -113,6 +129,7 @@ impl TextPrompt {
             queue: VecDeque::new(),
             buffer: TextBuffer::new(String::new()),
             top: 0,
+            folded: false,
         }
     }
 
@@ -142,6 +159,12 @@ impl TextPrompt {
         !self.queue.is_empty()
     }
 
+    /// Whether the popup is folded away, which the layout reads to give the hint row its band. A dialog
+    /// nobody holds is not folded, whatever it left behind.
+    pub(crate) fn is_folded(&self) -> bool {
+        self.folded && !self.queue.is_empty()
+    }
+
     /// How many dialogs the host is waiting on, the one on screen included.
     pub(crate) fn waiting(&self) -> usize {
         self.queue.len()
@@ -153,6 +176,8 @@ impl TextPrompt {
         self.buffer = TextBuffer::new(prefill.unwrap_or_default());
         self.buffer.move_to_end();
         self.top = 0;
+        // The next question is a new one to read, so it opens on screen.
+        self.folded = false;
     }
 
     fn reset_entry(&mut self) {
@@ -171,14 +196,24 @@ impl TextPrompt {
         }
     }
 
-    /// One key. `Enter` answers, `Esc`/`Ctrl-C` cancel, a newline key adds a line in either dialog, and
-    /// everything else is the buffer's.
+    /// One key. `Enter` answers, `Esc`/`Ctrl-C` cancel, a newline key adds a line in either dialog,
+    /// `Ctrl+]` folds the popup, and everything else is the buffer's.
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> PromptAction {
         if self.queue.front().is_none() {
             return PromptAction::Consumed;
         }
+        if fold_pressed(key) {
+            self.folded = !self.folded;
+            return PromptAction::Consumed;
+        }
+        // Cancelling works folded or not: the extension's `await` must never be left with no way out.
         if key::QUIT.matches(key) || key.code == KeyCode::Esc {
             return self.answer(None);
+        }
+        // Folded, the field is off screen: a keystroke would edit text the user cannot see, and Enter
+        // would answer a question they are not reading.
+        if self.folded {
+            return PromptAction::Consumed;
         }
         if key.code == KeyCode::Enter && !is_newline_key(&key) {
             let value = self.buffer.value().to_string();
@@ -195,7 +230,7 @@ impl TextPrompt {
     }
 
     pub(crate) fn handle_paste(&mut self, text: &str) {
-        if self.is_open() {
+        if self.is_open() && !self.folded {
             self.buffer.insert_text(text);
         }
     }
@@ -356,16 +391,27 @@ impl TextPrompt {
 
     /// Draws the dialog and returns its rectangle plus the cell the field painted its caret in.
     pub(crate) fn view(&mut self, frame: &mut Frame, area: Rect) -> (Rect, Option<Position>) {
-        if !self.is_open() {
+        if !self.is_open() || self.folded {
+            // Folded, the bottom panel draws the one row that says where the dialog went.
             return (Rect::default(), None);
         }
         // The popup's width never depends on its height, so the wrap is measured before the content
         // height that sizes the popup.
         let (lines, field) = self.build_lines(field_width(area.width));
         let hints: &[(&str, &str)] = if self.queue.front().is_some_and(|ask| ask.multiline) {
-            &[("Enter", "Submit"), ("Alt-Enter", "Newline"), ("Esc", "Cancel")]
+            &[
+                ("Enter", "Submit"),
+                ("Alt-Enter", "Newline"),
+                ("Esc", "Cancel"),
+                (key::FOLD.label, "Hide"),
+            ]
         } else {
-            &[("Enter", "Submit"), ("Ctrl-J", "Newline"), ("Esc", "Cancel")]
+            &[
+                ("Enter", "Submit"),
+                ("Ctrl-J", "Newline"),
+                ("Esc", "Cancel"),
+                (key::FOLD.label, "Hide"),
+            ]
         };
         let modal = dialog(modal_title(self.queue.front()));
         let content_height = lines.len() as u16;
@@ -728,5 +774,82 @@ mod tests {
         assert!(screen.contains("well past the"), "{screen}");
         assert!(screen.contains("dialog"), "{screen}");
         assert!(caret.is_some(), "no caret on the wrapped field\n{screen}");
+    }
+
+    /// `Ctrl+]`, the chord `ask-user-question` advertises in pi's own TUI.
+    fn fold() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL)
+    }
+
+    /// The popup covers the middle of the screen, which is where the message being answered sits. Folded,
+    /// it paints nothing at all and the transcript has the screen; the bottom panel draws the one row that
+    /// says where the question went.
+    #[test]
+    fn ctrl_bracket_folds_the_popup_away_and_back() {
+        let mut prompt = opened(false);
+        typed(&mut prompt, "half");
+        let (screen, _) = rendered(&mut prompt, 60, 20);
+        assert!(screen.contains("Enter a value"), "{screen}");
+
+        assert_eq!(prompt.handle_key(fold()), PromptAction::Consumed);
+        assert!(prompt.is_folded());
+        assert!(!Overlay::is_modal(&prompt), "nothing is left to cover the transcript");
+        let (screen, caret) = rendered(&mut prompt, 60, 20);
+        assert!(!screen.contains("Enter a value"), "the popup is gone: {screen}");
+        assert!(screen.trim().is_empty(), "and nothing drawn in its place: {screen}");
+        assert!(caret.is_none());
+
+        assert_eq!(prompt.handle_key(fold()), PromptAction::Consumed);
+        assert!(!prompt.is_folded());
+        let (screen, _) = rendered(&mut prompt, 60, 20);
+        assert!(screen.contains("Enter a value"), "the popup comes back: {screen}");
+    }
+
+    /// Folded, the field is off screen, so no keystroke and no paste reaches it: editing text nobody can
+    /// see, or answering with it, is the one thing the fold must not allow.
+    #[test]
+    fn a_folded_popup_takes_only_the_fold_and_the_cancel_keys() {
+        let mut prompt = opened(false);
+        typed(&mut prompt, "half");
+        prompt.handle_key(fold());
+
+        typed(&mut prompt, "more");
+        assert_eq!(prompt.buffer.value(), "half", "no keystroke edits a hidden field");
+        prompt.handle_paste("pasted");
+        assert_eq!(prompt.buffer.value(), "half", "nor does a paste");
+        assert_eq!(prompt.handle_key(key_ev(KeyCode::Enter)), PromptAction::Consumed);
+        assert!(prompt.is_open(), "and Enter answers nothing");
+
+        assert_eq!(
+            answer(prompt.handle_key(key_ev(KeyCode::Esc))),
+            (ID.to_string(), None),
+            "the way out of a host's await is never folded away"
+        );
+    }
+
+    /// The fold belongs to the question on screen, so the one behind it arrives drawn.
+    #[test]
+    fn the_next_dialog_opens_unfolded() {
+        let mut prompt = opened(false);
+        prompt.push("uuid-4".into(), "Second".into(), None, None, true);
+        prompt.handle_key(fold());
+        assert_eq!(answer(prompt.handle_key(key_ev(KeyCode::Esc))), (ID.to_string(), None));
+        assert!(prompt.is_open(), "the second ask takes the screen");
+        assert!(!prompt.is_folded(), "and it is on screen, not folded");
+    }
+
+    /// A terminal sends the chord two ways: a Kitty one reports `Ctrl+]` itself, a legacy one the single byte
+    /// `0x1D` that crossterm names `Ctrl+5`.
+    #[test]
+    fn the_fold_chord_reads_both_encodings() {
+        for chord in [
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+        ] {
+            let mut prompt = opened(false);
+            assert_eq!(prompt.handle_key(chord), PromptAction::Consumed);
+            assert!(prompt.is_folded(), "{chord:?} folds the popup");
+        }
     }
 }

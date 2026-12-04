@@ -1,4 +1,5 @@
 use crate::components::Overlay;
+use crate::components::folded_dialog_line;
 use crate::components::queue_panel;
 use crate::components::scrollbar::Thumbs;
 
@@ -133,12 +134,21 @@ impl App {
             Layout::vertical([Constraint::Min(1), Constraint::Length(status_height)]).areas(area);
 
         let bottom_takeover = self.form_visible();
+        // A folded text dialog gives its popup's rows back to the transcript and keeps one row above the
+        // composer saying where the question went. The choice card folds inside its own band, so its
+        // height already answers for itself.
+        let folded_text_prompt = self.text_prompt.is_folded();
         let composer_height = if self.choice_prompt.is_open() {
             self.choice_prompt.height(content.width)
         } else if self.form_visible() {
             self.input_box.height(content.width)
         } else if self.chat_accepts_input() {
-            queue_panel::height(self.active_queue_len()) + self.input_box.height(content.width)
+            let band = if folded_text_prompt {
+                1
+            } else {
+                queue_panel::height(self.active_queue_len())
+            };
+            band + self.input_box.height(content.width)
         } else {
             1
         };
@@ -161,6 +171,8 @@ impl App {
 
         let queue_height = if bottom_takeover {
             0
+        } else if folded_text_prompt {
+            1
         } else {
             queue_panel::height(self.active_queue_len())
         };
@@ -236,9 +248,14 @@ impl App {
                 .title_top(hint.right_aligned());
             frame.render_widget(sep, layout.editor_area);
         } else if layout.editor_area.height > 0 {
-            let queue_entries = self.active_queue_entries();
-            let focus = self.queue.focus().filter(|_| self.is_main_chat());
-            queue_panel::view(frame, layout.queue_area, &queue_entries, focus);
+            if self.text_prompt.is_folded() {
+                // The row the folded popup left behind, in the band the queue would have taken.
+                frame.render_widget(Paragraph::new(folded_dialog_line()), layout.queue_area);
+            } else {
+                let queue_entries = self.active_queue_entries();
+                let focus = self.queue.focus().filter(|_| self.is_main_chat());
+                queue_panel::view(frame, layout.queue_area, &queue_entries, focus);
+            }
             let placeholder = self.input_placeholder();
             let caret = self.input_box.view(
                 frame,

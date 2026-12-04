@@ -69,7 +69,40 @@ def main():
 				checks.append(("the rest of the run", False))
 				raise SystemExit(report(checks, screen(tty.buf)[-800:]))
 
-			# 2. Answer it (Postgres is the second row, so the answer is not the default), and the cell's
+			# 2. The card takes the bottom band, which can leave the transcript two rows. Ctrl+] folds it to
+			#    one row and nothing paints the question again, so the message behind it can be read.
+			mark = len(tty.buf)
+			tty.send(b"\x1d")
+			ok = wait_for(tty, "question hidden", 20, mark)
+			folded = screen(tty.buf[mark:])
+			ok = ok and "Which storage engine?" not in folded and "Postgres — A real server." not in folded
+			checks.append(("Ctrl+] folds the dialog to one row and the question leaves the screen", ok))
+			if not ok:
+				checks.append(("the rest of the run", False))
+				raise SystemExit(report(checks, screen(tty.buf)[-800:]))
+
+			# 3. Folded, only the fold chord and the cancel keys reach the dialog: Enter must answer nothing,
+			#    or the user would answer a question that is not on screen.
+			mark = len(tty.buf)
+			tty.send(b"\r")
+			tty.pump(3.0)
+			ok = "Which features?" not in screen(tty.buf[mark:])
+			checks.append(("Enter answers nothing while the dialog is folded", ok))
+			if not ok:
+				checks.append(("the rest of the run", False))
+				raise SystemExit(report(checks, screen(tty.buf)[-800:]))
+
+			# 4. The same chord brings the card back, rows and all, in the encoding a Kitty terminal sends
+			#    (`CSI 93;5u`, Ctrl+] itself) rather than the legacy byte of step 2.
+			mark = len(tty.buf)
+			tty.send(b"\x1b[93;5u")
+			ok = wait_for(tty, "Which storage engine?", 20, mark)
+			checks.append(("Ctrl+] brings the dialog back", ok))
+			if not ok:
+				checks.append(("the rest of the run", False))
+				raise SystemExit(report(checks, screen(tty.buf)[-800:]))
+
+			# 5. Answer it (Postgres is the second row, so the answer is not the default), and the cell's
 			#    next question is a multi-select one: pi's fallback asks it through `input`, with the option
 			#    table and the instruction line in the dialog's title.
 			mark = len(tty.buf)
@@ -84,15 +117,34 @@ def main():
 				checks.append(("the rest of the run", False))
 				raise SystemExit(report(checks, screen(tty.buf)[-800:]))
 
-			# 3. Answer with two indices, and the cell resumes with both answers.
+			# 6. The same chord folds the `input` popup, which covers the middle of the screen: the question
+			#    leaves the screen, and folding it away is not answering it.
+			mark = len(tty.buf)
+			tty.send(b"\x1d")
+			ok = wait_for(tty, "question hidden", 20, mark)
+			folded = screen(tty.buf[mark:])
+			ok = ok and "Which features?" not in folded and "numbers of all that apply" not in folded
+			checks.append(("Ctrl+] folds the input popup and the question leaves the screen", ok))
+			if not ok:
+				checks.append(("the rest of the run", False))
+				raise SystemExit(report(checks, screen(tty.buf)[-800:]))
+			mark = len(tty.buf)
+			tty.send(b"\x1d")
+			ok = wait_for(tty, "Which features?", 20, mark)
+			checks.append(("Ctrl+] brings the input popup back", ok))
+			if not ok:
+				checks.append(("the rest of the run", False))
+				raise SystemExit(report(checks, screen(tty.buf)[-800:]))
+
+			# 7. Answer with two indices, and the cell resumes with both answers.
 			mark = len(tty.buf)
 			tty.send(b"1,2\r")
 			ok = wait_for(tty, "CELLANSWER False ['Postgres', 'WAL, Backup']", 60, mark)
 			checks.append(("the cell resumed with both answers", ok))
 
-			# 4. Declining is data, not a hang: Esc on the question cancels the questionnaire and the cell
+			# 8. Declining is data, not a hang: Esc on the question cancels the questionnaire and the cell
 			#    returns with `cancelled: True`.
-			tty.settle(1.0, time.time() + 30)
+			tty.settle(1.0, time.perf_counter() + 30)
 			mark = len(tty.buf)
 			tty.send(b"CANCEL\r")
 			if not wait_for(tty, "Which storage engine?", 60, mark):

@@ -32,6 +32,17 @@ impl Bind {
         key.code == self.code && key.modifiers == self.modifiers
     }
 
+    /// `matches`, but a `Shift` held on either side is ignored: a terminal on the Kitty keyboard protocol
+    /// reports `Ctrl+Shift+]` with the modifier set, and a layout that needs the shift layer to reach `]`
+    /// sends the same chord. One key either way, and no other modifier is allowed.
+    pub fn matches_any_shift(&self, key: KeyEvent) -> bool {
+        key.code == self.code
+            && key.modifiers.contains(self.modifiers)
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META)
+    }
+
     #[cfg(test)]
     pub const fn to_key_event(self) -> KeyEvent {
         KeyEvent {
@@ -114,6 +125,21 @@ pub mod key {
         modifiers: KeyModifiers::ALT,
         label: "Alt+Z",
     };
+    /// Folds a host dialog down to one row, so the transcript behind it can be read: the same chord
+    /// `ask-user-question` advertises in pi's own TUI, where it hides its overlay the same way.
+    pub const FOLD: Bind = ctrl_bind!("]");
+    /// The same chord as a legacy terminal sends it. `Ctrl+]` is `0x1D`, one byte, and crossterm names that
+    /// byte `Ctrl+5`: no terminal that predates the Kitty protocol can tell the two apart, and a keyboard
+    /// cannot either. Both fold — see [`fold_pressed`].
+    pub const FOLD_LEGACY: Bind = ctrl_bind!("5");
+}
+
+/// Whether `key` is the fold chord, in either encoding a terminal sends for it: the Kitty protocol reports
+/// the key itself (`CSI 93;5u`, which crossterm parses as `Ctrl+]`), while a legacy terminal sends the single
+/// byte `0x1D`, which crossterm parses as `Ctrl+5`. pi's own TUI folds on both — its matcher accepts the raw
+/// control byte for `ctrl+]` — so a client that took only the Kitty form would fold nowhere else.
+pub fn fold_pressed(key: KeyEvent) -> bool {
+    key::FOLD.matches_any_shift(key) || key::FOLD_LEGACY.matches_any_shift(key)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
