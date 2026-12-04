@@ -75,6 +75,12 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// `[ui]` re-applied to a chat that is already open: the panel is the only part of it that copied
+    /// the settings.
+    pub(crate) fn set_ui_config(&mut self, config: &UiConfig) {
+        self.messages_panel.set_ui_config(config);
+    }
+
     /// A chat belongs to one session for life: every path that changes
     /// `App::state.session` rebuilds the chats after the swap. `task_id` is
     /// `None` for the main chat, the subagent's `tool_use_id` otherwise.

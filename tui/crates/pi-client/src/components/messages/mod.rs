@@ -146,6 +146,33 @@ impl MessagesPanel {
         }
     }
 
+    /// Re-applies `[ui]` to a panel already on screen, which is a chat built before the file changed.
+    ///
+    /// Anything that decides how many rows a message takes, or the colour a band is painted in, drops
+    /// the segment cache: the cache holds rendered lines, and a truncation the new number asks for
+    /// would otherwise keep painting the old height.
+    pub(crate) fn set_ui_config(&mut self, config: &UiConfig) {
+        if config.tool_output_lines != self.tool_output_lines
+            || config.thinking_lines != self.thinking_lines
+            || config.clock_format != self.clock_format
+            || config.band_opacity != self.band_opacity
+        {
+            self.cache.clear();
+        }
+        self.tool_output_lines = config.tool_output_lines;
+        self.thinking_lines = config.thinking_lines;
+        self.clock_format = config.clock_format;
+        self.band_opacity = config.band_opacity;
+        if config.inline_images != self.inline_images {
+            self.inline_images = config.inline_images;
+            self.image_picker = terminal_image::picker(config.inline_images);
+            self.image_generation = terminal_image::generation();
+        }
+        self.streaming_text.set_speed(config.typewriter_ms_per_char);
+        self.streaming_thinking.set_speed(config.typewriter_ms_per_char);
+        self.idle_splash.set_animate(config.splash_animation);
+    }
+
     pub(crate) fn set_chat(&mut self, session_id: MakiId, task_id: Option<Arc<str>>) {
         self.session_id = Some(SessionRef::from(session_id));
         self.task_id = task_id;

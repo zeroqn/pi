@@ -23,7 +23,7 @@ use futures::future::{LocalBoxFuture, select_all};
 use pi_agent::command::CustomCommand;
 use pi_agent::{AgentEvent, CancelToken, Envelope};
 use pi_config::project::TrustState;
-use pi_config::{ModelPolicy, ProjectConfig, UiConfig};
+use pi_config::{ModelPolicy, ProjectConfig, ThemePair, UiConfig};
 use pi_providers::{Message, Model, ModelList, ModelTier};
 use pi_storage::StateDir;
 use pi_storage::id::MakiId;
@@ -42,6 +42,7 @@ use crate::app::shell::{ShellEvent, spawn_shell};
 use crate::app::{App, Msg, Notification, turn_response};
 use crate::appearance::{self, Background};
 use crate::color_compat;
+use crate::config_watch::{self, ConfigWatch};
 use crate::components::Status;
 use crate::components::choice_prompt::ChoiceAnswer;
 use crate::components::input::Submission;
@@ -61,6 +62,8 @@ use crate::terminal::{self, BlockedKind, ProgramState, ProgramStatusReporter};
 const DRAIN_BUDGET: usize = 256;
 const AGENT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 const FORKED_MSG: &str = "Forked, {key} to switch back";
+/// What the status row says when `[ui]` was re-read from the file on screen.
+const CONFIG_RELOADED: &str = "config.toml reloaded";
 /// The status-bar key the fork's wait sits under: the footer's third row, the one extension statuses use,
 /// so the wait costs no new chrome and the same name that set it takes it down again.
 const FORKING_STATUS_KEY: &str = "pi-client:forking";
@@ -552,6 +555,9 @@ pub(crate) struct EventLoop<'t> {
     /// The host this generation is still waiting for, and the status row it owns. `None` once it answered
     /// (or when the generation started with a driver already connected).
     connecting: Option<PendingConnection>,
+    /// `[ui]` edited while this generation runs. `None` when the agent directory is nowhere to be found,
+    /// which is the same case that started this generation without a file.
+    config: Option<ConfigWatch>,
 }
 
 /// One item from any of the event loop's sources; `None` from `next_wake`
@@ -607,6 +613,24 @@ async fn session_wake(sessions: &mut [SessionRuntime]) -> Wake {
     select_all(waits).await.0
 }
 
+/// Applies `ui.theme`: the pair names the theme to load for the background this start probed, and no
+/// pair means the saved pick, which is what a start with no `ui.theme` would have loaded.
+fn apply_theme(theme: Option<&ThemePair>, notes: &mut Vec<String>) {
+    let Some(pair) = theme else {
+        crate::theme::set(crate::theme::persisted());
+        return;
+    };
+    let background = appearance::background();
+    if pair.follows_background() && background.is_none() {
+        notes.push(RESTART_FOR_BACKGROUND.to_owned());
+    }
+    let name = pair.name(background == Some(Background::Light));
+    match crate::theme::load_by_name(name) {
+        Ok(theme) => crate::theme::set(theme),
+        Err(error) => notes.push(format!("config ui.theme: {error}")),
+    }
+}
+
 impl<'t> EventLoop<'t> {
     pub(crate) async fn new(
         terminal: &'t mut ratatui::DefaultTerminal,
@@ -637,17 +661,10 @@ impl<'t> EventLoop<'t> {
         // Apply the config theme before the warmup thread spawns, or warmup
         // could bake the syntax palette from the old theme. It is not
         // persisted, so the user's saved pick survives.
-        if let Some(ref pair) = ui_config.theme {
-            let background = appearance::background();
-            if pair.follows_background() && background.is_none() {
-                startup_warnings.push(RESTART_FOR_BACKGROUND.to_owned());
-            }
-            let name = pair.name(background == Some(Background::Light));
-            match crate::theme::load_by_name(name) {
-                Ok(theme) => crate::theme::set(theme),
-                Err(e) => startup_warnings.push(format!("config ui.theme: {e}")),
-            }
-        }
+        apply_theme(ui_config.theme.as_ref(), &mut startup_warnings);
+        // The same file the settings above came from, watched so a later edit lands in this UI instead of
+        // waiting for `/reload` to build another one.
+        let config = ConfigWatch::start(config_watch::path().ok(), ui_config.clone());
 
         static PROCESS_WARMUP: std::sync::Once = std::sync::Once::new();
         PROCESS_WARMUP.call_once(|| {
@@ -740,6 +757,7 @@ impl<'t> EventLoop<'t> {
             cwd_lost: false,
             window_title: None,
             connecting,
+            config,
         })
     }
 
@@ -1055,7 +1073,7 @@ impl<'t> EventLoop<'t> {
     /// another is an event, and events always repaint. The rest get
     /// [`App::tick_background`].
     fn tick(&mut self) -> Dirty {
-        let mut dirty = self.watch_cwd() | self.tick_connecting();
+        let mut dirty = self.watch_cwd() | self.tick_connecting() | self.reload_config();
         for (i, rt) in self.sessions.iter_mut().enumerate() {
             if i == self.focused {
                 dirty |= rt.app.tick();
@@ -1070,6 +1088,49 @@ impl<'t> EventLoop<'t> {
             self.dispatch(i, actions);
         }
         dirty
+    }
+
+    /// Reads `[ui]` again when the file changed under this generation.
+    ///
+    /// What a running UI can take, it takes: the theme pair and the window's background are globals
+    /// already, `ui.shell` and `ui.mouse_scroll_lines` are read where they are used, and everything a
+    /// chat copied when it was built is re-applied to every tab. Two settings are armed in
+    /// `EventLoop::new` — `ui.notifications` builds a notifier and `ui.program_status` a background
+    /// reporter — so a change to either says `/reload` rather than pretending it landed.
+    fn reload_config(&mut self) -> Dirty {
+        let Some(reloaded) = self.config.as_mut().and_then(ConfigWatch::changed) else {
+            return Dirty::NO;
+        };
+        let before = self.ctx.ui_config.clone();
+        let config = reloaded.config;
+        let mut notes = reloaded.warnings;
+        if config.notifications != before.notifications {
+            notes.push("ui.notifications: takes a /reload".to_owned());
+        }
+        if config.program_status != before.program_status {
+            notes.push("ui.program_status: takes a /reload".to_owned());
+        }
+        if let Some(warning) = crate::theme::set_window_background(&config.background) {
+            notes.push(warning);
+        }
+        if config.background != before.background {
+            crate::theme::rebuild();
+        }
+        if config.theme != before.theme {
+            apply_theme(config.theme.as_ref(), &mut notes);
+        }
+        crate::components::scrollbar::set_enabled(config.scrollbar);
+        for rt in &mut self.sessions {
+            rt.app.set_ui_config(config.clone());
+        }
+        self.ctx.ui_config = config;
+        info!(from_event = reloaded.from_event, "ui config reloaded");
+        let app = self.focused_app();
+        app.flash(CONFIG_RELOADED.to_owned());
+        for note in notes {
+            app.queue_flash(note);
+        }
+        Dirty::YES
     }
 
     fn handle_agent(&mut self, idx: usize, envelope: Box<pi_agent::Envelope>) {

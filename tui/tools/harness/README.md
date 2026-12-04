@@ -49,6 +49,19 @@ python3 long_transcript.py --build pi=pi --build client=extensions/tui/target/re
   --entries 4000 --keys
 ```
 
+## The client's own settings
+
+`smoke_config_reload.py` is not a measurement: it proves `[ui]` edited while the client runs lands in
+the UI that is already on screen — the painted field, the status row, a `/reload`-only setting that
+says so, and a deleted file putting the defaults back. `--watch poll` runs it with the watcher off,
+which is how a mount that fires no inotify events behaves, and `--agent-dir` puts the config on a named
+filesystem, so a run says which mount it proved:
+
+```sh
+python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi/reload-test
+python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi/reload-test --watch poll
+```
+
 ## Rules this harness exists to enforce
 
 1. **A check without a recorded run fails** (`.scratch/tui-maki/acceptance.md`). Append each run to

@@ -274,6 +274,13 @@ pub static BUNDLED_THEMES: &[ThemeEntry] = &[
     },
 ];
 
+/// The theme a client with no `ui.theme` starts on: the user's saved pick, or the bundled default.
+/// `/theme` persists a pick and `[ui] theme` overrides it, so this is what removing that override
+/// returns to.
+pub(crate) fn persisted() -> Theme {
+    Theme::load_or_bundled(user_themes_dir().as_deref(), read_theme_name())
+}
+
 static THEME: LazyLock<ArcSwap<Theme>> = LazyLock::new(|| {
     ArcSwap::from_pointee(Theme::load_or_bundled(
         user_themes_dir().as_deref(),
@@ -316,6 +323,13 @@ pub fn set(theme: Theme) {
         crate::highlight::refresh_syntax_theme();
         GENERATION.fetch_add(1, Ordering::Release);
     }
+}
+
+/// Renders what is already on screen again under the palette that is installed, without a new theme.
+/// `ui.background` is exactly that case: a colour behind every band, and a band's cached shade was
+/// blended with the one before.
+pub(crate) fn rebuild() {
+    set((*current()).clone());
 }
 
 pub fn generation() -> u64 {
@@ -595,7 +609,7 @@ named_styles!(t => {
     "todo_cancelled" | "cancelled" => t.todo_cancelled,
 });
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Theme {
     name: String,
     /// The theme's own window colour: `[ui] background` when it names one, else the palette's

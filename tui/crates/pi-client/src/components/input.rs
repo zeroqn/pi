@@ -246,6 +246,12 @@ impl InputBox {
         }
     }
 
+    /// `ui.max_input_lines` re-applied while the client runs: the height is clamped on every layout
+    /// from this field, so the next frame is the shorter box with the cursor where it was.
+    pub fn set_max_lines(&mut self, max_input_lines: u32) {
+        self.max_input_lines = max_input_lines.clamp(1, u16::MAX as u32 - 2) as u16;
+    }
+
     pub fn copy_text(&self) -> String {
         self.buffer
             .lines()

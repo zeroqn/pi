@@ -64,6 +64,15 @@ impl Typewriter {
         }
     }
 
+    /// `ui.typewriter_ms_per_char` re-applied while the client runs. A change to zero reveals the
+    /// backlog at once rather than leaving the rest of the answer to arrive one frame per character.
+    pub fn set_speed(&mut self, ms_per_char: u64) {
+        self.ms_per_char = ms_per_char;
+        if self.ms_per_char == 0 {
+            self.advance_visible(self.anim_target);
+        }
+    }
+
     pub fn push(&mut self, text: &str) {
         // Once the reveal catches up we stop rendering, so nothing ticks. Without
         // this the next tick would count that whole quiet gap as reveal time and

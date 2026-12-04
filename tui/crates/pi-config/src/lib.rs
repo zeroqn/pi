@@ -10,9 +10,9 @@
 //! - [`project`] is folder trust: which protected resources pose the question, the question's words, the
 //!   three answers and the state the UI reads.
 //!
-//! **What a TOML file under `[ui]` means to `load`:** nothing but the `[ui]` table. There is no client
-//! config path decided yet — no ticket has chosen one — so [`UiConfig::load`] is written and callable
-//! but called from nowhere; [`UiConfig::default`] is what every construction site uses today.
+//! **What a TOML file under `[ui]` means to `load`:** nothing but the `[ui]` table. The file is
+//! `<agent-dir>/rpi/config.toml` (`pi_storage::paths::config_dir()`), read once when a UI generation
+//! starts and again whenever it changes while the client runs. A missing file is the defaults.
 //!
 //! **What is deliberately not here**, each for a reason:
 //!

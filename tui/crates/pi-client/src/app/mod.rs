@@ -515,6 +515,18 @@ impl App {
         self.command_palette.set_commands(commands);
     }
 
+    /// `[ui]` re-applied while the client runs. Everything the app reads per use (`ui.shell`, the
+    /// mouse's scroll lines) follows from the copy this stores; the input box and the flash keep theirs,
+    /// and each chat is told, since a panel copied the settings when it was built.
+    pub(crate) fn set_ui_config(&mut self, config: UiConfig) {
+        self.input_box.set_max_lines(config.max_input_lines);
+        self.status_bar.flash_duration = config.flash_duration();
+        for chat in &mut self.chats {
+            chat.set_ui_config(&config);
+        }
+        self.ui_config = config;
+    }
+
     pub(crate) fn flash(&mut self, msg: String) {
         self.status_bar.flash(msg);
     }

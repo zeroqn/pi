@@ -5,10 +5,9 @@
 //! notification method, and it never will — those are pixels and bytes this side of the pipe. What pi
 //! does own is the session's `thinkingLevel` and its model, and nothing here duplicates that.
 //!
-//! The on-disk shape is a `[ui]` table in a TOML file. **Nothing in the client decides where that file
-//! is yet** — no ticket has — so [`UiConfig::load`] exists with no caller and every construction site
-//! today is [`UiConfig::default`]. Picking a path is one call to `load`, and the loader is written the
-//! way a caller will want it: a missing file is silence, and a value it cannot read is a warning beside
+//! The on-disk shape is a `[ui]` table in a TOML file: `<agent-dir>/rpi/config.toml`, read when a UI
+//! generation starts and again when the file changes under a running one. The loader is written the way
+//! those callers want it: a missing file is silence, and a value it cannot read is a warning beside
 //! defaults rather than a failure that costs the user their whole configuration.
 
 use std::path::Path;

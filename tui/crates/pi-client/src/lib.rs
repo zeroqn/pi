@@ -9,6 +9,7 @@ mod appearance;
 pub mod bench_support;
 pub mod chat;
 mod clipboard;
+mod config_watch;
 mod connect;
 mod clock;
 mod color_compat;
@@ -224,9 +225,9 @@ pub async fn run(params: EventLoopParams, initial_prompt: Option<String>) -> Res
     // 04 recorded the hole: `UiConfig::load` existed and nothing called it, so the client ignored its
     // config file. A file that half-parses gives every setting it did parse, and each problem is a flash.
     let mut params = params;
-    match pi_storage::paths::config_dir() {
-        Ok(dir) => {
-            let (config, warnings) = UiConfig::load(&dir.join("config.toml"));
+    match config_watch::path() {
+        Ok(path) => {
+            let (config, warnings) = UiConfig::load(&path);
             params.ui_config = config;
             params.startup_warnings.extend(warnings);
         }

@@ -110,6 +110,11 @@ impl StreamingContent {
         }
     }
 
+    /// The speed a reveal is drawn at, which `ui.typewriter_ms_per_char` decides.
+    pub fn set_speed(&mut self, ms_per_char: u64) {
+        self.typewriter.set_speed(ms_per_char);
+    }
+
     pub fn push(&mut self, text: &str) {
         self.typewriter.push(text);
     }

@@ -200,6 +200,12 @@ impl Splash {
         }
     }
 
+    /// `ui.splash_animation` re-applied while the client runs. The splash keeps its start, so turning
+    /// the animation on mid-idle moves the field from where it already sat instead of restarting it.
+    pub fn set_animate(&mut self, animate: bool) {
+        self.animate = animate;
+    }
+
     /// The update check answers long after the splash is first painted, and
     /// storing its answer wakes nothing. Reading it in [`Self::render`] would
     /// put a version on screen that no poller ever saw, so a still splash
