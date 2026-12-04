@@ -2,7 +2,7 @@
 
 Ticket 02 of the `tui-rust` map (`.scratch/tui-rust/`). Measures what the TUI costs — frames, CPU,
 bytes, echo latency — against **either** binary, on the same box, so that every later ticket has a
-gate and `acceptance.md`'s checks have a recorded run.
+gate and `.scratch/tui-maki/acceptance.md`'s checks have a recorded run.
 
 Derived from Pi-Bolt's `bench/` (MIT, same upstream): `harness.py`, `fake_model.py`,
 `fake_model_stress.py`, `long_transcript.py`, `long_answer.py`, `pauses.py` and `fixtures/` are
@@ -51,8 +51,9 @@ python3 long_transcript.py --build pi=pi --build client=extensions/tui/target/re
 
 ## Rules this harness exists to enforce
 
-1. **A check without a recorded run fails** (`acceptance.md`). Append each run to
-   `.scratch/tui-rust/results/<date>-<arm>.md` with the box, both binaries and the commit.
+1. **A check without a recorded run fails** (`.scratch/tui-maki/acceptance.md`). Append each run to
+   `.scratch/<effort>/results/<date>-<arm>.md` (v1's runs are in `.scratch/tui-rust/results/`) with the box,
+   both binaries and the commit.
 2. **Never carry a number across machines.** Baseline and client are measured in the same session on
    the same box, unpacked and page-cache-warm (`harness.py` does the warming).
 3. **Contention is part of the measurement.** `run-under-load.sh` makes "under load" a repeatable

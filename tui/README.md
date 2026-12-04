@@ -1,7 +1,9 @@
 # extensions/tui — the Rust client (work in progress)
 
-A wayfinder effort, not a finished thing. The map is `.scratch/tui-rust/map.md`; the bar is
-`.scratch/tui-rust/acceptance.md`.
+A wayfinder effort, not a finished thing. Two maps describe the tree: `.scratch/tui-maki/map.md` (the
+maki carry, and the bar in `.scratch/tui-maki/acceptance.md`) and `.scratch/tui-rust-v2/map.md` (the
+daily-driver features built on that carry). v1's map, `.scratch/tui-rust/map.md`, is superseded: its
+self-rendered `crates/pi-tui` is deleted.
 
 The client renders pi's transcript itself and drives pi as a headless host over `pi --mode rpc`. **pi is
 not patched** — no fork, no per-release delta to re-port. `examples/` is retired as a patch harness;
@@ -12,7 +14,7 @@ this package builds the client and AOT-compiles a stock pi behind it (`nix devel
 | Path | What it is |
 |---|---|
 | `crates/pi-rpc` | the wire: the event inventory (hand-written, from pi 1.5.0's types), validation, JSONL framing. `cargo test` here is the drift detector. |
-| `crates/pi-tui` | the client: spawns or replays a host, renders the transcript as wrapped lines, owns the terminal and the composer. Frames go through a writer thread (one-frame slot, newest wins), the screen is diffed row by row with scroll regions, and a dropped frame invalidates it. Markdown is typeset (headings, fences with syntax colour, lists, tables), dialogs and the pickers are pi's, and the composer sits in pi's editor box above the session footer (cwd, tokens, context budget, cost, model). |
+| `crates/pi-client` | the client, `rpi`: maki's carried widget layer renders the transcript and the furniture (`pi-markdown`, `pi-highlight`), the driver holds the host's state, and the composer sits above the session footer (cwd, tokens, context budget, cost, model). It draws its chrome before the host answers, mirrors pi's transcript into its own store, and spawns or replays the host. |
 | `tools/harness/` | the measurement harness (Pi-Bolt's `bench/` subset), `record_corpus.py` (records the RPC corpus), `echo_probe.py` (echo latency from outside the client), `smoke_host.py` (end-to-end against a real host), `smoke_questionnaire.py` (a cell's `ask_user_question` dialogs, answered through the client). |
 | `nix/onnxruntime-shim/` | the `libonnxrtabi24.so.1` ABI shim Magic Context's native embeddings are loaded through, built against this flake's `onnxruntime` (ported from `shell/onnxruntime-shim/`); `nix/onnxruntime-check.sh` is its gate. |
 

@@ -266,9 +266,9 @@ point of compiling extensions in; start-up itself is not measurably different (b
 
 ## The client's own startup budget
 
-C-8 in `acceptance.md`: client + host <= 250 ms with the bytecode host, <= 100 ms with an AOT host, and the
-client's own share <= 60 ms. The client loads a theme file, a syntax set and a `OnceLock`; the highlight
-bench measured 37-98 ms wall including process start.
+The startup check in `.scratch/tui-maki/acceptance.md`: client + host <= 250 ms with the bytecode host,
+<= 100 ms with an AOT host, and the client's own share <= 60 ms. The client loads a theme file, a syntax
+set and a `OnceLock`; the highlight bench measured 37-98 ms wall including process start.
 
 ## Verified, and not verified
 
