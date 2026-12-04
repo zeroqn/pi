@@ -302,11 +302,14 @@ bench measured 37-98 ms wall including process start.
   machine's `deepseek` provider is a LAN gateway (`models.json` names its `baseUrl`), and without it pi
   falls back to the public endpoint and the key is rejected with 401.
 - The questionnaire's answer round trip, through the client: `tools/harness/smoke_questionnaire.py` answers a
-  cell's single-select and multi-select questions with keystrokes and reads the cell's own printed result
-  (9/9: both dialogs show the host's whole question, `Ctrl+]` folds each of them to one row so the question
-  leaves the screen, Enter answers nothing while folded, the same chord brings the dialog back in both
+  cell's single-select and multi-select questions with keystrokes and reads the cell's own printed result,
+  off the screen replayed through `tools/harness/vt100.py` rather than scraped from the stream (11/11).
+  A question does not move the transcript: a forty-row answer is on screen, the card appears, and the row
+  the answer held keeps its row — measured 10 → 10, where the pre-float client in `result-rpi` moved it
+  10 → 2. Both dialogs show the host's whole question, `Ctrl+]` folds each of them to one row so what it
+  covered is readable, Enter answers nothing while folded, the same chord brings the dialog back in both
   encodings a terminal sends (`0x1D` and `CSI 93;5u`), the cell resumes with both answers, and Esc returns
-  `cancelled: True`). It also fails on the client before the fix, which drew the host's `title` in a modal
+  `cancelled: True`. It also fails on the client before the fix, which drew the host's `title` in a modal
   border and clipped the multi-select question's options and instruction away
   (`.scratch/tui-maki/results/questionnaire-round-trip.md`).
 - One copy of the host modules inside the executable: the plugin stage above. Measured on the module graph,

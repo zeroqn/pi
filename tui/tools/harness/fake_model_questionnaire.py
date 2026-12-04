@@ -85,6 +85,12 @@ class Handler(BaseHTTPRequestHandler):
 			for i in range(0, len(args), 6):
 				out.append(chunk({"tool_calls": [{"index": 0, "function": {"arguments": args[i:i + 6]}}]}))
 			out.append(chunk(finish="tool_calls"))
+		elif "LONG" in prompt:
+			# Forty rows of prose: a transcript longer than the viewport, so a question that takes rows
+			# from it would have to scroll it. `smoke_questionnaire.py` measures that.
+			lines = "\n".join(f"LONG-ANSWER-{i + 1:02d} a line the transcript was showing" for i in range(40))
+			out.append(chunk({"content": lines}))
+			out.append(chunk(finish="stop"))
 		else:
 			out.append(chunk({"content": "TURN-DONE " + tool_text}))
 			out.append(chunk(finish="stop"))

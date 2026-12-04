@@ -7,11 +7,14 @@
 //! yes/no and answers `confirmed`. Neither carries a tool or a rule: pi's wire has no permission concept at
 //! all, and this frame used to answer one.
 //!
-//! Frame: the bottom band, exactly where the permission card drew (`render_form`, the host's text and the
-//! rows, hints on the last line), because that is where pi's own TUI puts an extension's select
-//! (`interactive-mode.ts` mounts `ExtensionSelectorComponent` in the editor's container). `list_picker` was
-//! the other candidate and is the wrong frame for a dialog: its search row takes every letter key, so one
-//! stray keystroke filters the options away and Enter answers nothing.
+//! Frame: it floats. The card draws in the rows the composer reserved for itself, growing up into the
+//! transcript when it is taller, and the transcript keeps every row it had: a question never scrolls the
+//! message the user was reading. `render_form` draws the host's text and the rows, with the hints on the
+//! last line, as the permission card did before the plugin seam. pi's own TUI puts an extension's select
+//! in the editor's container instead (`interactive-mode.ts` mounts `ExtensionSelectorComponent` there),
+//! which takes exactly those rows away from the transcript and moves it. `list_picker` was the other
+//! candidate and is the wrong frame for a dialog: its search row takes every letter key, so one stray
+//! keystroke filters the options away and Enter answers nothing.
 //!
 //! Key contract:
 //!

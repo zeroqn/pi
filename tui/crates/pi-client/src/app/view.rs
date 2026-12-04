@@ -39,12 +39,38 @@ fn render_widget_rows(frame: &mut Frame, area: Rect, rows: &[&str]) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
+/// The rows a host dialog draws in: the reserved composer block, extending up into the transcript when
+/// the dialog is taller than it, and never past the top of the transcript. Bottom-anchored, so drawing a
+/// question moves nothing above it.
+fn dialog_float(layout: &ViewLayout, height: u16) -> Rect {
+    let bottom = layout.editor_area.bottom();
+    let height = height.min(bottom.saturating_sub(layout.msg_area.top()));
+    Rect::new(
+        layout.msg_area.x,
+        bottom.saturating_sub(height),
+        layout.msg_area.width,
+        height,
+    )
+}
+
+/// The one row a folded text dialog leaves: the transcript's last row, where its popup was in the way.
+/// Nothing is taken from the layout, so folding it back moves nothing either.
+fn folded_strip(layout: &ViewLayout) -> Rect {
+    Rect::new(
+        layout.msg_area.x,
+        layout.msg_area.bottom().saturating_sub(1),
+        layout.msg_area.width,
+        1,
+    )
+}
+
 struct ViewLayout {
     msg_area: Rect,
     status_area: Rect,
     queue_area: Rect,
     panel_windows: Vec<(usize, Rect)>,
-    /// The composer's own rows, or a host dialog's / the hint's when one takes the panel.
+    /// The composer's own rows. A host dialog reserves them and draws in them, so a question never costs
+    /// the transcript a row.
     editor_area: Rect,
     /// Extension widget rows pinned above and below the composer (`setWidget`).
     widgets_above: Rect,
@@ -134,21 +160,12 @@ impl App {
             Layout::vertical([Constraint::Min(1), Constraint::Length(status_height)]).areas(area);
 
         let bottom_takeover = self.form_visible();
-        // A folded text dialog gives its popup's rows back to the transcript and keeps one row above the
-        // composer saying where the question went. The choice card folds inside its own band, so its
-        // height already answers for itself.
-        let folded_text_prompt = self.text_prompt.is_folded();
-        let composer_height = if self.choice_prompt.is_open() {
-            self.choice_prompt.height(content.width)
-        } else if self.form_visible() {
-            self.input_box.height(content.width)
-        } else if self.chat_accepts_input() {
-            let band = if folded_text_prompt {
-                1
-            } else {
-                queue_panel::height(self.active_queue_len())
-            };
-            band + self.input_box.height(content.width)
+        // The composer keeps its rows whether or not a host dialog is on screen: both dialogs float over
+        // the transcript, so a question never takes rows from it and never moves what the user was
+        // reading. The composer's block stays reserved and undrawn while the choice card is up, and that
+        // is the room the card draws in.
+        let composer_height = if self.chat_accepts_input() {
+            queue_panel::height(self.active_queue_len()) + self.input_box.height(content.width)
         } else {
             1
         };
@@ -171,8 +188,6 @@ impl App {
 
         let queue_height = if bottom_takeover {
             0
-        } else if folded_text_prompt {
-            1
         } else {
             queue_panel::height(self.active_queue_len())
         };
@@ -237,8 +252,14 @@ impl App {
         frame: &mut Frame,
         layout: &ViewLayout,
     ) -> (Option<Position>, Option<Position>) {
+        // A folded text dialog says where it went on the transcript's last row, taking nothing from the
+        // layout. Every branch below draws its own band, so this runs first and only when folded.
+        if self.text_prompt.is_folded() {
+            frame.render_widget(Paragraph::new(folded_dialog_line()), folded_strip(layout));
+        }
         if self.choice_prompt.is_open() {
-            let prompt_caret = self.choice_prompt.view(frame, layout.editor_area);
+            let rect = dialog_float(layout, self.choice_prompt.height(layout.msg_area.width));
+            let prompt_caret = self.choice_prompt.view(frame, rect);
             return (None, prompt_caret);
         } else if !self.chat_accepts_input() {
             let hint = Line::from(Span::styled(NO_INPUT_TAB_HINT, theme::current().tool_dim));
@@ -248,14 +269,9 @@ impl App {
                 .title_top(hint.right_aligned());
             frame.render_widget(sep, layout.editor_area);
         } else if layout.editor_area.height > 0 {
-            if self.text_prompt.is_folded() {
-                // The row the folded popup left behind, in the band the queue would have taken.
-                frame.render_widget(Paragraph::new(folded_dialog_line()), layout.queue_area);
-            } else {
-                let queue_entries = self.active_queue_entries();
-                let focus = self.queue.focus().filter(|_| self.is_main_chat());
-                queue_panel::view(frame, layout.queue_area, &queue_entries, focus);
-            }
+            let queue_entries = self.active_queue_entries();
+            let focus = self.queue.focus().filter(|_| self.is_main_chat());
+            queue_panel::view(frame, layout.queue_area, &queue_entries, focus);
             let placeholder = self.input_placeholder();
             let caret = self.input_box.view(
                 frame,
@@ -411,6 +427,16 @@ impl App {
             zone: SelectionZone::Messages,
         });
 
+        // A host dialog floats over the transcript's rows, so the pointer has to find it there and not the
+        // text it covers.
+        if self.choice_prompt.is_open() {
+            let rect = dialog_float(layout, self.choice_prompt.height(layout.msg_area.width));
+            self.zones.push_overlay(selection::inset_border(rect));
+        }
+        if self.text_prompt.is_folded() {
+            self.zones.push_overlay(folded_strip(layout));
+        }
+
         if layout.input_area.height > 0 && !layout.bottom_takeover && self.chat_accepts_input() {
             let input_inner = Rect::new(
                 layout.input_area.x,
@@ -470,5 +496,54 @@ impl App {
             let sel = *sel;
             self.copy_selection(frame.buffer_mut(), &sel, render_chat, thumbs);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bench_support::app;
+    use crate::components::choice_prompt::Ask;
+    use pi_storage::StateDir;
+
+    /// A host dialog floats over the transcript, so a question never takes rows from it: the area the
+    /// transcript draws in is the same with a card on screen as without one, and the card sits in the
+    /// rows the composer reserved for itself. A band would shrink `msg_area`, and a transcript pinned to
+    /// its bottom would scroll up under the question.
+    #[tokio::test]
+    async fn a_question_takes_no_rows_from_the_transcript() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        let screen = Rect::new(0, 0, 100, 30);
+        let without = app.compute_layout(screen);
+
+        app.choice_prompt.push(Ask::Select {
+            id: "q1".into(),
+            title: "[Store] Which engine?".into(),
+            options: vec!["1. SQLite — one file".into(), "2. Postgres — a server".into()],
+        });
+        let with = app.compute_layout(screen);
+
+        assert_eq!(with.msg_area, without.msg_area, "the transcript keeps every row");
+        assert_eq!(
+            with.editor_area, without.editor_area,
+            "and the composer keeps its own, undrawn while the card is up"
+        );
+
+        let card = self::dialog_float(&with, app.choice_prompt.height(with.msg_area.width));
+        assert_eq!(card.bottom(), with.editor_area.bottom(), "bottom-anchored in the composer's block");
+        assert!(card.height > 1, "the card has rows: {}", card.height);
+        assert!(card.top() >= with.msg_area.top(), "and it never grows past the transcript");
+
+        // Folded, the card leaves one row in the same place, and the transcript still keeps its rows.
+        app.choice_prompt.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char(']'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        let folded = app.compute_layout(screen);
+        assert_eq!(folded.msg_area, without.msg_area);
+        let strip = self::dialog_float(&folded, app.choice_prompt.height(folded.msg_area.width));
+        assert_eq!(strip.height, 1);
+        assert_eq!(strip.bottom(), card.bottom(), "the one row says where the question went");
     }
 }
