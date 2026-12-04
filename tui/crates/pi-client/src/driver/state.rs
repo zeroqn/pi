@@ -22,7 +22,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pi_providers::{Message, Model, ModelList, ModelPricing, ThinkingConfig, TokenUsage};
+use pi_providers::{
+    ContentBlock, Message, Model, ModelList, ModelPricing, Role, ThinkingConfig, TokenUsage,
+};
 use serde_json::Value;
 
 /// How much of the context window a session is using, as `get_session_stats` reports it.
@@ -65,7 +67,7 @@ pub struct HostSession {
     pub message_count: u64,
     pub pending_message_count: u64,
     /// The projected conversation, in order. Seeded from `get_messages`, extended by `message_end` and by
-    /// a `message` entry.
+    /// a `message` entry, and taken back at a retry, which [`Self::omit_failed_attempt`] explains.
     pub messages: Vec<Message>,
     /// Bumped whenever [`Self::messages`] changes. A tab mirrors this conversation into its own session,
     /// and this is what tells it there is something to take without comparing two lists every frame.
@@ -220,8 +222,55 @@ impl HostSession {
             }
             Some("agent_start") => self.streaming = true,
             Some("agent_settled") => self.streaming = false,
+            // pi retries a turn whose stream died, and the retry is what omits the failed attempt
+            // from the projection. See [`Self::omit_failed_attempt`].
+            Some("auto_retry_start") => self.omit_failed_attempt(),
             _ => {}
         }
+    }
+
+    /// pi's `_omitRecoveryAttempt`, done at the retry that asks for it.
+    ///
+    /// A retryable failure keeps its place in pi's raw history and is dropped from the projection by a
+    /// `context_edit` whose replacement is null — the last assistant message and every result for its
+    /// own calls, and nothing else. That entry names the target by entry id, which a `message_end`
+    /// never carries, so the retry is the point the mirror can act on: it is emitted only from
+    /// `_prepareRetry`, and the failed attempt is the host's last assistant message.
+    ///
+    /// Without this the mirror keeps the attempt the host no longer holds, and a failure that landed
+    /// after the whole answer had arrived renders that answer twice: once for the attempt, once for the
+    /// retry. A resume hides it, because `get_messages` answers the projection.
+    fn omit_failed_attempt(&mut self) {
+        let Some(index) = self
+            .messages
+            .iter()
+            .rposition(|message| message.role == Role::Assistant)
+        else {
+            return;
+        };
+        let calls: Vec<String> = self.messages[index]
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::ToolUse { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut rest = self.messages.split_off(index).into_iter();
+        // The first row out of the split is the attempt itself.
+        rest.next();
+        for message in rest {
+            let answers_the_attempt = message.content.iter().any(|block| match block {
+                ContentBlock::ToolResult { tool_use_id, .. } => {
+                    calls.iter().any(|id| id == tool_use_id)
+                }
+                _ => false,
+            });
+            if !answers_the_attempt {
+                self.messages.push(message);
+            }
+        }
+        self.transcript += 1;
     }
 
     /// One line for a startup notice: which session the host is on and which model. `None` until
@@ -390,6 +439,45 @@ mod tests {
         })
     }
 
+    /// One retryable attempt's failure: the whole answer arrived, then the stream died, so the failed
+    /// message carries the same text the retry will deliver again.
+    fn failed_answer_end() -> Value {
+        json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"text","text":"the same answer"}],
+            "model":"m","usage":{},"stopReason":"error","errorMessage":"partial response","timestamp":2}})
+    }
+
+    fn answer_end() -> Value {
+        json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"text","text":"the same answer"}],
+            "model":"m","usage":{},"stopReason":"stop","timestamp":3}})
+    }
+
+    /// A failed attempt that asked for a call, the result for that call, and one from another call.
+    fn failed_call_end() -> Value {
+        json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls"}}],
+            "model":"m","usage":{},"stopReason":"error","errorMessage":"partial response","timestamp":1}})
+    }
+
+    fn answered_call_end() -> Value {
+        json!({"type":"message_end","message":{
+            "role":"toolResult","toolCallId":"c1","toolName":"bash",
+            "content":[{"type":"text","text":"out"}],"isError":false,"timestamp":2}})
+    }
+
+    fn other_result_end() -> Value {
+        json!({"type":"message_end","message":{
+            "role":"toolResult","toolCallId":"c9","toolName":"bash",
+            "content":[{"type":"text","text":"other"}],"isError":false,"timestamp":3}})
+    }
+
+    /// A retryable failure's `auto_retry_start`: the one event that omits an attempt from the host's
+    /// projection, and so the one the mirror takes it back on.
+    fn retry_started() -> Value {
+        json!({"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":1,"errorMessage":"partial response"})
+    }
+
     #[test]
     fn the_wire_model_maps_onto_the_crates_model() {
         let model = model_from_wire(live_state().get("model").unwrap()).expect("a model");
@@ -554,5 +642,74 @@ mod tests {
         assert_eq!(context.tokens, None);
         assert_eq!(context.percent, None);
         assert_eq!(context.context_window, 1000);
+    }
+
+    /// The wire after a stream died and pi retried: `message_end` for the failed attempt, then
+    /// `auto_retry_start`, then the retry's own rows. The failed attempt reached the client with the
+    /// whole answer in it, so a mirror that keeps it shows that answer twice.
+    #[test]
+    fn a_retry_drops_the_attempt_the_host_omits() {
+        let mut session = HostSession::default();
+        session.apply_messages(&json!({"messages": [
+            {"role":"user","content":[{"type":"text","text":"go"}],"timestamp":1}
+        ]}));
+        session.observe(&failed_answer_end());
+        assert_eq!(session.messages.len(), 2);
+
+        session.observe(&retry_started());
+        assert_eq!(session.messages.len(), 1, "the attempt goes with the retry");
+        // One for the projection, one for the failed row, one for the take-back.
+        assert_eq!(session.transcript, 3, "a mirror has a take-back to make");
+
+        session.observe(&answer_end());
+        let shown: Vec<String> = crate::chat::history_to_display(
+            &session.messages,
+            &Default::default(),
+            &pi_config::ToolOutputLines::default(),
+        )
+        .into_iter()
+        .map(|message| message.text)
+        .collect();
+        assert_eq!(shown, ["go", "the same answer"], "one answer, not two");
+    }
+
+    /// A result the failed attempt's own calls ask for goes with it, and a row from anything else stays.
+    #[test]
+    fn a_failed_attempts_results_go_with_it_and_nothing_else_does() {
+        let mut session = HostSession::default();
+        session.observe(&failed_call_end());
+        session.observe(&answered_call_end());
+        session.observe(&other_result_end());
+        assert_eq!(session.messages.len(), 3);
+
+        session.observe(&retry_started());
+
+        assert_eq!(
+            session.messages.len(),
+            1,
+            "the call and its result went together"
+        );
+        assert!(matches!(
+            &session.messages[0].content[0],
+            pi_providers::ContentBlock::ToolResult { tool_use_id, .. } if tool_use_id == "c9"
+        ));
+    }
+
+    /// A failure pi does not retry is a row the host still holds, so the mirror keeps it.
+    #[test]
+    fn a_failure_without_a_retry_stays_in_the_transcript() {
+        let mut session = HostSession::default();
+        session.observe(&failed_answer_end());
+        session.observe(&json!({"type":"agent_settled","aborted":false}));
+        assert_eq!(session.messages.len(), 1);
+        assert_eq!(session.transcript, 1, "no take-back without a retry");
+    }
+
+    #[test]
+    fn a_retry_with_no_attempt_behind_it_changes_nothing() {
+        let mut session = HostSession::default();
+        session.observe(&retry_started());
+        assert!(session.messages.is_empty());
+        assert_eq!(session.transcript, 0);
     }
 }

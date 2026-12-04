@@ -397,8 +397,11 @@ impl Chat {
         self.messages_panel.set_tool_turn_usage(tool_id, usage);
     }
 
+    /// A transcript from the host, which carries no ending row: the record of this client's own ending
+    /// cannot outlive it, or a later correction would aim at whichever row took its index.
     pub fn load_messages(&mut self, msgs: Vec<DisplayMessage>) {
         self.messages_panel.load_messages(msgs);
+        self.finish = None;
     }
 
     pub fn push_user_message(&mut self, text: impl Into<String>) {
@@ -1390,5 +1393,35 @@ mod tests {
         sub.track_run(&event);
 
         assert_eq!(sub.task_status(), status);
+    }
+
+    /// The host's transcript is the transcript and it carries no ending row, so a repaint replaces both the
+    /// row and the record of it. A correction landing after a load must not rewrite whatever took the index.
+    #[test]
+    fn a_load_forgets_the_ending_it_replaced() {
+        let mut chat = chat();
+        chat.show_user_message(USER_TEXT, Vec::new());
+        end(&mut chat, TaskOutcome::Unknown);
+        let recorded = chat.message_count() - 1;
+        assert_eq!(recorded, 1);
+
+        chat.load_messages(vec![
+            DisplayMessage::new(DisplayRole::User, USER_TEXT.into()),
+            DisplayMessage::new(DisplayRole::Assistant, REPLY_TEXT.into()),
+        ]);
+        assert!(!chat.is_finished(), "the loaded transcript ends the record");
+
+        end(&mut chat, TaskOutcome::Done);
+
+        assert_eq!(
+            chat.message_at(recorded).map(|m| m.text.as_str()),
+            Some(REPLY_TEXT),
+            "the row at the old index is the host's now"
+        );
+        assert_eq!(
+            chat.last_message_text(),
+            DONE_TEXT,
+            "a fresh ending lands at the end"
+        );
     }
 }

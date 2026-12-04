@@ -1007,10 +1007,10 @@ impl<'t> EventLoop<'t> {
                 // and rebuilding there would take the bubble in progress with it.
                 if host.transcript != rt.transcript_seen {
                     rt.transcript_seen = host.transcript;
-                    if rt.app.mirror_host_transcript(&host.messages) && rt.app.status == Status::Idle {
-                        rt.app.repaint_transcript();
-                        dirty = Dirty::YES;
-                    }
+                    rt.app.mirror_host_transcript(&host.messages);
+                }
+                if rt.app.take_owed_repaint() {
+                    dirty = Dirty::YES;
                 }
             }
             rt.app.checkpoint();

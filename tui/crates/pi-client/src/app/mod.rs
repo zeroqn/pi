@@ -310,6 +310,9 @@ pub struct App {
     recoverable_queue: Vec<String>,
     pub(crate) run_id: u64,
     pub(super) retry_info: Option<RetryInfo>,
+    /// The host's transcript moved while this tab was not idle, so the screen still owes a repaint of it.
+    /// [`Self::take_owed_repaint`] decides when it is paid.
+    repaint_owed: bool,
     pub(super) zones: ZoneRegistry,
     pub(super) selection_state: Option<SelectionState>,
     pub(super) clipboard: ClipboardState,
@@ -390,6 +393,7 @@ impl App {
             recoverable_queue: Vec::new(),
             run_id: 0,
             retry_info: None,
+            repaint_owed: false,
             zones: ZoneRegistry::new(),
             selection_state: None,
             clipboard: ClipboardState::new(),

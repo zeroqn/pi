@@ -29,7 +29,12 @@ sources of truth.
 `SessionRuntime::transcript_seen`, and calls `App::mirror_host_transcript` (`crates/pi-client/src/app/session.rs`):
 append when the tab's copy is a prefix of the host's, replace when they diverge. The chat is repainted
 only when that changed something and the tab is idle — a streaming tab's rows are already drawn by the
-events, and a rebuild would take the bubble in progress with it.
+events, and a rebuild would take the bubble in progress with it. That repaint is **owed, not dropped**:
+the debt is taken by `App::take_owed_repaint` on the frame the tab is idle again, because a run can lose
+a turn while the tab still reads an error. A retry is that case: pi keeps the attempt that died in its
+raw history and omits it from the projection (`_omitRecoveryAttempt`, with a `context_edit` whose
+replacement is null), so the mirror drops the last assistant row and every result for its own calls
+(`HostSession::omit_failed_attempt`) and the screen takes the short transcript when the retry ends.
 
 Keep both properties in any change here: **append** for the live case, so the log stays a log, and
 **replace** for everything else, so a stale copy cannot survive a frame. Both are covered by the test

@@ -220,6 +220,7 @@ impl App {
         self.last_esc = None;
         self.last_quit = None;
         self.restoring = Arc::new(AtomicBool::new(false));
+        self.repaint_owed = false;
     }
 
     pub(crate) fn restore_display(&mut self) {
@@ -490,6 +491,24 @@ impl App {
         } else {
             self.state.session_mut().replace_messages(messages.to_vec());
         }
+        // The screen takes the mirror when the tab is idle, which a retry's own end is what makes it.
+        self.repaint_owed = true;
+        true
+    }
+
+    /// Whether the screen owes a repaint from the mirror, taken once it does: a transcript that moved
+    /// while the tab was busy waits for idle.
+    ///
+    /// Rebuilding a streaming tab would take the bubble in progress with it, so that repaint used to be
+    /// dropped instead of deferred — and a tab that went busy again before the next frame never caught
+    /// up. A retry is the case that matters: the attempt that died is withheld from the mirror while the
+    /// tab reads its error, and the retry's own end is the moment the transcript can be taken whole.
+    pub(crate) fn take_owed_repaint(&mut self) -> bool {
+        if !self.repaint_owed || self.status != Status::Idle {
+            return false;
+        }
+        self.repaint_owed = false;
+        self.repaint_transcript();
         true
     }
 
@@ -509,7 +528,9 @@ impl App {
     /// worse than the wait it was typed in.
     pub(crate) fn adopt_host_history(&mut self, messages: &[pi_providers::Message]) {
         if self.mirror_host_transcript(messages) {
+            // A connect takes the topic whole whichever the status says: it is the tab's transcript.
             self.repaint_transcript();
+            self.repaint_owed = false;
         }
     }
 
@@ -616,5 +637,39 @@ mod tests {
 
         assert_eq!(app.state.session.title, format!("{FORK_TITLE_PREFIX}first"));
         assert_eq!(app.input_box.draft_text(), "the prompt");
+    }
+
+    /// A transcript taken while the tab is busy is owed to the screen, not dropped: the retry's own end
+    /// is what makes the tab idle, so that is where the mirror it agrees with reaches the transcript.
+    #[tokio::test]
+    async fn a_transcript_taken_while_busy_is_painted_once_the_tab_is_idle() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.mirror_host_transcript(&[said("one")]);
+        assert!(app.take_owed_repaint(), "an idle tab takes it at once");
+
+        // The attempt that died arrives while the tab reads its error, then the retry withholds it and
+        // sends the answer again. None of that reaches the screen yet.
+        app.status = Status::error("partial response".into());
+        app.mirror_host_transcript(&[said("one"), answered("the same answer")]);
+        app.mirror_host_transcript(&[said("one")]);
+        app.mirror_host_transcript(&[said("one"), answered("the same answer")]);
+        assert!(
+            !app.take_owed_repaint(),
+            "a busy tab leaves the mirror to the screen it will have"
+        );
+
+        app.status = Status::Idle;
+        assert!(app.take_owed_repaint(), "idle is where the debt is paid");
+        assert!(
+            !app.take_owed_repaint(),
+            "and it is paid once, not every frame after"
+        );
+        assert_eq!(
+            app.main_chat().message_count(),
+            2,
+            "one answer, not the attempt and the retry"
+        );
+        assert_eq!(app.main_chat().last_message_text(), "the same answer");
     }
 }
