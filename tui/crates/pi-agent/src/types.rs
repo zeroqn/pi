@@ -346,6 +346,15 @@ pub enum AgentEvent {
         title: String,
         message: Option<String>,
     },
+    /// `extension_ui_request`'s `custom_request`: a surface a dialog primitive cannot express, named by the
+    /// extension's own `kind`, with its payload passed through untouched. The client answers with one JSON
+    /// value when it knows the kind, and cancels when it does not — the extension then falls back to its own
+    /// dialogs, so an unknown kind costs nothing but the round trip.
+    CustomRequest {
+        id: String,
+        kind: String,
+        params: serde_json::Value,
+    },
     /// A text dialog the host is blocking an extension's `await` on: `input` (one line) or
     /// `editor` (many). The client draws it and answers with the dialog id; pi names no value in
     /// `input`, and `editor` calls its prefill `prefill` on the wire while this client also accepts

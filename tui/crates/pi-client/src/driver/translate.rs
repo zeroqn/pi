@@ -161,7 +161,7 @@ impl Translator {
         }
     }
 
-    /// pi's `extension_ui_request`, all nine methods of the wire spec, each onto the surface the client
+    /// pi's `extension_ui_request`, every method of the wire spec, each onto the surface the client
     /// already has: `select` onto an option dialog, `confirm` onto a yes/no one, `input`/`editor` onto one
     /// text prompt, `notify` onto a notice, and `setStatus`/`setWidget`/`setTitle`/`set_editor_text` onto
     /// the chrome they name. Only a method the spec does not list produces nothing.
@@ -219,6 +219,14 @@ impl Translator {
                 below: text("widgetPlacement") == "belowEditor",
             }],
             "setTitle" => vec![AgentEvent::ExtensionTitle { title: text("title") }],
+            // The generic channel: the extension's own `kind` and payload, passed through as they came. The
+            // client draws the kinds it knows and cancels the rest, which is how an extension learns that
+            // this client cannot render its surface and falls back to plain dialogs.
+            "custom_request" => vec![AgentEvent::CustomRequest {
+                id: id.to_owned(),
+                kind: text("kind"),
+                params: value.get("params").cloned().unwrap_or(Value::Null),
+            }],
             // RPC mode's `pasteToEditor()` delegates here, so this is the whole paste path.
             "set_editor_text" => vec![AgentEvent::EditorText { text: text("text") }],
             // A method this client has no surface for. It needs no answer, so silence is the whole
@@ -1046,6 +1054,26 @@ mod tests {
         assert_eq!(id, "d3");
         assert_eq!(title, "Clear session?");
         assert_eq!(message.as_deref(), Some("All messages will be lost."));
+
+        // The generic channel: the extension's kind and payload pass through untouched, because only the
+        // extension knows what its own kind means.
+        let request = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"d10","method":"custom_request",
+            "kind":"questionnaire","params":{"questions":[{"question":"Which engine?","header":"Store",
+            "options":[{"label":"SQLite","description":"One file."}]}]}
+        }));
+        let AgentEvent::CustomRequest { id, kind, params } = &request[0] else {
+            panic!("expected a custom request, got {:?}", request)
+        };
+        assert_eq!(id, "d10");
+        assert_eq!(kind, "questionnaire");
+        assert_eq!(params["questions"][0]["header"], json!("Store"));
+        // A payload the wire omitted is `null`, so the client refuses the kind instead of drawing a window
+        // out of nothing.
+        let bare_request = translator.ui_request(&json!({
+            "type":"extension_ui_request","id":"d11","method":"custom_request","kind":"other"
+        }));
+        assert!(matches!(&bare_request[0], AgentEvent::CustomRequest { params, .. } if params.is_null()));
 
         let bare = translator.ui_request(&json!({
             "type":"extension_ui_request","id":"d4","method":"confirm","title":"Continue?"

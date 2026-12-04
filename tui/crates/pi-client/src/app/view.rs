@@ -101,6 +101,7 @@ impl App {
     ) -> Option<Position> {
         match owner {
             KeyboardOwner::Chat => input,
+            KeyboardOwner::Questionnaire => dialog,
             KeyboardOwner::Choice => prompt,
             KeyboardOwner::TextPrompt => dialog,
             KeyboardOwner::Search
@@ -256,6 +257,13 @@ impl App {
         // layout. Every branch below draws its own band, so this runs first and only when folded.
         if self.text_prompt.is_folded() {
             frame.render_widget(Paragraph::new(folded_dialog_line()), folded_strip(layout));
+        }
+        // The questionnaire is the card's shape with tabs: it floats over the transcript's newest rows, takes
+        // none of them, and folded it draws one row where its popup was.
+        if self.questionnaire_prompt.is_open() {
+            let rect = dialog_float(layout, self.questionnaire_prompt.height(layout.msg_area.width));
+            let caret = self.questionnaire_prompt.view(frame, rect);
+            return (None, caret);
         }
         if self.choice_prompt.is_open() {
             let rect = dialog_float(layout, self.choice_prompt.height(layout.msg_area.width));
@@ -429,6 +437,10 @@ impl App {
 
         // A host dialog floats over the transcript's rows, so the pointer has to find it there and not the
         // text it covers.
+        if self.questionnaire_prompt.is_open() {
+            let rect = dialog_float(layout, self.questionnaire_prompt.height(layout.msg_area.width));
+            self.zones.push_overlay(if self.questionnaire_prompt.is_folded() { rect } else { selection::inset_border(rect) });
+        }
         if self.choice_prompt.is_open() {
             let rect = dialog_float(layout, self.choice_prompt.height(layout.msg_area.width));
             self.zones.push_overlay(selection::inset_border(rect));

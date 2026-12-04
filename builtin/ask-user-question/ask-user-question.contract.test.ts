@@ -233,6 +233,106 @@ describe("canRenderQuestionnaire — where the capability exists", () => {
 	});
 });
 
+describe("the one-window path", () => {
+	/** The ctx an rpc host gives an extension, with whatever UI primitives the test needs. */
+	const rpcCtx = (ui: Record<string, unknown>) => ({
+		hasUI: true,
+		mode: "rpc",
+		ui: {
+			select: async (_title: string, options: string[]) => options[1],
+			input: async () => "typed",
+			...ui,
+		},
+		sessionManager: { getSessionId: () => "s" },
+		isIdle: () => true,
+		signal: undefined,
+	});
+
+	it("sends the whole set when the client answers the kind, and never opens a dialog", async () => {
+		const dialogs: string[] = [];
+		const ctx = rpcCtx({});
+		ctx.ui.select = async (title: string, options: string[]) => {
+			dialogs.push(`select:${title}`);
+			return options[1];
+		};
+		ctx.ui.input = async () => {
+			dialogs.push("input");
+			return "typed";
+		};
+		const asked: { kind: string; params: unknown }[] = [];
+		Object.assign(ctx.ui, {
+			request: async (kind: string, params: unknown) => {
+				asked.push({ kind, params });
+				// What the client sends back: the result, in the extension's own shape.
+				return {
+					answers: [
+						{
+							questionIndex: 0,
+							question: "Which storage engine?",
+							kind: "option",
+							answer: "Postgres",
+						},
+					],
+					cancelled: false,
+				};
+			},
+		});
+		const host = createAskUserQuestionHost({ ctx: ctx as never });
+		const result = await host([question()]);
+		expect(asked.map((a) => a.kind)).toEqual(["questionnaire"]);
+		// The params are the questions themselves, which is what the client draws.
+		expect((asked[0].params as { questions: unknown[] }).questions).toHaveLength(1);
+		expect(dialogs).toEqual([]);
+		expect(result.answers.map((a) => a.answer)).toEqual(["Postgres"]);
+		expect(result.text).toContain("Postgres");
+	});
+
+	it("a cancelled window is a decline, not a fallback: the answers it carries still travel", async () => {
+		const ctx = rpcCtx({
+			request: async () => ({
+				answers: [{ questionIndex: 0, question: "Which storage engine?", kind: "option", answer: "SQLite" }],
+				cancelled: true,
+			}),
+		});
+		const host = createAskUserQuestionHost({ ctx: ctx as never });
+		const result = await host([question()]);
+		expect(result.cancelled).toBe(true);
+		expect(result.answers.map((a) => a.answer)).toEqual(["SQLite"]);
+	});
+
+	it("a client that does not answer the kind falls back to the dialogs, and the walk still finishes", async () => {
+		const seen: string[] = [];
+		const ctx = rpcCtx({});
+		ctx.ui.select = async (title: string, options: string[]) => {
+			seen.push(title);
+			return options[1];
+		};
+		Object.assign(ctx.ui, {
+			request: async () => undefined,
+		});
+		const host = createAskUserQuestionHost({ ctx: ctx as never });
+		const result = await host([question()]);
+		expect(seen.length).toBeGreaterThan(0);
+		expect(result.cancelled).toBe(false);
+		expect(result.answers.map((a) => a.answer)).toEqual(["Postgres"]);
+	});
+
+	it("an answer that is not a questionnaire result is a refusal too, never a crash", async () => {
+		const ctx = rpcCtx({ request: async () => ({ nonsense: true }) });
+		const host = createAskUserQuestionHost({ ctx: ctx as never });
+		const result = await host([question()]);
+		expect(result.cancelled).toBe(false);
+		expect(result.answers.map((a) => a.answer)).toEqual(["Postgres"]);
+	});
+
+	it("a host with no such channel never calls it", async () => {
+		const ctx = rpcCtx({});
+		const host = createAskUserQuestionHost({ ctx: ctx as never });
+		await host([question()]);
+		expect((ctx.ui as { request?: unknown }).request).toBeUndefined();
+	});
+});
+
 describe("the contributed prose", () => {
 	it("is the cell-shaped default, and its guidelines name the host-function shape", () => {
 		const prose = askUserQuestionProse();

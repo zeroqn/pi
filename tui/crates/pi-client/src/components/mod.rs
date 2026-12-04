@@ -1,5 +1,6 @@
 pub(crate) mod alert_modal;
 pub(crate) mod choice_prompt;
+pub(crate) mod questionnaire_prompt;
 pub(crate) mod code_view;
 pub mod command;
 pub(crate) mod extension_widgets;
@@ -309,11 +310,24 @@ pub enum Action {
         id: String,
         value: Option<String>,
     },
+    /// A `custom_request`'s answer: `Some` is the JSON the extension's `await` resolves with, `None` the
+    /// cancellation — Esc, or a kind this client does not draw.
+    AnswerQuestionnaire {
+        id: String,
+        value: Option<String>,
+    },
     /// The fork picker's fork, sent as pi's own `fork`: the tab adopts the branch pi cuts before the
     /// prompt `prompt`, counted `from_end` back from the newest so a compaction cannot shift it.
     ForkOnHost {
         from_end: usize,
         prompt: String,
+    },
+    /// `summarize` and `instructions` are pi's branch-summary options for what is left behind.
+        entry_id: String,
+        summarize: bool,
+        instructions: Option<String>,
+        /// pi's `editorText`: a user row's own text, which the composer takes back when it is empty.
+        editor_text: Option<String>,
     },
     /// `set_model`, by `provider/id`. The host applies it; the client moves its own tab in step.
     ChangeModel(String),

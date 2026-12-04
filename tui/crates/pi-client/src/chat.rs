@@ -207,6 +207,7 @@ impl Chat {
             // The App takes these before they reach a chat.
             AgentEvent::QueueItemConsumed { .. }
             | AgentEvent::SelectOptions { .. }
+            | AgentEvent::CustomRequest { .. }
             | AgentEvent::Confirmation { .. }
             | AgentEvent::Retry { .. }
             // So do the extension chrome events: a dialog, a status line, a widget, the window title and

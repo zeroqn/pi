@@ -104,7 +104,16 @@ const MAX_PREVIEW_CHARS = 600;
 export type DialogUI = {
 	select: (title: string, options: string[]) => Promise<string | undefined>;
 	input: (title: string, placeholder?: string) => Promise<string | undefined>;
+	/**
+	 * The generic channel to a client that draws a whole surface: `pi`'s rpc mode sends the payload with the
+	 * extension's `kind`, and a client that knows that kind answers with one JSON value. Absent on a host
+	 * without the channel (the TUI, whose extensions draw their own components instead).
+	 */
+	request?: (kind: string, params: unknown) => Promise<unknown>;
 };
+
+/** The `kind` this extension sends its whole questionnaire under, and the value it expects back. */
+export const QUESTIONNAIRE_KIND = "questionnaire";
 
 /** True when the host implements the select/input dialog primitives. */
 export function hasDialogUI(ui: unknown): ui is DialogUI {

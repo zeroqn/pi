@@ -39,6 +39,7 @@ use crate::components::keybindings::key;
 use crate::components::model_picker::{ModelPicker, ModelPickerAction, PickerMemory};
 use crate::components::extension_widgets::ExtensionWidgets;
 use crate::components::choice_prompt::{ChoiceAction, ChoicePrompt};
+use crate::components::questionnaire_prompt::{QuestionnaireAction, QuestionnairePrompt};
 use crate::components::fork_picker::{ForkPicker, ForkPickerAction};
 use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
@@ -84,7 +85,7 @@ const MAIN_CHAT: usize = 0;
 const EXIT_WORD: &str = "exit";
 const EXIT_COMMAND: &str = "/exit";
 const FLASH_CANCEL: &str = "Press esc again to stop...";
-const FLASH_FORK: &str = "Press esc again to fork...";
+
 /// A provider login is pi's own business: the plugin seam carried the login
 /// picker that used to run it from here.
 pub(crate) const PROVIDER_LOGIN_HINT_MSG: &str =
@@ -98,6 +99,8 @@ pub(crate) const YOLO_HINT_MSG: &str =
 /// pi's wire carries one request flag, so a fast/priority tier is not a client setting any more.
 pub(crate) const FAST_HINT_MSG: &str = "pi has no fast mode on its wire";
 const SHELL_CD_REFUSED_MSG: &str = "Only /cd can change the working directory";
+/// pi's own words for a pick that lands where the leaf already is.
+const ALREADY_HERE_MSG: &str = "Already at this point";
 const UNKNOWN_COMMAND_PREFIX: &str = "Unknown command:";
 const MISSING_TOOL_COMPLETION: &str = "Tool did not report completion before the turn ended";
 const NOTIFICATION_PREVIEW_CHARS: usize = 200;
@@ -118,6 +121,9 @@ const ERROR_BUBBLE_MAX_CHARS: usize = 2_000;
 enum KeyboardOwner {
     /// Drawn above everything else, so it answers keys before anything else.
     Alert,
+    /// The whole questionnaire in one window (`custom_request`): the host is blocked on it, and it owns the
+    /// bottom panel the way the card does, so it goes before every picker.
+    Questionnaire,
     /// A host dialog (`select`/`confirm`) is blocked on it and it owns the
     /// bottom panel, so it goes before every picker.
     Choice,
@@ -276,6 +282,12 @@ pub struct App {
     pub(super) file_picker: FilePickerModal,
     /// The host's `select`/`confirm` dialogs, oldest on screen.
     pub(super) choice_prompt: ChoicePrompt,
+    /// The whole questionnaire in one window, for a client that can draw it (`custom_request`, kind
+    /// `questionnaire`).
+    pub(super) questionnaire_prompt: QuestionnairePrompt,
+    /// Actions an event handler produced: agent events arrive through `Msg::Agent`, which has no return value,
+    /// so what they have to send waits here for the update to take.
+    pub(super) deferred: Vec<Action>,
     /// The host's `input`/`editor` dialogs, oldest on screen.
     pub(super) text_prompt: TextPrompt,
     /// Extension widgets pinned above and below the composer (`setWidget`).
@@ -358,6 +370,8 @@ impl App {
             search_modal: SearchModal::new(),
             file_picker: FilePickerModal::new(),
             choice_prompt: ChoicePrompt::new(),
+            questionnaire_prompt: QuestionnairePrompt::default(),
+            deferred: Vec::new(),
             text_prompt: TextPrompt::new(),
             widgets: ExtensionWidgets::new(),
             extension_title: None,
@@ -554,7 +568,7 @@ impl App {
             }
             Msg::Agent(envelope) => {
                 self.handle_agent_event(*envelope);
-                vec![]
+                std::mem::take(&mut self.deferred)
             }
         }
     }
@@ -681,6 +695,10 @@ impl App {
             }
             // The host is blocked on this dialog, so the selection keys and Enter answer it here rather
             // than reaching anything behind it. The answer leaves as a command, `extension_ui_response`.
+            KeyboardOwner::Questionnaire => Some(match self.questionnaire_prompt.handle_key(key) {
+                QuestionnaireAction::Answer { id, value } => vec![Action::AnswerQuestionnaire { id, value }],
+                QuestionnaireAction::Consumed => vec![],
+            }),
             KeyboardOwner::Choice => Some(match self.choice_prompt.handle_key(key) {
                 ChoiceAction::Answer { id, answer } => vec![Action::AnswerChoice { id, answer }],
                 ChoiceAction::Consumed => vec![],
@@ -1250,6 +1268,7 @@ impl App {
     fn overlay(&self, owner: KeyboardOwner) -> Option<&dyn Overlay> {
         Some(match owner {
             KeyboardOwner::Alert => &self.alert_modal,
+            KeyboardOwner::Questionnaire => &self.questionnaire_prompt,
             KeyboardOwner::Choice => &self.choice_prompt,
             KeyboardOwner::TextPrompt => &self.text_prompt,
             KeyboardOwner::Help => &self.help_modal,
@@ -1267,6 +1286,7 @@ impl App {
     fn overlay_mut(&mut self, owner: KeyboardOwner) -> Option<&mut dyn Overlay> {
         Some(match owner {
             KeyboardOwner::Alert => &mut self.alert_modal,
+            KeyboardOwner::Questionnaire => &mut self.questionnaire_prompt,
             KeyboardOwner::Choice => &mut self.choice_prompt,
             KeyboardOwner::TextPrompt => &mut self.text_prompt,
             KeyboardOwner::Help => &mut self.help_modal,
@@ -1292,14 +1312,17 @@ impl App {
     /// True when the agent is parked on user input. Drives the `needs_input`
     /// session status.
     pub(crate) fn awaiting_input(&self) -> bool {
-        self.choice_prompt.is_open() || self.text_prompt.is_open() || self.turn_awaits_auth()
+        self.choice_prompt.is_open()
+            || self.questionnaire_prompt.is_open()
+            || self.text_prompt.is_open()
+            || self.turn_awaits_auth()
     }
 
     pub(crate) fn attention(&self) -> Option<Notification> {
         // Any of the host's four dialog methods blocks until the user answers, so each one rings while the
         // user is away and says so in the program status. None of them names a tool: pi's wire has no
         // permission to request.
-        if self.choice_prompt.is_open() || self.text_prompt.is_open() {
+        if self.choice_prompt.is_open() || self.questionnaire_prompt.is_open() || self.text_prompt.is_open() {
             return Some(Notification::QuestionRequested);
         }
         if self.turn_awaits_auth() {
@@ -1438,6 +1461,7 @@ impl App {
         match self.keyboard_owner() {
             KeyboardOwner::Alert
             | KeyboardOwner::Choice
+            | KeyboardOwner::Questionnaire
             | KeyboardOwner::Help
             | KeyboardOwner::Usage
             | KeyboardOwner::Queue => {}

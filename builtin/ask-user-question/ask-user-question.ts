@@ -34,7 +34,7 @@ import {
 } from "./config.js";
 // Static import is fine — rpc-fallback pulls only types + the i18n bridge,
 // none of the ~560ms TUI render graph that QuestionnaireSession lazy-loads.
-import { hasDialogUI, runRpcQuestionnaire } from "./rpc-fallback.js";
+import { type DialogUI, QUESTIONNAIRE_KIND, hasDialogUI, runRpcQuestionnaire } from "./rpc-fallback.js";
 import { displayLabel, t } from "./state/i18n-bridge.js";
 import { sentinelsToAppend } from "./state/row-intent.js";
 import { fromMonty } from "./tool/from-monty.js";
@@ -49,6 +49,7 @@ import {
 	type QuestionnaireResult,
 	type QuestionParams,
 	QuestionParamsSchema,
+	isQuestionnaireResult,
 } from "./tool/types.js";
 import { validateQuestionnaire } from "./tool/validate-questionnaire.js";
 import type { WrappingSelectItem } from "./view/components/wrapping-select.js";
@@ -263,6 +264,18 @@ async function resolveUndefinedResult(ctx: ExtensionContext, typed: QuestionPara
 }
 
 /**
+ * The whole questionnaire in one dialog, for a client that can draw it (pi's rpc mode plus a client built
+ * for the kind). `undefined` means "no such channel, or a client that does not know this kind" — never
+ * "the user declined", which comes back as a result with `cancelled: true`, so the caller falls back to
+ * the walked dialogs instead of ending the questionnaire.
+ */
+async function askThroughRequest(ui: DialogUI, typed: QuestionParams): Promise<QuestionnaireResult | undefined> {
+	if (typeof ui.request !== "function") return undefined;
+	const answer = await ui.request(QUESTIONNAIRE_KIND, typed);
+	return isQuestionnaireResult(answer) ? answer : undefined;
+}
+
+/**
  * Pre-warm the lazy session graph once startup settles (#107). A graph
  * evaluated while the paths Pi resolved at boot still exist stays in memory
  * for the process lifetime, so later on-disk dependency churn (e.g. `pnpm
@@ -386,10 +399,14 @@ export function createAskUserQuestionHost(input: {
 	return async (...args: unknown[]): Promise<AskUserQuestionResult> => {
 		const typed = validateParams(questionsFrom(args));
 
-		// RPC / ACP hosts: `ui.custom` cannot render there, but `select`/`input` work, so the questions
-		// are walked one dialog at a time (ticket 04). Checked before the render graph is imported.
+		// RPC / ACP hosts: `ui.custom` cannot render there. A client that takes the generic channel gets
+		// pi's own questionnaire window — the tabs, the notes, the Submit review — drawn by the client itself;
+		// every other host falls to `select`/`input`, one dialog at a time (ticket 04). Both are checked
+		// before the render graph is imported.
 		if ((ctx as { mode?: string }).mode === "rpc" && hasDialogUI(ctx.ui)) {
 			emitTerminalAttention();
+			const oneWindow = await askThroughRequest(ctx.ui, typed);
+			if (oneWindow !== undefined) return projectResult(oneWindow, typed);
 			return projectResult(await runRpcQuestionnaire(ctx.ui, typed), typed);
 		}
 

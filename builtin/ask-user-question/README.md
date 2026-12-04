@@ -40,6 +40,7 @@ The model's instructions for it are contributed with the host function (`ask-use
 | Environment | What happens |
 | --- | --- |
 | Interactive terminal | The tabbed overlay, in the editor pane's place, with the collapse key (`Ctrl+]`) hiding it so the transcript can be read |
+| RPC client that draws pi's own window (`rpi`) | The whole questionnaire at once: `ExtensionUIContext.request("questionnaire", params)` over the `custom_request` method. Tabs per question, an answered one marked `■`, `←`/`→` or `Tab` to switch, `↑`/`↓` for the rows, `Enter` to take one, `Space` to toggle on a multi-select question, `n` for a note, the Submit tab to review, and `Ctrl+]` to fold it and read the transcript |
 | RPC / ACP host (VS Code pendant, Zed, Paseo) | One native `select`/`input` dialog per question — no previews, no tabs, no notes; multi-select is typed (`1,3`). It carries its own navigation instead: `← Previous question` / `≡ All questions` rows (a multi-select `input` reads `<` and `?`), `(2/3)` in each title, and `Previous answer: …` on a question being re-asked |
 | No UI (print mode), or a spawned child | The capability is **not composed into the session**: the model is never told it exists, and a cell that calls it anyway gets a `NameError` |
 
@@ -118,6 +119,10 @@ installed copy under `~/.pi/agent/npm/node_modules/…` was the cross-check whil
 - **`state/i18n-bridge.ts`** — `t(key, fallback)` is the identity. The `@juicesharp/rpiv-i18n` peer and
   the nine locale bundles are dropped: the SDK was never installed, so every call site already rendered
   its inline English.
+- **`ask-user-question.ts`** — the rpc branch tries `ctx.ui.request("questionnaire", params)` first: the client
+  that draws pi's own window answers with the result, and a client that does not answers `cancelled`, so the
+  branch falls to the walked dialogs below. `ctx.ui.request` is absent on the TUI, which draws the overlay
+  itself.
 - **`rpc-fallback.ts`** — the walk navigates. Upstream asks one question after another with no way back;
   here every question after the first carries a `← Previous question` row, every question of a set carries
   `≡ All questions` (one dialog listing the whole set, answered rows `✓` with their answer and unanswered

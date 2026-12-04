@@ -301,21 +301,18 @@ bench measured 37-98 ms wall including process start.
   To run it, `PI_CODING_AGENT_DIR` must hold the provider's `models.json` as well as `auth.json`: this
   machine's `deepseek` provider is a LAN gateway (`models.json` names its `baseUrl`), and without it pi
   falls back to the public endpoint and the key is rejected with 401.
-- The questionnaire's answer round trip, through the client: `tools/harness/smoke_questionnaire.py` answers a
-  cell's single-select and multi-select questions with keystrokes and reads the cell's own printed result,
-  off the screen replayed through `tools/harness/vt100.py` rather than scraped from the stream (23/23).
-  A question does not move the transcript: a forty-row answer is on screen, the card appears, and the row
-  the answer held keeps its row — measured 10 → 10, where the pre-float client in `result-rpi` moved it
-  10 → 2. Both dialogs show the host's whole question, `Ctrl+]` folds each of them to one row so what it
-  covered is readable, Enter answers nothing while folded, the same chord brings the dialog back in both
-  encodings a terminal sends (`0x1D` and `CSI 93;5u`), and Esc returns `cancelled: True`.
-  The walk navigates: the menu row opens a dialog of the whole set (unanswered questions `○`, answered
-  `✓` with the answer they hold), a row of it asks a question the walk has not reached, the question it
-  skipped is asked after the ones after it and the answers come back in question order, the second
-  question's card carries the `← Previous question` row, `Alt+←` takes it, and the re-asked question shows
-  `Previous answer: Postgres` before the revision replaces it. It also fails on the client before the fix,
-  which drew the host's `title` in a modal border and clipped the multi-select question's options and
-  instruction away (`.scratch/tui-maki/results/questionnaire-round-trip.md`).
+- The questionnaire, in pi's own window, through the client: `tools/harness/smoke_questionnaire.py` drives a
+  cell's questions by keystrokes and reads the cell's own printed result, off the screen replayed through
+  `tools/harness/vt100.py` rather than scraped from the stream (23/23). The set arrives in one
+  `custom_request` (kind `questionnaire`) — the generic channel added to pi's rpc mode — and the client draws
+  the tab per question, the options, `n` notes, the Submit review and `Ctrl+]` collapse. A question does not
+  move the transcript: a forty-row answer is on screen, the window appears, and the row the answer held keeps
+  its row — measured 10 → 10, where the pre-float client in `result-rpi` moved it 10 → 2. `←`/`→` walk the
+  questions, an answered tab is marked, Space toggles a multi-select row, the review shows every answer, and a
+  revision made after walking back is the one the cell returns. Esc declines with the answers already given.
+  The walked dialogs remain for every other rpc client (the `select`/`input` path, with its
+  `← Previous question` / `≡ All questions` rows and `Alt+←`), and it is the path a client takes when it
+  cancels the kind.
 - One copy of the host modules inside the executable: the plugin stage above. Measured on the module graph,
   `@earendil-works/*` modules from the extensions store went from **584** (all pi 1.5.0) to **0**, the graph
   from 5,497 to 3,433 modules, and the `--plugins` executable from 286 MB to 275 MB

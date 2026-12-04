@@ -1404,6 +1404,12 @@ impl<'t> EventLoop<'t> {
         prompt: &str,
         outcome: Result<crate::driver::state::HostSession, String>,
     ) {
+        // The row the fork put up comes down on the branch's arrival and, just as much, on its failure:
+        // `take_host_tab` resets the tab's chrome anyway, so the two failure returns are what need this.
+        self.sessions[idx]
+            .app
+            .status_bar
+            .set_status(FORKING_STATUS_KEY, None);
         let host = match outcome {
             Ok(host) => host,
             Err(error) => {
@@ -1431,6 +1437,13 @@ impl<'t> EventLoop<'t> {
             self.sessions[idx].app.flash(NO_HOST_MSG.into());
             return;
         };
+        // The wait is its own fact. The picker closes on the pick and pi's fork takes as long as a session
+        // replacement — get_fork_messages, fork, then the two refetches — so the row says what is happening
+        // until the branch arrives, and `adopt_forked_session` clears it whether the branch did or not.
+        self.sessions[idx]
+            .app
+            .status_bar
+            .set_status(FORKING_STATUS_KEY, Some(FORKING_MSG));
         let adopt = self.adopt_tx.clone();
         let parent = self.sessions[idx].app.state.session.title.clone();
         tokio::spawn(async move {
@@ -1617,7 +1630,22 @@ impl<'t> EventLoop<'t> {
                     },
                 );
             }
+            // A `custom_request`'s answer takes the same `UiAnswer` path as a text dialog's: the JSON is the
+            // `value` pi hands the extension, and a cancel is the cancel every other dialog sends.
+            Action::AnswerQuestionnaire { id, value } => {
+                self.send_command(
+                    idx,
+                    Command::ExtensionUi {
+                        id,
+                        answer: UiAnswer::text(value),
+                    },
+                );
+            }
             Action::ForkOnHost { from_end, prompt } => self.fork_on_host(idx, from_end, prompt),
+                entry_id,
+                summarize,
+                instructions,
+                editor_text,
             // `/resume`'s pick: the tab takes that session, and the host follows it to the pi file the
             // session records. Loading reads the whole file, so it happens off this thread.
             Action::SwitchSession(id) => self.open_session(id),

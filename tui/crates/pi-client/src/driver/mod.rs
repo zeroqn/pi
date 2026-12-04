@@ -826,6 +826,7 @@ fn event_name(event: &AgentEvent) -> &'static str {
         AgentEvent::EditorText { .. } => "editor_text",
         AgentEvent::Notice { .. } => "notice",
         AgentEvent::StreamClosed => "stream_closed",
+        AgentEvent::CustomRequest { .. } => "custom_request",
     }
 }
 

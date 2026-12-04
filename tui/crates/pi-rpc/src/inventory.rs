@@ -79,6 +79,7 @@ pub const ASSISTANT_EVENT_KEYS: &[(&str, &[&str])] = &[
 /// The `method` values an `extension_ui_request` may carry: the whole of what RPC mode serves out of
 /// `ExtensionUIContext`'s 27 members (`modes/rpc/rpc-mode.ts`).
 pub const UI_METHODS: &[&str] = &[
+    "custom_request",
     "select",
     "confirm",
     "input",
@@ -91,7 +92,7 @@ pub const UI_METHODS: &[&str] = &[
 ];
 
 /// The methods the client must answer with `extension_ui_response`; the rest are fire-and-forget.
-pub const UI_ANSWERS: &[&str] = &["select", "confirm", "input", "editor"];
+pub const UI_ANSWERS: &[&str] = &["select", "confirm", "input", "editor", "custom_request"];
 
 pub fn event_fields(event_type: &str) -> Option<&'static [&'static str]> {
     EVENT_KEYS.iter().find(|(name, _)| *name == event_type).map(|(_, keys)| *keys)

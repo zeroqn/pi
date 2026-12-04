@@ -5,6 +5,8 @@ use pi_providers::{TokenUsage, add_cost};
 use pi_storage::sessions::StoredTokenUsage;
 
 use super::{App, ERROR_BUBBLE_MAX_CHARS, MAIN_CHAT, MISSING_TOOL_COMPLETION};
+use crate::components::Action;
+use crate::components::questionnaire_prompt::{QUESTIONNAIRE_KIND, Questions};
 use crate::app::tasks::TaskOutcome;
 use crate::chat::{ChatEventResult, DONE_TEXT, ERROR_TEXT};
 use crate::components::choice_prompt::Ask;
@@ -139,6 +141,17 @@ impl App {
             // `select` and `confirm` are pi's own dialogs, not a permission ask: the host blocked an
             // extension's `await` on a list of options or a yes/no, and the answer is that option or that
             // yes. They queue together, one on the keyboard at a time.
+            // The generic channel: a surface a dialog primitive cannot express. This client knows one kind,
+            // the questionnaire, and draws pi's own window for it; anything else is cancelled, which tells the
+            // extension to fall back to its own dialogs rather than leave its `await` hanging.
+            AgentEvent::CustomRequest { id, kind, params } => match Questions::from_params(&params) {
+                Some(questions) if kind == QUESTIONNAIRE_KIND => {
+                    self.questionnaire_prompt.push(id, questions);
+                }
+                // A kind this client does not draw: the cancel goes back at once, so the extension falls
+                // back to its own dialogs instead of waiting on a window that never opens.
+                _ => self.deferred.push(Action::AnswerQuestionnaire { id, value: None }),
+            },
             AgentEvent::SelectOptions { id, title, options } => {
                 self.open_prompt(|app| {
                     app.choice_prompt.push(Ask::Select { id, title, options });
