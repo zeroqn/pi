@@ -21,5 +21,6 @@ rlm	builtin/rlm/index.ts
 rsi	builtin/rsi/index.ts
 skill-bridge	builtin/skill-bridge/index.ts
 tool-bridge	builtin/tool-bridge/index.ts
+tree-nav	builtin/tree-nav/index.ts
 web-access	builtin/web-access/host.ts
 zvec-grep	builtin/zvec-grep/index.ts

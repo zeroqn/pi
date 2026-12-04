@@ -203,7 +203,7 @@ nix develop && aot-host --plugins            # nix/aot-host.sh --plugins
 ```
 
 This repository splits its extensions by how they load, and the directories say which. `builtin/` holds the
-fifteen the host compiles in; `packages/` holds what pi loads from disk, which is `magic-context` today (plus
+sixteen the host compiles in; `packages/` holds what pi loads from disk, which is `magic-context` today (plus
 `onnxruntime-node`, a helper rather than an extension). `package.json`'s `pi.extensions` names `packages/`
 alone, so pi's own discovery already loads exactly the disk half — no `-ne`/`-e` allowlist, and no flags
 shipped beside the host.
@@ -247,7 +247,7 @@ builds a host without them, as before). Two things make that shippable:
   still resolve), and the stage's `tsconfig.json` is pi's `paths` table rewritten relative to it, with
   `@earendil-works/pi-coding-agent` pointed at `../dist/index.js` because pi reaches its own package by name
   and Bun resolves that self-reference to `dist/index.js`.
-- **The tarball holds the executable and its assets, nothing more.** The fifteen are inside it; the disk half
+- **The tarball holds the executable and its assets, nothing more.** The sixteen are inside it; the disk half
   is whatever the machine installs from this repository (`pi install .` gives `magic-context` and its
   dependencies), which pi's discovery then loads. A released host therefore needs no argv of its own, and
   nothing on the build machine's paths.

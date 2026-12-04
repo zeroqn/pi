@@ -61,6 +61,15 @@ use crate::terminal::{self, BlockedKind, ProgramState, ProgramStatusReporter};
 const DRAIN_BUDGET: usize = 256;
 const AGENT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 const FORKED_MSG: &str = "Forked, {key} to switch back";
+/// The status-bar key the fork's wait sits under: the footer's third row, the one extension statuses use,
+/// so the wait costs no new chrome and the same name that set it takes it down again.
+const FORKING_STATUS_KEY: &str = "pi-client:forking";
+/// The status-bar key the tree navigation's wait sits under.
+const REWINDING_STATUS_KEY: &str = "pi-client:tree";
+const REWINDING_MSG: &str = "rewinding…";
+/// pi's own words when the leaf lands, which is what its `/tree` says.
+const NAVIGATED_MSG: &str = "Navigated to selected point";
+const FORKING_MSG: &str = "forking…";
 const CWD_GONE_FLASH: &str = "current directory no longer exists. /cd to move elsewhere";
 /// A `/reload` cannot ask the terminal: its input reader owns the tty.
 const RESTART_FOR_BACKGROUND: &str =
@@ -368,6 +377,17 @@ enum Adopted {
         prompt: String,
         outcome: Result<crate::driver::state::HostSession, String>,
     },
+    /// `get_tree` for a tab's picker.
+    Tree {
+        tab: usize,
+        outcome: Result<serde_json::Value, String>,
+    },
+    /// A tree navigation the picker asked pi for: the tab and the entry it moved to. The session file is
+    /// the same one, and the branch is read by the pump's refetch, so nothing here is a replacement.
+    Navigated {
+        tab: usize,
+        outcome: Result<(), String>,
+    },
 }
 
 struct SessionRuntime {
@@ -382,6 +402,19 @@ struct SessionRuntime {
     /// than every frame. Writing it every frame would overwrite a switch's target with the file the host
     /// was still on while the command was in flight.
     host_file_seen: Option<std::path::PathBuf>,
+    /// pi's `editorText` for a tree navigation that is in flight: a user row's own text, held until the
+    /// move lands, because pi fills its editor only after it.
+    tree_editor_text: Option<String>,
+    /// A navigation is waiting on the host's answer.
+    tree_move_in_flight: bool,
+    /// A notice the host spoke while that navigation was in flight. It is the tree-nav extension's only
+    /// way to say the move did not happen: a command's prompt response answers `handled` whether its
+    /// handler moved the leaf or refused to, so the flash cannot be read off that response.
+    tree_move_notice: Option<String>,
+    /// The host answered the navigation. What the answer is worth is not known yet: the notice that
+    /// speaks a refusal is a frame of its own, so the flash is decided at the next checkpoint, once the
+    /// host's frames for that move have all been applied.
+    tree_move_landed: bool,
     /// The host's transcript revision this tab has already mirrored. The host's projection is the
     /// conversation and the tab's session is its mirror, so this is the one thing that says whether the
     /// mirror is behind.
@@ -481,6 +514,10 @@ impl SpawnCtx {
             // Nothing has been mirrored into this tab yet, and the host's own counter starts at zero, so a
             // new runtime takes the host's transcript on its first frame.
             transcript_seen: 0,
+            tree_editor_text: None,
+            tree_move_in_flight: false,
+            tree_move_notice: None,
+            tree_move_landed: false,
             title_pushed: false,
             shell_tx,
             shell_rx,
@@ -834,6 +871,8 @@ impl<'t> EventLoop<'t> {
                 prompt,
                 outcome,
             }) => self.adopt_forked_session(tab, &parent, &prompt, outcome),
+            Wake::Adopt(Adopted::Tree { tab, outcome }) => self.adopt_tree(tab, outcome),
+            Wake::Adopt(Adopted::Navigated { tab, outcome }) => self.adopt_tree_navigation(tab, outcome),
             Wake::Connect(answer) => self.adopt_connection(answer),
         }
         Ok(())
@@ -895,14 +934,42 @@ impl<'t> EventLoop<'t> {
         }
     }
 
+    /// Decide what a landed tree navigation is worth, now that every frame the host wrote for it has been
+    /// applied. A refusal is spoken, not answered: pi's command surface returns `handled` either way, so a
+    /// notice that arrived during the move is the outcome, and its text takes the flash's place.
+    fn settle_tree_move(&mut self) -> Dirty {
+        let mut dirty = Dirty::NO;
+        for rt in &mut self.sessions {
+            if !rt.tree_move_landed {
+                continue;
+            }
+            rt.tree_move_landed = false;
+            rt.tree_move_in_flight = false;
+            match rt.tree_move_notice.take() {
+                Some(refusal) => {
+                    rt.tree_editor_text = None;
+                    rt.app.flash(refusal);
+                }
+                None => {
+                    if let Some(text) = rt.tree_editor_text.take() {
+                        rt.app.fill_composer(&text);
+                    }
+                    rt.app.flash(NAVIGATED_MSG.into());
+                }
+            }
+            dirty = Dirty::YES;
+        }
+        dirty
+    }
+
     /// The one save trigger. A checkpoint writes only on a real change, so
     /// every tool result reaches disk within a frame while an idle session
     /// writes nothing. It is also where a tab takes the host's conversation:
     /// one sync for a connect, a switch, and every row a run produces, rather
     /// than an adoption per path.
     fn checkpoint_all(&mut self) -> Dirty {
+        let mut dirty = self.settle_tree_move();
         self.sync_session_titles();
-        let mut dirty = Dirty::NO;
         for rt in &mut self.sessions {
             // The host names its session file, and pi reassigns it on `new_session` and
             // `switch_session`, so the tab records the pointer when it *moves*. Writing it every frame
@@ -1014,6 +1081,11 @@ impl<'t> EventLoop<'t> {
             run_id: rt.app.run_id,
             ..*envelope
         });
+        if let AgentEvent::Notice { text } = &envelope.event
+            && rt.tree_move_in_flight
+        {
+            rt.tree_move_notice = Some(text.clone());
+        }
         let current = is_current_top_level(rt.app.run_id, &envelope);
         match &envelope.event {
             AgentEvent::QueueDrained => {
@@ -1463,6 +1535,96 @@ impl<'t> EventLoop<'t> {
         });
     }
 
+    /// `/tree`'s read: `get_tree` for the tab that asked. One request on demand, off this thread: the
+    /// payload is the largest getter on the wire (ticket 06 measured 6.8 MB on a real session).
+    fn read_tree(&mut self, idx: usize) {
+        let Some(commands) = self.sessions[idx].commands.clone() else {
+            self.sessions[idx].app.flash(NO_HOST_MSG.into());
+            return;
+        };
+        let adopt = self.adopt_tx.clone();
+        tokio::spawn(async move {
+            let outcome = crate::driver::read_tree(&commands, crate::driver::HANDSHAKE_TIMEOUT).await;
+            let _ = adopt.send(Adopted::Tree { tab: idx, outcome });
+        });
+    }
+
+    /// The tree arrived: the picker opens on it in pi's configured filter mode.
+    fn adopt_tree(&mut self, idx: usize, outcome: Result<serde_json::Value, String>) {
+        match outcome {
+            Ok(tree) => {
+                let actions = self.sessions[idx].app.adopt_tree(&tree);
+                self.dispatch(idx, actions);
+            }
+            Err(error) => self.sessions[idx].app.flash(error),
+        }
+    }
+
+    /// The picker's pick, asked of pi.
+    ///
+    /// pi's own order for the gesture: the tab's queued messages go back to the composer, the run in
+    /// flight is stopped, and only then does the leaf move — `driver::navigate_tree` sends the abort as a
+    /// request, so the navigation cannot race a turn that is still finishing.
+    fn navigate_tree(
+        &mut self,
+        idx: usize,
+        entry_id: String,
+        summarize: bool,
+        instructions: Option<String>,
+        editor_text: Option<String>,
+    ) {
+        let Some(commands) = self.sessions[idx].commands.clone() else {
+            self.sessions[idx].app.flash(NO_HOST_MSG.into());
+            return;
+        };
+        let working = self.sessions[idx].app.is_working();
+        if working {
+            let actions = self.sessions[idx].app.restore_queue_to_editor();
+            self.dispatch(idx, actions);
+        }
+        self.sessions[idx]
+            .app
+            .status_bar
+            .set_status(REWINDING_STATUS_KEY, Some(REWINDING_MSG));
+        // pi fills its editor with a user row's text after the move, and only when the editor is empty.
+        self.sessions[idx].tree_editor_text = editor_text;
+        self.sessions[idx].tree_move_in_flight = true;
+        self.sessions[idx].tree_move_notice = None;
+        self.sessions[idx].tree_move_landed = false;
+
+        let adopt = self.adopt_tx.clone();
+        tokio::spawn(async move {
+            let outcome = crate::driver::navigate_tree(
+                &commands,
+                &entry_id,
+                summarize,
+                instructions,
+                working,
+                crate::driver::HANDSHAKE_TIMEOUT,
+            )
+            .await;
+            let _ = adopt.send(Adopted::Navigated { tab: idx, outcome });
+        });
+    }
+
+    /// The leaf moved. The tab is not replaced: the pump's refetch has already put the new branch in the
+    /// session every frame reads, so the mirror takes it on the next checkpoint.
+    fn adopt_tree_navigation(&mut self, idx: usize, outcome: Result<(), String>) {
+        self.sessions[idx]
+            .app
+            .status_bar
+            .set_status(REWINDING_STATUS_KEY, None);
+        match outcome {
+            // The move's own notice is a frame the host writes before the answer, so it may still be in
+            // flight; the checkpoint decides the flash (see [`Self::settle_tree_move`]).
+            Ok(()) => self.sessions[idx].tree_move_landed = true,
+            Err(error) => {
+                self.sessions[idx].tree_move_in_flight = false;
+                self.sessions[idx].app.flash(error);
+            }
+        }
+    }
+
     /// The picked session arrived. The tab takes it through [`App::apply_loaded_session`] — the same path
     /// a fork or a stored session takes — so the transcript is drawn by the code that already knows how,
     /// and then the host is told which pi session the tab mirrors.
@@ -1642,10 +1804,13 @@ impl<'t> EventLoop<'t> {
                 );
             }
             Action::ForkOnHost { from_end, prompt } => self.fork_on_host(idx, from_end, prompt),
+            Action::ReadTree => self.read_tree(idx),
+            Action::NavigateTree {
                 entry_id,
                 summarize,
                 instructions,
                 editor_text,
+            } => self.navigate_tree(idx, entry_id, summarize, instructions, editor_text),
             // `/resume`'s pick: the tab takes that session, and the host follows it to the pi file the
             // session records. Loading reads the whole file, so it happens off this thread.
             Action::SwitchSession(id) => self.open_session(id),

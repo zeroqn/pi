@@ -17,12 +17,13 @@ two are forks.
 | [`btw`](builtin/btw) | `btw(question)` in a cell: this session's side thread, ported from @narumitw/pi-btw. Nothing it says enters the main conversation. |
 | [`ask-user-question`](builtin/ask-user-question) | `ask_user_question()` in a cell: the questionnaire, ported from rpiv-ask-user-question. Root sessions only. |
 | [`tool-bridge`](builtin/tool-bridge) | Another extension's published pi tools, callable from inside a cell as `await tool(...)`. |
+| [`tree-nav`](builtin/tree-nav) | pi's in-session tree navigation (`/tree`'s leaf move) as one command an RPC client can invoke, so a client that draws the tree is not blind to it. Not a code-mode contributor. |
 | [`readonly-mode`](builtin/readonly-mode) | Query-only mode: removes writer tools, gates bash, injects a prompt. |
 | [`mcp-lazy`](builtin/mcp-lazy) | Replaces pi's MCP extension: a server connects only when a cell names one of its tools. |
 | [`magic-context`](packages/magic-context) | Forked. Cross-session memory and context management for pi. **Prebuilt, and the one loaded from disk** — see below. |
 | [`pi-fff`](builtin/pi-fff) | Forked. [FFF](https://github.com/dmtrKovalenko/fff)'s indexed search, with the finder published for a cell's `grep`/`find`. **Prebuilt, compiled in** — see below. |
 
-Thirteen of them compose into one code-mode runtime. `code-mode` owns the kernel and the `python` tool, and
+Thirteen of them compose into one code-mode runtime, and `tree-nav` stands alone. `code-mode` owns the kernel and the `python` tool, and
 `host-bridge` is the composition root — the one client of code-mode's registry, and what asks each
 contributor for a session. `rlm`, `skill-bridge`, `tool-bridge`, `web-access`, `zvec-grep`, `advisor`, `btw`,
 `ask-user-question` and `fff-search` register with it, a contract rather than an import, and each *contributes* the host
@@ -40,7 +41,7 @@ rather than a contributor, publishing the finder another package turns into a ce
 
 The two directories are the split between compiled and loaded, and nothing else:
 
-- **`builtin/`** holds the fifteen extensions the AOT host compiles into its executable. Their names are
+- **`builtin/`** holds the sixteen extensions the AOT host compiles into its executable. Their names are
   `builtin:<name>` inside that host, `-builtin:<name>` disables one, and they cost no module load at start.
   They are **not** in `pi.extensions`, so a stock `pi` does not see them at all: this repository's
   extensions are supported on the AOT host, which is what `tui/` builds.
@@ -83,7 +84,7 @@ from above, so those tests would run without the preload that keeps them off the
 `bunfig.toml` scopes a stray bare run to `packages/` and `builtin/`.
 
 Installation is for the disk-loaded part only. `pi install .` from this repository's root installs
-`magic-context`, the one extension `pi.extensions` names; the fifteen in `builtin/` are compiled into the
+`magic-context`, the one extension `pi.extensions` names; the sixteen in `builtin/` are compiled into the
 AOT host instead (`tui/nix/aot-plugins.txt`), so there is nothing for pi to install:
 
 ```bash

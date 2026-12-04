@@ -106,6 +106,7 @@ impl App {
             KeyboardOwner::TextPrompt => dialog,
             KeyboardOwner::Search
             | KeyboardOwner::FilePicker
+            | KeyboardOwner::TreePicker
             | KeyboardOwner::ForkPicker
             | KeyboardOwner::ThemePicker
             | KeyboardOwner::ModelPicker
@@ -325,6 +326,10 @@ impl App {
                 KeyboardOwner::FilePicker,
                 self.file_picker.view(frame, full),
             );
+        }
+        if self.tree_selector.is_open() {
+            self.tree_selector.view(frame, full);
+            record(KeyboardOwner::TreePicker, (full, None));
         }
         if self.fork_picker.is_open() {
             record(KeyboardOwner::ForkPicker, self.fork_picker.view(frame, full));

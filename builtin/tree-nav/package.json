@@ -1,0 +1,31 @@
+{
+	"name": "pi-tree-nav",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Pi's in-session tree navigation (what /tree does when it moves the leaf) as a command a client can invoke over RPC: one request, one answer, no pi patch.",
+	"keywords": [
+		"pi-package",
+		"pi",
+		"rpc",
+		"tree-navigation"
+	],
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"scripts": {
+		"test": "bun test",
+		"typecheck": "tsc --noEmit"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-coding-agent": "^1.5.0",
+		"@types/bun": "^1.4.2",
+		"@types/node": "^24.0.0",
+		"typescript": "^5.8.0"
+	}
+}

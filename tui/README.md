@@ -56,7 +56,7 @@ non-interactive callers go through a shell of their own — `nix develop --comma
 Plain `nix develop --command ./target/release/rpi …` runs the client as nix's own child process, where its
 terminal reader gets no usable input and it exits after its first frame.
 
-The shell's `pi` is the host `just pi-dev` built (`results/pi/pi`), which `--plugins` compiles the fifteen
+The shell's `pi` is the host `just pi-dev` built (`results/pi/pi`), which `--plugins` compiles the sixteen
 extensions in `nix/aot-plugins.txt` into. They exist in that executable alone: a `pi-prebuilt` from
 `nix/manifest.nix` carries none until a release is dispatched, because the plugin compile landed after the
 current pin was published. The client drives that host too — `PI_TUI_HOST` names it, never a `pi` that lacks

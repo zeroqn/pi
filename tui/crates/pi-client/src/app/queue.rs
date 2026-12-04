@@ -263,7 +263,7 @@ impl App {
     /// A message the host already holds (it was delivered as a queued `steer`) is withdrawn with
     /// `clear_queue`, or the same text would arrive twice: once from the host's queue, once from the
     /// composer. The client's own copies are the only ones with the images, so they go back too.
-    pub(super) fn restore_queue_to_editor(&mut self) -> Vec<Action> {
+    pub(crate) fn restore_queue_to_editor(&mut self) -> Vec<Action> {
         let waiting = self.queue.take_all();
         if waiting.is_empty() {
             self.flash(NO_QUEUE_MSG.into());

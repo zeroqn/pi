@@ -24,6 +24,7 @@ pub(crate) mod text_prompt;
 pub(crate) mod theme_picker;
 pub(crate) mod thinking;
 pub(crate) mod tool_display;
+pub(crate) mod tree;
 pub(crate) mod usage_modal;
 
 use std::sync::Arc;
@@ -322,7 +323,11 @@ pub enum Action {
         from_end: usize,
         prompt: String,
     },
+    /// Read pi's session tree for the picker: `get_tree`, once, when the picker opens.
+    ReadTree,
+    /// The tree picker's pick: pi's own in-session navigation, which moves the leaf and keeps the file.
     /// `summarize` and `instructions` are pi's branch-summary options for what is left behind.
+    NavigateTree {
         entry_id: String,
         summarize: bool,
         instructions: Option<String>,

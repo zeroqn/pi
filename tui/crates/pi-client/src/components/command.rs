@@ -71,6 +71,12 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         bang: false,
     },
     BuiltinCommand {
+        name: "/tree",
+        description: "Move to an earlier point of the conversation (Esc Esc)",
+        max_args: 0,
+        bang: false,
+    },
+    BuiltinCommand {
         name: "/resume",
         description: "Open a saved session (Ctrl-P)",
         max_args: 0,

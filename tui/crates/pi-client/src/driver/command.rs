@@ -26,6 +26,10 @@ use tokio::sync::oneshot;
 /// What the host's answer to a command is: its `data` object, or the `error` string it sent instead.
 pub(crate) type Answer = Result<Value, String>;
 
+/// The extension command a tree navigation is sent to (this repository's `builtin/tree-nav`). It is a
+/// command rather than an RPC operation, so the two packages spell one name and no wire is extended.
+pub(crate) const TREE_COMMAND: &str = "rpi-tree";
+
 /// How a prompt meets a run already in progress.
 ///
 /// pi refuses a bare `prompt` while it is streaming, so the client always states its intent: a message
@@ -88,13 +92,24 @@ pub(crate) enum Command {
     /// the text the fork branches from (pi's editor puts that back, and so does this client's composer).
     /// `cancelled: true` means a `session_before_fork` extension handler vetoed it and nothing changed.
     Fork { entry_id: String },
-    /// `get_tree`: pi's entry tree with a `leafId`, the ids `Fork` addresses.
+    /// `get_tree`: pi's entry tree with a `leafId`, the ids `Fork` and `NavigateTree` address.
     ///
-    /// Nothing sends it: the picker's rows are this client's messages, and a branch it does not draw is
-    /// a screen the carried renderer has no shape for. The variant is here because the session set is
-    /// one vocabulary and its wire shape is pinned by a test, not because something half-uses it.
-    #[allow(dead_code)]
+    /// The tree picker opens on this answer: it is the only payload carrying ids, nesting, labels and
+    /// label timestamps, so it is what a row can be drawn from and what the leaf can be moved to.
     GetTree,
+    /// The in-session tree navigation (`/tree`'s leaf move), sent as a `prompt` for this repository's
+    /// `tree-nav` extension.
+    ///
+    /// `navigate_tree` is absent from pi's RPC command list, but `--mode rpc` binds it to the extension
+    /// surface (`rpc-mode.ts:348`), and a command handler runs to completion **before** the prompt's
+    /// response is written (`agent-session.ts:2196`). So the answer's `disposition` is the signal that
+    /// the leaf has moved: `handled` means pi ran it, anything else means the text became a model
+    /// message instead, which the driver refuses.
+    NavigateTree {
+        entry_id: String,
+        summarize: bool,
+        instructions: Option<String>,
+    },
     /// Tokens, cost and context usage for the session.
     SessionStats,
     /// The answer to an `extension_ui_request`, which is the only command with no response of its own.
@@ -156,6 +171,8 @@ impl Command {
             Self::GetForkMessages => "get_fork_messages",
             Self::Fork { .. } => "fork",
             Self::GetTree => "get_tree",
+            // The wire's own name: a tree navigation travels as a prompt, and pi answers it as one.
+            Self::NavigateTree { .. } => "prompt",
             Self::SessionStats => "get_session_stats",
             Self::ExtensionUi { .. } => "extension_ui_response",
         }
@@ -215,6 +232,22 @@ impl Command {
             Self::GetForkMessages => json!({ "id": id, "type": "get_fork_messages" }),
             Self::Fork { entry_id } => json!({ "id": id, "type": "fork", "entryId": entry_id }),
             Self::GetTree => json!({ "id": id, "type": "get_tree" }),
+            Self::NavigateTree {
+                entry_id,
+                summarize,
+                instructions,
+            } => json!({
+                "id": id,
+                "type": "prompt",
+                "message": format!(
+                    "/{TREE_COMMAND} {}",
+                    json!({
+                        "to": entry_id,
+                        "summarize": summarize,
+                        "instructions": instructions,
+                    })
+                ),
+            }),
             Self::SessionStats => json!({ "id": id, "type": "get_session_stats" }),
             // The dialog id is the request's own, and the host's answer to it is the extension's promise
             // resolving rather than a `response` line.
@@ -379,6 +412,22 @@ mod tests {
             json!({ "id": "r5", "type": "fork", "entryId": "abc12345" })
         );
         assert_eq!(Command::GetTree.encode("r6"), json!({ "id": "r6", "type": "get_tree" }));
+        // The tree navigation is a prompt for the `tree-nav` extension, so its answer is a prompt response
+        // and `disposition` is the completion signal.
+        let navigation = Command::NavigateTree {
+            entry_id: "abc12345".into(),
+            summarize: true,
+            instructions: Some("keep the plan".into()),
+        };
+        assert_eq!(navigation.name(), "prompt");
+        assert_eq!(
+            navigation.encode("r7"),
+            json!({
+                "id": "r7",
+                "type": "prompt",
+                "message": "/rpi-tree {\"instructions\":\"keep the plan\",\"summarize\":true,\"to\":\"abc12345\"}",
+            })
+        );
         // Every one of them is answered with a `response` line, which is how a switch learns a
         // `session_before_switch` handler vetoed it.
         for command in [

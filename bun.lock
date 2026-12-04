@@ -157,6 +157,19 @@
         "typescript": "^5.8.0",
       },
     },
+    "builtin/tree-nav": {
+      "name": "pi-tree-nav",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.5.0",
+        "@types/bun": "^1.4.2",
+        "@types/node": "^24.0.0",
+        "typescript": "^5.8.0",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+      },
+    },
     "builtin/web-access": {
       "name": "pi-web-access",
       "version": "0.1.0",
@@ -659,6 +672,8 @@
     "pi-skill-bridge": ["pi-skill-bridge@workspace:builtin/skill-bridge"],
 
     "pi-tool-bridge": ["pi-tool-bridge@workspace:builtin/tool-bridge"],
+
+    "pi-tree-nav": ["pi-tree-nav@workspace:builtin/tree-nav"],
 
     "pi-web-access": ["pi-web-access@workspace:builtin/web-access"],
 

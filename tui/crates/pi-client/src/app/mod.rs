@@ -11,6 +11,7 @@ pub(crate) mod readonly;
 mod mouse;
 mod queue;
 mod session;
+mod tree;
 pub(crate) mod session_state;
 pub(crate) mod shell;
 pub(crate) mod tasks;
@@ -41,6 +42,7 @@ use crate::components::extension_widgets::ExtensionWidgets;
 use crate::components::choice_prompt::{ChoiceAction, ChoicePrompt};
 use crate::components::questionnaire_prompt::{QuestionnaireAction, QuestionnairePrompt};
 use crate::components::fork_picker::{ForkPicker, ForkPickerAction};
+use crate::components::tree::{TreeAction, TreeSelector};
 use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
 use crate::components::session_picker::{SessionPicker, SessionPickerAction, SessionSource};
@@ -135,6 +137,7 @@ enum KeyboardOwner {
     Search,
     FilePicker,
     Queue,
+    TreePicker,
     ForkPicker,
     ThemePicker,
     ModelPicker,
@@ -275,6 +278,8 @@ pub struct App {
     pub(super) model_picker: ModelPicker,
     pub(super) session_picker: SessionPicker,
     pub(super) fork_picker: ForkPicker,
+    /// pi's session tree, drawn for `/tree` and `Esc Esc`.
+    pub(super) tree_selector: TreeSelector,
     pub(super) alert_modal: AlertModal,
     pub(super) help_modal: HelpModal,
     pub(super) usage_modal: UsageModal,
@@ -364,6 +369,7 @@ impl App {
             model_picker: ModelPicker::new(available_models).sharing(picker_memory),
             session_picker: SessionPicker::new(),
             fork_picker: ForkPicker::new(),
+            tree_selector: TreeSelector::new(),
             alert_modal: AlertModal::new(),
             help_modal: HelpModal::new(),
             usage_modal: UsageModal::new(),
@@ -611,6 +617,9 @@ impl App {
                 }
             };
         }
+        if self.tree_selector.is_open() {
+            return None;
+        }
         try_picker!(self.fork_picker);
         try_picker!(self.model_picker);
         try_picker!(self.file_picker);
@@ -785,6 +794,38 @@ impl App {
                     Vec::new()
                 })
             }
+            KeyboardOwner::TreePicker => Some(match self.tree_selector.handle_key(key) {
+                TreeAction::Consumed => vec![],
+                TreeAction::AlreadyHere => {
+                    self.tree_selector.close();
+                    self.status_bar.flash(ALREADY_HERE_MSG.into());
+                    vec![]
+                }
+                // pi closes the selector before it moves; the row is redrawn from the new leaf when the
+                // host answers, so the panel has nothing left to say.
+                TreeAction::Navigate {
+                    entry_id,
+                    summarize,
+                    instructions,
+                    editor_text,
+                } => {
+                    self.tree_selector.close();
+                    vec![Action::NavigateTree {
+                        entry_id,
+                        summarize,
+                        instructions,
+                        editor_text,
+                    }]
+                }
+                TreeAction::Copy(text) => {
+                    self.copy(&text);
+                    vec![]
+                }
+                TreeAction::Close => {
+                    self.tree_selector.close();
+                    vec![]
+                }
+            }),
             KeyboardOwner::ForkPicker => Some(match self.fork_picker.handle_key(key) {
                 ForkPickerAction::Consumed => vec![],
                 ForkPickerAction::Fork(entry) => self.fork_to(entry),
@@ -1101,14 +1142,20 @@ impl App {
             } else if working {
                 self.handle_cancel()
             } else {
-                self.open_fork_picker()
+                // pi's own `doubleEscapeAction`, whose default is the tree: the second escape rewinds,
+                // and a user who set `fork` there gets the fork picker from both clients.
+                match tree::double_escape_action() {
+                    tree::DoubleEscape::Tree => self.open_tree_picker(),
+                    tree::DoubleEscape::Fork => self.open_fork_picker(),
+                    tree::DoubleEscape::None => vec![],
+                }
             };
         }
         self.last_esc = Some(Instant::now());
         let hint = if in_subagent || working {
             FLASH_CANCEL
         } else {
-            FLASH_FORK
+            tree::double_escape_hint(tree::double_escape_action())
         };
         self.status_bar.flash(hint.to_owned());
         vec![]
@@ -1275,6 +1322,7 @@ impl App {
             KeyboardOwner::Usage => &self.usage_modal,
             KeyboardOwner::Search => &self.search_modal,
             KeyboardOwner::FilePicker => &self.file_picker,
+            KeyboardOwner::TreePicker => &self.tree_selector,
             KeyboardOwner::ForkPicker => &self.fork_picker,
             KeyboardOwner::ThemePicker => &self.theme_picker,
             KeyboardOwner::ModelPicker => &self.model_picker,
@@ -1293,6 +1341,7 @@ impl App {
             KeyboardOwner::Usage => &mut self.usage_modal,
             KeyboardOwner::Search => &mut self.search_modal,
             KeyboardOwner::FilePicker => &mut self.file_picker,
+            KeyboardOwner::TreePicker => &mut self.tree_selector,
             KeyboardOwner::ForkPicker => &mut self.fork_picker,
             KeyboardOwner::ThemePicker => &mut self.theme_picker,
             KeyboardOwner::ModelPicker => &mut self.model_picker,
@@ -1471,6 +1520,7 @@ impl App {
                 self.refresh_search_matches();
             }
             KeyboardOwner::FilePicker => self.file_picker.handle_paste(text),
+            KeyboardOwner::TreePicker => {}
             KeyboardOwner::ForkPicker => self.fork_picker.handle_paste(text),
             KeyboardOwner::ThemePicker => self.theme_picker.handle_paste(text),
             KeyboardOwner::ModelPicker => self.model_picker.handle_paste(text),

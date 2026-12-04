@@ -32,6 +32,7 @@ impl App {
                 vec![]
             }
             "/fork" => self.open_fork_picker(),
+            "/tree" => self.open_tree_picker(),
             "/queue" => {
                 self.queue.set_focus();
                 vec![]

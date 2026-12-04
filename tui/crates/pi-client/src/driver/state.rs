@@ -310,6 +310,12 @@ pub(crate) fn commands_from_wire(data: &Value) -> Vec<pi_agent::command::CustomC
                 .iter()
                 .filter_map(|command| {
                     let name = command.get("name").and_then(Value::as_str)?;
+                    // The tree navigation is the client's own gesture, sent as a prompt for this
+                    // repository's `tree-nav` extension: listing it here would offer a command a user
+                    // cannot usefully type, so it is not a palette row.
+                    if name == crate::driver::command::TREE_COMMAND {
+                        return None;
+                    }
                     let source = command
                         .get("source")
                         .and_then(Value::as_str)

@@ -398,6 +398,15 @@ impl App {
         self.state.session_mut().update_title_if_default(Some(text));
     }
 
+    /// pi's rule for the text a tree navigation gives back: the composer takes a user row's own text, and
+    /// only when the composer is empty — anything the user typed meanwhile wins.
+    pub(crate) fn fill_composer(&mut self, text: &str) {
+        if !self.input_box.draft_text().trim().is_empty() {
+            return;
+        }
+        self.restore_input(text);
+    }
+
     /// Puts back a draft from disk, or the prompt a fork branched from.
     fn restore_input(&mut self, text: &str) {
         self.input_box.set_input(text);

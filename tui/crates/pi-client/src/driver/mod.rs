@@ -411,6 +411,86 @@ pub(crate) async fn fork_at(
     Ok(host)
 }
 
+/// The session's entry tree: ids, nesting, labels and the leaf the picker marks.
+///
+/// `get_tree` is the only payload that carries all four, so it is what a tree row is drawn from. It is
+/// read when the picker opens and not before: ticket 06 measured 6.8 MB on the largest real session.
+pub(crate) async fn read_tree(
+    commands: &UnboundedSender<Outgoing>,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let (request, reply) = Outgoing::ask(Command::GetTree);
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before get_tree".to_string())?;
+    answer(reply, deadline).await
+}
+
+/// Move pi's leaf to an entry.
+///
+/// This is pi's own in-session navigation — what its `/tree` does when it moves the leaf — reached
+/// through the `tree-nav` extension command rather than an RPC operation that does not exist. The
+/// command handler runs to completion before the prompt's response is written (`agent-session.ts:2196`),
+/// so `disposition: "handled"` is the signal that the move finished; a host that does not load the
+/// extension turns the text into a model message instead, and that turn is stopped here rather than
+/// left to spend.
+///
+/// `abort_first` is pi's own order for the gesture: a run in flight is stopped before the leaf moves, and
+/// the answer to `abort` arrives when the session is idle again, so the navigation cannot race it.
+///
+/// The refetch after the move is *told*, not asked: the pump applies `get_state` and `get_messages` to the
+/// session every tab reads, so the tab's next checkpoint mirrors the branch the new leaf holds. Nothing
+/// here builds a second copy of the session — that is how the fork path works, because a fork replaces the
+/// session object; a navigation keeps the file and only moves inside it.
+pub(crate) async fn navigate_tree(
+    commands: &UnboundedSender<Outgoing>,
+    entry_id: &str,
+    summarize: bool,
+    instructions: Option<String>,
+    abort_first: bool,
+    timeout: Duration,
+) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+
+    if abort_first {
+        let (request, reply) = Outgoing::ask(Command::Abort);
+        commands
+            .send(request)
+            .map_err(|_| "the driver stopped before the abort".to_string())?;
+        answer(reply, deadline).await?;
+    }
+
+    let (request, reply) = Outgoing::ask(Command::NavigateTree {
+        entry_id: entry_id.to_owned(),
+        summarize,
+        instructions,
+    });
+    commands
+        .send(request)
+        .map_err(|_| "the driver stopped before the tree navigation".to_string())?;
+    let signal = answer(reply, deadline).await?;
+    if signal.get("disposition").and_then(Value::as_str) != Some("handled") {
+        // The text became a prompt: this host has no `tree-nav` extension. Stop it, and say so, rather
+        // than let a stray `/rpi-tree {...}` message spend a turn and move nothing.
+        let (request, _reply) = Outgoing::ask(Command::Abort);
+        let _ = commands.send(request);
+        return Err(NO_TREE_COMMAND.to_string());
+    }
+
+    // The leaf moved. The session object did not change, so only its contents are stale: the pump reads
+    // them into the shared session, and every frame that mirrors it follows.
+    for command in [Command::GetState, Command::GetMessages] {
+        commands
+            .send(Outgoing::tell(command))
+            .map_err(|_| "the driver stopped before the refetch".to_string())?;
+    }
+    Ok(())
+}
+
+/// The message that names the one thing a tree navigation needs from the host.
+const NO_TREE_COMMAND: &str = "this host does not load the tree-nav extension, so /tree cannot move the session";
+
 /// The message a picker row that pi cannot place is refused with.
 const NO_SUCH_TURN: &str = "pi has no such turn to fork from any more";
 /// Matched by text alone would fork at the wrong turn, so an entry pi cannot line up is refused.

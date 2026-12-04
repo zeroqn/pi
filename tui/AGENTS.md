@@ -42,8 +42,11 @@ None. The gestures that used to decide turns themselves are pi's now, and none o
 - **`Esc Esc` and `/fork`** open the fork picker, whose rows name prompts. A pick sends pi's own `fork`
   (`driver::fork_at`), which branches the session before that prompt into a file of its own, and the tab
   adopts the branch while the original stays on disk for `/resume`.
-- **In-place rewind does not exist here.** pi's wire has no command that moves the leaf (`/tree` is a
-  built-in TUI command), and the client does not pretend: it cuts nothing, so nothing has to be put back.
+- **In-place rewind is pi's, through an extension command.** pi's RPC has no command that moves the leaf,
+  but `--mode rpc` binds `ctx.navigateTree` for extensions (`rpc-mode.ts:348`), so `builtin/tree-nav`
+  carries it and the client sends one `prompt`. `Esc Esc` and `/tree` open the selector (the gesture pi's
+  `doubleEscapeAction` names), a pick is that command, and the branch is read back with `get_state` and
+  `get_messages`. The client still cuts nothing: it asks, and the pump's refetch is what the mirror takes.
 
 ## Where to look before you edit
 
