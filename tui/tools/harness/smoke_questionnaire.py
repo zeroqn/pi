@@ -122,10 +122,13 @@ def main():
 			ok = row_before is not None and row_after is not None and 0 <= row_before - row_after <= 2
 			check(checks, f"the question does not move the transcript (row {row_before} -> {row_after})", ok, live)
 
-			# 3. The card shows the question and every option.
+			# 3. The card shows the question and every option, and the rows the host lists for the set's
+			#    navigation — the menu row, but no back row on the first question, since nothing is behind it.
 			text = live.text()
 			check(checks, "select dialog shows the question and its options",
 			      "Which storage engine?" in text and "Postgres — A real server." in text and CARD_ROW in text, live)
+			check(checks, "the first question lists the menu and no back row",
+			      "≡ All questions" in text and "← Previous question" not in text, live)
 
 			# 4. The card floats over the transcript's newest rows. Ctrl+] folds it to one row, and the
 			#    rows it covered are on screen again.
@@ -145,15 +148,27 @@ def main():
 			tty.send(b"\x1b[93;5u")
 			check(checks, "Ctrl+] brings the dialog back", wait_for(live, CARD_ROW, 20), live)
 
-			# 7. Answer it (Postgres is the second row, so the answer is not the default), and the cell's
-			#    next question is a multi-select one: pi's fallback asks it through `input`, with the option
-			#    table and the instruction line in the dialog's title.
+			# 6b. The menu is a dialog of its own: every question, answered ones marked with the answer
+			#     they hold and unanswered ones marked empty. The card's selection starts on its first row,
+			#     so three `↓` reach `≡ All questions` past the two options and the `Type something.` row.
+			tty.send(b"\x1b[B\x1b[B\x1b[B")
+			time.sleep(0.2)
+			tty.send(b"\r")
+			ok = wait_for(live, "○ [Features] Which features?", 30)
+			check(checks, "the menu lists every question and marks the ones without an answer",
+			      ok and "○ [Store] Which storage engine?" in live.text(), live)
+			check(checks, "and no question has an answer to show yet", "answered:" not in live.text(), live)
+
+			# 7. Picking a row asks that question, including one the walk has not reached: the second row
+			#    here, so the multi-select `input` comes up first and q1 is still without an answer.
 			tty.send(b"\x1b[B")
-			time.sleep(0.15)
+			time.sleep(0.2)
 			tty.send(b"\r")
 			ok = wait_for(live, INPUT_LINE, 60)
-			check(checks, "multi-select dialog shows its options and the instruction",
+			check(checks, "the menu asks the question it picked, skipping the one before it",
 			      ok and "Metrics — prometheus" in live.text(), live)
+			check(checks, "and the question the walk was on is still unanswered",
+			      "Which storage engine?" not in live.text() or CARD_ROW not in live.text(), live)
 
 			# 8. The same chord folds the `input` popup, which covers the middle of the screen: the question
 			#    leaves the screen, and folding it away is not answering it.
@@ -163,9 +178,22 @@ def main():
 			tty.send(b"\x1d")
 			check(checks, "Ctrl+] brings the input popup back", wait_for(live, INPUT_LINE, 20), live)
 
-			# 9. Answer with two indices, and the cell resumes with both answers.
+			# 8b. A multi-select `input` opens the same menu on `?` typed on its own, and Esc closes it.
+			tty.send(b"?\r")
+			ok = wait_for(live, "All questions", 30) and wait_for(live, "○ [Store]", 30)
+			check(checks, "the input opens the menu on `?`", ok, live)
+			tty.send(b"\x1b")
+			check(checks, "Esc closes the menu the input opened", wait_for(live, INPUT_LINE, 30), live)
+
+			# 9. Answer with two indices, and the walk finds the question it skipped still unanswered: it
+			#    asks it, and the revision goes with the answers already given.
 			tty.send(b"1,2\r")
-			check(checks, "the cell resumed with both answers",
+			ok = wait_for(live, CARD_ROW, 60) and wait_for(live, "Which storage engine?", 30)
+			check(checks, "the question the walk skipped is asked after the ones after it", ok, live)
+			tty.send(b"\x1b[B")
+			time.sleep(0.2)
+			tty.send(b"\r")
+			check(checks, "the cell resumed with every answer, in question order",
 			      wait_for(live, "CELLANSWER False ['Postgres', 'WAL, Backup']", 60), live)
 
 			# 10. Declining is data, not a hang: Esc on the question cancels the questionnaire and the cell
@@ -180,6 +208,30 @@ def main():
 			tty.send(b"\x1b")
 			check(checks, "Esc cancels the questionnaire and the cell returns",
 			      wait_for(live, "CELLANSWER True []", 60), live)
+
+			# 11. Two questions of the same kind, so the walk has somewhere to go back to: the card carries
+			#     `← Previous question` on the second one and not on the first.
+			tty.send(b"BACKCELL\r")
+			check(checks, "the second question of a set", wait_for(live, "(1/2)", 60), live)
+			check(checks, "and its card lists no back row", "← Previous question" not in live.text(), live)
+			tty.send(b"\x1b[B")
+			time.sleep(0.15)
+			tty.send(b"\r")
+			ok = wait_for(live, "(2/2)", 60) and wait_for(live, "← Previous question", 30)
+			check(checks, "the second question lists the back row", ok, live)
+
+			# 12. `Alt+←` takes it, and the re-asked question shows the answer it holds.
+			tty.send(b"\x1b[1;3D")
+			ok = wait_for(live, "Previous answer: Postgres", 30)
+			check(checks, "Alt+← goes back to the previous question, showing its answer", ok, live)
+
+			# 13. Answering it again replaces the answer, and the set finishes with the revision.
+			tty.send(b"\r")
+			if not wait_for(live, "(2/2)", 60):
+				check(checks, "the walk returns to the second question", False, live)
+			tty.send(b"\r")
+			check(checks, "the cell resumed with the revised answer",
+			      wait_for(live, "CELLANSWER False ['SQLite', 'Daily']", 60), live)
 		finally:
 			with contextlib.suppress(OSError):
 				os.close(tty.fd)

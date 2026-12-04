@@ -128,6 +128,13 @@ pub mod key {
     /// Folds a host dialog down to one row, so the transcript behind it can be read: the same chord
     /// `ask-user-question` advertises in pi's own TUI, where it hides its overlay the same way.
     pub const FOLD: Bind = ctrl_bind!("]");
+    /// Takes the row a host marked as a step backwards, when it offered one (see
+    /// [`crate::components::choice_prompt::BACK_ROW_PREFIX`]).
+    pub const BACK: Bind = Bind {
+        code: KeyCode::Left,
+        modifiers: KeyModifiers::ALT,
+        label: "Alt+←",
+    };
     /// The same chord as a legacy terminal sends it. `Ctrl+]` is `0x1D`, one byte, and crossterm names that
     /// byte `Ctrl+5`: no terminal that predates the Kitty protocol can tell the two apart, and a keyboard
     /// cannot either. Both fold — see [`fold_pressed`].

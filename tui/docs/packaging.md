@@ -303,15 +303,19 @@ bench measured 37-98 ms wall including process start.
   falls back to the public endpoint and the key is rejected with 401.
 - The questionnaire's answer round trip, through the client: `tools/harness/smoke_questionnaire.py` answers a
   cell's single-select and multi-select questions with keystrokes and reads the cell's own printed result,
-  off the screen replayed through `tools/harness/vt100.py` rather than scraped from the stream (11/11).
+  off the screen replayed through `tools/harness/vt100.py` rather than scraped from the stream (23/23).
   A question does not move the transcript: a forty-row answer is on screen, the card appears, and the row
   the answer held keeps its row — measured 10 → 10, where the pre-float client in `result-rpi` moved it
   10 → 2. Both dialogs show the host's whole question, `Ctrl+]` folds each of them to one row so what it
   covered is readable, Enter answers nothing while folded, the same chord brings the dialog back in both
-  encodings a terminal sends (`0x1D` and `CSI 93;5u`), the cell resumes with both answers, and Esc returns
-  `cancelled: True`. It also fails on the client before the fix, which drew the host's `title` in a modal
-  border and clipped the multi-select question's options and instruction away
-  (`.scratch/tui-maki/results/questionnaire-round-trip.md`).
+  encodings a terminal sends (`0x1D` and `CSI 93;5u`), and Esc returns `cancelled: True`.
+  The walk navigates: the menu row opens a dialog of the whole set (unanswered questions `○`, answered
+  `✓` with the answer they hold), a row of it asks a question the walk has not reached, the question it
+  skipped is asked after the ones after it and the answers come back in question order, the second
+  question's card carries the `← Previous question` row, `Alt+←` takes it, and the re-asked question shows
+  `Previous answer: Postgres` before the revision replaces it. It also fails on the client before the fix,
+  which drew the host's `title` in a modal border and clipped the multi-select question's options and
+  instruction away (`.scratch/tui-maki/results/questionnaire-round-trip.md`).
 - One copy of the host modules inside the executable: the plugin stage above. Measured on the module graph,
   `@earendil-works/*` modules from the extensions store went from **584** (all pi 1.5.0) to **0**, the graph
   from 5,497 to 3,433 modules, and the `--plugins` executable from 286 MB to 275 MB

@@ -40,7 +40,7 @@ The model's instructions for it are contributed with the host function (`ask-use
 | Environment | What happens |
 | --- | --- |
 | Interactive terminal | The tabbed overlay, in the editor pane's place, with the collapse key (`Ctrl+]`) hiding it so the transcript can be read |
-| RPC / ACP host (VS Code pendant, Zed, Paseo) | One native `select`/`input` dialog per question — no previews, no tabs, no notes; multi-select is typed (`1,3`) |
+| RPC / ACP host (VS Code pendant, Zed, Paseo) | One native `select`/`input` dialog per question — no previews, no tabs, no notes; multi-select is typed (`1,3`). It carries its own navigation instead: `← Previous question` / `≡ All questions` rows (a multi-select `input` reads `<` and `?`), `(2/3)` in each title, and `Previous answer: …` on a question being re-asked |
 | No UI (print mode), or a spawned child | The capability is **not composed into the session**: the model is never told it exists, and a cell that calls it anyway gets a `NameError` |
 
 The gate is `ctx.hasUI && (mode === "tui" || hasDialogUI(ctx.ui))`. It is deliberately the same decision
@@ -82,6 +82,11 @@ malformed value is a warning rather than a failure:
 | `Ctrl+]` | hide the box so you can read the transcript (press again to bring it back) |
 | `Esc` | cancel the questionnaire |
 
+In the dialogs an RPC client draws (`rpi`, the VS Code pendant, Zed), navigation is a row rather than a
+key, because the client sees one dialog at a time: `← Previous question`, `≡ All questions`, and `<` / `?`
+typed into a multi-select answer. `rpi` also takes the `← Previous question` row on `Alt+←`, keyed off the
+arrow the row leads with.
+
 The collapse hint has a footer row of its own, in the accent colour — measured, because as the last item
 of the hint row it was the first thing a narrow terminal clipped.
 
@@ -113,6 +118,13 @@ installed copy under `~/.pi/agent/npm/node_modules/…` was the cross-check whil
 - **`state/i18n-bridge.ts`** — `t(key, fallback)` is the identity. The `@juicesharp/rpiv-i18n` peer and
   the nine locale bundles are dropped: the SDK was never installed, so every call site already rendered
   its inline English.
+- **`rpc-fallback.ts`** — the walk navigates. Upstream asks one question after another with no way back;
+  here every question after the first carries a `← Previous question` row, every question of a set carries
+  `≡ All questions` (one dialog listing the whole set, answered rows `✓` with their answer and unanswered
+  ones `○`), a multi-select `input` reads `<` and `?` for the same two steps, each title says `(2/3)`, and
+  a re-asked question shows `Previous answer: …`. The walk keeps one answer per question in `records`, so
+  a revision overwrites the old answer and a skipped question is asked once the rest are done. Esc inside
+  the menu closes the menu; Esc on a question still cancels the questionnaire.
 - **Deleted** — `events.ts` (nothing consumes `rpiv:ask-user:*`), `reconcile.ts`, `locales/`, `docs/`.
 - **Tests** — the suites that need no pi/ctx mock are ported to `bun:test` with a 30-line
   `test/theme.ts`; the ones that drove a fake pi tool are dropped, and `ask-user-question.contract.test.ts`

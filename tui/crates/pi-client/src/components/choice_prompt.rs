@@ -26,11 +26,16 @@
 //! | `y`/`Y`, `n`/`N` | nothing | answer `true` / `false` |
 //! | `Esc`, `Ctrl-C` | cancel | cancel |
 //! | `Ctrl+]` | fold the card to one row, or unfold it | the same |
+//! | `Alt+←` | take the row that asks to go back, when the host lists one | nothing |
 //!
 //! A folded card leaves one row saying the question is hidden, and the transcript takes the rest: the
 //! host is still blocked, so the question must be readable behind it. `Ctrl+]` is the chord
 //! `ask-user-question` advertises in pi's own TUI, where it hides its overlay the same way, and while
 //! folded only that chord and the cancel keys reach the dialog — as pi's own hidden overlay takes `Esc`.
+//!
+//! `Alt+←` answers whichever row starts with [`BACK_ROW_PREFIX`]. The host marks the row itself — the port of
+//! `ask-user-question` labels its back step `← Previous question` — so the chord is a shortcut to something
+//! already listed, never a hidden gesture: a card without such a row ignores the key.
 //!
 //! One request is on the keyboard at a time; the rest wait counted on a queue line, as the text dialogs do.
 
@@ -60,12 +65,25 @@ const CONFIRM_TITLE: &str = "Confirm";
 const WAITING_ONE: &str = "1 more request waiting";
 const WAITING_MANY: &str = "more requests waiting";
 const SELECT_HINTS: &[(&str, &str)] = &[("Enter", "Select"), ("Esc", "Cancel"), (key::FOLD.label, "Hide")];
+/// The same card, with the row a host offers to step back with: the chord that takes it is advertised only
+/// when there is a row to take.
+const SELECT_HINTS_WITH_BACK: &[(&str, &str)] = &[
+    ("Enter", "Select"),
+    ("Esc", "Cancel"),
+    (key::BACK.label, "Back"),
+    (key::FOLD.label, "Hide"),
+];
 const CONFIRM_HINTS: &[(&str, &str)] = &[
     ("Enter / y", "Yes"),
     ("n", "No"),
     ("Esc", "Cancel"),
     (key::FOLD.label, "Hide"),
 ];
+
+/// How a host marks an option as a step rather than a choice: the arrow leads the label. The convention is
+/// `ask-user-question`'s (`rpc-fallback.ts`'s `BACK_ROW_ARROW`), and it is all this card reads of it — the
+/// row's words are the host's copy, and a card that never sees the arrow simply has no such step.
+pub(crate) const BACK_ROW_PREFIX: &str = "← ";
 
 /// One dialog the host is blocked on.
 #[derive(Debug, Clone)]
@@ -189,6 +207,9 @@ impl ChoicePrompt {
             self.folded = !self.folded;
             return ChoiceAction::Consumed;
         }
+        if key::BACK.matches(key) {
+            return self.answer_back();
+        }
         // Cancelling works folded or not: the extension's `await` must never be left with no way out.
         if key.code == KeyCode::Esc || (is_ctrl(&key) && key.code == KeyCode::Char('c')) {
             return self.answer(ChoiceAnswer::Cancelled);
@@ -262,6 +283,19 @@ impl ChoicePrompt {
             KeyCode::Char('n') | KeyCode::Char('N') => self.answer(ChoiceAnswer::Confirmed(false)),
             _ => ChoiceAction::Consumed,
         }
+    }
+
+    /// Answers the row the host marked as a step backwards, if it listed one. The row's own string goes back
+    /// verbatim, exactly as a picked row does: the host decides what the step means. Folded, nothing here
+    /// fires: a step the user cannot see is not one they took.
+    fn answer_back(&mut self) -> ChoiceAction {
+        let Some(ask) = self.queue.front().filter(|_| !self.folded) else {
+            return ChoiceAction::Consumed;
+        };
+        let Some(row) = back_row(ask) else {
+            return ChoiceAction::Consumed;
+        };
+        self.answer(ChoiceAnswer::Option(row.clone()))
     }
 
     /// Hands back the front dialog's answer and gives the panel to the next one.
@@ -342,11 +376,7 @@ impl ChoicePrompt {
             ]));
         }
         lines.push(Line::raw(""));
-        lines.push(hint_line(if matches!(ask, Ask::Select { .. }) {
-            SELECT_HINTS
-        } else {
-            CONFIRM_HINTS
-        }));
+        lines.push(hint_line(hints(ask)));
         lines.push(Line::raw(""));
         lines
     }
@@ -375,6 +405,32 @@ impl ChoicePrompt {
         let inner_width = width.saturating_sub(BORDER);
         let para = Paragraph::new(self.build_lines(inner_width)).wrap(FORM_WRAP);
         para.line_count(inner_width) as u16 + 2
+    }
+}
+
+/// The row of a `select` that asks to step back, when the host listed one.
+fn back_row(ask: &Ask) -> Option<&String> {
+    match ask {
+        Ask::Select { options, .. } => options.iter().find(|row| row_label(row).starts_with(BACK_ROW_PREFIX)),
+        Ask::Confirm { .. } => None,
+    }
+}
+
+/// The label a host's row carries. The port numbers its rows (`4. ← Previous question`), so the number and
+/// the separator before it are dropped; a row without one is its own label.
+fn row_label(row: &str) -> &str {
+    match row.split_once(". ") {
+        Some((number, rest)) if number.chars().all(|c| c.is_ascii_digit()) => rest,
+        _ => row,
+    }
+}
+
+/// The hints a dialog draws: the back chord joins them only when the host offered a row for it.
+fn hints(ask: &Ask) -> &'static [(&'static str, &'static str)] {
+    match ask {
+        Ask::Select { .. } if back_row(ask).is_some() => SELECT_HINTS_WITH_BACK,
+        Ask::Select { .. } => SELECT_HINTS,
+        Ask::Confirm { .. } => CONFIRM_HINTS,
     }
 }
 
@@ -828,5 +884,86 @@ mod tests {
         let alt = KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL | KeyModifiers::ALT);
         prompt.handle_key(alt);
         assert!(prompt.height(80) > 1, "a Ctrl+Alt chord is not the fold");
+    }
+
+    /// The port of `ask-user-question` lists its back step as a row with the arrow, and `Alt+←` takes it: the
+    /// row's own string goes back verbatim, so the host reads the step exactly as it reads a picked row.
+    #[test]
+    fn alt_left_takes_the_row_that_asks_to_go_back() {
+        let mut prompt = ChoicePrompt::new();
+        prompt.push(Ask::Select {
+            id: ID.into(),
+            title: "[Two] Second one? (2/2)".into(),
+            options: vec![
+                "1. Alpha — a".into(),
+                "2. Beta — b".into(),
+                "3. Type something.".into(),
+                "4. ← Previous question".into(),
+            ],
+        });
+        let back = KeyEvent::new(KeyCode::Left, KeyModifiers::ALT);
+        assert_eq!(
+            answered(prompt.handle_key(back)),
+            (ID.to_string(), ChoiceAnswer::Option("4. ← Previous question".into()))
+        );
+        assert!(!prompt.is_open());
+    }
+
+    /// Without such a row the chord is nothing: it must not answer, and it must not move the selection.
+    #[test]
+    fn alt_left_does_nothing_when_the_host_offered_no_back_row() {
+        let mut prompt = select_prompt();
+        let back = KeyEvent::new(KeyCode::Left, KeyModifiers::ALT);
+        assert_eq!(prompt.handle_key(back), ChoiceAction::Consumed);
+        assert!(prompt.is_open(), "nothing was answered");
+        assert_eq!(prompt.selected, 0, "and nothing moved");
+
+        let mut confirm = confirm_prompt();
+        assert_eq!(confirm.handle_key(back), ChoiceAction::Consumed);
+        assert!(confirm.is_open());
+    }
+
+    /// The chord is advertised only where it works, and the menu row the host lists is not mistaken for it.
+    #[test]
+    fn the_back_chord_is_advertised_only_for_a_card_that_lists_the_row() {
+        let plain = rendered(&select_prompt());
+        assert!(!plain.contains("Alt+←"), "{plain}");
+
+        let mut with_back = ChoicePrompt::new();
+        with_back.push(Ask::Select {
+            id: ID.into(),
+            title: "[Two] Second one?".into(),
+            options: vec!["1. Alpha — a".into(), "2. ≡ All questions".into(), "3. ← Previous question".into()],
+        });
+        let text = rendered(&with_back);
+        assert!(text.contains("Alt+←"), "the chord is advertised: {text}");
+        assert_eq!(modal_title(with_back.queue.front()), " Select ");
+
+        // The menu's own arrow is a different mark, so the chord leaves those rows to the arrows.
+        let mut menu_only = ChoicePrompt::new();
+        menu_only.push(Ask::Select {
+            id: ID.into(),
+            title: "[One] First one?".into(),
+            options: vec!["1. Alpha — a".into(), "2. ≡ All questions".into()],
+        });
+        assert_eq!(
+            menu_only.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT)),
+            ChoiceAction::Consumed
+        );
+        assert!(!rendered(&menu_only).contains("Alt+←"));
+
+        // Folded, the chord answers nothing, as every other row key does while folded.
+        let mut folded = ChoicePrompt::new();
+        folded.push(Ask::Select {
+            id: ID.into(),
+            title: "[Two] Second one?".into(),
+            options: vec!["1. Alpha — a".into(), "2. ← Previous question".into()],
+        });
+        folded.handle_key(fold());
+        assert_eq!(
+            folded.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT)),
+            ChoiceAction::Consumed
+        );
+        assert!(folded.is_open(), "the host is still waiting");
     }
 }

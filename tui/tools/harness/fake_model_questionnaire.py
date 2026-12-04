@@ -3,6 +3,8 @@
 
     ASKCELL  a `python` call whose cell asks a single-select and a multi-select question, then prints
              `CELLANSWER <cancelled> <answers>`.
+    BACKCELL a `python` call whose cell asks two single-select questions: the walk's back step and its menu
+             need two of the same kind, and the printed line shows the answers after a revision.
     CANCEL   a `python` call whose cell asks one question and prints the same line, for the run that
              answers it with Esc.
 
@@ -23,6 +25,16 @@ ASK = """r = await ask_user_question(questions=[
     {"label": "WAL", "description": "write-ahead log"},
     {"label": "Backup", "description": "nightly dumps"},
     {"label": "Metrics", "description": "prometheus"}]},
+])
+print("CELLANSWER", r["cancelled"], [a["answer"] for a in r["answers"]])"""
+
+BACK = """r = await ask_user_question(questions=[
+  {"question": "Which storage engine?", "header": "Store", "options": [
+    {"label": "SQLite", "description": "One file, no server."},
+    {"label": "Postgres", "description": "A real server."}]},
+  {"question": "Which report?", "header": "Report", "options": [
+    {"label": "Daily", "description": "one a day"},
+    {"label": "Weekly", "description": "one a week"}]},
 ])
 print("CELLANSWER", r["cancelled"], [a["answer"] for a in r["answers"]])"""
 
@@ -77,7 +89,15 @@ class Handler(BaseHTTPRequestHandler):
 				turn += 1
 				tool_text = json.dumps(message.get("content"))[:400]
 		out = [chunk({"role": "assistant", "content": ""})]
-		cell = ASK if "ASKCELL" in prompt else CANCEL if "CANCEL" in prompt else None
+		cell = (
+			ASK
+			if "ASKCELL" in prompt
+			else BACK
+			if "BACKCELL" in prompt
+			else CANCEL
+			if "CANCEL" in prompt
+			else None
+		)
 		if turn == 0 and cell is not None:
 			args = json.dumps({"code": cell})
 			out.append(chunk({"tool_calls": [{"index": 0, "id": "call_python", "type": "function",
