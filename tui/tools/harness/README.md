@@ -63,6 +63,18 @@ python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi
 python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi --watch poll
 ```
 
+`retry_probe.py` is not a measurement either: it proves a turn pi retried leaves one answer. Its model
+(`fake_model_retry.py`) ends the first answer without `finish_reason`, which pi reads as "Stream ended
+without finish_reason" and retries; the attempt that died keeps its place in pi's raw history and is
+omitted from the projection, so the client must show the answer once. Five checks, each read from an
+artefact rather than from the screen: the VT100 grid shows one answer, pi's own log holds both attempts
+and the `context_edit` that omits the first, the client's log holds one, and the archive holds the one
+it dropped. It fails on a client that mirrors the raw rows, so it is a gate and not a story:
+
+```sh
+./retry_probe.py --binary ../target/debug/rpi
+```
+
 ## Rules this harness exists to enforce
 
 1. **A check without a recorded run fails** (`.scratch/tui-maki/acceptance.md`). Append each run to
