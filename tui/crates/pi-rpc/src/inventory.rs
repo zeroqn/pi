@@ -56,6 +56,10 @@ pub const EVENT_KEYS: &[(&str, &[&str])] = &[
             "widgetPlacement",
             "text",
             "timeout",
+            // `custom_request`'s own two: the extension's kind and its payload, which this wire passes
+            // through without knowing what they mean.
+            "kind",
+            "params",
         ],
     ),
 ];

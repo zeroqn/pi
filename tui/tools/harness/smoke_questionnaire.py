@@ -212,10 +212,11 @@ def main():
 			check(checks, f"the window does not move the transcript (row {row_before} -> {row_after})", ok, live)
 
 			# 3. pi's window: one tab per question, the question under it, its options, and the Submit tab.
+			store = wait_row(live, UNANSWERED, "Store", timeout=20)
+			features = wait_row(live, UNANSWERED, "Features", timeout=20)
+			submit = wait_row(live, "Submit", timeout=20)
 			check(checks, "the window carries a tab per question and a Submit tab",
-			      wait_row(live, UNANSWERED, "Store", timeout=20)
-			      and wait_row(live, UNANSWERED, "Features", timeout=20)
-			      and wait_row(live, "✓", "Submit", timeout=20), live)
+			      store and features and submit, live)
 			check(checks, "the question and its options are drawn",
 			      wait_all(live, "Which storage engine?", "Postgres", "A real server.", TYPED_ROW), live)
 
@@ -244,6 +245,8 @@ def main():
 			tty.send(b"\r")
 			check(checks, "Enter on Next advances to the Submit tab", wait_for(live, "Ready to send?", 30), live)
 
+			check(checks, "Submit is ticked once every question has an answer",
+			      wait_row(live, "✓", "Submit", timeout=20), live)
 			# 7. The Submit tab reviews the set, and `n` writes the shared note.
 			check(checks, "the Submit tab reviews each answer",
 			      wait_all(live, "Postgres", "WAL", "Features"), live)

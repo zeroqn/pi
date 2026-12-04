@@ -365,16 +365,26 @@ impl QuestionnairePrompt {
         }
     }
 
-    /// After an answer: the next question without one, else the Submit tab.
+    /// After an answer: the next question without one, wrapping once, else the Submit tab. The question the
+    /// user just acted on counts as answered, so the search skips it — and a multi-select question whose
+    /// picks were cleared counts as unanswered, so the walk stays on it.
     fn advance(&mut self, questions: &Questions) {
         let tabs = questions.items.len();
-        self.tab = (self.tab + 1..tabs)
-            .find(|&question| matches!(self.answers.get(question), Some(Answer::None) | None))
+        self.tab = (self.tab..tabs)
+            .chain(0..self.tab)
+            .find(|&question| !self.answered(question))
             .unwrap_or(tabs);
     }
 
+    /// Whether this question has an answer. A multi-select question whose picks were all cleared is
+    /// unanswered again: an empty pick set is not a choice, and the tab, the review and the result all have
+    /// to agree about that.
     fn answered(&self, question: usize) -> bool {
-        !matches!(self.answers.get(question), Some(Answer::None) | None)
+        match self.answers.get(question) {
+            Some(Answer::Option(_)) | Some(Answer::Custom(_)) => true,
+            Some(Answer::Multi(picked)) => !picked.is_empty(),
+            _ => false,
+        }
     }
 
     /// The result the extension's `isQuestionnaireResult` accepts: one entry per answered question, in
@@ -399,6 +409,7 @@ impl QuestionnairePrompt {
                         entry.insert("kind".into(), Value::from("custom"));
                         entry.insert("answer".into(), Value::from(text.clone()));
                     }
+                    Answer::Multi(picked) if picked.is_empty() => return None,
                     Answer::Multi(picked) => {
                         let labels: Vec<String> = picked
                             .iter()
@@ -559,7 +570,10 @@ impl QuestionnairePrompt {
             spans.push(Span::styled(format!(" {label} "), style));
         }
         let submit_style = if self.on_submit_tab(questions) { theme.item_selected } else { theme.item };
-        spans.push(Span::styled("✓ ", theme.item_match));
+        // The mark is the set's state, not the tab's: `✓` once every question has an answer, and a blank of
+        // the same width while it does not, so the strip does not move when the last answer lands.
+        let ready = (0..questions.items.len()).all(|index| self.answered(index));
+        spans.push(Span::styled(if ready { "✓ " } else { "  " }, theme.item_match));
         spans.push(Span::styled(" Submit ", submit_style));
         spans.push(Span::styled("→", theme.tool_dim));
         Line::from(spans)
@@ -568,10 +582,14 @@ impl QuestionnairePrompt {
     fn question_lines(&self, questions: &Questions, theme: &Theme) -> Vec<Line<'static>> {
         let question = &questions.items[self.tab];
         let focused = self.focus(questions);
-        let mut lines = vec![
-            Line::from(Span::styled(format!("  {}", question.question), theme.heading)),
-            Line::default(),
-        ];
+        let mut lines = vec![Line::from(Span::styled(format!("  {}", question.question), theme.heading))];
+        if question.multi {
+            lines.push(Line::from(Span::styled(
+                "  Select one or more: Space toggles, Enter on Next moves on.",
+                theme.tool_dim,
+            )));
+        }
+        lines.push(Line::default());
         let picked = match self.answers.get(self.tab) {
             Some(Answer::Multi(picked)) => picked.clone(),
             _ => Vec::new(),
@@ -579,7 +597,11 @@ impl QuestionnairePrompt {
         for (index, option) in question.options.iter().enumerate() {
             let arrow = if focused == index { "▸ " } else { "  " };
             let style = if focused == index { theme.item_selected } else { theme.item };
-            let check = if question.multi && picked.contains(&index) { "[✓] " } else { "" };
+            let check = match (question.multi, picked.contains(&index)) {
+                (true, true) => "[✓] ",
+                (true, false) => "[ ] ",
+                (false, _) => "",
+            };
             lines.push(Line::from(Span::styled(
                 format!("  {arrow}{}. {check}{}", index + 1, option.label),
                 style,
@@ -627,11 +649,11 @@ impl QuestionnairePrompt {
             Line::default(),
         ];
         for (index, question) in questions.items.iter().enumerate() {
-            let answer = self.shown_answer(questions, index);
+            let answer = self.shown_answer(questions, index).filter(|answer| !answer.is_empty());
             let header = if question.header.is_empty() { "?" } else { question.header.as_str() };
             let body = match &answer {
-                Some(answer) if !answer.is_empty() => format!("{header}: {answer}"),
-                _ => format!("{header}: not answered"),
+                Some(answer) => format!("{header}: {answer}"),
+                None => format!("{header}: not answered"),
             };
             lines.push(Line::from(vec![
                 Span::styled(
@@ -915,5 +937,81 @@ mod tests {
         let (id, _) = answered(prompt.handle_key(key(KeyCode::Enter)));
         assert_eq!(id, "q2");
         assert!(!prompt.is_open());
+    }
+
+    /// The first view says a question takes more than one answer: every option row of a multi-select
+    /// question carries a box, empty until it is picked.
+    #[test]
+    fn a_multi_select_question_shows_its_boxes_before_anything_is_picked() {
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Right)); // the multi-select question
+        let theme = theme::current();
+        let (lines, _) = prompt.build_lines(&prompt.snapshot().unwrap().1, &theme);
+        let drawn: String = lines.iter().map(|line| format!("{line:?}")).collect();
+        assert!(drawn.contains("Select one or more"), "the question says it takes several");
+        assert_eq!(drawn.matches("[ ] ").count(), 3, "a box for each option, all of them empty");
+        assert!(drawn.contains("Next"), "and a row that commits the picks");
+        assert!(!prompt.answered(1), "a question with no picks is unanswered");
+    }
+
+    /// Clearing every pick leaves the question unanswered again: its tab, the review's mark, the strip's
+    /// `✓` and the result all have to say so.
+    #[test]
+    fn clearing_every_pick_unanswers_the_question_again() {
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Right)); // the multi-select question
+        prompt.handle_key(key(KeyCode::Char(' '))); // WAL
+        assert!(prompt.answered(1), "one pick is an answer");
+        prompt.handle_key(key(KeyCode::Char(' '))); // and off again
+        assert!(!prompt.answered(1), "clearing it is not");
+        let theme = theme::current();
+        let bar: String = prompt
+            .tab_bar(&prompt.snapshot().unwrap().1, &theme)
+            .spans
+            .iter()
+            .map(|span| span.content.to_string())
+            .collect();
+        assert!(!bar.contains('■'), "its tab is empty again: {bar}");
+
+        // `Next` with nothing picked commits nothing, so the walk comes back to it rather than on to Submit.
+        // It is four rows down: the three options, then `Type something.`, then `Next`.
+        for _ in 0..4 {
+            prompt.handle_key(key(KeyCode::Down));
+        }
+        prompt.handle_key(key(KeyCode::Enter));
+        assert_eq!(prompt.tab, 1, "the walk stays on the question the user left empty");
+
+        // And nothing travels for it: a window declined with no picks carries no answer at all.
+        let (_, value) = answered(prompt.handle_key(key(KeyCode::Esc)));
+        assert_eq!(value["answers"].as_array().expect("a list").len(), 0);
+    }
+
+    /// The Submit tab's `✓` is the set's state: it appears once every question has an answer, and the
+    /// review never puts a check beside `not answered`.
+    #[test]
+    fn the_submit_mark_and_the_review_marks_follow_what_is_answered() {
+        let theme = theme::current();
+        let prompt = opened();
+        let questions = prompt.snapshot().unwrap().1;
+        let bar: String = prompt
+            .tab_bar(&questions, &theme)
+            .spans
+            .iter()
+            .map(|span| span.content.to_string())
+            .collect();
+        assert!(!bar.contains('✓'), "Submit carries no check while nothing is answered: {bar}");
+        assert!(bar.contains("Submit"), "and the tab is there all the same");
+
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Enter)); // the single-select question
+        prompt.handle_key(key(KeyCode::Char(' '))); // the first row of the multi-select one
+        let questions = prompt.snapshot().unwrap().1;
+        let bar: String = prompt
+            .tab_bar(&questions, &theme)
+            .spans
+            .iter()
+            .map(|span| span.content.to_string())
+            .collect();
+        assert!(bar.contains('✓'), "every question has an answer, so Submit carries its check: {bar}");
     }
 }
