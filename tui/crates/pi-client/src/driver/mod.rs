@@ -541,6 +541,20 @@ fn update(session: &state::SharedSession, apply: impl Fn(&mut HostSession)) {
     });
 }
 
+/// [`update`] for an event whose answer the caller needs. `rcu` can retry its closure, and each retry
+/// starts from the current snapshot, so the first `true` is the answer whatever else it runs.
+fn observe_event(session: &state::SharedSession, value: &Value) -> bool {
+    let resync = std::sync::atomic::AtomicBool::new(false);
+    session.rcu(|current| {
+        let mut next = HostSession::clone(current);
+        if next.observe(value) {
+            resync.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        next
+    });
+    resync.into_inner()
+}
+
 /// Wait for one command's answer, bounded by `deadline`: a caller must never wait on a host that stopped
 /// talking.
 async fn answer(
@@ -700,7 +714,11 @@ impl Pump {
             _ => {
                 // The transcript the host says it has, kept current for the model picker, the title and the
                 // context gauge.
-                update(&self.session, |host| host.observe(&value));
+                if observe_event(&self.session, &value) {
+                    // A projection edit this mirror cannot follow: `get_messages` is the only authority
+                    // on it, and the tab takes the answer at idle, where `take_owed_repaint` waits.
+                    self.on_command(Outgoing::tell(Command::GetMessages));
+                }
                 let events = self.translator.translate(&value);
                 let settled = events.iter().any(|event| {
                     matches!(event, AgentEvent::Done { .. } | AgentEvent::QueueDrained | AgentEvent::Error { .. })
@@ -1094,6 +1112,64 @@ mod tests {
             })
             .collect();
         assert_eq!(text, "hello world", "the stream continued past both bad lines");
+    }
+
+    /// An edit the mirror cannot follow costs one `get_messages`: the projection is the host's, and the
+    /// event stream cannot reconstruct a replacement. The scripted host records what the pump sends, so
+    /// the check reads the command channel itself.
+    #[tokio::test]
+    async fn a_projection_edit_the_mirror_cannot_follow_asks_the_host_for_it() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let script = dir.path().join("host.sh");
+        let sent = dir.path().join("sent.txt");
+        std::fs::write(
+            &script,
+            concat!(
+                "#!/bin/sh\n",
+                "printf '%s\\n' ",
+                "'{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"an answer\"}],\"model\":\"m\",\"usage\":{},\"stopReason\":\"stop\"}}' ",
+                "'{\"type\":\"entry_appended\",\"entry\":{\"type\":\"context_edit\",\"id\":\"ce1\",\"parentId\":\"a2\",\"targetId\":\"a1\",\"replacement\":null}}'\n",
+                "printf '%s\\n' MARKER >> \"$1\"\n",
+                "while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$1\"; done\n"
+            ),
+        )
+        .expect("a script");
+        let config = HostConfig {
+            argv: vec![
+                "sh".to_string(),
+                script.to_string_lossy().to_string(),
+                sent.to_string_lossy().to_string(),
+            ],
+            ..HostConfig::default()
+        };
+        let (mut driver, _info) = Driver::connect_within(config, models(), TEST_HANDSHAKE, None)
+            .await
+            .expect("a driver");
+        let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::Error { .. })),
+            "{events:?}"
+        );
+        drop(driver);
+        let written = std::fs::read_to_string(&sent).unwrap_or_default();
+        let asked = written
+            .lines()
+            .filter(|line| line.contains("\"get_messages\""))
+            .count();
+        // The handshake asks once, and the edit costs one more: it is the last thing the pump sends.
+        assert_eq!(
+            asked, 2,
+            "the edit costs one ask for the projection: {written}"
+        );
+        assert!(
+            written
+                .lines()
+                .last()
+                .is_some_and(|line| line.contains("\"get_messages\"")),
+            "and that ask is the newest command: {written}"
+        );
     }
 
     #[tokio::test]

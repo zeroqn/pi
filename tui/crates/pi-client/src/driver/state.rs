@@ -173,12 +173,18 @@ impl HostSession {
     /// One event that changes what this structure holds. Rows pi sends that the client renders from the
     /// event itself (`message_update`, tool lifecycle) are not applied twice: the transcript here is what
     /// the host says it has, and a delta is not a message yet.
-    pub fn observe(&mut self, value: &Value) {
+    ///
+    /// Returns whether the projection changed in a way this mirror cannot follow. `get_messages` is the
+    /// only authority on the projection, so a caller that gets `true` has to ask for it again: an edit an
+    /// extension makes of an older message, or one whose shape is not the attempt pi omits, is not
+    /// something the event stream lets a mirror reconstruct.
+    pub fn observe(&mut self, value: &Value) -> bool {
         match value.get("type").and_then(Value::as_str) {
             Some("message_end") => {
                 if let Some(message) = value.get("message").and_then(super::translate::message_from_wire) {
                     self.push_message(message);
                 }
+                false
             }
             Some("entry_appended") => {
                 let entry = &value["entry"];
@@ -189,15 +195,18 @@ impl HostSession {
                         {
                             self.push_message(message);
                         }
+                        false
                     }
                     Some("session_info") => {
                         self.name = entry.get("name").and_then(Value::as_str).map(str::to_string);
+                        false
                     }
                     Some("thinking_level_change") => {
                         if let Some(level) = entry.get("thinkingLevel").and_then(Value::as_str) {
                             self.thinking =
                                 ThinkingConfig::parse(level, ThinkingConfig::Off).unwrap_or_default();
                         }
+                        false
                     }
                     Some("model_change") => {
                         let provider = entry.get("provider").and_then(Value::as_str);
@@ -207,6 +216,7 @@ impl HostSession {
                         {
                             self.model = Some(model.clone());
                         }
+                        false
                     }
                     // pi's durable statement of an omission: a `context_edit` whose replacement is null
                     // and which sits on the entry it edits, so what it removes is the newest row. The
@@ -215,27 +225,34 @@ impl HostSession {
                     Some("context_edit") => {
                         let null = entry.get("replacement").is_some_and(Value::is_null);
                         let on_the_tail = entry.get("targetId") == entry.get("parentId");
-                        if null && on_the_tail {
-                            self.omit_failed_attempt();
-                        }
+                        let applied = null && on_the_tail && self.omit_failed_attempt();
+                        !applied
                     }
                     // A compaction, branch summary, custom or label entry is not a transcript row.
-                    _ => {}
+                    _ => false,
                 }
             }
             Some("session_info_changed") => {
                 self.name = value.get("name").and_then(Value::as_str).map(str::to_string);
+                false
             }
             Some("thinking_level_changed") => {
                 if let Some(level) = value.get("level").and_then(Value::as_str) {
                     self.thinking = ThinkingConfig::parse(level, ThinkingConfig::Off).unwrap_or_default();
                 }
+                false
             }
-            Some("agent_start") => self.streaming = true,
-            Some("agent_settled") => self.streaming = false,
+            Some("agent_start") => {
+                self.streaming = true;
+                false
+            }
+            Some("agent_settled") => {
+                self.streaming = false;
+                false
+            }
             // A compaction, branch summary, custom or label entry is not a transcript row, and an
             // `agent_settled` says nothing the mirror holds.
-            _ => {}
+            _ => false,
         }
     }
 
@@ -250,13 +267,13 @@ impl HostSession {
     /// Without it the mirror keeps the attempt the host no longer holds, and a failure that landed after
     /// the whole answer had arrived renders that answer twice: once for the attempt, once for the retry.
     /// A resume hid it, because `get_messages` answers the projection.
-    fn omit_failed_attempt(&mut self) {
+    fn omit_failed_attempt(&mut self) -> bool {
         let Some(index) = self
             .messages
             .iter()
             .rposition(|message| message.role == Role::Assistant)
         else {
-            return;
+            return false;
         };
         let calls: Vec<String> = self.messages[index]
             .content
@@ -278,10 +295,11 @@ impl HostSession {
             })
         });
         if !tail_is_the_attempts {
-            return;
+            return false;
         }
         self.messages.truncate(index);
         self.transcript += 1;
+        true
     }
 
     /// One line for a startup notice: which session the host is on and which model. `None` until
@@ -798,5 +816,35 @@ mod tests {
         session.apply_messages(&json!({"messages": []}));
         session.observe(&json!({"type":"compaction_start","reason":"overflow"}));
         assert!(session.messages.is_empty());
+    }
+
+    /// The flag that makes a caller ask the host for the projection. An omission this mirror applies needs
+    /// no such answer; anything else pi edits does, because a mirror cannot reconstruct a replacement.
+    #[test]
+    fn only_an_unapplied_edit_asks_the_host_for_the_projection() {
+        let mut session = HostSession::default();
+        session.observe(&json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"text","text":"an answer"}],
+            "model":"m","usage":{},"stopReason":"stop","timestamp":1}}));
+
+        assert!(
+            !session.observe(&json!({"type":"agent_start"})),
+            "a delta of state asks nothing"
+        );
+        assert!(
+            !session.observe(&attempt_omitted()),
+            "the omission this mirror applies asks nothing"
+        );
+        assert!(session.messages.is_empty());
+
+        session.observe(&json!({"type":"message_end","message":{
+            "role":"assistant","content":[{"type":"text","text":"another answer"}],
+            "model":"m","usage":{},"stopReason":"stop","timestamp":2}}));
+        assert!(session.observe(&json!({"type":"entry_appended","entry":{"type":"context_edit",
+            "id":"ce2","parentId":"a2","targetId":"a1","replacement":null,"timestamp":3}})),
+            "an edit of an older message asks for the projection");
+        assert!(session.observe(&json!({"type":"entry_appended","entry":{"type":"context_edit",
+            "id":"ce3","parentId":"a3","targetId":"a3","replacement":{"content":"rewritten"},"timestamp":4}})),
+            "a replaced message asks for it too");
     }
 }

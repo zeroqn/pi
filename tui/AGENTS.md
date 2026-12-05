@@ -25,7 +25,8 @@ sources of truth.
 ## The conversation mirror
 
 `EventLoop::checkpoint_all` (`crates/pi-client/src/event_loop.rs`) compares `HostSession::transcript`
-(`crates/pi-client/src/driver/state.rs`, bumped by `apply_messages` and by every `message_end`) with
+(`crates/pi-client/src/driver/state.rs`, bumped by `apply_messages`, by every `message_end`, and by an
+omission that drops a row) with
 `SessionRuntime::transcript_seen`, and calls `App::mirror_host_transcript` (`crates/pi-client/src/app/session.rs`):
 append when the tab's copy is a prefix of the host's, replace when they diverge. The chat is repainted
 only when that changed something and the tab is idle — a streaming tab's rows are already drawn by the
@@ -38,6 +39,11 @@ replacement is null), so the mirror drops the last assistant row and every resul
 pi omits one more attempt — the response its overflow recovery runs from — and both omissions end with the
 same `context_edit`, whose `replacement` is null and whose `targetId` is its own `parentId`, which is what
 `HostSession` listens to: the recovery sends no other event when there is no conversation to compact.
+
+An edit this mirror cannot follow must not be guessed at. `HostSession::observe` reports it — an edit of an
+older message, one that replaces content, once whose newest answer has a foreign row behind it — and the
+pump answers by asking for `get_messages`, because the projection is the host's alone. The tab paints the
+answer at idle, which is the same debt as a transcript taken while busy.
 
 Keep both properties in any change here: **append** for the live case, so the log stays a log, and
 **replace** for everything else, so a stale copy cannot survive a frame. Both are covered by the test
