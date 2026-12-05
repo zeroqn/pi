@@ -63,17 +63,21 @@ python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi
 python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi --watch poll
 ```
 
-`retry_probe.py` is not a measurement either: it proves a turn pi retried leaves one answer. Its model
-(`fake_model_retry.py`) ends the first answer without `finish_reason`, which pi reads as "Stream ended
-without finish_reason" and retries; the attempt that died keeps its place in pi's raw history and is
-omitted from the projection, so the client must show the answer once. Five checks, each read from an
-artefact rather than from the screen: the VT100 grid shows one answer, pi's own log holds both attempts
-and the `context_edit` that omits the first, the client's log holds one, and the archive holds the one
-it dropped. It fails on a client that mirrors the raw rows, so it is a gate and not a story:
+`omission_probe.py` is not a measurement either: it proves an attempt pi omits leaves the client's
+transcript alone. pi drops an attempt from its projection with a `context_edit` whose replacement is
+null — a retryable stream failure does it, and so does the recovery a length stop triggers — while the
+attempt keeps its place in pi's raw history. Two fake models produce the two cases, and the checks read
+artefacts rather than the screen: the VT100 grid, pi's own session file, the client's session file.
 
 ```sh
-./retry_probe.py --binary ../target/debug/rpi
+# a stream that died after its whole answer: pi retries, so the answer is there once, and twice in pi's log
+./omission_probe.py --binary ../target/debug/rpi
+# a length stop with nothing to compact: pi omits the attempt and continues nowhere, so it is gone
+./omission_probe.py --binary ../target/debug/rpi \
+    --script fake_model_length.py --marker MARKER-LENGTH --expect 0 --attempts 1
 ```
+
+It fails on a client that mirrors pi's raw rows — which is what it was built to catch.
 
 ## Rules this harness exists to enforce
 
