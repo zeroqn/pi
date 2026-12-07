@@ -1418,6 +1418,9 @@ impl<'t> EventLoop<'t> {
             self.sessions[i].app.flash(ALREADY_OPEN_MSG.into());
             return;
         }
+        // The pick is the switch: the chrome comes down here, before the load, and the host's
+        // `session_start` for the new session sets it again.
+        self.focused_app().clear_extension_chrome();
         let storage = self.ctx.storage.clone();
         let adopt = self.adopt_tx.clone();
         tokio::spawn(async move {
@@ -1446,6 +1449,9 @@ impl<'t> EventLoop<'t> {
             self.focused_app().flash(NO_HOST_MSG.into());
             return;
         };
+        // The handshake switches the host before it answers, so the old session's chrome goes first —
+        // clearing after it lands would wipe the statuses the new session just published.
+        self.focused_app().clear_extension_chrome();
         let adopt = self.adopt_tx.clone();
         tokio::spawn(async move {
             let outcome =
@@ -1573,6 +1579,9 @@ impl<'t> EventLoop<'t> {
         // The wait is its own fact. The picker closes on the pick and pi's fork takes as long as a session
         // replacement — get_fork_messages, fork, then the two refetches — so the row says what is happening
         // until the branch arrives, and `adopt_forked_session` clears it whether the branch did or not.
+        // The branch is its own session, and its `session_start` republishes the extension chrome, so the
+        // old session's comes down with the row rather than after the branch lands.
+        self.sessions[idx].app.clear_extension_chrome();
         self.sessions[idx]
             .app
             .status_bar

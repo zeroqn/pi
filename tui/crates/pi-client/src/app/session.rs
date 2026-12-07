@@ -188,6 +188,16 @@ impl App {
         self.reset_ui_chrome_keeping(|chat| chat.is_live_plugin_task_of(session));
     }
 
+    /// Extension chrome comes down when the tab *asks* for another session, never when that session
+    /// lands. pi resets the same three on a switch, and the new session's `session_start` sets them
+    /// again — so a clear issued after the host answered wipes the statuses the new session had just
+    /// published (measured: a resumed tab's status row stayed empty, `mc:`/`zg:` never came back).
+    pub(crate) fn clear_extension_chrome(&mut self) {
+        self.status_bar.clear_statuses();
+        self.widgets = ExtensionWidgets::new();
+        self.extension_title = None;
+    }
+
     /// [`Self::reset_ui_chrome`] that keeps every task tab {keep} accepts, as
     /// it is. The main chat always goes.
     fn reset_ui_chrome_keeping(&mut self, keep: impl Fn(&Chat) -> bool) {
@@ -211,12 +221,6 @@ impl App {
         self.recoverable_queue.clear();
         self.close_all_overlays();
         self.status_bar.clear_flash();
-        // Extension chrome names the session that set it, so none of it travels to a session whose
-        // extensions never did: pi's own TUI resets statuses, widgets and the footer on a switch for the
-        // same reason.
-        self.status_bar.clear_statuses();
-        self.widgets = ExtensionWidgets::new();
-        self.extension_title = None;
         self.last_esc = None;
         self.last_quit = None;
         self.restoring = Arc::new(AtomicBool::new(false));
@@ -346,6 +350,7 @@ impl App {
         self.state.claim = claim;
         self.state.host_session = None;
         self.reset_ui_chrome();
+        self.clear_extension_chrome();
         pi_otel::emit::session_started(
             pi_otel::emit::START_FRESH,
             Some(&self.state.session.id.to_string()),
@@ -599,6 +604,35 @@ mod tests {
             "a host with no conversation leaves the tab's transcript alone"
         );
         assert_eq!(mirror(&app), rewritten);
+    }
+
+    /// The host's `session_start` for a resumed session publishes the extension chrome, and it does so
+    /// before the tab takes that session. So the chrome may only come down at the *request*, never when
+    /// the session lands: clearing in this path wiped `mc:`/`zg:` the moment they were set, and a resumed
+    /// tab drew an empty status row.
+    #[tokio::test]
+    async fn a_session_that_lands_keeps_the_extension_chrome_the_host_published() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.status_bar.set_status("magic-context", Some("mc: 0 (0%)"));
+        app.status_bar.set_status("readonly-mode", Some("read-only"));
+
+        let model = app.state.model.clone();
+        let open =
+            OpenSession::fresh(&model.spec(), "/tmp", &StateDir::from_path(dir.path().to_path_buf()));
+        app.apply_loaded_session(open, &model);
+
+        assert!(
+            app.status_bar.has_status("magic-context"),
+            "the resume republished mc:, so it must survive the tab taking the session"
+        );
+        assert!(app.status_bar.has_status("readonly-mode"));
+
+        // The request is what clears: `/resume`'s pick, a pi row, a fork, and `/new` each call this
+        // before the host is asked, so the old session's chrome cannot outlive the answer either.
+        app.clear_extension_chrome();
+        assert!(!app.status_bar.has_status("magic-context"));
+        assert!(!app.status_bar.has_status("readonly-mode"));
     }
 
     /// The picker's fork names the branch by counting prompts back from the newest, because that is the
