@@ -4,6 +4,7 @@ use crate::components::queue_panel;
 use crate::components::scrollbar::Thumbs;
 
 use crate::components::status_bar::{StatusBarContext, UsageStats};
+use crate::components::toast;
 use crate::components::usage_modal::UsageModalContext;
 use crate::selection::{self, SelectableZone, SelectionZone, ZoneRegistry};
 use crate::theme;
@@ -131,17 +132,30 @@ impl App {
         let render_chat = self.active_chat;
         let owner = self.keyboard_owner();
 
-        let ((overlay_rect, caret, prompt_caret, picker_caret, dialog_caret), thumbs) = Thumbs::record(|| {
-            self.render_background(frame);
-            self.render_messages(frame, &layout, render_chat);
-            self.render_widgets(frame, &layout);
-            let (caret, prompt_caret) = self.render_bottom_panel(frame, &layout);
-            let (overlay_rect, picker_caret) = self.render_picker_overlays(frame, &layout, owner);
-            self.render_status_bar(frame, layout.status_area, render_chat);
-            let (overlay_rect, dialog_caret) = self.render_top_modals(frame, overlay_rect);
-            (overlay_rect, caret, prompt_caret, picker_caret, dialog_caret)
-        });
-        self.register_zones(&layout, overlay_rect);
+        let ((overlay_rect, caret, prompt_caret, picker_caret, dialog_caret, toast_rect), thumbs) =
+            Thumbs::record(|| {
+                self.render_background(frame);
+                self.render_messages(frame, &layout, render_chat);
+                self.render_widgets(frame, &layout);
+                let (caret, prompt_caret) = self.render_bottom_panel(frame, &layout);
+                let (overlay_rect, picker_caret) = self.render_picker_overlays(frame, &layout, owner);
+                // A message the bar could not show comes back here and is drawn over the transcript: above
+                // the pickers, which the user opened to answer something else, and under a host dialog,
+                // which is the one thing on screen the host is blocked on.
+                let unshown = self.render_status_bar(frame, layout.status_area, render_chat);
+                let toast_rect = toast::draw(frame, layout.msg_area, unshown.as_deref());
+                self.flash_rows = toast::text_rows(toast_rect);
+                let (overlay_rect, dialog_caret) = self.render_top_modals(frame, overlay_rect);
+                (
+                    overlay_rect,
+                    caret,
+                    prompt_caret,
+                    picker_caret,
+                    dialog_caret,
+                    toast_rect,
+                )
+            });
+        self.register_zones(&layout, overlay_rect, toast_rect);
         self.apply_selection(frame, render_chat, &thumbs);
         self.keyboard_caret(owner, caret, prompt_caret, picker_caret, dialog_caret)
     }
@@ -389,7 +403,13 @@ impl App {
         (overlay_rect, caret)
     }
 
-    fn render_status_bar(&mut self, frame: &mut Frame, status_area: Rect, render_chat: usize) {
+    /// Draws the bar and answers the message it could not show in full, for the caller to draw as a toast.
+    fn render_status_bar(
+        &mut self,
+        frame: &mut Frame,
+        status_area: Rect,
+        render_chat: usize,
+    ) -> Option<String> {
         let chat = &self.chats[render_chat];
         let chat_name = (self.chats.len() > 1).then_some(chat.name.as_str());
         // Only the session's model is at hand here, and a stored subagent's tab may name another, so a
@@ -428,10 +448,12 @@ impl App {
             restricted: self.trust.question().is_some(),
             yolo: false,
         };
-        self.status_bar.view(frame, status_area, &ctx);
+        self.status_bar
+            .view(frame, status_area, &ctx)
+            .map(str::to_owned)
     }
 
-    fn register_zones(&mut self, layout: &ViewLayout, overlay_rect: Rect) {
+    fn register_zones(&mut self, layout: &ViewLayout, overlay_rect: Rect, toast_rect: Rect) {
         // Push order = z-order. zone_at() walks in reverse, so later entries win.
         self.zones = ZoneRegistry::new();
 
@@ -481,6 +503,12 @@ impl App {
             self.zones.push_overlay(layout.queue_area);
         }
 
+        // The toast is drawn over the transcript, so a drag across it has to read the card and not the
+        // rows under it. A dialog goes above it, so this is pushed before the dialog's own overlay.
+        if toast_rect.width > 0 {
+            self.zones.push_overlay(toast_rect);
+        }
+
         if overlay_rect.width > 0 {
             self.zones
                 .push_overlay(selection::inset_border(overlay_rect));
@@ -522,6 +550,26 @@ mod tests {
     use crate::bench_support::app;
     use crate::components::choice_prompt::Ask;
     use pi_storage::StateDir;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
+
+    /// A message measured to outrun the bar at 80 columns: it stopped at "it shows its stored".
+    const NO_HOST_MSG: &str = "no pi host for this tab: it shows its stored transcript and cannot send";
+    const SCREEN_W: u16 = 80;
+    const SCREEN_H: u16 = 24;
+
+    fn rows(buf: &Buffer, width: u16, height: u16) -> Vec<String> {
+        let mut rows = Vec::new();
+        for y in 0..height {
+            let mut row = String::new();
+            for x in 0..width {
+                row.push_str(buf[(x, y)].symbol());
+            }
+            rows.push(row);
+        }
+        rows
+    }
 
     /// A host dialog floats over the transcript, so a question never takes rows from it: the area the
     /// transcript draws in is the same with a card on screen as without one, and the card sits in the
@@ -562,5 +610,60 @@ mod tests {
         let strip = self::dialog_float(&folded, app.choice_prompt.height(folded.msg_area.width));
         assert_eq!(strip.height, 1);
         assert_eq!(strip.bottom(), card.bottom(), "the one row says where the question went");
+    }
+
+    /// The card is drawn over the transcript, so it must not resize it: a band would scroll a transcript
+    /// pinned to its bottom, and the message would move the text the user was reading.
+
+    #[tokio::test]
+    async fn a_toast_takes_no_rows_from_the_transcript() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        let screen = Rect::new(0, 0, SCREEN_W, SCREEN_H);
+        let without = app.compute_layout(screen);
+
+        app.flash(NO_HOST_MSG.into());
+        let with = app.compute_layout(screen);
+
+        assert_eq!(with.msg_area, without.msg_area, "the transcript keeps every row");
+        assert_eq!(with.status_area, without.status_area, "and the bar keeps its own");
+
+        let card = toast::area(with.msg_area, NO_HOST_MSG);
+        assert!(card.width > 0, "the message gets a card");
+        assert_eq!(card.right(), with.msg_area.right(), "hung on the right edge");
+        assert_eq!(card.top(), with.msg_area.top(), "and on the transcript's first row");
+        assert!(
+            card.bottom() <= with.msg_area.bottom(),
+            "never past it: {}",
+            card.bottom()
+        );
+    }
+
+    /// What the hand-back is for: the bar stopped mid-word, and the card is where the rest is read.
+    #[tokio::test]
+    async fn a_message_the_bar_cannot_hold_is_drawn_in_the_corner() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.flash(NO_HOST_MSG.into());
+
+        let mut terminal =
+            Terminal::new(TestBackend::new(SCREEN_W, SCREEN_H)).expect("a test terminal");
+        terminal
+            .draw(|frame| {
+                app.view(frame);
+            })
+            .expect("a frame");
+
+        let rows = rows(terminal.backend().buffer(), SCREEN_W, SCREEN_H);
+        let top = rows[..4].join(" ");
+        let bar = rows[SCREEN_H as usize - 1].as_str();
+
+        assert!(top.contains("stored transcript"), "the card is on the top rows: {top}");
+        assert!(
+            !bar.contains("stored transcript"),
+            "and the bar no longer cuts the message: {bar}"
+        );
+        // The card's own rows are what the message's time is counted in, so the frame has to report them.
+        assert_eq!(app.flash_rows, 2, "the card wrapped the message to two rows");
     }
 }

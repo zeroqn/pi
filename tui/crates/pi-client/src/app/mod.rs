@@ -301,6 +301,10 @@ pub struct App {
     /// `None` means the session's own name is still the title.
     pub(super) extension_title: Option<String>,
     pub(super) status_bar: StatusBar,
+    /// The rows the message took on screen last frame: the bar's one, or the card's own when it wrapped.
+    /// It is what the message's time is counted in ([`StatusBar::clear_expired_hint`]), and only the frame
+    /// knows it: the wrap depends on a width the tick never sees.
+    flash_rows: u16,
     pub status: Status,
     pub(crate) state: session_state::SessionState,
     pub exit_request: ExitRequest,
@@ -385,6 +389,7 @@ impl App {
             widgets: ExtensionWidgets::new(),
             extension_title: None,
             status_bar: StatusBar::new(flash),
+            flash_rows: 1,
             status: Status::Idle,
             state,
             exit_request: ExitRequest::None,
@@ -1430,7 +1435,7 @@ impl App {
             | self.poll_mouse_paste()
 
             | self.status_bar.poll_branch_update()
-            | self.status_bar.clear_expired_hint()
+            | self.status_bar.clear_expired_hint(self.flash_rows)
             | self.model_picker.refresh(&self.state.tier_assignments)
 
             | Dirty::from(self.input_box.poll_decor())

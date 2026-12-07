@@ -23,6 +23,7 @@ pub(crate) mod streaming_content;
 pub(crate) mod text_prompt;
 pub(crate) mod theme_picker;
 pub(crate) mod thinking;
+pub(crate) mod toast;
 pub(crate) mod tool_display;
 pub(crate) mod tree;
 pub(crate) mod usage_modal;

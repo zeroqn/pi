@@ -163,16 +163,28 @@ impl StatusBar {
         self.show_next();
     }
 
-    pub fn clear_expired_hint(&mut self) -> Dirty {
+    /// Takes the message down once its time is up, and hands the line to the next. {rows} is what the
+    /// message took on screen last frame, which is where its time comes from ([`Self::held_for`]).
+    pub fn clear_expired_hint(&mut self, rows: u16) -> Dirty {
         if self
             .flash
             .as_ref()
-            .is_none_or(|(_, t)| t.elapsed() < self.flash_duration)
+            .is_none_or(|(_, t)| t.elapsed() < self.held_for(rows))
         {
             return Dirty::NO;
         }
         self.show_next();
         Dirty::YES
+    }
+
+    /// How long the message may stay, {rows} being the rows it took on screen.
+    ///
+    /// The first row is the whole of [`Self::flash_duration`]. Every row after it buys a whole one again, so
+    /// a message that wraps is not taken away on the time a single line was given: at the default 1500ms,
+    /// two rows stay 3000ms and three stay 4500ms. The step is the configured time itself, not a second
+    /// number, so a user who sets their own duration keeps the same rule.
+    fn held_for(&self, rows: u16) -> Duration {
+        self.flash_duration * u32::from(rows.max(1))
     }
 
     /// `setStatus`: an extension's own line under the bar. `None` clears that key, which is the clear pi
@@ -267,170 +279,26 @@ impl StatusBar {
         )
     }
 
-    pub fn view(&self, frame: &mut Frame, area: Rect, ctx: &StatusBarContext) {
+    /// The bar, and the message it could not show.
+    ///
+    /// A flash is one row, and the path, the model and the counters keep theirs, so a message can outrun
+    /// the room it has. The bar does not cut it silent: it withdraws the message, draws the row without it
+    /// — the path and the model take their width back — and hands it to the caller, which shows it where it
+    /// fits.
+    pub fn view(&self, frame: &mut Frame, area: Rect, ctx: &StatusBarContext) -> Option<&str> {
         // The bar is one row; extension statuses get the rows under it, which is where pi's own footer
         // puts them — one row usually, more when the statuses do not fit across the width.
         let [area, status_area] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-        let mut left_spans = Vec::new();
-
-        if ctx.motion.working {
-            let ch = spinner_frame(self.started_at.elapsed().as_millis());
-            left_spans.push(Span::styled(format!(" {ch}"), theme::current().spinner));
-        }
-
-        if ctx.motion.restoring {
-            let ch = spinner_frame(self.started_at.elapsed().as_millis());
-            left_spans.push(Span::styled(
-                format!(" {ch}"),
-                theme::current().status_notice,
-            ));
-        }
-
-        left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
-
-        if let Some(name) = ctx.chat_name {
-            left_spans.push(Span::styled(
-                format!(" [{name}]"),
-                theme::current().status_dim,
-            ));
-        }
-
-        // The one place the footer says the transcript is unpinned, so it
-        // names the key that pins it again.
-        if !ctx.auto_scroll {
-            left_spans.push(Span::styled(
-                format!(
-                    " auto-scroll paused \u{00b7} {} resumes",
-                    key::SCROLL_END.label
-                ),
-                theme::current().status_dim,
-            ));
-        }
-
-        if let Some(retry) = ctx.motion.retry {
-            left_spans.push(Span::styled(
-                format!(" {}", retry.message),
-                theme::current().status_retry_error,
-            ));
-            // A fresh API key, or a smaller ask, waits for nothing. With no
-            // countdown to run, a frozen "in 0s" would only look stuck, so the
-            // banner just stands until the next attempt says something.
-            let secs = retry
-                .deadline
-                .saturating_duration_since(Instant::now())
-                .as_secs();
-            let countdown = if secs > 0 {
-                format!(" in {secs}s")
+        let flash = self.flash.as_ref().map(|(msg, _)| msg.as_str());
+        let (left, right) = self.spans(area.width, ctx, flash);
+        let (left_spans, right_spans, unshown) =
+            if flash.is_some() && too_wide(&left, &right, area.width) {
+                let (left, right) = self.spans(area.width, ctx, None);
+                (left, right, flash)
             } else {
-                String::new()
+                (left, right, None)
             };
-            left_spans.push(Span::styled(
-                format!(" · retrying{countdown} (#{})", retry.attempt),
-                theme::current().status_retry_info,
-            ));
-        }
-
-        let mut right_spans = Vec::new();
-
-        // A flash answers what the user just did, while the path and the
-        // model sit there all day. So they shrink to make room for it.
-        let flash_span = self
-            .flash
-            .as_ref()
-            .map(|(msg, _)| Span::styled(format!(" {msg}"), theme::current().status_notice));
-
-        // An error takes the whole bar over. The label saying the agent
-        // approves everything has to survive that, so it is built out here
-        // and both arms place it.
-        let yolo_span = ctx.yolo.then(|| {
-            Span::styled(
-                YOLO_LABEL,
-                theme::dim_style(theme::current().error, YOLO_DIM_FACTOR),
-            )
-        });
-
-        match ctx.status {
-            Status::Error { message: e, .. } => {
-                left_spans.push(Span::styled(format!(" {e}"), theme::current().error));
-                right_spans.extend(yolo_span);
-            }
-            _ => {
-                let pct = if ctx.stats.context_window > 0 {
-                    (ctx.stats.context_size as f64 / ctx.stats.context_window as f64 * 100.0) as u32
-                } else {
-                    0
-                };
-
-                let mut rest_spans = Vec::new();
-
-                if let Some(ref label) = ctx.thinking_label {
-                    rest_spans.push(Span::styled(
-                        format!(" [{label}]"),
-                        theme::current().status_dim,
-                    ));
-                }
-
-                if ctx.fast {
-                    rest_spans.push(Span::styled(FAST_LABEL, theme::current().status_dim));
-                }
-                if ctx.workflow {
-                    rest_spans.push(Span::styled(WORKFLOW_LABEL, theme::current().status_dim));
-                }
-                if ctx.restricted {
-                    rest_spans.push(Span::styled(RESTRICTED_LABEL, theme::current().status_dim));
-                }
-                rest_spans.extend(yolo_span);
-
-                let context_text = format!(
-                    "  {}/{} ({}%)",
-                    format_tokens(u64::from(ctx.stats.context_size)),
-                    format_tokens(u64::from(ctx.stats.context_window)),
-                    pct,
-                );
-                let rest_text = match (
-                    ctx.stats.cost,
-                    ctx.stats.list_cost,
-                    &ctx.stats.subsidy_source,
-                ) {
-                    (Some(cost), Some(list), Some(source)) if list > 0.0 => {
-                        format!("{context_text} ${cost:.3} (~${list:.3} {source}) ")
-                    }
-                    (Some(cost), _, _) => format!("{context_text} ${cost:.3} "),
-                    (None, _, _) => format!("{context_text} "),
-                };
-                rest_spans.push(Span::styled(
-                    rest_text,
-                    Style::new().fg(theme::current().foreground),
-                ));
-
-                if let Some(global) = ctx.stats.global_cost.filter(|_| ctx.stats.show_global) {
-                    let global_text = format!(" \u{03a3}${global:.3} ");
-                    rest_spans.push(Span::styled(
-                        global_text,
-                        Style::new().fg(theme::current().foreground),
-                    ));
-                }
-
-                let reserved = left_spans
-                    .iter()
-                    .chain(rest_spans.iter())
-                    .chain(flash_span.iter())
-                    .map(Span::width)
-                    .sum::<usize>()
-                    + CWD_MODEL_SEPARATOR.width();
-                let available = (area.width as usize).saturating_sub(reserved);
-                let model = truncate_tail(ctx.model_id, available / 2);
-                let cwd = truncate_tail(&self.cwd_branch, available.saturating_sub(model.width()));
-
-                right_spans.push(Span::styled(cwd, theme::current().status_dim));
-                right_spans.push(Span::raw(CWD_MODEL_SEPARATOR));
-                right_spans.push(Span::styled(model, theme::current().status_dim));
-                right_spans.append(&mut rest_spans);
-            }
-        }
-
-        left_spans.extend(flash_span);
 
         let [left_area, right_area] = Layout::horizontal([
             Constraint::Min(0),
@@ -447,7 +315,189 @@ impl StatusBar {
         if !rows.is_empty() {
             frame.render_widget(Paragraph::new(rows), status_area);
         }
+        unshown
     }
+
+    /// The bar's two halves at {width}, with {flash} on the end of the left when it is given.
+    ///
+    /// The message is built into the row it would be drawn in, so the caller can measure what the bar
+    /// would show before it decides to show it.
+    fn spans<'a>(
+        &'a self,
+        width: u16,
+        ctx: &'a StatusBarContext<'a>,
+        flash: Option<&'a str>,
+    ) -> (Vec<Span<'a>>, Vec<Span<'a>>) {
+        let mut left_spans = Vec::new();
+
+            if ctx.motion.working {
+                let ch = spinner_frame(self.started_at.elapsed().as_millis());
+                left_spans.push(Span::styled(format!(" {ch}"), theme::current().spinner));
+            }
+
+            if ctx.motion.restoring {
+                let ch = spinner_frame(self.started_at.elapsed().as_millis());
+                left_spans.push(Span::styled(
+                    format!(" {ch}"),
+                    theme::current().status_notice,
+                ));
+            }
+
+            left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
+
+            if let Some(name) = ctx.chat_name {
+                left_spans.push(Span::styled(
+                    format!(" [{name}]"),
+                    theme::current().status_dim,
+                ));
+            }
+
+            // The one place the footer says the transcript is unpinned, so it
+            // names the key that pins it again.
+            if !ctx.auto_scroll {
+                left_spans.push(Span::styled(
+                    format!(
+                        " auto-scroll paused \u{00b7} {} resumes",
+                        key::SCROLL_END.label
+                    ),
+                    theme::current().status_dim,
+                ));
+            }
+
+            if let Some(retry) = ctx.motion.retry {
+                left_spans.push(Span::styled(
+                    format!(" {}", retry.message),
+                    theme::current().status_retry_error,
+                ));
+                // A fresh API key, or a smaller ask, waits for nothing. With no
+                // countdown to run, a frozen "in 0s" would only look stuck, so the
+                // banner just stands until the next attempt says something.
+                let secs = retry
+                    .deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_secs();
+                let countdown = if secs > 0 {
+                    format!(" in {secs}s")
+                } else {
+                    String::new()
+                };
+                left_spans.push(Span::styled(
+                    format!(" · retrying{countdown} (#{})", retry.attempt),
+                    theme::current().status_retry_info,
+                ));
+            }
+
+            let mut right_spans = Vec::new();
+
+            // A flash answers what the user just did, while the path and the
+            // model sit there all day. So they shrink to make room for it.
+            let flash_span =
+                flash.map(|msg| Span::styled(format!(" {msg}"), theme::current().status_notice));
+
+            // An error takes the whole bar over. The label saying the agent
+            // approves everything has to survive that, so it is built out here
+            // and both arms place it.
+            let yolo_span = ctx.yolo.then(|| {
+                Span::styled(
+                    YOLO_LABEL,
+                    theme::dim_style(theme::current().error, YOLO_DIM_FACTOR),
+                )
+            });
+
+            match ctx.status {
+                Status::Error { message: e, .. } => {
+                    left_spans.push(Span::styled(format!(" {e}"), theme::current().error));
+                    right_spans.extend(yolo_span);
+                }
+                _ => {
+                    let pct = if ctx.stats.context_window > 0 {
+                        (ctx.stats.context_size as f64 / ctx.stats.context_window as f64 * 100.0) as u32
+                    } else {
+                        0
+                    };
+
+                    let mut rest_spans = Vec::new();
+
+                    if let Some(ref label) = ctx.thinking_label {
+                        rest_spans.push(Span::styled(
+                            format!(" [{label}]"),
+                            theme::current().status_dim,
+                        ));
+                    }
+
+                    if ctx.fast {
+                        rest_spans.push(Span::styled(FAST_LABEL, theme::current().status_dim));
+                    }
+                    if ctx.workflow {
+                        rest_spans.push(Span::styled(WORKFLOW_LABEL, theme::current().status_dim));
+                    }
+                    if ctx.restricted {
+                        rest_spans.push(Span::styled(RESTRICTED_LABEL, theme::current().status_dim));
+                    }
+                    rest_spans.extend(yolo_span);
+
+                    let context_text = format!(
+                        "  {}/{} ({}%)",
+                        format_tokens(u64::from(ctx.stats.context_size)),
+                        format_tokens(u64::from(ctx.stats.context_window)),
+                        pct,
+                    );
+                    let rest_text = match (
+                        ctx.stats.cost,
+                        ctx.stats.list_cost,
+                        &ctx.stats.subsidy_source,
+                    ) {
+                        (Some(cost), Some(list), Some(source)) if list > 0.0 => {
+                            format!("{context_text} ${cost:.3} (~${list:.3} {source}) ")
+                        }
+                        (Some(cost), _, _) => format!("{context_text} ${cost:.3} "),
+                        (None, _, _) => format!("{context_text} "),
+                    };
+                    rest_spans.push(Span::styled(
+                        rest_text,
+                        Style::new().fg(theme::current().foreground),
+                    ));
+
+                    if let Some(global) = ctx.stats.global_cost.filter(|_| ctx.stats.show_global) {
+                        let global_text = format!(" \u{03a3}${global:.3} ");
+                        rest_spans.push(Span::styled(
+                            global_text,
+                            Style::new().fg(theme::current().foreground),
+                        ));
+                    }
+
+                    let reserved = left_spans
+                        .iter()
+                        .chain(rest_spans.iter())
+                        .chain(flash_span.iter())
+                        .map(Span::width)
+                        .sum::<usize>()
+                        + CWD_MODEL_SEPARATOR.width();
+                    let available = (width as usize).saturating_sub(reserved);
+                    let model = truncate_tail(ctx.model_id, available / 2);
+                    let cwd = truncate_tail(&self.cwd_branch, available.saturating_sub(model.width()));
+
+                    right_spans.push(Span::styled(cwd, theme::current().status_dim));
+                    right_spans.push(Span::raw(CWD_MODEL_SEPARATOR));
+                    right_spans.push(Span::styled(model, theme::current().status_dim));
+                    right_spans.append(&mut rest_spans);
+                }
+            }
+
+            left_spans.extend(flash_span);
+
+            (left_spans, right_spans)
+        }
+}
+
+/// Whether the bar's two halves outrun the row they share. The right half keeps its length, so whatever
+/// is left over is the room the left half has to draw its message in.
+fn too_wide(left: &[Span<'_>], right: &[Span<'_>], width: u16) -> bool {
+    left.iter()
+        .chain(right.iter())
+        .map(Span::width)
+        .sum::<usize>()
+        > usize::from(width)
 }
 
 fn truncate_tail(s: &str, max_width: usize) -> Cow<'_, str> {
@@ -597,6 +647,17 @@ mod tests {
     const LONG_CWD: &str = "~/projects/a/rather/deep/folder/for/this/repository:feature/branch";
     const LONG_FLASH: &str =
         "a plugin wrote part of this shell line: retype it yourself in a fresh input";
+    const NO_HOST_MSG: &str =
+        "no pi host for this tab: it shows its stored transcript and cannot send";
+    /// The terminal this message outran, measured: it fitted at 120 and stopped mid-word at 80.
+    const NARROW_BAR: u16 = 80;
+    const WIDE_BAR: u16 = 160;
+    const EXPECT_HANDED_BACK: &str =
+        "the caller gets the whole message, so it can be drawn where it fits";
+    const EXPECT_NOT_CUT: &str = "the bar must not show a cut of a message it handed back";
+    const EXPECT_ROOM_BACK: &str = "the path and the model take back the width the message had";
+    const EXPECT_KEPT: &str = "a message the bar holds in full is not handed back";
+    const EXPECT_WHOLE: &str = "and it is shown whole";
     const BAR_WIDTH: u16 = 120;
     const MODEL_ID: &str = "test-model";
     const CONTEXT_SIZE: u32 = 12_000;
@@ -634,10 +695,21 @@ mod tests {
     }
 
     fn draw_bar(bar: &StatusBar, ctx: &StatusBarContext<'_>) -> String {
+        bar_at(bar, ctx, BAR_WIDTH).0
+    }
+
+    /// What the bar draws at {width}, and the message it handed back rather than cutting it.
+    fn bar_at(bar: &StatusBar, ctx: &StatusBarContext<'_>, width: u16) -> (String, Option<String>) {
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(BAR_WIDTH, 1)).unwrap();
-        terminal.draw(|f| bar.view(f, f.area(), ctx)).unwrap();
-        crate::components::buffer_text(terminal.backend().buffer())
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 1)).unwrap();
+        let mut unshown = None;
+        terminal
+            .draw(|f| unshown = bar.view(f, f.area(), ctx).map(str::to_owned))
+            .unwrap();
+        (
+            crate::components::buffer_text(terminal.backend().buffer()),
+            unshown,
+        )
     }
 
     fn context<'a>(
@@ -693,7 +765,11 @@ mod tests {
     fn draw_tall(bar: &StatusBar, ctx: &StatusBarContext<'_>, height: u16) -> Vec<String> {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(BAR_WIDTH, height)).unwrap();
-        terminal.draw(|f| bar.view(f, f.area(), ctx)).unwrap();
+        terminal
+            .draw(|f| {
+                bar.view(f, f.area(), ctx);
+            })
+            .unwrap();
         let buf = terminal.backend().buffer();
         (0..height).map(|y| row_text(buf, y)).collect()
     }
@@ -884,6 +960,32 @@ mod tests {
         assert!(text.contains(LONG_FLASH), "{text}");
     }
 
+    /// The defect the toast exists for: a message wider than the row was drawn cut, and the cut said
+    /// nothing.
+    #[test]
+    fn a_message_the_bar_cannot_hold_goes_back_to_the_caller() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        bar.cwd_branch = LONG_CWD.into();
+        bar.flash(NO_HOST_MSG.into());
+
+        let (text, unshown) = bar_at(&bar, &context(&Status::Idle, None, false, false), NARROW_BAR);
+
+        assert_eq!(unshown.as_deref(), Some(NO_HOST_MSG), "{EXPECT_HANDED_BACK}");
+        assert!(!text.contains("cannot send"), "{EXPECT_NOT_CUT}: {text}");
+        assert!(text.contains(MODEL_ID), "{EXPECT_ROOM_BACK}: {text}");
+    }
+
+    #[test]
+    fn a_message_the_bar_can_hold_stays_in_it() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        bar.flash(NO_HOST_MSG.into());
+
+        let (text, unshown) = bar_at(&bar, &context(&Status::Idle, None, false, false), WIDE_BAR);
+
+        assert_eq!(unshown, None, "{EXPECT_KEPT}");
+        assert!(text.contains("cannot send"), "{EXPECT_WHOLE}: {text}");
+    }
+
     #[test]
     fn an_error_does_not_hide_yolo() {
         let status = Status::Error {
@@ -970,10 +1072,23 @@ mod tests {
             bar.flash(FLASH_MSG.into());
         }
 
-        let first = bar.clear_expired_hint();
-        assert_eq!(bar.clear_expired_hint(), Dirty::NO, "{QUIET}");
+        let first = bar.clear_expired_hint(1);
+        assert_eq!(bar.clear_expired_hint(1), Dirty::NO, "{QUIET}");
         first
     }
+
+    /// A wrapped message is not taken away on the time one line was given: the card's rows buy time, and
+    /// each extra row buys a whole configured duration, so one number still governs all of them.
+    #[test_case(0 => Duration::from_millis(1500) ; "nothing counted is the bar's one row")]
+    #[test_case(1 => Duration::from_millis(1500) ; "the bar's own line")]
+    #[test_case(2 => Duration::from_millis(3000) ; "one extra row")]
+    #[test_case(3 => Duration::from_millis(4500) ; "two extra rows")]
+    fn a_message_is_held_for_the_rows_it_took(rows: u16) -> Duration {
+        let bar = StatusBar::new(Duration::from_millis(1500));
+
+        bar.held_for(rows)
+    }
+
 
     /// A toggle says what just happened, and the user is looking when it
     /// does. Queuing these would answer the press before last.
@@ -1000,7 +1115,7 @@ mod tests {
         let mut seen = Vec::new();
         for _ in 0..msgs.len() {
             seen.push(bar.flash_text().expect(EXPECT_FLASH).to_owned());
-            let _ = bar.clear_expired_hint();
+            let _ = bar.clear_expired_hint(1);
         }
 
         assert_eq!(seen, msgs, "{EXPECT_EVERY_MESSAGE}");
