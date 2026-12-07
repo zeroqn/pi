@@ -42,31 +42,56 @@ nix build .#pi --override-input pi-src path:/workspace/pi/pi
 **The dev lane** — the fast loop, in this directory:
 
 ```sh
-nix develop                # rust, node 22, and nix/runtime.nix's Bun (the one with --aot)
+nix develop                # rust, node 22, nix/runtime.nix's Bun (the one with --aot); builds nothing
 just pi-dev                # nix/aot-host.sh --plugins -> results/pi/pi
 just rpi-dev               # cargo build --release -p pi-client -> target/release/rpi
-./target/release/rpi       # the client drives the host this shell built
+./target/release/rpi       # the dev client, driving the dev host — PI_TUI_HOST names it
 ```
 
-`just` alone builds both (`rpi`, then `pi`). Outside the shell a recipe re-enters it with
-`nix develop --command`.
+`just` alone builds both nix-lane artifacts (`rpi`, then `pi`). Outside the shell a recipe re-enters
+it with `nix develop --command`.
 
-The shell puts no `rpi` on `PATH`: the binary does not exist until `cargo build`, and a command that looked
-for it could only guess which directory you stand in. Run `./target/release/rpi` from `extensions/tui`.
-It is an interactive terminal client, and this shell is where it finds `PI_TUI_HOST`. Scripted and
-non-interactive callers go through a shell of their own — `nix develop --command bash -c './target/release/rpi …'`.
-Plain `nix develop --command ./target/release/rpi …` runs the client as nix's own child process, where its
+The shell names two commands, and both are the dev lane:
+
+| command | runs | built by |
+|---|---|---|
+| `rpi-dev` | `target/release/rpi`, driving `results/pi/pi` | `just rpi-dev` and `just pi-dev` |
+| `pi-dev` | `results/pi/pi` alone | `just pi-dev` |
+
+Entering this shell builds nothing: `nix develop` is 20-35 s of evaluation and no compile (measured
+2026-12-07; about 10 s of it is nixpkgs' `onnxruntime`, which the embedding shim pulls in). It used to
+install `.#rpi` and `.#pi` as `rpi` and `pi`, so every entry realised them — a cold Rust compile of the
+client per source edit, ~40 minutes measured the same day. A nix build reaches no compiler cache either:
+its sandbox holds the store and `/build` alone, so kache's directory and its daemon are absent. The store
+lane is therefore built when asked for — `just rpi`, `just pi`, `nix build .#rpi` — and `.#rpi` and `.#pi`
+stay flake outputs.
+
+`rpi-dev` and `pi-dev` take the tree from `PI_TUI_TREE`, resolved once by the shell hook at entry
+(`nix/tui-tree.sh` looks up for `extensions/tui/flake.nix` from the caller's `$PWD` and its six parents,
+and prints an absolute path). A nix evaluation cannot name the checkout itself — a flake's `self` is its
+store copy — so the hook is where it becomes known. Nothing reads `$PWD` afterwards: both commands work
+from any directory in the shell, and each names the `just` recipe that builds what it cannot find.
+
+A session started with the binary by path (`./target/release/rpi`) is the dev lane too: `PI_TUI_HOST` names
+the dev host when the tree has one, and nothing when it has not. It is an interactive terminal client, so
+scripted callers go through a shell of their own — `nix develop --command bash -c './target/release/rpi
+…'`. Plain
+`nix develop --command ./target/release/rpi …` runs the client as nix's own child process, where its
 terminal reader gets no usable input and it exits after its first frame.
 
-The shell's `pi` is the host `just pi-dev` built (`results/pi/pi`), which `--plugins` compiles the sixteen
-extensions in `nix/aot-plugins.txt` into. They exist in that executable alone: a `pi-prebuilt` from
-`nix/manifest.nix` carries none until a release is dispatched, because the plugin compile landed after the
-current pin was published. The client drives that host too — `PI_TUI_HOST` names it, never a `pi` that lacks
-the builtins — and a shell without a build says so instead.
+The builtins in `nix/aot-plugins.txt` exist in the two hosts alone — `just pi`'s `result-pi/bin/pi` and
+`pi-dev`. A `pi-prebuilt` from `nix/manifest.nix` carries none until a release
+is dispatched, because the plugin compile landed after the current pin was published.
 
 The shell also exports what Magic Context's local embeddings need — `LD_LIBRARY_PATH` carrying the shim and
 `ONNXRUNTIME_LIB_PATH` naming the nixpkgs ONNX Runtime it forwards to — and `.#pi-prebuilt`'s `bin/pi` exports
-both itself, so installing the host installs the shim with it. Both are `x86_64-linux` only, because the
+both itself, so installing the host installs the shim with it.
+
+It pins `MONTY_BIN` for the other half of code mode: `builtin:code-mode`'s `python` tool spawns that worker
+for every cell, so `nix/monty.nix` carries the published 1.7.0 release (protocol 7-9, which serves the
+extensions' 1.6.0 client) instead of leaving the pair to whatever is on `PATH`. The value is set, and an
+inherited one is reported and replaced, because a worker and its client reject each other over a protocol
+version: `nix develop -c MONTY_BIN=… rpi-dev` runs a different worker for one command. Both are `x86_64-linux` only, because the
 binding they load is vendored for `linux/x64` alone (`packages/onnxruntime-node`).
 `onnxruntime-check --host $PI_TUI_OUT/pi` proves the seam end to end: a 384-dimension embedding from the
 plugin's own chunk, on the shell's Bun and inside the host's own process.

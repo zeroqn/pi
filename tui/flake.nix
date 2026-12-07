@@ -85,6 +85,16 @@
       # AOT needs a Bun with `--aot`; see nix/runtime.nix for why that is a canary build.
       runtimeFor = system: (pkgsFor system).callPackage ./nix/runtime.nix { };
 
+      # The monty worker `builtin:code-mode`'s `python` tool spawns, so a shell entered here can run cells
+      # without inheriting a worker from outside. `nix/monty.nix` carries the pin and the protocol pairing
+      # (worker 1.7.0 serves clients 1.5.0 and up; the extensions' client is 1.6.0).
+      #
+      # The upstream package is `monty-linux-x64-gnu` alone, so the list is written out as for the shim
+      # above — evaluating it on another platform is the failure this avoids, and a worker that cannot run
+      # there would only be a wrong `MONTY_BIN`.
+      hasMonty = system: builtins.elem system [ "x86_64-linux" ];
+      montyFor = system: (pkgsFor system).callPackage ./nix/monty.nix { };
+
       # The ONNX Runtime ABI shim the vendored `onnxruntime-node` binding in
       # `../packages/onnxruntime-node` is loaded against; see nix/onnxruntime-shim/default.nix. The host
       # embeds the canary Bun above (>= 1.4), so Magic Context's local embeddings take the native path.
@@ -107,6 +117,7 @@
           pkgs = pkgsFor system;
           runtime = runtimeFor system;
           shim = shimFor system;
+          monty = montyFor system;
           # What Magic Context's native embeddings need in the environment of whatever launches pi: the
           # shim's directory on `LD_LIBRARY_PATH` (the one place the binding's `NEEDED libonnxrtabi24.so.1`
           # is satisfied, plus libstdc++/libgcc_s for its other needs) and the *real* library's directory in
@@ -125,6 +136,38 @@
             dontUnpack = true;
             installPhase = "install -Dm755 $src $out/bin/${lib.removeSuffix extension name}";
           };
+
+          # The two commands this shell carries, and the only lane it builds: the tree's own binaries, from
+          # `cargo build --release` and `nix/aot-host.sh --plugins`. The store lane is *not* here. A shell
+          # that installs `.#rpi` and `.#pi` makes `nix develop` realise them on entry, and that was ~40
+          # minutes of cold Rust compile per source edit (measured 2026-12-07): a nix build reaches no
+          # compiler cache either, because the sandbox holds the store and `/build` alone. So the store
+          # builds are made when asked for — `just rpi`, `just pi`, `nix build .#rpi` — and entering this
+          # shell builds nothing.
+          #
+          # Both commands read `PI_TUI_TREE`, the absolute tree path the hook below resolves once, and fall
+          # back to `tui-tree` where that hook did not run (`nix develop --command` on older Nix). Each
+          # fails with the recipe that would build what it cannot find, never with a stale copy.
+          tuiTree = script "tui-tree.sh" ".sh";
+          rpiDev = pkgs.writeShellScriptBin "rpi-dev" ''
+            tree="''${PI_TUI_TREE:-}"
+            [ -n "$tree" ] || tree="$(${tuiTree}/bin/tui-tree)" || exit 127
+            if [ ! -x "$tree/target/release/rpi" ]; then
+              echo "rpi-dev: no client at $tree/target/release/rpi — run 'just rpi-dev'" >&2
+              exit 127
+            fi
+            export PI_TUI_HOST="$tree/results/pi/pi --mode rpc"
+            exec "$tree/target/release/rpi" "$@"
+          '';
+          piDev = pkgs.writeShellScriptBin "pi-dev" ''
+            tree="''${PI_TUI_TREE:-}"
+            [ -n "$tree" ] || tree="$(${tuiTree}/bin/tui-tree)" || exit 127
+            if [ ! -x "$tree/results/pi/pi" ]; then
+              echo "pi-dev: no host at $tree/results/pi/pi — run 'just pi-dev'" >&2
+              exit 127
+            fi
+            exec "$tree/results/pi/pi" "$@"
+          '';
 
         in
         pkgs.mkShell {
@@ -162,12 +205,21 @@
             (script "onnxruntime-check.sh" ".sh")
             (script "bun-pin-update.sh" ".sh")
             (script "bun-pin-tools.py" ".py")
+            # The tree resolver the hook and the `-dev` commands read: one directory, not a search of
+            # whatever `target` happens to be near the caller.
+            (script "tui-tree.sh" ".sh")
+            # The tree lane's two commands. Nothing here is a store build of this tree, so the shell installs
+            # what is already in the store and compiles nothing to be entered.
+            rpiDev
+            piDev
           ]
           # Appended rather than placed in the list above: `lib.optional` answers a *list*, so as a list
           # element it became a nested list, which nixpkgs 26.05 warns about and will refuse. What Magic
           # Context's native embeddings load: the shim's directory the loader is fed, and the real ONNX
-          # Runtime it forwards to (both exported below), on the one platform that has a shim.
-          ++ lib.optional (hasShim system) shim;
+          # Runtime it forwards to (both exported below), on the one platform that has a shim. The monty
+          # worker follows for its one platform: `monty` on PATH too, beside `MONTY_BIN`.
+          ++ lib.optional (hasShim system) shim
+          ++ lib.optional (hasMonty system) monty;
 
           shellHook = ''
             # Magic Context's local embeddings are native on this host — it embeds the canary Bun above,
@@ -193,43 +245,58 @@
             export TMPDIR="''${PI_TUI_TMPDIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/rpi}"
             mkdir -p "$TMPDIR"
 
-            # The pi tree the host is built from: this checkout's sibling, or set PI_REPO first.
-            export PI_REPO="''${PI_REPO:-$(cd "$PWD/../../pi" 2>/dev/null && pwd || true)}"
-            # The extensions repository this flake's `tui/` sits in — what `onnxruntime-check` reads the
-            # vendored member and the Magic Context chunk from.
-            export PI_TUI_EXTENSIONS="''${PI_TUI_EXTENSIONS:-$(cd "$PWD/.." 2>/dev/null && pwd || true)}"
-            export PI_TUI_OUT="''${PI_TUI_OUT:-$PWD/results/pi}"
-            # The builtins in `nix/aot-plugins.txt` exist in one executable only: the host `just pi-dev` builds
-            # here, which `--plugins` compiles them into. A released `pi-prebuilt` from `nix/manifest.nix` carries
-            # none until a release is dispatched, because the plugin compile landed after the current pin was
-            # published. So this host is the shell's `pi` while it exists, and `rpi` drives it: prepending its
-            # directory puts `pi` on PATH, where the client looks when `PI_TUI_HOST` is unset.
-            if [ -x "$PI_TUI_OUT/pi" ]; then
-              export PATH="$PI_TUI_OUT''${PATH:+:$PATH}"
-              # The client takes this line as its whole argv and adds no mode, so the mode is part of it:
-              # a bare path made `rpi` spawn the host in pi's default mode, which never answers `get_state`.
+            # The tree this shell belongs to, resolved once and then absolute: `nix/tui-tree.sh` looks up for
+            # `extensions/tui/flake.nix` — this flake — from the caller's `$PWD` and its parents, and prints
+            # the directory it found. Nothing else reads `$PWD` again: `PI_TUI_TREE` is what the exports
+            # below and `rpi-dev`/`pi-dev` derive from, so both `-dev` commands work from any directory once
+            # this shell is entered. A nix evaluation cannot name this directory itself — a flake's `self`
+            # is its store copy — which is why the hook is where it becomes known.
+            PI_TUI_TREE="$(tui-tree 2>/dev/null || true)"
+            export PI_TUI_TREE
+            if [ -n "$PI_TUI_TREE" ]; then
+              # The pi tree the host is built from: this checkout's sibling, or set PI_REPO first.
+              export PI_REPO="''${PI_REPO:-$(cd "$PI_TUI_TREE/../../pi" 2>/dev/null && pwd || true)}"
+              # The extensions repository this flake's `tui/` sits in — what `onnxruntime-check` reads the
+              # vendored member and the Magic Context chunk from.
+              export PI_TUI_EXTENSIONS="''${PI_TUI_EXTENSIONS:-$(cd "$PI_TUI_TREE/.." 2>/dev/null && pwd || true)}"
+              export PI_TUI_OUT="''${PI_TUI_OUT:-$PI_TUI_TREE/results/pi}"
+            fi
+
+            # The worker `builtin:code-mode` spawns for a cell, and set rather than defaulted, like the
+            # ONNX exports above: a worker and its client reject each other over a protocol version, so
+            # the pair this shell names is the pair it runs. `nix develop` keeps the caller's environment
+            # and a session manager exports `MONTY_BIN` into every pane it starts, which is how an older
+            # worker outlived a newer pin — the inherited value is reported when it differs, and then
+            # replaced. A run that wants another worker sets it on the command:
+            # `nix develop -c MONTY_BIN=… rpi-dev`.
+            ${lib.optionalString (hasMonty system) ''
+              if [ -n "''${MONTY_BIN-}" ] && [ "$MONTY_BIN" != "${monty}/bin/monty" ]; then
+                echo "pi-tui: ignoring inherited MONTY_BIN=$MONTY_BIN; this shell pins ${monty}/bin/monty"
+              fi
+              export MONTY_BIN="${monty}/bin/monty"
+            ''}
+
+            # The host a client run by path drives: the dev host when the tree has one, and nothing
+            # otherwise. This shell carries no store host, so a `pi` left on PATH is not named — it may load
+            # its builtins from disk or carry none at all, and a client spawned against it answers nothing.
+            # `rpi-dev` names this host itself, so only a client run by path (`./target/release/rpi`)
+            # depends on this default. The line is one argv: the client adds no mode of its own.
+            if [ -n "''${PI_TUI_OUT:-}" ] && [ -x "$PI_TUI_OUT/pi" ]; then
               export PI_TUI_HOST="''${PI_TUI_HOST:-$PI_TUI_OUT/pi --mode rpc}"
             else
               unset PI_TUI_HOST 2>/dev/null || true
             fi
 
-            # The client has two lanes and the shell serves the dev one. `cargo build --release -p pi-client`
-            # writes `./target` where it is run, which is extensions/tui per this README, so the shell names
-            # no target directory and puts no `rpi` on PATH: a command that looked for the binary would have
-            # to guess which directory the caller stands in, and would silently run a stale copy. The nix
-            # lane is `nix run .#rpi` (or `nix build .#rpi`), which compiles this tree into the store and
-            # needs no directory at all.
-
             echo "pi-tui: bun $("$PI_TUI_RUNTIME" --version), node $(node --version)"
-            echo "pi-tui: PI_REPO=''${PI_REPO:-<unset>} PI_TUI_OUT=$PI_TUI_OUT"
-            echo "pi-tui: client -> ./target/release/rpi (just rpi), or nix run .#rpi for the store build"
-            if [ -x "$PI_TUI_OUT/pi" ]; then
-              echo "pi-tui: pi -> $PI_TUI_OUT/pi (AOT, the builtins compiled in), and PI_TUI_HOST names it"
+            echo "pi-tui: PI_TUI_TREE=''${PI_TUI_TREE:-<none>} PI_TUI_OUT=''${PI_TUI_OUT:-<unset>} PI_REPO=''${PI_REPO:-<unset>}"
+            if [ -n "$PI_TUI_TREE" ]; then
+              echo "pi-tui: rpi-dev -> $PI_TUI_TREE/target/release/rpi, pi-dev -> $PI_TUI_TREE/results/pi/pi (just rpi-dev | pi-dev)"
             else
-              # Nothing here carries the builtins yet, and a `pi` on PATH may be one that loads them from disk
-              # or none at all — so name the build rather than let a turn silently run the wrong host.
-              echo "pi-tui: no host at $PI_TUI_OUT/pi yet — run 'just pi-dev' for the AOT host with the builtins"
+              echo "pi-tui: no tui tree found — set PI_TUI_TREE; rpi-dev/pi-dev resolve it when they run"
             fi
+            echo "pi-tui: no store build here — just rpi | just pi (nix build .#rpi | nix build .#pi) build it when asked"
+            echo "pi-tui: MONTY_BIN=''${MONTY_BIN:-<unset>}"
+            echo "pi-tui: PI_TUI_HOST=''${PI_TUI_HOST:-<none — run 'just pi-dev'>}"
             echo "pi-tui: just | aot-host | aot-release | tui-release | aot-smoke | onnxruntime-check | bun-pin-update | cargo build"
 
             # The interactive shell is fish. `nix develop` has no knob for this: it runs nixpkgs'

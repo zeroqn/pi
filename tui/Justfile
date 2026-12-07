@@ -17,7 +17,8 @@ aot_host := "./nix/aot-host.sh"
 
 default: rpi pi
 
-# The release client, compiled by nix: `nix build .#rpi` -> ./result-rpi/bin/rpi.
+# The release client, compiled by nix: `nix build .#rpi` -> ./result-rpi/bin/rpi. The dev shell carries no
+# store build, so this is where the store lane is made — and the out-link keeps a directory you can run.
 rpi:
     {{nx}} nix build .#rpi -o result-rpi
 
@@ -27,10 +28,10 @@ rpi:
 pi:
     {{nx}} nix build .#pi -o result-pi
 
-# The dev client: target/release/rpi, as the shell's `client -> ...` line names it.
+# The dev client: target/release/rpi, which the shell's `rpi-dev` runs — the only client the shell has.
 rpi-dev:
     {{nx}} cargo build --release -p pi-client
 
-# The dev host: results/pi, the AOT host with the builtins compiled in — what the shell exposes as `pi`.
+# The dev host: results/pi, the AOT host with the builtins compiled in — what the shell's `pi-dev` runs.
 pi-dev:
     {{nx}} {{aot_host}} --plugins
