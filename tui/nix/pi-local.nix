@@ -44,6 +44,10 @@ let
     pname = "pi-built";
     inherit (packageJson) version;
     src = piSource;
+    # pi's rpc mode carries no generic extension-UI request without this patch: our client's questionnaire
+    # and `ask-user-question` both ride it (ADR 0012). One tracked file, applied here for `.#pi` and by
+    # `aot-release.sh` for a released tarball, so the two hosts cannot disagree.
+    patches = [ ./pi-channel.patch ];
     npmDeps = importNpmLock { npmRoot = piSource; };
     npmRebuildFlags = [ "--ignore-scripts" ];
     nativeBuildInputs = [

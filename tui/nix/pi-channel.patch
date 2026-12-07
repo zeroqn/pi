@@ -1,0 +1,142 @@
+From a6edcfadf63df58a8786bc5b324ed3df0f71188a Mon Sep 17 00:00:00 2001
+From: zeroqn <zeroqn@pm.me>
+Date: Fri, 4 Dec 2026 09:17:14 +0000
+Subject: [PATCH] rpc: a generic channel for an extension's own UI
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+`ExtensionUIContext.request(kind, params)` sends a surface that no dialog primitive can express, and
+resolves with the client's JSON value. RPC mode relays it as a new `custom_request` request, and a client
+that does not know the kind answers `cancelled` — which is how an extension learns to fall back to
+`select`/`input` instead of leaving its `await` hanging. Absent on the TUI, where extensions draw their own
+components with `custom`.
+
+The one kind so far is `questionnaire`: `ask-user-question`'s whole set, so a client can draw pi's overlay
+(tabs, notes, the Submit review) instead of walking one dialog per question.
+---
+ .../coding-agent/docs/rpc-extension-ui.md     | 30 ++++++++++++++++++-
+ .../coding-agent/src/core/extensions/types.ts |  8 +++++
+ .../coding-agent/src/modes/rpc/rpc-mode.ts    | 11 +++++++
+ .../coding-agent/src/modes/rpc/rpc-types.ts   | 12 ++++++++
+ 4 files changed, 60 insertions(+), 1 deletion(-)
+
+diff --git a/packages/coding-agent/docs/rpc-extension-ui.md b/packages/coding-agent/docs/rpc-extension-ui.md
+index bd489450d..a84006334 100644
+--- a/packages/coding-agent/docs/rpc-extension-ui.md
++++ b/packages/coding-agent/docs/rpc-extension-ui.md
+@@ -4,11 +4,39 @@ Extensions can request user interaction through `ctx.ui`. In RPC mode, supported
+ 
+ There are two categories of extension UI methods:
+ 
+-- **Dialog methods** (`select`, `confirm`, `input`, `editor`): emit an `extension_ui_request` on stdout and block until the client sends back an `extension_ui_response` on stdin with the matching `id`.
++- **Dialog methods** (`select`, `confirm`, `input`, `editor`, `custom_request`): emit an `extension_ui_request` on stdout and block until the client sends back an `extension_ui_response` on stdin with the matching `id`.
+ - **Fire-and-forget methods** (`notify`, `setStatus`, `setWidget`, `setTitle`, `set_editor_text`): emit an `extension_ui_request` on stdout but do not expect a response. The client can display the information or ignore it.
+ 
+ If a dialog method includes a `timeout` field, the agent-side will auto-resolve with a default value when the timeout expires. The client does not need to track timeouts.
+ 
++### custom_request
++
++A surface that no dialog primitive can express, named by the extension's own `kind`, with the payload the
++extension decides. `ctx.ui.request(kind, params)` sends it and resolves with the client's JSON value, or
++with `undefined` when the client cancels; `ctx.ui.request` is absent on a host with no such channel, so an
++extension checks it first and falls back to its dialogs.
++
++```json
++{
++  "type": "extension_ui_request",
++  "id": "uuid-10",
++  "method": "custom_request",
++  "kind": "questionnaire",
++  "params": {
++    "questions": [{ "question": "Which engine?", "header": "Store", "options": ["..."] }]
++  }
++}
++```
++
++Expected response: `extension_ui_response` with `value` (the extension's own JSON, as a string), or
++`cancelled: true` when the client does not know the `kind` — that is how an extension learns to fall back to
++its own dialogs. A decline by the user is therefore the extension's own business, inside the value: the
++`questionnaire` kind answers a result with `cancelled: true` in it, so a real Esc never looks like a refusal.
++
++Known kinds: `questionnaire` — `ask-user-question`'s whole set, drawn by a client that implements it as the
++tabbed window (rpi does; the payload is the host function's own `questions` array and the answer is its
++`QuestionnaireResult`).
++
+ ## Limitations
+ 
+ Some `ExtensionUIContext` methods are not supported or degraded in RPC mode because they require direct terminal UI access:
+diff --git a/packages/coding-agent/src/core/extensions/types.ts b/packages/coding-agent/src/core/extensions/types.ts
+index 9bcf4d25e..6b3c8f3df 100644
+--- a/packages/coding-agent/src/core/extensions/types.ts
++++ b/packages/coding-agent/src/core/extensions/types.ts
+@@ -225,6 +225,14 @@ export interface ExtensionUIContext {
+ 	/** Set the terminal window/tab title. */
+ 	setTitle(title: string): void;
+ 
++	/**
++	 * Ask the host for a UI that a single dialog primitive cannot express, over a JSON payload named by
++	 * `kind`. Only a host that knows the kind renders it: rpc answers an unknown kind with `cancelled`, so
++	 * a caller falls back to its own dialogs. Absent on a host with no such channel (the TUI, whose
++	 * extensions draw their own components with `custom`), so a caller checks it before relying on it.
++	 */
++	request?<T = unknown>(kind: string, params: JsonValue): Promise<T | undefined>;
++
+ 	/** Show a custom component with keyboard focus. */
+ 	custom<T>(
+ 		factory: (
+diff --git a/packages/coding-agent/src/modes/rpc/rpc-mode.ts b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
+index adcd6adef..ebc1ed5d1 100644
+--- a/packages/coding-agent/src/modes/rpc/rpc-mode.ts
++++ b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
+@@ -12,6 +12,7 @@
+  */
+ 
+ import * as crypto from "node:crypto";
++import type { JsonValue } from "@earendil-works/pi-ai";
+ import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
+ import type {
+ 	ExtensionUIContext,
+@@ -230,6 +231,16 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
+ 			} as RpcExtensionUIRequest);
+ 		},
+ 
++		request: <T>(kind: string, params: JsonValue) =>
++			createDialogPromise<T | undefined>(
++				undefined,
++				undefined,
++				{ method: "custom_request", kind, params },
++				// The answer is the extension's own JSON; a client that does not know the kind cancels, and a
++				// cancel is `undefined` here — the same shape a caller gets from any other dismissal.
++				(response) => ("value" in response ? (JSON.parse(response.value) as T) : undefined),
++			),
++
+ 		async custom() {
+ 			// Custom UI not supported in RPC mode
+ 			return undefined as never;
+diff --git a/packages/coding-agent/src/modes/rpc/rpc-types.ts b/packages/coding-agent/src/modes/rpc/rpc-types.ts
+index 7fc71516a..fa3121432 100644
+--- a/packages/coding-agent/src/modes/rpc/rpc-types.ts
++++ b/packages/coding-agent/src/modes/rpc/rpc-types.ts
+@@ -284,6 +284,18 @@ export type RpcExtensionUIRequest =
+ 			widgetPlacement?: "aboveEditor" | "belowEditor";
+ 	  }
+ 	| { type: "extension_ui_request"; id: string; method: "setTitle"; title: string }
++	/**
++	 * A UI a dialog primitive cannot express, named by the extension's own `kind` (see
++	 * `ExtensionUIContext.request`). The client answers with `{ value: <JSON> }` when it knows the kind and
++	 * with `{ cancelled: true }` when it does not, so the extension falls back to its dialogs.
++	 */
++	| {
++			type: "extension_ui_request";
++			id: string;
++			method: "custom_request";
++			kind: string;
++			params: unknown;
++	  }
+ 	| { type: "extension_ui_request"; id: string; method: "set_editor_text"; text: string };
+ 
+ // ============================================================================
+-- 
+2.55.0
+

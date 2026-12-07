@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Builds this platform's AOT release artifacts: pi, compiled ahead of time, and the Bun that compiled it.
 #
-# Usage: aot-release.sh [--pi DIR] [--stage DIR] [--from DIR] [--no-plugins]
+# Usage: aot-release.sh [--pi DIR] [--stage DIR] [--from DIR] [--no-plugins] [--no-patch]
 #   --pi DIR      the pi tree the host is built from (default: $PI_REPO, else ../pi)
 #   --stage DIR   where the artifacts are written (default: $ROOT/results/release)
 #   --from DIR    package this AOT build instead of compiling (a previous aot-host output)
 #   --no-plugins  build a host without this checkout's extensions (the default compiles them in)
+#   --no-patch    build a host without `nix/pi-channel.patch` (no extension-UI channel; the questionnaire
+#                 falls back to walked dialogs). The default applies it, once, to whatever tree is built.
 # Environment:
 #   RELEASE_URL   where the assets will be served from (default: the OWNER/REPO placeholder)
 #   MANIFEST_OUT  write this platform's entry for nix/manifest.nix to that file
@@ -26,6 +28,7 @@ PI_DIR="${PI_REPO:-}"
 STAGE=""
 FROM=""
 PLUGINS=1
+PATCH=1
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -33,7 +36,8 @@ while [ $# -gt 0 ]; do
 	--stage) STAGE="$2"; shift ;;
 	--from) FROM="$2"; shift ;;
 	--no-plugins) PLUGINS=0 ;;
-	-h | --help) sed -n '2,18p' "$0"; exit 0 ;;
+	--no-patch) PATCH=0 ;;
+	-h | --help) sed -n '2,20p' "$0"; exit 0 ;;
 	*) echo "aot-release: unknown option $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -67,12 +71,38 @@ if [ -n "$FROM" ]; then
 	HOST_DIR="$FROM"
 else
 	[ -f "$PI_DIR/packages/coding-agent/package.json" ] || die "no pi tree at '$PI_DIR' (pass --pi DIR)"
+
+	# The channel patch: pi's rpc mode has no generic extension-UI request without it, and our client's
+	# questionnaire (plus `ask-user-question`) rides it. One tracked file, applied here and by
+	# `nix/pi-local.nix` for `.#pi`, so a released host and a built one cannot disagree. Applied once:
+	# a tree that already carries the channel (the local checkout the patch was cut from) is left alone.
+	RPC_MODE="$PI_DIR/packages/coding-agent/src/modes/rpc/rpc-mode.ts"
+	CHANNEL_PATCH="$ROOT/nix/pi-channel.patch"
+	if [ "$PATCH" = 1 ]; then
+		[ -f "$CHANNEL_PATCH" ] || die "no channel patch at $CHANNEL_PATCH"
+		if grep -q 'custom_request' "$RPC_MODE" 2>/dev/null; then
+			echo "==> the extension-UI channel is already in $PI_DIR"
+		else
+			echo "==> applying $(basename "$CHANNEL_PATCH") to $PI_DIR"
+			(cd "$PI_DIR" && patch -p1 --forward --batch <"$CHANNEL_PATCH") ||
+				die "$(basename "$CHANNEL_PATCH") does not apply to $PI_DIR; rebase it (docs/packaging.md)"
+		fi
+		grep -q 'custom_request' "$RPC_MODE" 2>/dev/null ||
+			die "the host tree still has no extension-UI channel; refusing to build a host that cannot ask"
+	else
+		echo "==> --no-patch: building a host without the extension-UI channel"
+	fi
+
 	HOST_DIR="$STAGE/host"
 	rm -rf "$HOST_DIR"
 	AOT_HOST="$(command -v aot-host || echo "$ROOT/nix/aot-host.sh")"
 	[ -x "$AOT_HOST" ] || die "no aot-host (run from nix develop)"
 	if [ "$PLUGINS" = 1 ]; then
-		PI_DIR="$PI_DIR" PI_TUI_OUT="$HOST_DIR" "$AOT_HOST" --pi "$PI_DIR" --out "$HOST_DIR" --plugins
+		# The list is named, not inferred. An `aot-host` from PATH is the dev shell's store copy, whose own
+		# directory holds no `aot-plugins.txt`, so `--plugins` there dies "no plugin list" — measured here
+		# 2026-12-07 while proving this script. The tree's list is the one a release must compile in.
+		PI_DIR="$PI_DIR" PI_TUI_OUT="$HOST_DIR" "$AOT_HOST" --pi "$PI_DIR" --out "$HOST_DIR" --plugins \
+			--plugins-list "$ROOT/nix/aot-plugins.txt"
 	else
 		PI_DIR="$PI_DIR" PI_TUI_OUT="$HOST_DIR" "$AOT_HOST" --pi "$PI_DIR" --out "$HOST_DIR"
 	fi
