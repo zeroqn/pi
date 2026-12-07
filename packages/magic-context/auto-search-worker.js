@@ -17,7 +17,7 @@ serveWorkerJobs(async (initial, port) => {
   }
   const [
     { ensureMemoryEmbeddings },
-    { getProjectEmbeddings },
+    { getProjectEmbeddings, keepWorkerMemoryEmbeddings, maintainKeptWorkerMemoryEmbeddings },
     { getMemoriesByProject },
     { installProjectEmbeddingSearchBridge },
     { searchMessageHistory, unifiedSearch },
@@ -28,17 +28,17 @@ serveWorkerJobs(async (initial, port) => {
     { applyContextJournalMode },
     { log }
   ] = await Promise.all([
-    import("./embedding-backfill-7r57mm70.js"),
-    import("./embedding-cache-7rp4gqzr.js"),
-    import("./storage-memory-ha5f6n41.js"),
-    import("./project-embedding-registry-yxhc7vd4.js"),
-    import("./search-4kq457bb.js"),
-    import("./compartment-chunk-embedding-r87eepdp.js"),
+    import("./embedding-backfill-m518s0jc.js"),
+    import("./embedding-cache-6y3x8ws8.js"),
+    import("./storage-memory-s81h5p9n.js"),
+    import("./project-embedding-registry-n5sjzxrx.js"),
+    import("./search-9nhamtq1.js"),
+    import("./compartment-chunk-embedding-0v5bj714.js"),
     import("./embedding-activity-ew6dshfd.js"),
     import("./harness-9872e0ym.js"),
-    import("./sqlite-4hj9gx6b.js"),
-    import("./storage-db-7q3skar0.js"),
-    import("./logger-93cnqyh0.js")
+    import("./sqlite-fjzbneqw.js"),
+    import("./storage-db-nbqdrr2b.js"),
+    import("./logger-ehxsbz9s.js")
   ]);
   setHarness(input.harness);
   registerSqliteDiagnosticSink(log, getHarness);
@@ -66,6 +66,8 @@ serveWorkerJobs(async (initial, port) => {
   }
   db = new Database(input.path, input.job === "backfill" ? undefined : { readonly: true });
   db.exec("PRAGMA busy_timeout = 250");
+  if (persistent && input.job === "search")
+    keepWorkerMemoryEmbeddings(db);
   if (input.job === "backfill")
     applyContextJournalMode(db, input.path);
   const { closePort } = exitOnWorkerClose(port, () => db.close());
@@ -76,6 +78,9 @@ serveWorkerJobs(async (initial, port) => {
     if (maintaining)
       return;
     maintaining = true;
+    try {
+      maintainKeptWorkerMemoryEmbeddings(db);
+    } catch {}
     maintainCompartmentChunkSearchPools(db).catch(() => {}).finally(() => {
       maintaining = false;
     });
@@ -139,6 +144,7 @@ serveWorkerJobs(async (initial, port) => {
         const diagnostics = input.options.autoSearchDiagnostics;
         const results = await unifiedSearch(db, input.sessionId, input.projectPath, input.query, {
           ...input.options,
+          deferChunkPoolWarmup: persistent,
           backfillMemoryEmbeddings: false,
           countRetrievals: false,
           measurementDisabled: true,

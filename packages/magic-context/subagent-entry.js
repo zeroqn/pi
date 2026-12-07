@@ -1,65 +1,64 @@
 import {
   TOKEN_BUDGET_TOOL_REFUSAL
-} from "./index-1z41geac.js";
+} from "./index-be9nckb2.js";
 import {
   setHarness2
 } from "./index-0h2mkab2.js";
 import {
   log2
-} from "./index-tm11k42a.js";
-import"./index-dnp1jjar.js";
+} from "./index-8a1v6dpg.js";
 import {
   setStoragePrivatePermissionEnforcement
-} from "./index-3ntft6aw.js";
+} from "./index-fdtxzpcr.js";
 import {
   resolveProjectIdentityForSession
-} from "./index-5957tzc8.js";
-import"./index-jv46qfsq.js";
+} from "./index-w60m06xv.js";
+import"./index-g4gysp81.js";
 import {
   openDatabase2
-} from "./index-nww87k9p.js";
-import"./index-3bb24eb6.js";
+} from "./index-21g2kh8g.js";
+import"./index-d9pcb883.js";
 import"./index-8sqebjzk.js";
-import"./index-m3gn3wpr.js";
+import"./index-nwba42wf.js";
 import"./index-x2n261wp.js";
-import"./index-8w2yar9b.js";
-import"./index-d54780tz.js";
-import"./index-s863qdwd.js";
-import"./index-g1581e4f.js";
+import"./index-rada968n.js";
+import"./index-9je0prqb.js";
+import"./index-14ap5sgs.js";
+import"./index-zghwww7w.js";
 import"./index-135e8hvg.js";
 import"./index-n0zjvs3h.js";
-import"./index-svzkk03s.js";
-import"./index-4knyh1kt.js";
+import"./index-phrr9kny.js";
+import"./index-9y26fa9e.js";
 import {
   loadPiConfig,
   ensureProjectRegisteredFromPiDirectory,
   resolvePiHarnessKind,
   reportSubagentStartupError,
   registerMagicContextTools
-} from "./index-p2t4trmz.js";
-import"./index-vcegxfwg.js";
-import"./index-zwhxt0rc.js";
-import"./index-c43phwmn.js";
-import"./index-5svm4z5q.js";
-import"./index-e2kwj9ha.js";
-import"./index-8k6k3dfq.js";
+} from "./index-g563qyjk.js";
+import"./index-40jz300z.js";
+import"./index-eknm95y4.js";
+import"./index-r9n8m7m6.js";
+import"./index-m983pnt6.js";
+import"./index-gjffyta1.js";
+import"./index-e1bdtc0t.js";
 import"./index-9p40dgkm.js";
-import"./index-9z59sma1.js";
-import"./index-yhzhdp3m.js";
-import"./index-f76n28x8.js";
-import"./index-cfrr56rt.js";
-import"./index-6qs52ema.js";
-import"./index-1xjqk8mz.js";
+import"./index-7wt5twre.js";
+import"./index-fh60yzxp.js";
+import"./index-y27rmx9n.js";
+import"./index-47s9kzt3.js";
+import"./index-8d65ad61.js";
+import"./index-wgqt0hne.js";
 import"./index-6x556c2q.js";
-import"./index-y2egy0fk.js";
-import"./index-hnassz8v.js";
-import"./index-8d2z6503.js";
-import"./index-s07z4xfw.js";
-import"./index-0w1cq1z8.js";
-import"./index-dgxfbvxr.js";
-import"./index-xyn3kb6a.js";
-import"./index-v5sgfwkt.js";
-import"./index-1ts77n1b.js";
+import"./index-pts43gxa.js";
+import"./index-7p9cbeqr.js";
+import"./index-8jp3xcrk.js";
+import"./index-gkx6z583.js";
+import"./index-qjpebrsw.js";
+import"./index-4st397h6.js";
+import"./index-15pjbegg.js";
+import"./index-hs0bva4h.js";
+import"./index-cmv3ywnn.js";
 
 // src/subagent-entry.ts
 import { readFileSync } from "node:fs";

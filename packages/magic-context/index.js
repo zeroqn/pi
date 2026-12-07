@@ -1,29 +1,20 @@
 import {
-  setHarness2,
-  getHarness2,
-  harnessOwnsOpenCodeStore2
-} from "./index-0h2mkab2.js";
-import {
-  getMagicContextHistorianSessionDir,
-  ensureCortexKitArtifactGitignore,
-  getMagicContextStorageDir,
-  isMagicContextStorageOutsideEngram,
-  claimStorageBackupWarningCheck,
-  registerStalePluginBuildHost,
-  classifyStalePluginBuild,
-  importPluginModule,
-  log2,
-  sessionLog2,
-  flushLogger2
-} from "./index-tm11k42a.js";
-import {
-  sanitizeDiagnosticText,
-  hasShareabilitySensitiveText
-} from "./index-dnp1jjar.js";
-import {
   COMPACTION_ENABLED_PATH,
   isDreamerRunnable,
   isCompactionEnabled,
+  CANONICAL_DREAM_TASKS,
+  MIN_POOL_TO_CLASSIFY,
+  availableDreamTasks,
+  DREAM_TOOL_LOOP_TOKEN_BUDGETS,
+  DREAM_TASK_CAPABILITIES,
+  formatDreamTaskBacklogs,
+  processedDreamTaskItems,
+  PROJECT_MEMORY_DREAM_TASKS,
+  dreamTaskAllowedBySettings,
+  leaseKindFor,
+  leaseKeyFor,
+  isCanonicalDreamTask,
+  compareTaskOrder,
   isCommitRetentionPaused,
   copyCommitRetentionRecovery,
   formatConfigParseStatusLine,
@@ -39,19 +30,26 @@ import {
   applyProvenInputFloor,
   formatWindowDerivationLine,
   formatWindowSource,
+  MAX_SANE_LIMIT,
+  DEFAULT_CONTEXT_LIMIT,
   isSaneLimit,
+  logRejectedModelLimit,
+  belowFloorProducerHint,
   resolveOutputReserve,
   getSdkWindowGeometry,
   getSdkContextLimit,
   getSdkOutputLimit,
+  getSdkBelowFloorProducerHint,
   getSdkInputLimit,
   cortexKitUserConfigBasePath,
   cortexKitProjectConfigBasePath,
   migrateMagicContextConfigLocations,
   getProtectedTokensTierOverrides,
-  noteTouchedAt,
-  noteNudgePickIndex,
-  formatNoteNudge,
+  observeNoteNudgeServe,
+  onNoteTrigger,
+  peekNoteNudgeText,
+  markNoteNudgeDelivered,
+  clearNoteNudgeTriggerAndCooldown,
   systemPromptFingerprint,
   createPromptSurfaceRuntime,
   createPromptSurfaceGuidanceEpochCache,
@@ -145,6 +143,8 @@ import {
   ensureProjectRegisteredFromPiDirectory,
   neutralizeOmpMentions,
   restoreOmpMentions,
+  resolveOmpHostVersion,
+  ompVersionBefore,
   resolvePiHarnessDetection,
   resolvePiHarnessKind,
   readSubagentStartupError,
@@ -155,6 +155,11 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
+  registerCtxStatusLifecycleSignal,
+  resolveSessionId,
+  registerCtxStatusEntryRenderer,
+  createCtxStatusSender,
+  sendCtxStatusMessage,
   inheritPiOrdinalAlignment,
   resolvePiOrdinalAlignment,
   piRawOrdinalOffsetSource,
@@ -166,26 +171,47 @@ import {
   ensureChildTagSentence,
   isBoundChild,
   registerPiRegistry,
-  noteTodoWrite,
   noteToolCall,
   TODO_TOOL_NAME,
-  rememberTodowriteToolCallTodos,
-  parseTodos,
-  setTodoSnapshot,
   registerTodoOverlay,
   registerTodoStateLifecycle,
+  capturePiTodowriteArgsIfCompatible,
+  capturePiTodowriteMessageIfCompatible,
   createTodowriteTool,
   syncCtxMemoryToolEnabled,
   registerMagicContextTools
-} from "./index-p2t4trmz.js";
-import"./index-4knyh1kt.js";
+} from "./index-g563qyjk.js";
+import {
+  setHarness2,
+  getHarness2,
+  harnessOwnsOpenCodeStore2
+} from "./index-0h2mkab2.js";
+import {
+  getMagicContextHistorianSessionDir,
+  ensureCortexKitArtifactGitignore,
+  getMagicContextStorageDir,
+  isMagicContextStorageOutsideEngram,
+  claimStorageBackupWarningCheck,
+  sanitizeDiagnosticText,
+  hasShareabilitySensitiveText,
+  registerStalePluginBuildHost,
+  classifyStalePluginBuild,
+  importPluginModule,
+  log2,
+  sessionLog2,
+  flushLogger2
+} from "./index-8a1v6dpg.js";
+import {
+  CTX_MEMORY_TOOL_NAME,
+  CTX_MEMORY_CURATE_TOOL_NAME
+} from "./index-9y26fa9e.js";
 import {
   piHarnessKindFromExecutable,
   setStoragePrivatePermissionEnforcement,
   ensureStorageDirectorySync,
   writeStorageFileSync,
   writeStorageFileAtomicSync
-} from "./index-3ntft6aw.js";
+} from "./index-fdtxzpcr.js";
 import {
   canonicalModelIdentity,
   piModelRefToCanonical,
@@ -203,7 +229,7 @@ import {
   DEFAULT_HISTORIAN_TIMEOUT_MS,
   DREAM_TASK_PROMOTION_DEFAULTS,
   LIVE_RELOAD_CONFIG_PATHS
-} from "./index-vcegxfwg.js";
+} from "./index-40jz300z.js";
 import {
   FAIL_CLOSED_DOCTOR_COMMAND,
   formatFailClosedBlockingMessage,
@@ -211,9 +237,10 @@ import {
   isFailClosedBlockingError,
   shouldBypassFailClosedBlock,
   createFailClosedController
-} from "./index-3bb24eb6.js";
+} from "./index-d9pcb883.js";
 import {
   inRootAsyncContext2,
+  detectSqliteRuntime2,
   Database2,
   getSqliteDatabasePath2,
   withSqliteTurnDeadline2,
@@ -223,14 +250,15 @@ import {
   guardSqliteTransformPass2,
   assertTransformWrite2,
   isTransientSqliteError2,
+  SqliteAcquisitionBusyError2,
   withAsyncPrivilegedWriter2
-} from "./index-jv46qfsq.js";
+} from "./index-g4gysp81.js";
 import {
   EMBEDDING_WORKER_STOP_MAX_MS,
   getCachedLocalEmbeddingPooling,
   resolveLocalEmbeddingWorkerRuntime,
   getLoadedLocalEmbeddingRuntimes
-} from "./index-5svm4z5q.js";
+} from "./index-m983pnt6.js";
 import {
   pruneMissingProjectIdentities,
   setHomeProjectPermission,
@@ -243,12 +271,15 @@ import {
   resolveProjectIdentityForSession,
   beginBootQuietPeriod,
   scheduleAfterBootQuiet
-} from "./index-5957tzc8.js";
+} from "./index-w60m06xv.js";
 import {
   detectThinkingBindingMismatch,
   detectLatestTurnThinkingMismatch,
   isPrefixBoundThinkingModel,
   detectOverflow,
+  isProviderSizeRefusal,
+  overflowLimitToStore,
+  isProviderRateLimit,
   MAX_EXECUTE_THRESHOLD,
   escalationBands,
   decodeMergedReasoningParts,
@@ -270,6 +301,8 @@ import {
   stripTagPrefix,
   peelLeadingMcTagNotation,
   prependTag,
+  CTX_REDUCE_OUTPUT,
+  isCtxReduceTool,
   rememberCurrentToolOutputCount,
   currentReclaimableToolOutputCount,
   isRecord,
@@ -279,9 +312,6 @@ import {
   TailHygieneJsonMemo,
   piJsonHash,
   estimateImageTokensFromDataUrl,
-  TODO_STATUSES,
-  TODO_PRIORITIES,
-  normalizeTodoStateJson,
   buildSyntheticTodoPart,
   stripChannel1ReminderSpans,
   reclaimableTailTokens,
@@ -295,6 +325,16 @@ import {
   evaluateChannel2,
   buildChannel2Reminder,
   buildChannel1Reminder,
+  UNREADABLE_UNSERVED_REWRITE,
+  unservedRewriteFromDocument,
+  beginPassRewriteEpoch,
+  passSawForeignRaise,
+  raiseRewriteEpoch,
+  readStoredHead,
+  raiseForHeadWrite,
+  peekHeadWriteRaise,
+  takeHeadWriteRaise,
+  recordServedRewriteEpoch,
   CACHED_TRIM_PARTIAL_SQL,
   ensureSessionMetaRow,
   persistCachedM0,
@@ -319,6 +359,7 @@ import {
   opaqueThinkingCost,
   estimatePartImageTokens,
   planEmergencyDrop,
+  tagsInEmergencyDropOrder,
   measureEmergencyTag,
   tagsSinceReading,
   queuePendingDropForUnchangedTag,
@@ -411,12 +452,9 @@ import {
   casChannel2NudgeState,
   claimChannel2NudgeState,
   casChannel2NudgeClaim,
-  getPersistedNoteNudge,
   setPersistedNoteNudgeTrigger,
-  setPersistedNoteNudgeTriggerMessageId,
   getNoteNudgeAnchors,
   getAutoSearchHintDecisions,
-  deliverNoteNudgeAtomic,
   appendAutoSearchHintDecision,
   pruneNoteNudgeAnchors,
   queueAutoSearchHintDecisionRetirement,
@@ -424,7 +462,6 @@ import {
   getPersistedTodoSyntheticAnchor,
   setPersistedTodoSyntheticAnchor,
   clearPersistedTodoSyntheticAnchor,
-  getNoteLastReadAt,
   getHistorianFailureState,
   incrementHistorianFailure,
   clearHistorianFailureState,
@@ -456,11 +493,12 @@ import {
   setSessionWorkMetrics,
   getSessionWorkMetrics,
   resolveEpochFloorForPass
-} from "./index-1xjqk8mz.js";
+} from "./index-wgqt0hne.js";
 import {
   textMentionsRecentCommit,
   hasMeaningfulUserText2,
   extractTexts2,
+  hasCompletedToolCall,
   extractToolCallSummaries,
   preloadTokenizer,
   hasTokenizerForFit,
@@ -468,7 +506,7 @@ import {
   estimateTokens,
   estimateFixedPromptTokens,
   normalizeText
-} from "./index-svzkk03s.js";
+} from "./index-phrr9kny.js";
 import {
   stableStringify,
   BoundedSessionMap,
@@ -476,7 +514,7 @@ import {
   observeTemporalDecisions,
   freezeTemporalDecisions,
   tagIdentityRevisionKey
-} from "./index-g1581e4f.js";
+} from "./index-zghwww7w.js";
 import {
   LkgRecoveryFenceError,
   clearLkgFenceProcessState,
@@ -508,6 +546,13 @@ import {
   releaseCompartmentLease,
   releaseCompartmentLeaseBestEffort,
   isCompartmentLeaseHeld,
+  readSummaryCoverage,
+  markHistoryGapAfterCoverageChange,
+  settleHistoryGapAfterReplacement,
+  readHistoryGapMark,
+  clearHistoryGapMark,
+  claimHistoryGapCheck,
+  recordHistoryGapAdmission,
   isNoContentCompartment,
   HAS_COMPARTMENT_CONTENT_SQL,
   queueM0Mutation,
@@ -518,6 +563,7 @@ import {
   cachedHistoryCoversLatestCompartment,
   getCompartmentsByEndMessageId,
   appendCompartments,
+  markRecompStagingKept,
   saveRecompStagingPass,
   getRecompStaging,
   clearRecompStaging,
@@ -534,6 +580,8 @@ import {
   hasPendingMaterializationOrigin,
   hasExplicitRefreshRequest,
   clearPendingMaterialization,
+  noteFlushedChange,
+  hasLiveFlushedChange,
   clearReclaimedMaterialization,
   clearPendingMaterializationOrigin,
   recordSystemRefreshOwnership,
@@ -583,8 +631,10 @@ import {
   getPiContentDecisions,
   freezePiContentDecision,
   withNativeReplayWriteBarrier,
+  PersistedReplayStateError,
   getNativeReplayState,
   saveNativeToolInputs,
+  removeNativeToolInputs,
   addNativeReasoningIds,
   copySessionStateForClone,
   externalHistorianFailureReason,
@@ -606,7 +656,7 @@ import {
   getSourceContents,
   recordSubagentInvocation,
   getLatestHistorianInvocationId
-} from "./index-cfrr56rt.js";
+} from "./index-47s9kzt3.js";
 import {
   resolveOpenCodeDbPath,
   assertOpenCodeStoreGeneration,
@@ -618,13 +668,13 @@ import {
 import"./index-8sqebjzk.js";
 import {
   reuseWorker
-} from "./index-m3gn3wpr.js";
+} from "./index-nwba42wf.js";
 import {
   createWorkerShutdown
 } from "./index-x2n261wp.js";
 import {
   RAW_SUMMARY_TEXT_MAX_CHARS2
-} from "./index-8w2yar9b.js";
+} from "./index-rada968n.js";
 import {
   askAnswerLines,
   removeUnsupportedCommitHashes,
@@ -655,9 +705,12 @@ import {
   setRawMessageProvider2,
   withRawMessageProvider2,
   cleanUserText2,
+  digestHistorianInputMessage2,
+  matchesRenderedHistorianInput2,
   withRawSessionMessageCache2,
   readRawSessionMessages2,
   getRawSessionMessageOrdinalCount2,
+  readRawSessionMessageRangeFromSource2,
   visitRawSessionMessages2,
   visitRawSessionMessagesAsync2,
   readRawSessionMessageRange2,
@@ -667,17 +720,19 @@ import {
   primeInMemoryTailRawMessageCache2,
   readRawSessionMessageIdOrdinalsForRange2,
   hasRawSessionMessageById2,
+  readRawSessionMessageOrdinalById2,
   compareRawSessionMessageOrder2,
   getRawSessionMessageCount2,
+  RAW_SESSION_TAG_KEY_PAGE_SIZE2,
   getRawSessionTagKeysThrough2,
   getLegacyProtectedTailStartOrdinal2,
   readSessionChunk2
-} from "./index-1z41geac.js";
-import"./index-y2egy0fk.js";
+} from "./index-be9nckb2.js";
+import"./index-pts43gxa.js";
 import {
   formatSynapseLaneDescriptor
-} from "./index-zwhxt0rc.js";
-import"./index-d54780tz.js";
+} from "./index-eknm95y4.js";
+import"./index-9je0prqb.js";
 import {
   buildCanonicalChunkTextFromFts2,
   buildCompartmentSummaryFallbackText2,
@@ -687,7 +742,7 @@ import {
   replaceCompartmentChunkEmbeddings2,
   deleteChunkEmbedBackoffForSession2,
   chunkWindowSourceKey2
-} from "./index-c43phwmn.js";
+} from "./index-r9n8m7m6.js";
 import {
   recordSessionProjectIdentity,
   GIT_SWEEP_LEASE_RENEWAL_MS,
@@ -696,7 +751,7 @@ import {
   markGitSweepSuccessAndRelease,
   parkGitSweepNonIndexable,
   releaseGitSweepLease
-} from "./index-9z59sma1.js";
+} from "./index-7wt5twre.js";
 import {
   embedPauseBySession,
   embedRunStateBySession,
@@ -706,13 +761,13 @@ import {
   autoEmbedRetryAfterBySession,
   invalidateAutoEmbedSession,
   getEmbedDrainUiStatus
-} from "./index-8k6k3dfq.js";
+} from "./index-e1bdtc0t.js";
 import {
   clearCompressionDepth,
   clearCompressionDepthRange,
   cleanSearchText,
   matchedSearchSnippet
-} from "./index-6qs52ema.js";
+} from "./index-8d65ad61.js";
 import {
   getErrorMessage,
   describeError,
@@ -730,7 +785,7 @@ import {
   openCurrentDatabase2,
   openDatabaseAsync2,
   closeDatabase2
-} from "./index-nww87k9p.js";
+} from "./index-21g2kh8g.js";
 import {
   rememberV1HiddenRun
 } from "./index-6x556c2q.js";
@@ -745,13 +800,11 @@ import {
   expandWorkspaceIdentitySetWithAliases,
   sourceNameForMemory,
   computeWorkspaceEpochFingerprint
-} from "./index-s863qdwd.js";
+} from "./index-14ap5sgs.js";
 import {
   getNotes,
   addNote,
-  getSessionNotes,
   getPendingSmartNotes,
-  getReadySmartNotes,
   markNoteReady,
   markNoteChecked,
   PRIMER_CANDIDATE_TTL_MS,
@@ -767,7 +820,7 @@ import {
   createPrimer,
   updatePrimerSupport,
   updatePrimerAnswer
-} from "./index-hnassz8v.js";
+} from "./index-7p9cbeqr.js";
 import {
   setEmbeddingSessionBusy2,
   isEmbeddingHostBusy2
@@ -793,13 +846,35 @@ import {
   archiveMemory2,
   getMemoryCount2,
   getMemoryCountsByStatus2
-} from "./index-xyn3kb6a.js";
+} from "./index-15pjbegg.js";
 import {
   invalidateMemory2
-} from "./index-yhzhdp3m.js";
+} from "./index-fh60yzxp.js";
 import {
   pushNotification2
-} from "./index-7thk2cwt.js";
+} from "./index-jhsypxe9.js";
+import {
+  DREAMER_AGENT,
+  DREAMER_RETROSPECTIVE_AGENT,
+  DREAMER_PRIMER_INVESTIGATOR_AGENT,
+  DREAMER_MEMORY_MAPPER_AGENT,
+  DREAMER_MEMORY_MAPPER_ALLOWED_TOOLS,
+  DREAMER_CLASSIFIER_AGENT,
+  DREAMER_DOCS_AGENT,
+  DREAMER_REVIEWER_AGENT,
+  DREAMER_CURATE_ALLOWED_TOOLS,
+  DREAMER_PRIMER_INVESTIGATOR_ALLOWED_TOOLS,
+  buildHiddenAgentRegistrations,
+  logTemperatureDecision,
+  readHostSystemPrompt,
+  subagentStepCap,
+  SubagentTelemetry,
+  OMP_CHILD_TOOL_CONFIG,
+  OMP_CHILD_TOOL_ENV,
+  HISTORIAN_CACHE_TAIL_ENV2,
+  HISTORIAN_MAX_OUTPUT_TOKENS_ENV2,
+  SUBAGENT_OUTPUT_CEILING_ENV2
+} from "./index-cm4tcqqp.js";
 import {
   describeShadowBackfillWriteRefusal2,
   contentSha2562,
@@ -813,12 +888,12 @@ import {
   embedTextForProject2,
   embedBatchForProject2,
   embedItemsWindowBounded2,
-  embedUnembeddedMemoriesForProject2,
+  embedUnembeddedMemoriesForProjectOutcome2,
   drainCommitBacklogForProject2,
   embedSessionCompartmentChunks2,
   getEmbeddingCoverageStatus2,
   getAutoEmbeddingSessionCoverage2
-} from "./index-e2kwj9ha.js";
+} from "./index-gjffyta1.js";
 import {
   USER_FACING_FAILURES,
   renderUserFacingFailure,
@@ -853,24 +928,20 @@ import {
   scheduleClearAndReindex,
   clearSessionTracking,
   createAutoSearchDiagnostics
-} from "./index-f76n28x8.js";
-import"./index-dgxfbvxr.js";
-import"./index-v5sgfwkt.js";
+} from "./index-y27rmx9n.js";
+import"./index-4st397h6.js";
+import"./index-hs0bva4h.js";
 import {
-  DREAMER_PRIMER_INVESTIGATOR_ALLOWED_TOOLS,
-  buildHiddenAgentRegistrations,
-  logTemperatureDecision,
-  readHostSystemPrompt,
-  subagentStepCap,
-  SubagentTelemetry,
-  OMP_CHILD_TOOL_CONFIG,
-  OMP_CHILD_TOOL_ENV,
-  HISTORIAN_CACHE_TAIL_ENV2,
-  HISTORIAN_MAX_OUTPUT_TOKENS_ENV2,
-  SUBAGENT_OUTPUT_CEILING_ENV2
-} from "./index-cr4vzncd.js";
+  lines,
+  asyncLines,
+  asyncSessionEntries,
+  asyncSessionHeaders,
+  loadDefaultPiSessionApi,
+  defaultPiSessionHeaders2
+} from "./index-qvvj5apm.js";
 import {
   PI_CONTEXT_BUDGET,
+  PI_LATE_LKG_RECOVERY,
   PiContextDeadlineError,
   PiHistorianJoinDeadlineError,
   PiContextSupersededError,
@@ -884,14 +955,14 @@ import {
   drainPiTagSnapshotSession,
   assertPiTagSnapshotReady,
   ensurePiTagSnapshotReady
-} from "./index-p2cnd0ga.js";
-import"./index-71rg8j43.js";
-import"./index-8d2z6503.js";
-import"./index-s07z4xfw.js";
-import"./index-0w1cq1z8.js";
+} from "./index-y33c0r5k.js";
+import"./index-prkwjjfw.js";
+import"./index-8jp3xcrk.js";
+import"./index-gkx6z583.js";
+import"./index-qjpebrsw.js";
 import {
   __toESM
-} from "./index-22jkk6wg.js";
+} from "./index-8pcrajnf.js";
 import {
   retreatPastHostUnservedRows
 } from "./index-by1bzjcd.js";
@@ -905,157 +976,15 @@ import {
 import {
   logSlowWriteTransaction,
   WriteTransactionSteps
-} from "./index-1ts77n1b.js";
+} from "./index-cmv3ywnn.js";
 import {
   sameProjectDirectory
 } from "./index-wrr9rp9a.js";
 
 // src/index.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 import { createRequire as createRequire2 } from "node:module";
-import { join as join17, resolve as resolve3 } from "node:path";
-
-// ../plugin/src/features/magic-context/dreamer/task-registry.ts
-var CANONICAL_DREAM_TASKS = [
-  "map-memories",
-  "verify",
-  "verify-broad",
-  "curate",
-  "compress-cues",
-  "classify-memories",
-  "retrospective",
-  "maintain-docs",
-  "evaluate-smart-notes",
-  "review-user-memories",
-  "promote-primers",
-  "refresh-primers"
-];
-var MIN_POOL_TO_CLASSIFY = 10;
-function availableDreamTasks(smartNotesEnabled = true) {
-  return CANONICAL_DREAM_TASKS.filter((task) => smartNotesEnabled || task !== "evaluate-smart-notes");
-}
-var DREAM_TOOL_LOOP_TOKEN_BUDGETS = {
-  "map-memories": 2500000,
-  verify: 2500000,
-  "verify-broad": 3000000,
-  curate: 1500000,
-  retrospective: 300000,
-  "maintain-docs": 1600000,
-  "refresh-primers": 350000
-};
-var DREAM_TASK_CAPABILITIES = {
-  "map-memories": {
-    requiresTools: true,
-    transport: "tool-loop",
-    toolLoopPurpose: "needs read-only file tools to locate the code each memory describes"
-  },
-  verify: {
-    requiresTools: true,
-    transport: "tool-loop",
-    toolLoopPurpose: "needs read-only file tools to re-check each memory against the code"
-  },
-  "verify-broad": {
-    requiresTools: true,
-    transport: "tool-loop",
-    toolLoopPurpose: "needs read-only file tools to re-check each memory against the code"
-  },
-  curate: {
-    requiresTools: true,
-    transport: "tool-loop",
-    toolLoopPurpose: "needs the ctx_memory tool to apply its merge and archive decisions"
-  },
-  "compress-cues": { requiresTools: false, transport: "single-shot" },
-  "classify-memories": { requiresTools: false, transport: "single-shot" },
-  retrospective: {
-    requiresTools: true,
-    transport: "tool-loop",
-    toolLoopPurpose: "needs search tools to investigate the friction it finds in past sessions"
-  },
-  "maintain-docs": {
-    requiresTools: true,
-    transport: "tool-loop",
-    toolLoopPurpose: "needs read-only file tools to investigate documentation corrections"
-  },
-  "evaluate-smart-notes": { requiresTools: false, transport: "single-shot" },
-  "review-user-memories": { requiresTools: false, transport: "single-shot" },
-  "promote-primers": { requiresTools: false, transport: "host-only" },
-  "refresh-primers": {
-    requiresTools: true,
-    transport: "tool-loop",
-    toolLoopPurpose: "needs read-only investigation tools to answer each standing question"
-  }
-};
-function formatDreamTaskBacklogs(backlogs, tasks = CANONICAL_DREAM_TASKS) {
-  return tasks.filter((task) => backlogs[task] !== undefined).map((task) => {
-    const backlog = backlogs[task];
-    if (task === "curate" && backlog?.category) {
-      return `- curate: ${backlog.category} (${backlog.pending})`;
-    }
-    return `- ${task}: ${backlog?.pending ?? 0} pending / ${backlog?.total ?? 0} total`;
-  }).join(`
-`);
-}
-function processedDreamTaskItems(startPending, endPending) {
-  return Math.max(0, startPending - endPending);
-}
-var MEMORY_DOMAIN_TASKS = [
-  "map-memories",
-  "verify",
-  "verify-broad",
-  "curate",
-  "compress-cues",
-  "classify-memories",
-  "retrospective",
-  "promote-primers",
-  "refresh-primers"
-];
-var MEMORY_DOMAIN_SET = new Set(MEMORY_DOMAIN_TASKS);
-var PROJECT_MEMORY_DREAM_TASKS = [
-  "map-memories",
-  "verify",
-  "verify-broad",
-  "curate",
-  "compress-cues",
-  "classify-memories",
-  "retrospective",
-  "promote-primers",
-  "refresh-primers"
-];
-var PROJECT_MEMORY_DREAM_TASK_SET = new Set(PROJECT_MEMORY_DREAM_TASKS);
-function dreamTaskAllowedBySettings(task, settings) {
-  if (PROJECT_MEMORY_DREAM_TASK_SET.has(task))
-    return settings.projectMemoryEnabled !== false;
-  if (task === "evaluate-smart-notes")
-    return settings.smartNotesEnabled !== false;
-  return true;
-}
-function leaseKindFor(task) {
-  if (MEMORY_DOMAIN_SET.has(task))
-    return "memory";
-  switch (task) {
-    case "review-user-memories":
-      return "user-memories";
-    case "promote-primers":
-    case "refresh-primers":
-      return "memory";
-    case "maintain-docs":
-      return "maintain-docs";
-    case "evaluate-smart-notes":
-      return "evaluate-smart-notes";
-    default:
-      return "memory";
-  }
-}
-function leaseKeyFor(task, projectIdentity) {
-  const kind = leaseKindFor(task);
-  return kind === "user-memories" ? "user-memories" : `${kind}:${projectIdentity}`;
-}
-function isCanonicalDreamTask(value) {
-  return CANONICAL_DREAM_TASKS.includes(value);
-}
-function compareTaskOrder(a, b) {
-  return CANONICAL_DREAM_TASKS.indexOf(a) - CANONICAL_DREAM_TASKS.indexOf(b);
-}
+import { join as join13, resolve as resolve2 } from "node:path";
 
 // ../plugin/src/config/dependency-notes.ts
 function scheduledTasks(config) {
@@ -1523,6 +1452,7 @@ function resolveSessionCacheTtl(db, sessionId, config, modelKey, configuredExpli
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 var LEASE_TTL_MS = 10 * 60 * 1000;
+var DEAD_DIRECTORY_RECHECK_MS = 24 * 60 * 60 * 1000;
 var SESSION_PAGE_SIZE = 100;
 var SESSION_QUERY_CHUNK_SIZE = 250;
 var YIELD_EVERY_PROCESSED_SESSIONS = 25;
@@ -1566,13 +1496,27 @@ function withImmediateTransaction(db, fn) {
 function defaultYieldFn() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
+function readBackfillLease(db, harness) {
+  return db.prepare(`SELECT status, lease_expires_at
+             FROM session_project_backfill_state
+             WHERE harness = ?`).get(harness);
+}
+function isCompletedAndNotDue(lease, now) {
+  return lease?.status === "completed" && (lease.lease_expires_at === null || lease.lease_expires_at > now);
+}
 function acquireBackfillLease(db, harness, holderId, now) {
+  try {
+    if (isCompletedAndNotDue(readBackfillLease(db, harness), now))
+      return "already_completed";
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "no such table: session_project_backfill_state") {
+      throw error;
+    }
+  }
   ensureBackfillStateTable(db);
   return withImmediateTransaction(db, () => {
-    const current = db.prepare(`SELECT harness, status, holder_id, started_at, lease_expires_at, completed_at
-                 FROM session_project_backfill_state
-                 WHERE harness = ?`).get(harness);
-    if (current?.status === "completed")
+    const current = readBackfillLease(db, harness);
+    if (isCompletedAndNotDue(current, now))
       return "already_completed";
     if (current?.status === "running" && current.lease_expires_at !== null && current.lease_expires_at > now) {
       return "blocked_by_lease";
@@ -1601,11 +1545,11 @@ function renewBackfillLease(db, harness, holderId, now) {
                  SET lease_expires_at = ?
                  WHERE harness = ? AND status = 'running' AND holder_id = ?`).run(now + LEASE_TTL_MS, harness, holderId).changes === 1;
 }
-function markBackfillCompleted(db, harness, holderId, now) {
+function markBackfillCompleted(db, harness, holderId, now, recheckAt) {
   ensureBackfillStateTable(db);
   return db.prepare(`UPDATE session_project_backfill_state
-                 SET status = 'completed', lease_expires_at = NULL, completed_at = ?
-                 WHERE harness = ? AND status = 'running' AND holder_id = ?`).run(now, harness, holderId).changes === 1;
+                 SET status = 'completed', lease_expires_at = ?, completed_at = ?
+                 WHERE harness = ? AND status = 'running' AND holder_id = ?`).run(recheckAt, now, harness, holderId).changes === 1;
 }
 function markBackfillRetryPending(db, harness, holderId, now) {
   ensureBackfillStateTable(db);
@@ -1648,9 +1592,10 @@ function createPageReader(source) {
   if (typeof source === "function") {
     return async (afterSessionId, limit) => source(afterSessionId, limit);
   }
-  const sessions = dedupeSessions(source);
+  let sessions;
   let offset = 0;
   return async (_afterSessionId, limit) => {
+    sessions ??= dedupeSessions(source);
     const page = sessions.slice(offset, offset + limit);
     offset += page.length;
     return page;
@@ -1666,7 +1611,6 @@ async function runSessionProjectBackfillPass(db, source, options = {}) {
   const resolveIdentity = options.resolveIdentity ?? ((directory) => resolveProjectIdentityForSession(directory, options.allowHomeProject));
   const yieldFn = options.yieldFn ?? defaultYieldFn;
   const holderId = options.holderId ?? randomUUID();
-  const readPage = createPageReader(source);
   const result = {
     status: "completed",
     totalSessions: 0,
@@ -1677,13 +1621,15 @@ async function runSessionProjectBackfillPass(db, source, options = {}) {
     skippedEmptyDirectories: 0,
     durationMs: 0
   };
-  const leaseKey = options.leaseKey ?? harness;
+  const baseLeaseKey = options.leaseKey ?? harness;
+  const leaseKey = options.allowHomeProject ? `${baseLeaseKey}:allow-home-project` : baseLeaseKey;
   const leaseStatus = acquireBackfillLease(db, leaseKey, holderId, now());
   if (leaseStatus !== "acquired") {
     result.status = leaseStatus;
     result.durationMs = performance.now() - startedAt;
     return result;
   }
+  const readPage = createPageReader(source);
   const finishWithLostLease = () => {
     result.status = "lost_lease";
     result.durationMs = performance.now() - startedAt;
@@ -1775,13 +1721,9 @@ async function runSessionProjectBackfillPass(db, source, options = {}) {
     if (sourcePage.length < SESSION_PAGE_SIZE)
       break;
   }
-  const hasSkippedSessions = result.skippedDeadDirectories > 0 || result.skippedEmptyDirectories > 0;
-  if (hasSkippedSessions) {
-    if (!markBackfillRetryPending(db, leaseKey, holderId, now())) {
-      return finishWithLostLease();
-    }
-    result.status = "retry_pending";
-  } else if (!markBackfillCompleted(db, leaseKey, holderId, now())) {
+  const completedAt = now();
+  const recheckAt = result.skippedDeadDirectories > 0 ? completedAt + DEAD_DIRECTORY_RECHECK_MS : null;
+  if (!markBackfillCompleted(db, leaseKey, holderId, completedAt, recheckAt)) {
     return finishWithLostLease();
   }
   result.durationMs = performance.now() - startedAt;
@@ -2564,174 +2506,199 @@ function producerSourceLocalBudget(providerTokens, modelKey) {
   return ratio === 1 ? providerTokens : localBudget(providerTokens, ratio);
 }
 
-// ../plugin/src/hooks/magic-context/note-nudger.ts
-var observedUsers = new WeakMap;
-function observeNoteNudgeServe(args) {
-  let sessions = observedUsers.get(args.db);
-  if (!sessions) {
-    sessions = new Map;
-    observedUsers.set(args.db, sessions);
+// ../plugin/src/hooks/magic-context/provider-refusal-count.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash as createHash3 } from "node:crypto";
+var RUN_END_GRACE_MS = 5000;
+
+class ProviderRefusalCounts {
+  requests = new BoundedSessionMap(1000);
+  begin(session, startedAt, priorAssistantMessageID) {
+    const previous = this.requests.get(session);
+    let pending = previous?.refused;
+    let refusedDigests = pending === undefined ? undefined : previous?.digests;
+    if (previous)
+      this.settle(session);
+    let historyMatches = false;
+    const request = {
+      startedAt,
+      priorAssistantMessageID,
+      pass: {
+        take: (model) => {
+          const count = pending;
+          pending = undefined;
+          return this.requests.get(session) === request && historyMatches && count?.model === model ? count?.tokens : undefined;
+        },
+        save: (model, tokens) => {
+          if (this.requests.get(session) !== request || request.ambiguousOutcome)
+            return;
+          request.prepared = makeCount(model, tokens);
+        },
+        freeze: (model, measure) => {
+          if (this.requests.get(session) === request && !request.ambiguousOutcome && !request.settled)
+            request.prepared = { model, measure };
+        },
+        observeHistory: (history) => {
+          if (request.settled)
+            return;
+          request.snapshot = history;
+          if (pending !== undefined) {
+            historyMatches = refusedDigests !== undefined && startsWithDigests(history, refusedDigests);
+            if (!historyMatches)
+              pending = undefined;
+          }
+          refusedDigests = undefined;
+        }
+      }
+    };
+    this.requests.set(session, request);
+    return request.pass;
   }
-  let seen = sessions.get(args.sessionId);
-  const warm = seen !== undefined && seen.size > 0;
-  if (!seen)
-    seen = new Set;
-  const firstServe = args.anchorMessageId !== null && !seen.has(args.anchorMessageId);
-  for (const id of args.userMessageIds)
-    seen.add(id);
-  sessions.set(args.sessionId, seen);
-  return {
-    isFirstServe: warm && args.isLiveTail && firstServe,
-    prefixRewriteCoversAnchor: args.anchorMessageId !== null && args.prefixRewriteCoversAnchor
-  };
-}
-var NOTE_NUDGE_COOLDOWN_MS = 15 * 60 * 1000;
-var lastDeliveredAt = new Map;
-function isCoolingDown(deliveredAt, now) {
-  return now - deliveredAt < NOTE_NUDGE_COOLDOWN_MS;
-}
-function getNoteNudgeDeliveredAt(sessionId) {
-  const deliveredAt = lastDeliveredAt.get(sessionId);
-  if (deliveredAt === undefined)
-    return 0;
-  if (!isCoolingDown(deliveredAt, Date.now())) {
-    lastDeliveredAt.delete(sessionId);
-    return 0;
+  latest(session, replyStartedAt) {
+    const request = this.requests.get(session);
+    if (request?.ambiguousOutcome)
+      return;
+    if (replyStartedAt !== undefined && (!Number.isFinite(replyStartedAt) || request?.startedAt !== undefined && replyStartedAt < request.startedAt))
+      return;
+    return request?.pass;
   }
-  return deliveredAt;
-}
-function recordNoteNudgeDeliveryTime(sessionId) {
-  const now = Date.now();
-  for (const [otherSessionId, deliveredAt] of lastDeliveredAt) {
-    if (!isCoolingDown(deliveredAt, now))
-      lastDeliveredAt.delete(otherSessionId);
+  latestForTerminalFailure(session, assistantMessageID) {
+    const request = this.requests.get(session);
+    if (assistantMessageID !== undefined && assistantMessageID === request?.priorAssistantMessageID)
+      return;
+    return this.latest(session);
   }
-  lastDeliveredAt.set(sessionId, now);
-}
-function onNoteTrigger(db, sessionId, trigger) {
-  let transactionStartedAt = 0;
-  db.transaction(() => {
-    transactionStartedAt = performance.now();
-    setPersistedNoteNudgeTrigger(db, sessionId);
-  }).immediate();
-  logSlowWriteTransaction("note_nudge_trigger", transactionStartedAt);
-  sessionLog2(sessionId, `note-nudge: trigger fired (${trigger}), triggerPending=true`);
-}
-function peekNoteNudgeText(db, sessionId, currentUserMessageId, projectIdentity, noteReadStillVisible, eligibility) {
-  const state = getPersistedNoteNudge(db, sessionId);
-  if (!state.triggerPending)
-    return null;
-  if (eligibility && !eligibility.isFirstServe && !eligibility.prefixRewriteCoversAnchor) {
-    sessionLog2(sessionId, "note-nudge: deferring — user already served or first serve unproven");
-    return null;
+  forget(session) {
+    this.settle(session);
+    this.requests.delete(session);
   }
-  if (!eligibility && !state.triggerMessageId && currentUserMessageId) {
-    setPersistedNoteNudgeTriggerMessageId(db, sessionId, currentUserMessageId);
-    state.triggerMessageId = currentUserMessageId;
+  retainsHistorySnapshot(session) {
+    return this.requests.get(session)?.snapshot !== undefined;
   }
-  if (!eligibility && state.triggerMessageId && currentUserMessageId && state.triggerMessageId === currentUserMessageId) {
-    sessionLog2(sessionId, `note-nudge: deferring — current user message ${currentUserMessageId} is same as trigger-time message`);
-    return null;
+  retainsFrozenDraft(session) {
+    const prepared = this.requests.get(session)?.prepared;
+    return prepared !== undefined && "measure" in prepared;
   }
-  const deliveredAt = getNoteNudgeDeliveredAt(sessionId);
-  if (deliveredAt > 0) {
-    sessionLog2(sessionId, `note-nudge: suppressing — last delivered ${Math.round((Date.now() - deliveredAt) / 1000)}s ago (cooldown ${NOTE_NUDGE_COOLDOWN_MS / 60000}m)`);
-    clearNoteNudgeTriggerOnly(db, sessionId);
-    return null;
+  endRun(session, releaseTransport) {
+    const request = this.requests.get(session);
+    if (!request || request.settled || request.runEndTimer)
+      return;
+    const timer = setTimeout(() => {
+      if (this.requests.peek(session)?.runEndTimer === timer)
+        this.settle(session);
+      releaseTransport?.();
+    }, RUN_END_GRACE_MS);
+    timer.unref();
+    request.runEndTimer = timer;
   }
-  const notes = getSessionNotes(db, sessionId);
-  const readySmartNotes = projectIdentity ? getReadySmartNotes(db, projectIdentity) : [];
-  const totalCount = notes.length + readySmartNotes.length;
-  if (totalCount === 0) {
-    sessionLog2(sessionId, "note-nudge: triggerPending but no notes found, skipping");
-    clearNoteNudgeTriggerOnly(db, sessionId);
-    return null;
+  settle(session) {
+    const request = this.requests.get(session);
+    if (!request)
+      return;
+    clearTimeout(request.runEndTimer);
+    request.runEndTimer = undefined;
+    request.settled = true;
+    request.prepared = undefined;
+    request.snapshot = undefined;
   }
-  const lastReadAt = getNoteLastReadAt(db, sessionId);
-  if (lastReadAt > 0 && noteReadStillVisible) {
-    const mostRecentNoteActivity = maxNoteActivityTime([...notes, ...readySmartNotes]);
-    if (mostRecentNoteActivity > 0 && lastReadAt > mostRecentNoteActivity) {
-      sessionLog2(sessionId, `note-nudge: suppressing — agent ran ctx_note(read) at ${new Date(lastReadAt).toISOString()} and the read is still visible; no new notes since ${new Date(mostRecentNoteActivity).toISOString()}`);
-      clearNoteNudgeTriggerOnly(db, sessionId);
-      return null;
+  markOutcomeAmbiguous(session) {
+    const request = this.requests.get(session);
+    if (!request)
+      return;
+    request.ambiguousOutcome = true;
+    request.prepared = undefined;
+    request.snapshot = undefined;
+  }
+  discardDraft(session, pass) {
+    const request = this.requests.get(session);
+    if (request?.pass !== pass)
+      return;
+    request.prepared = undefined;
+    request.refused = undefined;
+  }
+  discardPreparation(session, pass) {
+    const request = this.requests.get(session);
+    if (request?.pass !== pass)
+      return;
+    request.prepared = undefined;
+    request.snapshot = undefined;
+  }
+  refusal(session, model, pass, tokens) {
+    const request = this.requests.get(session);
+    if (!request || request.settled || request.ambiguousOutcome || pass !== undefined && request.pass !== pass)
+      return;
+    const exact = pass && makeCount(model, tokens);
+    if (exact) {
+      request.refused = exact;
+      armHistory(request);
+      return;
     }
+    if (request.refused || model !== undefined && request.prepared?.model !== model)
+      return;
+    const prepared = request.prepared;
+    if (prepared && "measure" in prepared) {
+      request.prepared = undefined;
+      try {
+        request.refused = makeCount(prepared.model, prepared.measure());
+      } catch {}
+    } else
+      request.refused = prepared;
+    armHistory(request);
   }
-  const failureNotice = notes.find((note) => /^Smart note #\d+ cannot be checked\.\nCondition: /.test(note.content));
-  if (failureNotice) {
-    const reason = failureNotice.content.split(`
-Reason: `)[1]?.split(`
-`)[0] ?? "check unavailable";
-    return `Smart note check unavailable: ${reason}. Read ctx_note #${failureNotice.id} for the condition and repair instructions; this is NOT evidence that the condition is met.`;
+}
+function makeCount(model, tokens) {
+  return model && tokens !== undefined && Number.isFinite(tokens) && tokens > 0 ? { model, tokens } : undefined;
+}
+function armHistory(request) {
+  if (!request.refused)
+    return;
+  const snapshot = request.snapshot;
+  request.snapshot = undefined;
+  if (request.digests || !snapshot)
+    return;
+  try {
+    const digests = [];
+    for (let index = 0;index < snapshot.ends.length; index++)
+      digests.push(digestMessage(snapshot, index));
+    request.digests = digests;
+  } catch {}
+}
+var refusalHistoryDigest = {
+  serialize: (values) => JSON.stringify(values),
+  hash: (text) => createHash3("sha256").update(text).digest("base64")
+};
+function digestMessage(history, index) {
+  const start = index === 0 ? 0 : history.ends[index - 1];
+  return refusalHistoryDigest.hash(refusalHistoryDigest.serialize(history.values.slice(start, history.ends[index])));
+}
+function startsWithDigests(history, digests) {
+  if (history.ends.length < digests.length)
+    return false;
+  try {
+    for (let index = 0;index < digests.length; index++)
+      if (digestMessage(history, index) !== digests[index])
+        return false;
+  } catch {
+    return false;
   }
-  const parts = [];
-  if (notes.length > 0) {
-    parts.push(`${notes.length} deferred note${notes.length === 1 ? "" : "s"}`);
+  return true;
+}
+function snapshotRefusalHistory(rows, read) {
+  const values = [];
+  const ends = new Array(rows.length);
+  for (let index = 0;index < rows.length; index++) {
+    read(rows[index], values);
+    ends[index] = values.length;
   }
-  if (readySmartNotes.length > 0) {
-    parts.push(`${readySmartNotes.length} ready smart note${readySmartNotes.length === 1 ? "" : "s"}`);
+  return { values, ends };
+}
+function pushRefusalFields(record, values, skip) {
+  for (const key in record) {
+    if (key !== skip)
+      values.push(key, record[key]);
   }
-  sessionLog2(sessionId, `note-nudge: delivering nudge for ${parts.join(" and ")}`);
-  return formatNoteNudge({
-    readyCount: readySmartNotes.length,
-    activeCount: notes.length,
-    oldestActiveTouchedAt: oldestTouchedAt(notes),
-    shown: pickNudgeNote({ db, sessionId, activeNotes: notes, readySmartNotes }),
-    nowMs: Date.now()
-  });
 }
-function oldestTouchedAt(notes) {
-  return notes.reduce((min, note) => {
-    const touchedAt = noteTouchedAt(note);
-    return min === null || touchedAt < min ? touchedAt : min;
-  }, null);
-}
-function pickNudgeNote(args) {
-  const pool = args.readySmartNotes.length > 0 ? [...args.readySmartNotes].sort((left, right) => left.id - right.id) : [...args.activeNotes].sort((left, right) => left.id - right.id);
-  if (pool.length === 0)
-    return null;
-  const counter = getNoteNudgeAnchors(args.db, args.sessionId).length;
-  return pool[noteNudgePickIndex(args.sessionId, counter, pool.length)] ?? null;
-}
-function maxNoteActivityTime(notes) {
-  let max = 0;
-  for (const note of notes) {
-    if (note.updatedAt > max)
-      max = note.updatedAt;
-    if (note.readyAt !== null && note.readyAt > max)
-      max = note.readyAt;
-  }
-  return max;
-}
-function markNoteNudgeDelivered(db, sessionId, text, messageId) {
-  if (!messageId) {
-    clearNoteNudgeTriggerAndCooldown(db, sessionId);
-    sessionLog2(sessionId, "note-nudge: marked delivered without anchor");
-    return { ok: true, kind: "already-present" };
-  }
-  const outcome = db.transaction(() => {
-    const delivered = deliverNoteNudgeAtomic(db, sessionId, messageId, text);
-    const nudgeText = text?.replace(/^\s*<instruction name="deferred_notes">/, "") ?? "";
-    const noticeId = nudgeText.match(/^Smart note check unavailable: [\s\S]*Read ctx_note #(\d+) for the condition/);
-    if (delivered.ok && noticeId) {
-      db.prepare(`UPDATE notes SET status = 'dismissed', updated_at = ?
-                WHERE id = ? AND type = 'session' AND session_id = ?
-                  AND content LIKE 'Smart note #% cannot be checked.%'`).run(Date.now(), Number(noticeId[1]), sessionId);
-    }
-    return delivered;
-  }).immediate();
-  if (outcome.ok) {
-    recordNoteNudgeDeliveryTime(sessionId);
-  }
-  sessionLog2(sessionId, outcome.ok ? `note-nudge: marked delivered, sticky anchor=${messageId} (${outcome.kind})` : `note-nudge: delivery not persisted for anchor=${messageId} (${outcome.kind})`);
-  return outcome;
-}
-function clearNoteNudgeTriggerAndCooldown(db, sessionId) {
-  db.prepare("UPDATE session_meta SET note_nudge_trigger_pending = 0, note_nudge_trigger_message_id = '' WHERE session_id = ?").run(sessionId);
-  lastDeliveredAt.delete(sessionId);
-}
-function clearNoteNudgeTriggerOnly(db, sessionId) {
-  db.prepare("UPDATE session_meta SET note_nudge_trigger_pending = 0, note_nudge_trigger_message_id = '' WHERE session_id = ?").run(sessionId);
-}
+var activePass = new AsyncLocalStorage;
 
 // ../plugin/src/shared/announcement.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
@@ -2811,6 +2778,28 @@ function seedSessionCacheTtlIfUnsynced(args) {
   const cacheTtl = typeof args.configured === "string" ? args.configured : resolveModelConfigValue(args.configured, args.modelKey)?.value ?? args.configured.default ?? "5m";
   updateSessionMeta(args.db, args.sessionId, { cacheTtl });
   return true;
+}
+
+// ../plugin/src/shared/host-sqlite-runtime.ts
+var RECORDED = Symbol.for("magic-context.host-sqlite-runtime-recorded");
+function recordHostSqliteRuntime(db, harness, write = (line) => sessionLog2("global", line)) {
+  const processGlobals = globalThis;
+  if (processGlobals[RECORDED])
+    return;
+  try {
+    const row = db.prepare("SELECT sqlite_version() AS version").get();
+    if (!row?.version)
+      return;
+    const bun = detectSqliteRuntime2() === "Bun";
+    const electron = !bun && process.versions.electron;
+    const runtime = bun ? "Bun" : electron ? "Electron" : "Node.js";
+    const version = bun ? process.versions.bun : electron || process.versions.node;
+    if (!version)
+      return;
+    const binding = bun ? "bun:sqlite" : "node:sqlite";
+    processGlobals[RECORDED] = true;
+    write(`host SQLite runtime harness=${harness} sqlite=${row.version} runtime=${runtime} version=${version} binding=${binding}`);
+  } catch {}
 }
 
 // ../plugin/src/shared/keep-subagents.ts
@@ -3635,7 +3624,7 @@ function startHostStallProfilerSwitch() {
 // package.json
 var package_default = {
   name: "@cortexkit/pi-magic-context",
-  version: "0.49.86",
+  version: "0.49.123",
   type: "module",
   description: "Pi and OMP coding agent extension for Magic Context — cross-session memory and context management",
   main: "dist/index.js",
@@ -3725,6 +3714,7 @@ var package_default = {
     "pi-coding-agent-086": "npm:@earendil-works/pi-coding-agent@0.86.0",
     "pi-coding-agent-087": "npm:@earendil-works/pi-coding-agent@0.87.1",
     "pi-coding-agent-130": "npm:@earendil-works/pi-coding-agent@1.3.0",
+    "pi-coding-agent-180": "npm:@earendil-works/pi-coding-agent@1.8.0",
     typebox: "^1.3.1",
     typescript: "^5.8.0"
   },
@@ -3929,6 +3919,44 @@ function logCloneStartFailureOnce(sessionId, write) {
   loggedCloneStartFailures.add(sessionId);
   write();
 }
+var cloneSessions = new Map;
+function beginPiCloneSession(sessionId) {
+  let session = cloneSessions.get(sessionId);
+  if (!session) {
+    session = { sessionId, settled: false };
+    cloneSessions.set(sessionId, session);
+  }
+  return session;
+}
+function beginPiCloneSessionForContext(ctx) {
+  try {
+    const id = ctx.sessionManager?.getSessionId?.();
+    if (typeof id === "string" && id.length > 0)
+      return beginPiCloneSession(id);
+  } catch {}
+  return;
+}
+function isCurrentPiCloneSession(session) {
+  return cloneSessions.get(session.sessionId) === session;
+}
+function clearPiCloneSession(sessionId) {
+  const session = cloneSessions.get(sessionId);
+  if (session) {
+    session.owed = undefined;
+    session.settled = false;
+  }
+  cloneSessions.delete(sessionId);
+}
+function markSettled(session) {
+  if (!isCurrentPiCloneSession(session))
+    return;
+  session.owed = undefined;
+  session.settled = true;
+}
+function settleNonCloneSession(session) {
+  if (session && !session.owed)
+    markSettled(session);
+}
 function entryId(entry) {
   if (entry === null || typeof entry !== "object")
     return null;
@@ -4049,49 +4077,154 @@ async function resolveStartupParentSessionId(parent) {
     return parent;
   throw new Error("parentSession is neither an existing session file nor a bare session UUID");
 }
-async function handlePiCloneSessionStart(event, ctx, deps) {
-  const isStartup = event.reason === "startup" || event.reason === undefined;
+function isCloneStartup(event) {
+  return event.reason === "startup" || event.reason === undefined;
+}
+function beginPiCloneSessionStart(event, ctx) {
+  const session = beginPiCloneSessionForContext(ctx);
+  if (event.reason !== "fork" && !isCloneStartup(event))
+    settleNonCloneSession(session);
+  return session;
+}
+async function handlePiCloneSessionStart(event, ctx, deps, session) {
+  const isStartup = isCloneStartup(event);
   if (event.reason !== "fork" && !isStartup)
     return null;
-  return inheritPiCloneSession(event, ctx, deps, isStartup);
+  if (session?.settled)
+    return null;
+  return inheritPiCloneSession(event, ctx, deps, isStartup, session, true);
 }
 function registerPiCloneSessionTransitions(on, deps) {
   on("session_switch", async (event, ctx) => {
+    const session = beginPiCloneSessionForContext(ctx);
     if (event.reason !== "fork")
-      return;
-    await inheritPiCloneSession(event, ctx, deps, false);
+      return settleNonCloneSession(session);
+    await inheritPiCloneSession(event, ctx, deps, false, session);
   });
   on("session_branch", async (event, ctx) => {
-    if (event.reason !== "fork" && event.reason !== "branch" && event.reason !== "btw")
+    const session = beginPiCloneSessionForContext(ctx);
+    if (event.reason === undefined)
       return;
-    await inheritPiCloneSession(event, ctx, deps, false);
+    if (event.reason !== "fork" && event.reason !== "branch" && event.reason !== "btw")
+      return settleNonCloneSession(session);
+    await inheritPiCloneSession(event, ctx, deps, false, session);
   });
 }
-async function inheritPiCloneSession(event, ctx, deps, isStartup) {
-  let stage = "resolve-destination";
-  let sourceSessionId = "unknown";
+function preparePiCloneSession(ctx, deps, session, assertCurrent) {
+  if (!isCurrentPiCloneSession(session) || session.settled)
+    return null;
+  if (session.owed)
+    return session.owed;
+  const pending = resolveClonePlan({}, ctx, deps, true, session.sessionId, true, session);
+  if (!pending) {
+    markSettled(session);
+    return null;
+  }
+  return pending.then((plan) => {
+    assertCurrent?.();
+    if (!isCurrentPiCloneSession(session))
+      return null;
+    if (!plan && !session.owed)
+      markSettled(session);
+    return plan;
+  });
+}
+function piCloneIsOwed(session) {
+  if (typeof session === "string")
+    return cloneSessions.get(session)?.owed !== undefined;
+  return isCurrentPiCloneSession(session) && session.owed !== undefined;
+}
+function retryPiCloneBeforeAgentStart(ctx, deps, session) {
+  const pending = preparePiCloneSession(ctx, deps, session);
+  if (!pending)
+    return;
+  return Promise.resolve(pending).then((plan) => {
+    if (!plan || !isCurrentPiCloneSession(session) || session.settled)
+      return;
+    attemptStandaloneCopy(session.owed ?? plan, ctx, deps, session);
+  });
+}
+function writePiCloneInAdmission(plan, ctx, deps, session) {
+  if (session.settled)
+    return;
+  const publish = [];
+  const copy = finishCloneCopy(session.owed ?? plan, ctx, deps, {
+    afterCommit: (fn) => publish.push(fn)
+  });
+  if (copy.kind === "failure" && isTransientSqliteError2(copy.error))
+    throw copy.error;
+  return () => {
+    const migrated = copy.kind === "complete" && copy.result.kind === "migrated";
+    if (!isCurrentPiCloneSession(session))
+      return migrated;
+    markSettled(session);
+    for (const effect of publish)
+      effect();
+    publishCloneCopy(plan, deps, copy);
+    return migrated;
+  };
+}
+async function inheritPiCloneSession(event, ctx, deps, isStartup, session, respectSettled = false) {
   let destinationSessionId = "unknown";
+  try {
+    if (session) {
+      destinationSessionId = session.sessionId;
+    } else {
+      const manager = ctx.sessionManager;
+      if (typeof manager?.getSessionId !== "function") {
+        throw new Error("Pi session manager does not expose getSessionId");
+      }
+      destinationSessionId = manager.getSessionId() ?? "";
+      if (destinationSessionId.length === 0) {
+        throw new Error("Pi clone session id is empty");
+      }
+    }
+  } catch (error) {
+    logCloneFailure(deps, "unknown", destinationSessionId, "resolve-destination", error);
+    return null;
+  }
+  const plan = session?.owed ?? await resolveClonePlan(event, ctx, deps, isStartup, destinationSessionId, false, session);
+  if (session && (!isCurrentPiCloneSession(session) || respectSettled && session.settled))
+    return null;
+  if (plan)
+    return attemptStandaloneCopy(session?.owed ?? plan, ctx, deps, session);
+  if (session && !session.owed)
+    markSettled(session);
+  return null;
+}
+function resolveClonePlan(event, ctx, deps, isStartup, destinationSessionId, allowNullParent = false, session) {
   const writeLog = deps.writeLog ?? log2;
   try {
-    const manager = ctx.sessionManager;
-    if (typeof manager?.getSessionId !== "function") {
-      throw new Error("Pi session manager does not expose getSessionId");
-    }
-    destinationSessionId = manager.getSessionId() ?? "";
-    if (destinationSessionId.length === 0) {
-      throw new Error("Pi clone session id is empty");
-    }
-    const sourceReference = isStartup ? manager.getHeader?.()?.parentSession : event.previousSessionFile;
-    if (isStartup && sourceReference === undefined)
+    const sourceReference = isStartup ? ctx.sessionManager?.getHeader?.()?.parentSession : event.previousSessionFile;
+    if (isStartup && (sourceReference === undefined || allowNullParent && sourceReference === null))
       return null;
     if (typeof sourceReference !== "string" || sourceReference.length === 0) {
       logCloneStartFailureOnce(destinationSessionId, () => writeLog(`[magic-context][pi] clone-inheritance: skipped dest=${destinationSessionId} reason=missing-parent`));
       return null;
     }
-    stage = "read-source-header";
-    sourceSessionId = isStartup ? await resolveStartupParentSessionId(sourceReference) : await readPiSessionIdFromFile(sourceReference);
-    stage = "read-clone-branch";
-    if (typeof manager.getBranch !== "function") {
+    const source = isStartup ? resolveStartupParentSessionId(sourceReference) : readPiSessionIdFromFile(sourceReference);
+    return source.then((sourceSessionId) => ({
+      sourceSessionId,
+      destinationSessionId,
+      isStartup,
+      reason: event.reason
+    }), (error) => {
+      if (session && !isCurrentPiCloneSession(session))
+        return null;
+      logCloneFailure(deps, "unknown", destinationSessionId, "read-source-header", error);
+      return null;
+    });
+  } catch (error) {
+    logCloneFailure(deps, "unknown", destinationSessionId, "resolve-destination", error);
+    return null;
+  }
+}
+function finishCloneCopy(plan, ctx, deps, admission) {
+  const { sourceSessionId, destinationSessionId, isStartup } = plan;
+  let stage = "read-clone-branch";
+  try {
+    const manager = ctx.sessionManager;
+    if (typeof manager?.getBranch !== "function") {
       throw new Error("Pi session manager does not expose getBranch");
     }
     const branchEntries = manager.getBranch();
@@ -4102,27 +4235,77 @@ async function inheritPiCloneSession(event, ctx, deps, isStartup) {
     const filter = createCloneFilter(branchEntries);
     const result = copySessionStateForClone(deps.db, sourceSessionId, destinationSessionId, {
       ...filter,
-      requireEmptyDestinationMeta: isStartup,
+      requireEmptyDestinationMeta: isStartup && !plan.hadNoMetaAtBusy,
       selectPendingPiMarker: (raw, compartments) => {
         copyPiDropBranches(deps.db, sourceSessionId, destinationSessionId);
         return filter.selectPendingPiMarker(raw, compartments);
       }
-    });
+    }, admission);
+    return { kind: "complete", result };
+  } catch (error) {
+    return { kind: "failure", stage, error };
+  }
+}
+function attemptStandaloneCopy(plan, ctx, deps, session) {
+  const copy = finishCloneCopy(plan, ctx, deps);
+  if (session && copy.kind === "failure" && copy.stage === "copy-state" && isTransientSqliteError2(copy.error) && rememberBusyCopy(plan, deps, session))
+    return null;
+  if (session)
+    markSettled(session);
+  return publishCloneCopy(plan, deps, copy);
+}
+function rememberBusyCopy(plan, deps, session) {
+  const { destinationSessionId, sourceSessionId } = plan;
+  if (!isCurrentPiCloneSession(session) || session.settled || session.owed)
+    return true;
+  let hadNoMetaAtBusy;
+  try {
+    hadNoMetaAtBusy = deps.db.prepare("SELECT 1 FROM session_meta WHERE session_id = ?").get(destinationSessionId) == null;
+  } catch {
+    return false;
+  }
+  if (hadNoMetaAtBusy || !plan.isStartup) {
+    session.owed = { ...plan, hadNoMetaAtBusy };
+  } else {
+    markSettled(session);
+    const writeLog = deps.writeLog ?? log2;
+    logCloneStartFailureOnce(destinationSessionId, () => writeLog(`[magic-context][pi] clone-inheritance: skipped source=${sourceSessionId} dest=${destinationSessionId} because the store was busy and the session already has its own state`));
+  }
+  return true;
+}
+function recordPiCloneAdmissionBusy(plan, deps, session, error) {
+  if (rememberBusyCopy(plan, deps, session))
+    return;
+  markSettled(session);
+  publishCloneCopy(plan, deps, { kind: "failure", stage: "copy-state", error });
+}
+function publishCloneCopy(plan, deps, copy) {
+  const { sourceSessionId, destinationSessionId, isStartup, reason } = plan;
+  if (copy.kind === "failure") {
+    logCloneFailure(deps, sourceSessionId, destinationSessionId, copy.stage, copy.error);
+    return null;
+  }
+  const { result } = copy;
+  const writeLog = deps.writeLog ?? log2;
+  try {
     if (result.kind === "destination-not-empty") {
       writeLog(`[magic-context][pi] clone-inheritance: skipped source=${sourceSessionId} dest=${destinationSessionId} stage=destination-guard reason=destination-not-empty`);
       return result;
     }
-    stage = "signal-marker";
     if (result.pendingMarkerMigrated) {
       deps.signalPendingMarker(destinationSessionId);
     }
-    writeLog(`[magic-context][pi] clone-inheritance: migrated compartments=${result.compartmentsCopied} tags=${result.tagsCopied} notes=${result.notesCopied} facts=${result.factsCopied} source=${sourceSessionId} dest=${destinationSessionId} reason=${isStartup ? "startup" : event.reason}`);
+    writeLog(`[magic-context][pi] clone-inheritance: migrated compartments=${result.compartmentsCopied} tags=${result.tagsCopied} notes=${result.notesCopied} facts=${result.factsCopied} source=${sourceSessionId} dest=${destinationSessionId} reason=${isStartup ? "startup" : reason}`);
     deps.onInherited?.(destinationSessionId);
     return result;
   } catch (error) {
-    logCloneStartFailureOnce(destinationSessionId, () => writeLog(`[magic-context][pi] clone-inheritance: failed source=${sourceSessionId} dest=${destinationSessionId} stage=${stage} error=${error instanceof Error ? error.message : String(error)}; run /ctx-wrapup to rebuild, or re-clone`));
+    logCloneFailure(deps, sourceSessionId, destinationSessionId, "signal-marker", error);
     return null;
   }
+}
+function logCloneFailure(deps, sourceSessionId, destinationSessionId, stage, error) {
+  const writeLog = deps.writeLog ?? log2;
+  logCloneStartFailureOnce(destinationSessionId, () => writeLog(`[magic-context][pi] clone-inheritance: failed source=${sourceSessionId} dest=${destinationSessionId} stage=${stage} error=${error instanceof Error ? error.message : String(error)}; run /ctx-wrapup to rebuild, or re-clone`));
 }
 
 // ../plugin/src/features/magic-context/smart-notes/types.ts
@@ -4376,7 +4559,7 @@ function backoffMs(failureCount) {
 }
 
 // ../plugin/src/features/magic-context/dreamer/map-memories-retry.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 
 // ../plugin/src/features/magic-context/dreamer/storage-dream-state.ts
 var getDreamStateStatements = new WeakMap;
@@ -4442,7 +4625,7 @@ function readMapMemoryRetries(db, project) {
   }
 }
 function contentKey(memory) {
-  return createHash3("sha256").update(`${memory.category}
+  return createHash4("sha256").update(`${memory.category}
 ${memory.content}`).digest("hex");
 }
 function isMapMemoryDeferred(memory, retries, now = Date.now()) {
@@ -4842,7 +5025,7 @@ function evaluateTaskGate(task, ctx) {
 
 // src/dreamer/index.ts
 import { homedir as homedir2 } from "node:os";
-import { parse, resolve as resolve2 } from "node:path";
+import { parse, resolve } from "node:path";
 
 // ../plugin/src/features/magic-context/dreamer/open-opencode-db.ts
 function openOpenCodeDb() {
@@ -4877,25 +5060,8 @@ function openOpenCodeDb() {
 }
 
 // ../plugin/src/features/magic-context/dreamer/task-executor.ts
-import { createHash as createHash12 } from "node:crypto";
+import { createHash as createHash13 } from "node:crypto";
 import { existsSync as existsSync9, readFileSync as readFileSync8 } from "node:fs";
-
-// ../plugin/src/agents/dreamer.ts
-var DREAMER_AGENT = "dreamer";
-var DREAMER_RETROSPECTIVE_AGENT = "dreamer-retrospective";
-var DREAMER_PRIMER_INVESTIGATOR_AGENT = "dreamer-primer-investigator";
-var DREAMER_MEMORY_MAPPER_AGENT = "dreamer-memory-mapper";
-var DREAMER_MEMORY_MAPPER_ALLOWED_TOOLS = [
-  "read",
-  "grep",
-  "glob",
-  "aft_outline",
-  "aft_zoom",
-  "aft_search"
-];
-var DREAMER_CLASSIFIER_AGENT = "dreamer-classifier";
-var DREAMER_DOCS_AGENT = "dreamer-docs";
-var DREAMER_REVIEWER_AGENT = "dreamer-reviewer";
 
 // ../plugin/src/features/magic-context/schema-fence-probe.ts
 var STALE_CHILD_SPAWN_FAILURE = "stale_schema_fence";
@@ -5016,7 +5182,7 @@ class HiddenCompletionRefusal extends Error {
   }
 }
 // ../plugin/src/features/magic-context/dreamer/provider-output-failure.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 var MAX_NEAR_ZERO_OUTPUT_TOKENS = 32;
 
 class DreamerProviderOutputFailureError extends Error {
@@ -5078,9 +5244,12 @@ function providerOutputFailureFromInvalidManifest(messages, responseText) {
     return null;
   if (!isAccountPoolQuotaNotice(responseText) && completion.outputTokens > MAX_NEAR_ZERO_OUTPUT_TOKENS)
     return null;
-  const fingerprint = createHash4("sha256").update(normalized).digest("hex").slice(0, 16);
+  const fingerprint = createHash5("sha256").update(normalized).digest("hex").slice(0, 16);
   return new DreamerProviderOutputFailureError(fingerprint, completion.outputTokens, completion.reasoningTokens, responseText);
 }
+
+// ../plugin/src/v2/hidden-run-holder.ts
+var archivingHolders = new Set;
 
 // ../plugin/src/v2/hooks/hidden-child.ts
 var HIDDEN_HISTORIAN_AGENT = "historian";
@@ -5089,7 +5258,7 @@ var HIDDEN_CURATE_AGENT = DREAMER_AGENT;
 var AGENT_TOOLS = {
   [HIDDEN_HISTORIAN_AGENT]: [],
   [HIDDEN_DREAMER_AGENT]: [],
-  [HIDDEN_CURATE_AGENT]: ["ctx_memory"],
+  [HIDDEN_CURATE_AGENT]: DREAMER_CURATE_ALLOWED_TOOLS,
   [DREAMER_MEMORY_MAPPER_AGENT]: DREAMER_MEMORY_MAPPER_ALLOWED_TOOLS,
   [DREAMER_PRIMER_INVESTIGATOR_AGENT]: DREAMER_PRIMER_INVESTIGATOR_ALLOWED_TOOLS,
   [DREAMER_RETROSPECTIVE_AGENT]: ["ctx_search"]
@@ -5102,6 +5271,7 @@ var AGENT_STEPS = {
   [DREAMER_RETROSPECTIVE_AGENT]: 40
 };
 var DISPOSED_CHILDREN_KEY = Symbol.for("@cortexkit/magic-context/v2/disposed-hidden-children");
+var TIMED_OUT_CHILDREN_KEY = Symbol.for("@cortexkit/magic-context/v2/timed-out-hidden-children");
 class HiddenAgentStepLimit extends Error {
   agent;
   cap;
@@ -5178,6 +5348,10 @@ function hasLengthCappedOutput(value) {
     }
   }
   return Object.values(value).some((item) => hasLengthCappedOutput(item));
+}
+function isLatestAssistantLengthCapped(messages) {
+  const latest = getLatestAssistantMessage(messages);
+  return hasLengthCappedOutput(latest?.info?.finish ? { finish: latest.info.finish } : null) || Array.isArray(latest?.parts) && latest.parts.some((part) => isRecord(part) && part.type === "step-finish" && hasLengthCappedOutput(part));
 }
 function describeAssistantSettlement(output) {
   if (isRecord(output) && isRecord(output.tokenLog)) {
@@ -5261,7 +5435,7 @@ class HiddenModelCooldowns {
     }
     return [...this.entries.values()];
   }
-  startIndex(models, log) {
+  startIndex(models, log, onSkip) {
     const live = new Map(this.live().map((entry) => [entry.model, entry]));
     let start = models.findIndex((model) => !live.has(model));
     if (start < 0) {
@@ -5275,7 +5449,11 @@ class HiddenModelCooldowns {
     for (const model of models.slice(0, start)) {
       const entry = live.get(model);
       if (entry && !logged.has(model)) {
-        log(`skipping ${model} until ${new Date(entry.until).toISOString()}: provider said to retry later`);
+        const message = `skipping ${model} until ${new Date(entry.until).toISOString()}: provider said to retry later`;
+        if (onSkip)
+          onSkip(message, entry);
+        else
+          log(message);
         logged.add(model);
       }
     }
@@ -5305,11 +5483,11 @@ function retryDelay(error, now, depth = 0) {
   return retryDelay(error.hostError ?? error.cause, now, depth + 1);
 }
 var hiddenModelCooldowns = new HiddenModelCooldowns;
-function selectHiddenModelStart(primary, fallbacks = [], note) {
+function selectHiddenModelStart(primary, fallbacks = [], note, onSkip) {
   if (!primary)
     return { primary, fallbacks };
   const chain = [primary, ...fallbacks];
-  const start = hiddenModelCooldowns.startIndex(chain.map((entry) => toModelEntry(entry)?.model ?? ""), note);
+  const start = hiddenModelCooldowns.startIndex(chain.map((entry) => toModelEntry(entry)?.model ?? ""), note, onSkip);
   return { primary: chain[start], fallbacks: chain.slice(start + 1) };
 }
 
@@ -5431,9 +5609,20 @@ async function promptWithTimeout(client, args, timeoutMs, signal, transport, fir
     throw new Error(externalAbortMessage(signal));
   }
   const controller = new AbortController;
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  const activity = { monitored: false, received: false };
+  const activity = {
+    monitored: false,
+    received: false,
+    timeoutMs,
+    deadline: Date.now() + timeoutMs
+  };
   modelActivityBySignal.set(controller.signal, activity);
+  let setupTimeout;
+  const timeout = setTimeout(() => {
+    try {
+      setupTimeout = activity.setupTimeout?.();
+    } catch {}
+    controller.abort();
+  }, timeoutMs);
   let silent = false;
   const firstOutputTimer = firstOutputTimeoutMs !== undefined && firstOutputTimeoutMs < timeoutMs ? setTimeout(() => {
     if (!activity.monitored || activity.received)
@@ -5441,7 +5630,7 @@ async function promptWithTimeout(client, args, timeoutMs, signal, transport, fir
     silent = true;
     controller.abort(new ModelProducedNoOutputError(firstOutputTimeoutMs));
   }, firstOutputTimeoutMs) : undefined;
-  const timeoutError = () => silent && firstOutputTimeoutMs !== undefined ? new ModelProducedNoOutputError(firstOutputTimeoutMs) : new Error(`prompt timed out after ${timeoutMs}ms`);
+  const timeoutError = () => setupTimeout ?? (silent && firstOutputTimeoutMs !== undefined ? new ModelProducedNoOutputError(firstOutputTimeoutMs) : new Error(`prompt timed out after ${timeoutMs}ms`));
   const onExternalAbort = () => controller.abort();
   signal?.addEventListener("abort", onExternalAbort);
   try {
@@ -5473,6 +5662,7 @@ async function promptWithTimeout(client, args, timeoutMs, signal, transport, fir
     }
     throw error;
   } finally {
+    activity.setupTimeout = undefined;
     clearTimeout(timeout);
     if (firstOutputTimer)
       clearTimeout(firstOutputTimer);
@@ -6189,6 +6379,24 @@ function messageId(message) {
   const id = infoOf(message).id;
   return typeof id === "string" ? id : null;
 }
+function inFlightAtAbort(messages, initialBaseline) {
+  const reply = messages.slice().reverse().find((message) => {
+    const id = messageId(message);
+    return id !== null && !initialBaseline.has(id) && infoOf(message).role === "assistant";
+  });
+  const parts = reply?.parts;
+  const ids = new Set;
+  if (Array.isArray(parts)) {
+    for (const part of parts) {
+      if (part?.type !== "tool" || typeof part.callID !== "string")
+        continue;
+      const state = part.state;
+      if (state?.status === "pending" || state?.status === "running" || state?.status === "error" && state.error === "Tool execution aborted" && state.metadata?.interrupted === true)
+        ids.add(part.callID);
+    }
+  }
+  return ids;
+}
 function recordedAssistantError(message) {
   const info = infoOf(message);
   if (info.error != null)
@@ -6413,7 +6621,7 @@ async function promptAsyncAndWaitForIdle(client, request, options = {}) {
             finalizing = true;
             sessionLog2(sessionId, "dreamer token budget: finalize fired", budget.snapshot());
             budgetAbortedSessions.add(sessionId);
-            registerBudgetFinalizeChild(sessionId, budget);
+            const countRefusals = registerBudgetFinalizeChild(sessionId, budget);
             if (!session.abort)
               throw new DreamTokenBudgetExceeded(sessionId, budget.snapshot().spent);
             await session.abort({ path: { id: sessionId } });
@@ -6427,7 +6635,14 @@ async function promptAsyncAndWaitForIdle(client, request, options = {}) {
             if (await readStatus(session, sessionId, dir, signal) !== "idle") {
               throw new DreamTokenBudgetExceeded(sessionId, budget.snapshot().spent);
             }
-            completionBaseline = new Set((await readMessages(session, sessionId, dir, signal)).map(messageId).filter((value) => value !== null));
+            const cancelled = await readMessages(session, sessionId, dir, signal);
+            completionBaseline = new Set((cancelled.length ? cancelled : messages).map(messageId).filter((value) => value !== null));
+            const exemptCallIds = inFlightAtAbort(cancelled, initialBaseline);
+            countRefusals(exemptCallIds);
+            sessionLog2(sessionId, "dreamer token budget: counting tool refusals", {
+              snapshot: cancelled.length ? "read" : "unreadable",
+              exemptCallIds: [...exemptCallIds]
+            });
             const finalizeResponse = await session.promptAsync?.({
               ...request,
               body: {
@@ -6557,7 +6772,7 @@ function parseFields(json) {
 }
 
 // ../plugin/src/features/magic-context/mural/compress-cues.ts
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 
 // ../plugin/src/hooks/magic-context/compartment-runner-historian.ts
 import { mkdirSync, unlinkSync as unlinkSync2, writeFileSync } from "node:fs";
@@ -7029,6 +7244,10 @@ Facts capture stable properties of the project that survive past any single comp
 - One fact bullet = exactly one rule/default/constraint/decision/name.
 - If a new fact contradicts a \`<project_memory>\` entry, emit the new fact as you observe it. **Do not write "X was Y but now Z" framing — the dreamer handles contradiction resolution.** Your job is to report what is true in this chunk; the dreamer reconciles.
 
+Prefix every <facts> bullet with the compartment it came from: \`* [at_compartment=N] Fact text\`.
+- N is the 1-based index of the compartment above that the fact came from (the same convention as events).
+- When you can't tell which compartment, write \`* [at_compartment=unknown] Fact text\`. Never guess.
+
 ### The 5 categories
 
 Each statement maps to exactly one category. If a statement seems to fit two categories, you have not understood it sharply enough — re-read it and pick the category that captures the durable signal.
@@ -7344,19 +7563,19 @@ Closing tags must match their opening tier tag (e.g. \`<p1>...</p1>\`, never \`<
 </compartments>
 <facts>
 <PROJECT_RULES>
-* Fact text
+* [at_compartment=N] Fact text
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Fact text
+* [at_compartment=N] Fact text
 </ARCHITECTURE>
 <CONSTRAINTS>
-* Fact text
+* [at_compartment=N] Fact text
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Fact text
+* [at_compartment=N] Fact text
 </CONFIG_VALUES>
 <NAMING>
-* Fact text
+* [at_compartment=N] Fact text
 </NAMING>
 </facts>
 <events>
@@ -7587,6 +7806,9 @@ function mapParsedCompartmentsToChunk(compartments, chunk, sequenceOffset) {
 }
 
 // ../plugin/src/hooks/magic-context/historian-publish-stage-logger.ts
+function logWeakTailFactPromotion(sessionId, promotion) {
+  sessionLog2(sessionId, `historian weak-tail fact promotion: reason=${promotion.reason} facts_stored=${promotion.stored} facts_not_stored=${promotion.emitted - promotion.stored}`);
+}
 function startHistorianPublishStage(sessionId, stage, extra) {
   const suffix = extra ? ` ${extra}` : "";
   sessionLog2(sessionId, `historian publish stage: stage=${stage} status=started elapsed=0.0ms${suffix}`);
@@ -7645,6 +7867,9 @@ function shouldDiscardLastHistorianCompartment(compartments, chunk) {
   const previous = compartments[compartments.length - 2];
   const lookaheadMargin = chunk.endIndex - last.endMessage;
   return lookaheadMargin <= HISTORIAN_BOUNDARY_HEALING_SLACK && !boundarySplitsCompletedToolArc(previous.endMessage + 1, chunk.completedToolArcs);
+}
+function retainAnchoredHistorianFacts(facts, trustedCount) {
+  return facts.filter(({ originCompartmentIndex }) => originCompartmentIndex !== undefined && originCompartmentIndex >= 1 && originCompartmentIndex <= trustedCount);
 }
 function validateHistorianOutput(text, sessionId, chunk, _priorCompartments, sequenceOffset) {
   const parseStarted = startHistorianPublishStage(sessionId, "parse", `response_chars=${text.length}`);
@@ -7933,21 +8158,21 @@ Acorn Suite made JWT tenant_id the single tenant authority across REST, GraphQL,
 </compartment>
 <facts>
 <PROJECT_RULES>
-* All tenant-scoped Acorn Suite handlers must call requireTenantContext(req) and fail closed; do not recover missing tenant_id from orgSlug or X-Org-Slug.
-* Acorn Suite auth changes must include both REST and GraphQL tenant-boundary tests before merge.
+* [at_compartment=1] All tenant-scoped Acorn Suite handlers must call requireTenantContext(req) and fail closed; do not recover missing tenant_id from orgSlug or X-Org-Slug.
+* [at_compartment=1] Acorn Suite auth changes must include both REST and GraphQL tenant-boundary tests before merge.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Acorn Suite uses JWT tenant_id as the single tenant authority so REST, GraphQL, and Prisma filters share one isolation model.
-* Platform support bypass is modeled as a service actor, not as a tenant wildcard.
+* [at_compartment=1] Acorn Suite uses JWT tenant_id as the single tenant authority so REST, GraphQL, and Prisma filters share one isolation model.
+* [at_compartment=1] Platform support bypass is modeled as a service actor, not as a tenant wildcard.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* X-Org-Slug and route orgSlug are presentation hints only; using them as tenant authority can produce cross-tenant reads when cached dashboard URLs are stale.
+* [at_compartment=1] X-Org-Slug and route orgSlug are presentation hints only; using them as tenant authority can produce cross-tenant reads when cached dashboard URLs are stale.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Acorn Suite tenant-boundary fixtures live under apps/api/test/tenant-boundary/ and use seed tenants acme_lab and beta_works.
+* [at_compartment=1] Acorn Suite tenant-boundary fixtures live under apps/api/test/tenant-boundary/ and use seed tenants acme_lab and beta_works.
 </CONFIG_VALUES>
 <NAMING>
-* The shared auth helper is named requireTenantContext; "resolveTenantMaybe" was rejected because it implied fallback behavior.
+* [at_compartment=1] The shared auth helper is named requireTenantContext; "resolveTenantMaybe" was rejected because it implied fallback behavior.
 </NAMING>
 </facts>
 <events>
@@ -7994,19 +8219,19 @@ OpLog; SnapshotCache; vector_clock; max_ops_before_compact=10000; crates/chorus-
 </compartment>
 <facts>
 <ARCHITECTURE>
-* Chorus document state is defined by the op log in causal order (vector clocks); materialized snapshots are derived-on-read cache entries, not the source of truth.
+* [at_compartment=7] Chorus document state is defined by the op log in causal order (vector clocks); materialized snapshots are derived-on-read cache entries, not the source of truth.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* Chorus SnapshotCache invalidation must be synchronous on new op arrival; async invalidation causes stale reads visible to concurrent editing clients (observed: up to 200 ms staleness in async prototype).
+* [at_compartment=7] Chorus SnapshotCache invalidation must be synchronous on new op arrival; async invalidation causes stale reads visible to concurrent editing clients (observed: up to 200 ms staleness in async prototype).
 </CONSTRAINTS>
 <PROJECT_RULES>
-* Never mutate a Chorus materialized snapshot directly; always append an op to the log and re-derive the snapshot.
+* [at_compartment=7] Never mutate a Chorus materialized snapshot directly; always append an op to the log and re-derive the snapshot.
 </PROJECT_RULES>
 <NAMING>
-* Chorus core types: OpLog (crates/chorus-core/src/log.rs), SnapshotCache (crates/chorus-core/src/snapshot.rs).
+* [at_compartment=7] Chorus core types: OpLog (crates/chorus-core/src/log.rs), SnapshotCache (crates/chorus-core/src/snapshot.rs).
 </NAMING>
 <CONFIG_VALUES>
-* Chorus compaction threshold: max_ops_before_compact=10000 per document.
+* [at_compartment=7] Chorus compaction threshold: max_ops_before_compact=10000 per document.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -8049,28 +8274,28 @@ The durable decision was to allow standby replicas to do read-heavy reconcile wo
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Reconciler code may compute desired state before lease acquisition, but every status or finalizer write must pass through LeaseGuard.
-* Any new cleanup step must be idempotent across repeated reconcile loops before it is attached to finalizer removal.
+* [at_compartment=1] Reconciler code may compute desired state before lease acquisition, but every status or finalizer write must pass through LeaseGuard.
+* [at_compartment=1] Any new cleanup step must be idempotent across repeated reconcile loops before it is attached to finalizer removal.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* The controller is split into observe, plan, and commit so standby replicas can do expensive reads without risking conflicting writes.
-* Status carries an observedPlan hash so downstream tools can detect desired-versus-applied drift without diffing child resources.
+* [at_compartment=1] The controller is split into observe, plan, and commit so standby replicas can do expensive reads without risking conflicting writes.
+* [at_compartment=1] Status carries an observedPlan hash so downstream tools can detect desired-versus-applied drift without diffing child resources.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* In a multi-control-plane cluster, standby reconciles can race with the active leader; unrestricted status writes make object health lie even when spec is unchanged.
+* [at_compartment=1] In a multi-control-plane cluster, standby reconciles can race with the active leader; unrestricted status writes make object health lie even when spec is unchanged.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Leader election lease name: workspacemesh-controller-lock.
-* Drift hash status field: status.observedPlan.
+* [at_compartment=1] Leader election lease name: workspacemesh-controller-lock.
+* [at_compartment=1] Drift hash status field: status.observedPlan.
 </CONFIG_VALUES>
 <NAMING>
-* The controller write gate wrapper is named LeaseGuard.
+* [at_compartment=1] The controller write gate wrapper is named LeaseGuard.
 </NAMING>
 </facts>`
   },
   {
     importance: 94,
-    block: '<compartment start="415" end="612" title="Tenant isolation: chose Postgres RLS over schema-per-tenant" episode_type="design" importance="94">\n<p1>\nWorked through the tenant isolation model for the new control plane. Three candidates on the table: (a) schema-per-tenant with `search_path` switching, (b) database-per-tenant, (c) shared schema with Postgres Row-Level Security policies keyed on `tenant_id`. Spent the morning sketching how each interacts with our migration tooling, connection pooling (pgbouncer in transaction mode), and the analytics replica.\n\nU: I keep getting pulled toward schema-per-tenant because it feels "more isolated" but I want to be talked out of it if RLS holds up\n\nSchema-per-tenant blows up under pgbouncer transaction-pooling — `SET search_path` is session-state and gets lost between transactions; the per-tenant search_path either has to be set on every transaction (expensive, race-prone) or we drop pgbouncer (kills our connection economy). Database-per-tenant solves isolation cleanly but our migration tooling (sqlx) doesn\'t have a clean fan-out story and we\'d need to build one. Also onboarding latency goes from ~50ms to ~30s because we\'d need to provision a DB.\n\nLanded on RLS. Every tenant-scoped table gets `tenant_id uuid not null`, an `ENABLE ROW LEVEL SECURITY` declaration, and a policy `USING (tenant_id = current_setting(\'app.current_tenant\')::uuid)`. The current tenant is set via `SET LOCAL app.current_tenant = \'...\'` at the start of every request transaction — `SET LOCAL` is transaction-scoped so it survives pgbouncer transaction mode cleanly. Wrote a middleware in `internal/db/tenant.go` that wraps every request in a transaction and sets the value.\n\nU: what about the analytics replica, does RLS work the same there\n\nYes — RLS policies replicate via logical replication; the analytics service connects with a separate role that also has RLS enforced. The escape hatch for cross-tenant analytics is a dedicated `analytics_admin` role with `BYPASSRLS`, used only by the scheduled aggregation job, never by interactive code paths.\n\nU: ok and write down that if anyone ever calls SET ROLE to escape RLS in app code i\'m going to lose my mind\n\nDocumented. Added a lint rule in `tools/sqllint/` that flags `SET ROLE`, `BYPASSRLS`, and unqualified table access in `internal/handlers/`.\n</p1>\n<p2>\nTenant isolation decision: Postgres RLS keyed on `tenant_id`, set per-transaction via `SET LOCAL app.current_tenant`. Rejected schema-per-tenant (breaks pgbouncer transaction mode) and database-per-tenant (sqlx migration fan-out cost + 30s onboarding latency). Analytics uses a separate role with BYPASSRLS for the scheduled aggregator only. U: "if anyone ever calls SET ROLE to escape RLS in app code i\'m going to lose my mind." Lint rule added in `tools/sqllint/`.\n</p2>\n<p3>\nChose RLS with `tenant_id` and `SET LOCAL app.current_tenant` per request. BYPASSRLS reserved for the scheduled analytics aggregator role only; app code is lint-enforced to never bypass.\n</p3>\n<p4>\nRLS on tenant_id; SET LOCAL app.current_tenant; BYPASSRLS = analytics_admin only\n</p4>\n</compartment>\n<facts>\n<ARCHITECTURE>\n* Tenant isolation is enforced at the database layer via Postgres RLS keyed on `tenant_id`, not via schema separation. Chosen because `SET LOCAL` is transaction-scoped and survives pgbouncer transaction-mode pooling, where session-scoped `search_path` switching does not.\n</ARCHITECTURE>\n<PROJECT_RULES>\n* Every tenant-scoped table must declare `tenant_id uuid not null` and `ENABLE ROW LEVEL SECURITY` with a policy referencing `current_setting(\'app.current_tenant\')`.\n* Application code must never call `SET ROLE` or use `BYPASSRLS` roles. `tools/sqllint/` enforces this in CI.\n</PROJECT_RULES>\n<CONSTRAINTS>\n* `SET search_path` is session-scoped and is silently lost between transactions when running behind pgbouncer in transaction pooling mode — making schema-per-tenant impractical for our deployment.\n</CONSTRAINTS>\n<CONFIG_VALUES>\n* Per-request tenant context is set via `SET LOCAL app.current_tenant = \'<uuid>\'` inside the request transaction opened by `internal/db/tenant.go`.\n</CONFIG_VALUES>\n<NAMING>\n* The privileged analytics role is `analytics_admin` (the only role with `BYPASSRLS`); used exclusively by the scheduled aggregation job.\n</NAMING>\n</facts>\n<events>\n<trajectory_correction at_compartment="3">\n  <summary>Considered and rejected schema-per-tenant in favor of RLS after realizing it was incompatible with the existing pgbouncer setup.</summary>\n  <before_strategy>Lean toward schema-per-tenant for "stronger" isolation feel.</before_strategy>\n  <correction_source>self_review</correction_source>\n  <correction_signal>Realized `SET search_path` is session-scoped and doesn\'t survive pgbouncer transaction-mode pooling.</correction_signal>\n  <after_strategy>Adopt RLS with `SET LOCAL app.current_tenant` per transaction.</after_strategy>\n  <evidence>"I keep getting pulled toward schema-per-tenant... I want to be talked out of it if RLS holds up"</evidence>\n</trajectory_correction>\n</events>\n<user_observations>\n* User asks to be argued out of intuitive-but-weakly-supported design preferences rather than rubber-stamped on them.\n* User pre-emptively codifies "rules to avoid future temptation" — translating decisions into lint rules and written prohibitions in the same session.\n</user_observations>'
+    block: '<compartment start="415" end="612" title="Tenant isolation: chose Postgres RLS over schema-per-tenant" episode_type="design" importance="94">\n<p1>\nWorked through the tenant isolation model for the new control plane. Three candidates on the table: (a) schema-per-tenant with `search_path` switching, (b) database-per-tenant, (c) shared schema with Postgres Row-Level Security policies keyed on `tenant_id`. Spent the morning sketching how each interacts with our migration tooling, connection pooling (pgbouncer in transaction mode), and the analytics replica.\n\nU: I keep getting pulled toward schema-per-tenant because it feels "more isolated" but I want to be talked out of it if RLS holds up\n\nSchema-per-tenant blows up under pgbouncer transaction-pooling — `SET search_path` is session-state and gets lost between transactions; the per-tenant search_path either has to be set on every transaction (expensive, race-prone) or we drop pgbouncer (kills our connection economy). Database-per-tenant solves isolation cleanly but our migration tooling (sqlx) doesn\'t have a clean fan-out story and we\'d need to build one. Also onboarding latency goes from ~50ms to ~30s because we\'d need to provision a DB.\n\nLanded on RLS. Every tenant-scoped table gets `tenant_id uuid not null`, an `ENABLE ROW LEVEL SECURITY` declaration, and a policy `USING (tenant_id = current_setting(\'app.current_tenant\')::uuid)`. The current tenant is set via `SET LOCAL app.current_tenant = \'...\'` at the start of every request transaction — `SET LOCAL` is transaction-scoped so it survives pgbouncer transaction mode cleanly. Wrote a middleware in `internal/db/tenant.go` that wraps every request in a transaction and sets the value.\n\nU: what about the analytics replica, does RLS work the same there\n\nYes — RLS policies replicate via logical replication; the analytics service connects with a separate role that also has RLS enforced. The escape hatch for cross-tenant analytics is a dedicated `analytics_admin` role with `BYPASSRLS`, used only by the scheduled aggregation job, never by interactive code paths.\n\nU: ok and write down that if anyone ever calls SET ROLE to escape RLS in app code i\'m going to lose my mind\n\nDocumented. Added a lint rule in `tools/sqllint/` that flags `SET ROLE`, `BYPASSRLS`, and unqualified table access in `internal/handlers/`.\n</p1>\n<p2>\nTenant isolation decision: Postgres RLS keyed on `tenant_id`, set per-transaction via `SET LOCAL app.current_tenant`. Rejected schema-per-tenant (breaks pgbouncer transaction mode) and database-per-tenant (sqlx migration fan-out cost + 30s onboarding latency). Analytics uses a separate role with BYPASSRLS for the scheduled aggregator only. U: "if anyone ever calls SET ROLE to escape RLS in app code i\'m going to lose my mind." Lint rule added in `tools/sqllint/`.\n</p2>\n<p3>\nChose RLS with `tenant_id` and `SET LOCAL app.current_tenant` per request. BYPASSRLS reserved for the scheduled analytics aggregator role only; app code is lint-enforced to never bypass.\n</p3>\n<p4>\nRLS on tenant_id; SET LOCAL app.current_tenant; BYPASSRLS = analytics_admin only\n</p4>\n</compartment>\n<facts>\n<ARCHITECTURE>\n* [at_compartment=3] Tenant isolation is enforced at the database layer via Postgres RLS keyed on `tenant_id`, not via schema separation. Chosen because `SET LOCAL` is transaction-scoped and survives pgbouncer transaction-mode pooling, where session-scoped `search_path` switching does not.\n</ARCHITECTURE>\n<PROJECT_RULES>\n* [at_compartment=3] Every tenant-scoped table must declare `tenant_id uuid not null` and `ENABLE ROW LEVEL SECURITY` with a policy referencing `current_setting(\'app.current_tenant\')`.\n* [at_compartment=3] Application code must never call `SET ROLE` or use `BYPASSRLS` roles. `tools/sqllint/` enforces this in CI.\n</PROJECT_RULES>\n<CONSTRAINTS>\n* [at_compartment=3] `SET search_path` is session-scoped and is silently lost between transactions when running behind pgbouncer in transaction pooling mode — making schema-per-tenant impractical for our deployment.\n</CONSTRAINTS>\n<CONFIG_VALUES>\n* [at_compartment=3] Per-request tenant context is set via `SET LOCAL app.current_tenant = \'<uuid>\'` inside the request transaction opened by `internal/db/tenant.go`.\n</CONFIG_VALUES>\n<NAMING>\n* [at_compartment=3] The privileged analytics role is `analytics_admin` (the only role with `BYPASSRLS`); used exclusively by the scheduled aggregation job.\n</NAMING>\n</facts>\n<events>\n<trajectory_correction at_compartment="3">\n  <summary>Considered and rejected schema-per-tenant in favor of RLS after realizing it was incompatible with the existing pgbouncer setup.</summary>\n  <before_strategy>Lean toward schema-per-tenant for "stronger" isolation feel.</before_strategy>\n  <correction_source>self_review</correction_source>\n  <correction_signal>Realized `SET search_path` is session-scoped and doesn\'t survive pgbouncer transaction-mode pooling.</correction_signal>\n  <after_strategy>Adopt RLS with `SET LOCAL app.current_tenant` per transaction.</after_strategy>\n  <evidence>"I keep getting pulled toward schema-per-tenant... I want to be talked out of it if RLS holds up"</evidence>\n</trajectory_correction>\n</events>\n<user_observations>\n* User asks to be argued out of intuitive-but-weakly-supported design preferences rather than rubber-stamped on them.\n* User pre-emptively codifies "rules to avoid future temptation" — translating decisions into lint rules and written prohibitions in the same session.\n</user_observations>'
   },
   {
     importance: 92,
@@ -8098,22 +8323,22 @@ Tenant authorization now flows from membership state rather than browser-selecte
 </compartment>
 <facts>
 <PROJECT_RULES>
-* New authenticated handlers must derive tenant access from server-resolved membership state, never from request body, query, or cookie tenant IDs.
-* Any endpoint bypassing TenantGuard needs an explicit integration test covering membership revocation.
+* [at_compartment=1] New authenticated handlers must derive tenant access from server-resolved membership state, never from request body, query, or cookie tenant IDs.
+* [at_compartment=1] Any endpoint bypassing TenantGuard needs an explicit integration test covering membership revocation.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Session tokens carry user_id and active_membership_id; tenant and role are rehydrated server-side so revocation and membership changes apply without waiting for session expiry.
-* Billing, files, and audit services consume a middleware-built TenantContext instead of parsing auth material independently.
+* [at_compartment=1] Session tokens carry user_id and active_membership_id; tenant and role are rehydrated server-side so revocation and membership changes apply without waiting for session expiry.
+* [at_compartment=1] Billing, files, and audit services consume a middleware-built TenantContext instead of parsing auth material independently.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* Browser-supplied orgId values are unsafe for tenant authorization because users can belong to multiple tenants and stale tabs can replay old selections.
+* [at_compartment=1] Browser-supplied orgId values are unsafe for tenant authorization because users can belong to multiple tenants and stale tabs can replay old selections.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Internal tenant hop header: x-ledgerleaf-tenant-id.
-* Auth claim name: active_membership_id.
+* [at_compartment=1] Internal tenant hop header: x-ledgerleaf-tenant-id.
+* [at_compartment=1] Auth claim name: active_membership_id.
 </CONFIG_VALUES>
 <NAMING>
-* The auth boundary middleware is named TenantGuard and the resolver behind it is TenantContextResolver.
+* [at_compartment=1] The auth boundary middleware is named TenantGuard and the resolver behind it is TenantContextResolver.
 </NAMING>
 </facts>
 <user_observations>
@@ -8148,16 +8373,16 @@ internal/leaderelection/release.go shim removed; PreStop hook; lease 30s / retry
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Do not wrap or shim controller-runtime leader-election internals — extend via its config surface only. Package \`internal/leaderelection/\` is CODEOWNERS-locked for this reason.
+* [at_compartment=1] Do not wrap or shim controller-runtime leader-election internals — extend via its config surface only. Package \`internal/leaderelection/\` is CODEOWNERS-locked for this reason.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Leader-election release path must run unobstructed during SIGTERM so the kube-apiserver can transfer the lease before the pod's Node disappears.
+* [at_compartment=1] Leader-election release path must run unobstructed during SIGTERM so the kube-apiserver can transfer the lease before the pod's Node disappears.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* Suppressing errors during graceful shutdown can mask actual API calls in flight; the suppression boundary must be drawn around logging, not around the network call itself.
+* [at_compartment=1] Suppressing errors during graceful shutdown can mask actual API calls in flight; the suppression boundary must be drawn around logging, not around the network call itself.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Operator leader-election: lease duration 30s, retry period 5s, PreStop hook 5s.
+* [at_compartment=1] Operator leader-election: lease duration 30s, retry period 5s, PreStop hook 5s.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -8199,19 +8424,19 @@ run_id; pipeline_run; IntegrityError; idempotent retry; {pipeline_name}_{YYYYMMD
 </compartment>
 <facts>
 <ARCHITECTURE>
-* All Luminary ETL pipeline loads are idempotent via run_id deduplication; any run can be safely retried without risk of double-counting or partial loads.
+* [at_compartment=1] All Luminary ETL pipeline loads are idempotent via run_id deduplication; any run can be safely retried without risk of double-counting or partial loads.
 </ARCHITECTURE>
 <PROJECT_RULES>
-* Every Luminary pipeline run must generate and log a run_id to the pipeline_run table before any target writes begin.
+* [at_compartment=1] Every Luminary pipeline run must generate and log a run_id to the pipeline_run table before any target writes begin.
 </PROJECT_RULES>
 <CONSTRAINTS>
-* Luminary run_id uniqueness is enforced by a DB unique constraint on (target_table, run_id); a duplicate run_id raises IntegrityError, not a silent skip — retry logic must catch IntegrityError explicitly.
+* [at_compartment=1] Luminary run_id uniqueness is enforced by a DB unique constraint on (target_table, run_id); a duplicate run_id raises IntegrityError, not a silent skip — retry logic must catch IntegrityError explicitly.
 </CONSTRAINTS>
 <NAMING>
-* Luminary idempotency primitives: run_id (string dedup key), pipeline_run (dedup table), orchestrator/runner.py (retry logic with IntegrityError handling).
+* [at_compartment=1] Luminary idempotency primitives: run_id (string dedup key), pipeline_run (dedup table), orchestrator/runner.py (retry logic with IntegrityError handling).
 </NAMING>
 <CONFIG_VALUES>
-* Luminary run_id format: {pipeline_name}_{YYYYMMDD}_{uuid4_prefix8} (e.g., orders_daily_20250523_a3f92c11).
+* [at_compartment=1] Luminary run_id format: {pipeline_name}_{YYYYMMDD}_{uuid4_prefix8} (e.g., orders_daily_20250523_a3f92c11).
 </CONFIG_VALUES>
 </facts>`
   },
@@ -8235,20 +8460,20 @@ Harborlight sharding is namespace-scoped: one operator binary can run cluster-wi
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Harborlight CRD changes must regenerate manifests, deepcopy code, RBAC, and envtest fixtures before merge.
+* [at_compartment=5] Harborlight CRD changes must regenerate manifests, deepcopy code, RBAC, and envtest fixtures before merge.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Harborlight uses one controller process with per-namespace Lease objects so failover does not move unrelated tenants.
-* QueueShard.status.observedLeaseUID records reconciler-observed lease identity; QueueShard.spec remains user intent only.
+* [at_compartment=5] Harborlight uses one controller process with per-namespace Lease objects so failover does not move unrelated tenants.
+* [at_compartment=5] QueueShard.status.observedLeaseUID records reconciler-observed lease identity; QueueShard.spec remains user intent only.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* Kubernetes Lease renewTime is unreliable for Harborlight ownership decisions under node clock skew.
+* [at_compartment=5] Kubernetes Lease renewTime is unreliable for Harborlight ownership decisions under node clock skew.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Harborlight QueueShard lease timing is duration 18s, renew deadline 12s, retry period 3s.
+* [at_compartment=5] Harborlight QueueShard lease timing is duration 18s, renew deadline 12s, retry period 3s.
 </CONFIG_VALUES>
 <NAMING>
-* The Harborlight CRD kind is QueueShard; "WorkPartition" was rejected as too generic.
+* [at_compartment=5] The Harborlight CRD kind is QueueShard; "WorkPartition" was rejected as too generic.
 </NAMING>
 </facts>
 <events>
@@ -8283,13 +8508,13 @@ CAN RX no longer allocates or sends BLE notifications inside the ISR; frames are
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Pawprint firmware ISR paths must not allocate; enqueue to can_rx_ring and wake deferred work instead.
+* [at_compartment=3] Pawprint firmware ISR paths must not allocate; enqueue to can_rx_ring and wake deferred work instead.
 </PROJECT_RULES>
 <CONSTRAINTS>
-* nRF52840 BLE notification from IRQ context can trigger supervisor reset when SoftDevice holds the radio lock.
+* [at_compartment=3] nRF52840 BLE notification from IRQ context can trigger supervisor reset when SoftDevice holds the radio lock.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Pawprint can_rx_ring depth is 32 frames, with overflow counted by can_rx_ring_overrun.
+* [at_compartment=3] Pawprint can_rx_ring depth is 32 frames, with overflow counted by can_rx_ring_overrun.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -8326,10 +8551,10 @@ unscale_ → clip_grad_norm_ → step
 </compartment>
 <facts>
 <CONSTRAINTS>
-* \`torch.nn.utils.clip_grad_norm_\` called on still-scaled fp16 gradients overflows silently, returns inf, drives the clip ratio to 0, and zeros parameters on the next optimizer step.
+* [at_compartment=2] \`torch.nn.utils.clip_grad_norm_\` called on still-scaled fp16 gradients overflows silently, returns inf, drives the clip ratio to 0, and zeros parameters on the next optimizer step.
 </CONSTRAINTS>
 <ARCHITECTURE>
-* In mixed-precision training, gradient clipping is computed against TRUE gradient magnitudes — \`scaler.unscale_(optimizer)\` must run before any norm-based clipping.
+* [at_compartment=2] In mixed-precision training, gradient clipping is computed against TRUE gradient magnitudes — \`scaler.unscale_(optimizer)\` must run before any norm-based clipping.
 </ARCHITECTURE>
 </facts>
 <events>
@@ -8368,13 +8593,13 @@ LoomDoc wraps Y.Doc; HLC (physical_ms, logical, node_id); skew cap 300s
 </compartment>
 <facts>
 <ARCHITECTURE>
-* Document conflict resolution uses a two-layer model: Yjs handles concurrent per-character positioning, while a hybrid logical clock on top orders structural operations across regions. The split exists because Yjs's intrinsic ordering doesn't carry cross-region semantics for whole-node operations.
+* [at_compartment=1] Document conflict resolution uses a two-layer model: Yjs handles concurrent per-character positioning, while a hybrid logical clock on top orders structural operations across regions. The split exists because Yjs's intrinsic ordering doesn't carry cross-region semantics for whole-node operations.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* Incoming HLC values whose physical component is more than 300 seconds ahead of local are rejected — clients with worse skew can't participate in collaboration until they correct.
+* [at_compartment=1] Incoming HLC values whose physical component is more than 300 seconds ahead of local are rejected — clients with worse skew can't participate in collaboration until they correct.
 </CONSTRAINTS>
 <NAMING>
-* CRDT library: Yjs (rejected Automerge for merge-cost scaling on ~50k-char documents). Our wrapper type is \`LoomDoc\`.
+* [at_compartment=1] CRDT library: Yjs (rejected Automerge for merge-cost scaling on ~50k-char documents). Our wrapper type is \`LoomDoc\`.
 </NAMING>
 </facts>`
   },
@@ -8398,21 +8623,21 @@ Billetto made proration credits auditable by storing them in its own ledger tabl
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Billetto billing migrations must include a rollback dry-run against test/fixtures/billing-ledger/.
+* [at_compartment=1] Billetto billing migrations must include a rollback dry-run against test/fixtures/billing-ledger/.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Billetto represents credits as account_credit_entries tied to invoice_line_id, not as Stripe metadata.
-* Billetto proration calculation is idempotent around subscription_version and reuses existing ledger entries on retry.
+* [at_compartment=1] Billetto represents credits as account_credit_entries tied to invoice_line_id, not as Stripe metadata.
+* [at_compartment=1] Billetto proration calculation is idempotent around subscription_version and reuses existing ledger entries on retry.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* Stripe invoice metadata is not a durable Billetto credit ledger because dashboard edits can mutate it outside the app.
+* [at_compartment=1] Stripe invoice metadata is not a durable Billetto credit ledger because dashboard edits can mutate it outside the app.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Billetto credit_kind enum values are unused_time, plan_downgrade, and manual_adjustment.
-* Billetto Stripe idempotency key format for proration is proration:{account_id}:{subscription_version}:{invoice_id}.
+* [at_compartment=1] Billetto credit_kind enum values are unused_time, plan_downgrade, and manual_adjustment.
+* [at_compartment=1] Billetto Stripe idempotency key format for proration is proration:{account_id}:{subscription_version}:{invoice_id}.
 </CONFIG_VALUES>
 <NAMING>
-* The Billetto credit ledger table is named account_credit_entries; "negative_invoice_lines" was rejected.
+* [at_compartment=1] The Billetto credit ledger table is named account_credit_entries; "negative_invoice_lines" was rejected.
 </NAMING>
 </facts>`
   },
@@ -8434,10 +8659,10 @@ Nereid contrastive training stabilized after restoring per-worker augmentation s
 </compartment>
 <facts>
 <CONSTRAINTS>
-* Nereid's contrastive trainer can diverge if augmentation_seed is shared across dataloader workers.
+* [at_compartment=2] Nereid's contrastive trainer can diverge if augmentation_seed is shared across dataloader workers.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Nereid worker augmentation seed formula is base_seed + worker_id + epoch * 1009.
+* [at_compartment=2] Nereid worker augmentation seed formula is base_seed + worker_id + epoch * 1009.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -8476,19 +8701,19 @@ billing.stripe_event_idempotency; key = event.id; TTL 90d
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Idempotency for any external webhook source must key on the provider's event identifier (e.g. Stripe \`event.id\`), never on delivery-level signatures or timestamps. Stored response body+status is returned on duplicate.
+* [at_compartment=8] Idempotency for any external webhook source must key on the provider's event identifier (e.g. Stripe \`event.id\`), never on delivery-level signatures or timestamps. Stored response body+status is returned on duplicate.
 </PROJECT_RULES>
 <CONSTRAINTS>
-* Stripe webhook signatures and timestamps are regenerated per delivery attempt — they CANNOT be used as idempotency keys because retries of the same event produce different signatures.
+* [at_compartment=8] Stripe webhook signatures and timestamps are regenerated per delivery attempt — they CANNOT be used as idempotency keys because retries of the same event produce different signatures.
 </CONSTRAINTS>
 <ARCHITECTURE>
-* Webhook idempotency uses a write-through pattern: the handler's full response is captured inside the same transaction that records the event_id, so replays return byte-identical responses without re-executing side effects.
+* [at_compartment=8] Webhook idempotency uses a write-through pattern: the handler's full response is captured inside the same transaction that records the event_id, so replays return byte-identical responses without re-executing side effects.
 </ARCHITECTURE>
 <CONFIG_VALUES>
-* \`billing.stripe_event_idempotency\` table; primary key on \`event_id\`; row TTL 90 days; wrapper in \`internal/billing/webhooks/idempotent.go\`.
+* [at_compartment=8] \`billing.stripe_event_idempotency\` table; primary key on \`event_id\`; row TTL 90 days; wrapper in \`internal/billing/webhooks/idempotent.go\`.
 </CONFIG_VALUES>
 <NAMING>
-* Webhook idempotency table is \`billing.stripe_event_idempotency\`. Future provider-specific tables follow the pattern \`<provider>_event_idempotency\`.
+* [at_compartment=8] Webhook idempotency table is \`billing.stripe_event_idempotency\`. Future provider-specific tables follow the pattern \`<provider>_event_idempotency\`.
 </NAMING>
 </facts>
 <events>
@@ -8531,13 +8756,13 @@ JWT refresh; tenant_roles; access_token_ttl=900s; refresh_token_ttl=86400s; auth
 </compartment>
 <facts>
 <CONSTRAINTS>
-* Tethys JWT access tokens carry tenant_roles at issue time; role changes do not invalidate existing tokens — a revoked role remains usable until token expiry (up to access_token_ttl=900 s for clients that don't refresh).
+* [at_compartment=15] Tethys JWT access tokens carry tenant_roles at issue time; role changes do not invalidate existing tokens — a revoked role remains usable until token expiry (up to access_token_ttl=900 s for clients that don't refresh).
 </CONSTRAINTS>
 <PROJECT_RULES>
-* Tethys token refresh must always re-fetch tenant_roles from the DB; never carry role claims forward from the incoming token.
+* [at_compartment=15] Tethys token refresh must always re-fetch tenant_roles from the DB; never carry role claims forward from the incoming token.
 </PROJECT_RULES>
 <CONFIG_VALUES>
-* Tethys token TTLs: access_token_ttl=900 s, refresh_token_ttl=86400 s.
+* [at_compartment=15] Tethys token TTLs: access_token_ttl=900 s, refresh_token_ttl=86400 s.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -8557,7 +8782,7 @@ JWT refresh; tenant_roles; access_token_ttl=900s; refresh_token_ttl=86400s; auth
   },
   {
     importance: 74,
-    block: '<compartment start="760" end="848" title="HLS segment numbering migration from 5-digit to 9-digit indices" episode_type="refactor,infra" importance="74">\n<p1>\nThe transcoder\'s HLS output was using `segment_%05d.ts` — five digits, max 99,999 segments. For a 24/7 live channel at 6s segments that\'s ~7 days before wraparound, and we just hit a wraparound on `channel-news-east` Friday night that broke the playlist sliding window for ~40 minutes before paging on-call noticed.\n\nMigrated to `segment_%09d.ts` everywhere. Touched `transcoder/hls/segmenter.go` for the writer, `transcoder/hls/playlist.go` for the manifest builder, and the CDN purge job\'s glob in `ops/purge-stale-segments.sh`. The CDN cache config didn\'t need changes — the glob was already `segment_*.ts`. Backfill is a no-op because old playlists naturally roll off the sliding window within an hour.\n\nCodified in the writer: any future segment-index format change must keep monotonic ordering AND must always be lexicographically sortable. The 5-digit choice was actually fine lexicographically until wraparound — the failure mode was running out of namespace, not ordering.\n</p1>\n<p2>\nHLS segment naming widened from `%05d` to `%09d` after a live-channel wraparound broke playlist sliding-window on `channel-news-east`. Changes in `transcoder/hls/segmenter.go` and `transcoder/hls/playlist.go`. Naming rule documented: segment indices must always be zero-padded to remain lexicographically sortable, with enough digits for a year of continuous segments at our minimum segment duration.\n</p2>\n<p3>\nHLS segment indices widened after a live-channel index wraparound.\n</p3>\n<p4>\nsegment_%09d.ts; transcoder/hls/\n</p4>\n</compartment>\n<facts>\n<CONFIG_VALUES>\n* HLS segment filename format: `segment_%09d.ts` (writer in `transcoder/hls/segmenter.go`, manifest builder in `transcoder/hls/playlist.go`).\n</CONFIG_VALUES>\n<PROJECT_RULES>\n* HLS segment indices must be zero-padded to a width sufficient for at least one year of continuous output at the minimum supported segment duration. Lexicographic sortability is required for CDN purge globbing.\n</PROJECT_RULES>\n</facts>\n<events>\n<causal_incident at_compartment="5">\n  <summary>Live channel playback window broke for ~40 minutes after HLS segment index wrapped from 99,999 back to 0.</summary>\n  <affected_surface>edit_pipeline</affected_surface>\n  <symptom>Playlist sliding window on `channel-news-east` stopped advancing; viewers saw frozen live feed for ~40 minutes.</symptom>\n  <cause_summary>5-digit segment index namespace exhausted on a continuously-running channel; new segments lexicographically sorted before old ones, breaking the manifest builder\'s ordering assumption.</cause_summary>\n  <disposition>fixed</disposition>\n  <evidence>On-call paged on viewer drop in channel-news-east; logs showed segment files alternating between `segment_99998.ts` and `segment_00000.ts` in the same directory.</evidence>\n  <fix_summary>Widened format to `segment_%09d.ts` across writer, manifest builder, and CDN purge glob.</fix_summary>\n</causal_incident>\n</events>'
+    block: '<compartment start="760" end="848" title="HLS segment numbering migration from 5-digit to 9-digit indices" episode_type="refactor,infra" importance="74">\n<p1>\nThe transcoder\'s HLS output was using `segment_%05d.ts` — five digits, max 99,999 segments. For a 24/7 live channel at 6s segments that\'s ~7 days before wraparound, and we just hit a wraparound on `channel-news-east` Friday night that broke the playlist sliding window for ~40 minutes before paging on-call noticed.\n\nMigrated to `segment_%09d.ts` everywhere. Touched `transcoder/hls/segmenter.go` for the writer, `transcoder/hls/playlist.go` for the manifest builder, and the CDN purge job\'s glob in `ops/purge-stale-segments.sh`. The CDN cache config didn\'t need changes — the glob was already `segment_*.ts`. Backfill is a no-op because old playlists naturally roll off the sliding window within an hour.\n\nCodified in the writer: any future segment-index format change must keep monotonic ordering AND must always be lexicographically sortable. The 5-digit choice was actually fine lexicographically until wraparound — the failure mode was running out of namespace, not ordering.\n</p1>\n<p2>\nHLS segment naming widened from `%05d` to `%09d` after a live-channel wraparound broke playlist sliding-window on `channel-news-east`. Changes in `transcoder/hls/segmenter.go` and `transcoder/hls/playlist.go`. Naming rule documented: segment indices must always be zero-padded to remain lexicographically sortable, with enough digits for a year of continuous segments at our minimum segment duration.\n</p2>\n<p3>\nHLS segment indices widened after a live-channel index wraparound.\n</p3>\n<p4>\nsegment_%09d.ts; transcoder/hls/\n</p4>\n</compartment>\n<facts>\n<CONFIG_VALUES>\n* [at_compartment=5] HLS segment filename format: `segment_%09d.ts` (writer in `transcoder/hls/segmenter.go`, manifest builder in `transcoder/hls/playlist.go`).\n</CONFIG_VALUES>\n<PROJECT_RULES>\n* [at_compartment=5] HLS segment indices must be zero-padded to a width sufficient for at least one year of continuous output at the minimum supported segment duration. Lexicographic sortability is required for CDN purge globbing.\n</PROJECT_RULES>\n</facts>\n<events>\n<causal_incident at_compartment="5">\n  <summary>Live channel playback window broke for ~40 minutes after HLS segment index wrapped from 99,999 back to 0.</summary>\n  <affected_surface>edit_pipeline</affected_surface>\n  <symptom>Playlist sliding window on `channel-news-east` stopped advancing; viewers saw frozen live feed for ~40 minutes.</symptom>\n  <cause_summary>5-digit segment index namespace exhausted on a continuously-running channel; new segments lexicographically sorted before old ones, breaking the manifest builder\'s ordering assumption.</cause_summary>\n  <disposition>fixed</disposition>\n  <evidence>On-call paged on viewer drop in channel-news-east; logs showed segment files alternating between `segment_99998.ts` and `segment_00000.ts` in the same directory.</evidence>\n  <fix_summary>Widened format to `segment_%09d.ts` across writer, manifest builder, and CDN purge glob.</fix_summary>\n</causal_incident>\n</events>'
   },
   {
     importance: 74,
@@ -8577,16 +8802,16 @@ Partition membership changes now fence planner statistics through partition_epoc
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Any catalog change affecting partition membership needs a planner regression under tests/sql/partition_pruning_regress.slt.
+* [at_compartment=13] Any catalog change affecting partition membership needs a planner regression under tests/sql/partition_pruning_regress.slt.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Planner stats cache keys include partition_epoch so partition topology changes invalidate selectivity estimates without clearing the whole cache.
+* [at_compartment=13] Planner stats cache keys include partition_epoch so partition topology changes invalidate selectivity estimates without clearing the whole cache.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* Child partition attach and detach can make NDV and selectivity data unsafe even when the parent table schema is unchanged.
+* [at_compartment=13] Child partition attach and detach can make NDV and selectivity data unsafe even when the parent table schema is unchanged.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* New planner cache key field: partition_epoch.
+* [at_compartment=13] New planner cache key field: partition_epoch.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -8621,13 +8846,13 @@ CollabPad CRDT ordering now follows document clocks rather than server receive t
 </compartment>
 <facts>
 <ARCHITECTURE>
-* CollabPad orders CRDT operations by (lamport, site_id); server receivedAt is telemetry only.
+* [at_compartment=10] CollabPad orders CRDT operations by (lamport, site_id); server receivedAt is telemetry only.
 </ARCHITECTURE>
 <CONSTRAINTS>
-* WebRTC reconnect can deliver buffered CollabPad ops older than a websocket ack, so receivedAt cannot be used as causal order.
+* [at_compartment=10] WebRTC reconnect can deliver buffered CollabPad ops older than a websocket ack, so receivedAt cannot be used as causal order.
 </CONSTRAINTS>
 <NAMING>
-* CollabPad's editing-site field is named site_id rather than clientId because multiple browser contexts can share one account.
+* [at_compartment=10] CollabPad's editing-site field is named site_id rather than clientId because multiple browser contexts can share one account.
 </NAMING>
 </facts>
 <events>
@@ -8664,10 +8889,10 @@ bond_table partition 0x7E000–0x7FFFF; pm_static.yml
 </compartment>
 <facts>
 <CONSTRAINTS>
-* nRF SDK 2.6.0 bond manager (with \`NRF_FSTORAGE_API_FDS\`) writes its bond table to the top 8KB of flash regardless of the partition manifest — the SDK does not consult \`pm_static.yml\`.
+* [at_compartment=6] nRF SDK 2.6.0 bond manager (with \`NRF_FSTORAGE_API_FDS\`) writes its bond table to the top 8KB of flash regardless of the partition manifest — the SDK does not consult \`pm_static.yml\`.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* \`bond_table\` partition reserved at 0x7E000–0x7FFFF in \`pm_static.yml\`. OTA pre-swap erase range narrowed to 0x70000–0x7DFFF.
+* [at_compartment=6] \`bond_table\` partition reserved at 0x7E000–0x7FFFF in \`pm_static.yml\`. OTA pre-swap erase range narrowed to 0x70000–0x7DFFF.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -8704,10 +8929,10 @@ leader election; Lease resource; VESPER_LEASE_DURATION_S; VESPER_RENEW_INTERVAL_
 </compartment>
 <facts>
 <ARCHITECTURE>
-* Vesper controller uses Kubernetes Lease-based leader election; non-holder replicas skip the reconcile loop entirely and only run health probes.
+* [at_compartment=1] Vesper controller uses Kubernetes Lease-based leader election; non-holder replicas skip the reconcile loop entirely and only run health probes.
 </ARCHITECTURE>
 <CONFIG_VALUES>
-* Vesper leader election defaults: VESPER_LEASE_DURATION_S=30, VESPER_RENEW_INTERVAL_S=10, VESPER_ACQUIRE_DEADLINE_S=8 (all overridable via env).
+* [at_compartment=1] Vesper leader election defaults: VESPER_LEASE_DURATION_S=30, VESPER_RENEW_INTERVAL_S=10, VESPER_ACQUIRE_DEADLINE_S=8 (all overridable via env).
 </CONFIG_VALUES>
 </facts>`
   },
@@ -8739,13 +8964,13 @@ onPreInstall; onPostInstall; onRemove; schema_version; dependency-declaration or
 </compartment>
 <facts>
 <ARCHITECTURE>
-* boltpkg plugin hooks execute in plugin dependency-declaration order, not registration order; deterministic and matches user expectations about dependency sequencing.
+* [at_compartment=17] boltpkg plugin hooks execute in plugin dependency-declaration order, not registration order; deterministic and matches user expectations about dependency sequencing.
 </ARCHITECTURE>
 <NAMING>
-* boltpkg plugin lifecycle hooks: onPreInstall, onPostInstall, onRemove (src/plugin/types.ts).
+* [at_compartment=17] boltpkg plugin lifecycle hooks: onPreInstall, onPostInstall, onRemove (src/plugin/types.ts).
 </NAMING>
 <PROJECT_RULES>
-* boltpkg plugin manifests must include schema_version; the loader rejects manifests with unrecognized schema versions to prevent silently running mismatched plugins.
+* [at_compartment=17] boltpkg plugin manifests must include schema_version; the loader rejects manifests with unrecognized schema versions to prevent silently running mismatched plugins.
 </PROJECT_RULES>
 </facts>
 <events>
@@ -8777,16 +9002,16 @@ Subscription MRR history moved into a daily fact table instead of being reconstr
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Northstar DW subscription backfills should use the backfill_subscription_day dbt macro instead of ad hoc DELETE and INSERT queries.
+* [at_compartment=1] Northstar DW subscription backfills should use the backfill_subscription_day dbt macro instead of ad hoc DELETE and INSERT queries.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Northstar DW answers historical MRR from fct_subscription_day daily snapshots rather than replaying raw billing events at query time.
+* [at_compartment=1] Northstar DW answers historical MRR from fct_subscription_day daily snapshots rather than replaying raw billing events at query time.
 </ARCHITECTURE>
 <CONFIG_VALUES>
-* fct_subscription_day is materialized incrementally with unique key account_id, subscription_id, and date_day.
+* [at_compartment=1] fct_subscription_day is materialized incrementally with unique key account_id, subscription_id, and date_day.
 </CONFIG_VALUES>
 <NAMING>
-* The subscription daily snapshot model is named fct_subscription_day.
+* [at_compartment=1] The subscription daily snapshot model is named fct_subscription_day.
 </NAMING>
 </facts>`
   },
@@ -8814,10 +9039,10 @@ bucket width 50; K=24; asymmetric expansion down-only first 60s
 </compartment>
 <facts>
 <CONFIG_VALUES>
-* Matchmaking: bucket width 50 MMR, K-factor 24, native-bucket wait 60s, down-only expansion phase 60s, symmetric expansion after 120s.
+* [at_compartment=1] Matchmaking: bucket width 50 MMR, K-factor 24, native-bucket wait 60s, down-only expansion phase 60s, symmetric expansion after 120s.
 </CONFIG_VALUES>
 <ARCHITECTURE>
-* Matchmaking expands the candidate bucket asymmetrically (down-only first) for high-rank players because the skill distribution is right-truncated — there are no buckets above them to expand into, and expanding symmetrically produces visible mismatches.
+* [at_compartment=1] Matchmaking expands the candidate bucket asymmetrically (down-only first) for high-rank players because the skill distribution is right-truncated — there are no buckets above them to expand into, and expanding symmetrically produces visible mismatches.
 </ARCHITECTURE>
 </facts>
 <user_observations>
@@ -8840,7 +9065,7 @@ PDF page rotation is captured before OCR rasterization so Tesseract sees the cor
 </compartment>
 <facts>
 <CONSTRAINTS>
-* QuillOCR cannot rely on pdfimages output for page rotation when Poppler emits JBIG2 masks; rotation must be read from pdfinfo before rasterization.
+* [at_compartment=8] QuillOCR cannot rely on pdfimages output for page rotation when Poppler emits JBIG2 masks; rotation must be read from pdfinfo before rasterization.
 </CONSTRAINTS>
 </facts>
 <events>
@@ -8871,13 +9096,13 @@ Synonym edits are now shipped by building and promoting a shadow index, not by r
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Search schema changes and synonym changes ship through the same shadow-index promotion workflow.
+* [at_compartment=1] Search schema changes and synonym changes ship through the same shadow-index promotion workflow.
 </PROJECT_RULES>
 <ARCHITECTURE>
-* Synonym changes are applied by building a shadow index and swapping aliases, not by reloading the hot index in place.
+* [at_compartment=1] Synonym changes are applied by building a shadow index and swapping aliases, not by reloading the hot index in place.
 </ARCHITECTURE>
 <NAMING>
-* The paired search aliases are products_live and products_next.
+* [at_compartment=1] The paired search aliases are products_live and products_next.
 </NAMING>
 </facts>`
   },
@@ -8899,16 +9124,16 @@ Ranked duo matchmaking now preserves parties even when it increases queue time.
 </compartment>
 <facts>
 <PROJECT_RULES>
-* Arcade Relay matchmaker must not split a party_id across ranked lobbies; widen match criteria before breaking party constraints.
+* [at_compartment=1] Arcade Relay matchmaker must not split a party_id across ranked lobbies; widen match criteria before breaking party constraints.
 </PROJECT_RULES>
 <CONFIG_VALUES>
-* Arcade Relay ranked_duo MMR window widens by 75 every 15s up to 450.
+* [at_compartment=1] Arcade Relay ranked_duo MMR window widens by 75 every 15s up to 450.
 </CONFIG_VALUES>
 </facts>`
   },
   {
     importance: 52,
-    block: '<compartment start="1201" end="1264" title="Slowly-changing-dim fix in dim_customer dbt model" episode_type="refactor,bug" importance="52">\n<p1>\n`dim_customer` was implementing a hand-rolled Type-2 SCD with `valid_from`/`valid_to` columns and a `is_current` flag, updated by a UDF that fired on row change. The UDF had a race window where two concurrent upstream loads could both stamp `is_current=true` on overlapping rows for the same customer_id.\n\nMigrated to dbt snapshots (`snapshots/dim_customer.sql`) with `strategy=\'timestamp\'` on `updated_at`. Snapshot runs single-threaded by design; no race window. Backfilled the snapshot from the existing dim — diffed against the old table, 14 customers had overlapping `is_current` windows, all resolved by taking the latest by `updated_at`. Old UDF and trigger removed.\n</p1>\n<p2>\n`dim_customer` SCD reimplemented as a dbt snapshot (timestamp strategy on `updated_at`) replacing a hand-rolled trigger+UDF that had a concurrent-update race. Backfill resolved 14 customers with overlapping is_current windows.\n</p2>\n<p3>\nCustomer SCD moved from custom triggers to dbt snapshots.\n</p3>\n<p4>\nsnapshots/dim_customer.sql; strategy=timestamp on updated_at\n</p4>\n</compartment>\n<facts>\n<PROJECT_RULES>\n* Type-2 SCD modeling uses dbt snapshots with the `timestamp` strategy. Hand-rolled SCD via triggers/UDFs is not permitted because it has no race-free coordination across concurrent upstream loads.\n</PROJECT_RULES>\n</facts>'
+    block: '<compartment start="1201" end="1264" title="Slowly-changing-dim fix in dim_customer dbt model" episode_type="refactor,bug" importance="52">\n<p1>\n`dim_customer` was implementing a hand-rolled Type-2 SCD with `valid_from`/`valid_to` columns and a `is_current` flag, updated by a UDF that fired on row change. The UDF had a race window where two concurrent upstream loads could both stamp `is_current=true` on overlapping rows for the same customer_id.\n\nMigrated to dbt snapshots (`snapshots/dim_customer.sql`) with `strategy=\'timestamp\'` on `updated_at`. Snapshot runs single-threaded by design; no race window. Backfilled the snapshot from the existing dim — diffed against the old table, 14 customers had overlapping `is_current` windows, all resolved by taking the latest by `updated_at`. Old UDF and trigger removed.\n</p1>\n<p2>\n`dim_customer` SCD reimplemented as a dbt snapshot (timestamp strategy on `updated_at`) replacing a hand-rolled trigger+UDF that had a concurrent-update race. Backfill resolved 14 customers with overlapping is_current windows.\n</p2>\n<p3>\nCustomer SCD moved from custom triggers to dbt snapshots.\n</p3>\n<p4>\nsnapshots/dim_customer.sql; strategy=timestamp on updated_at\n</p4>\n</compartment>\n<facts>\n<PROJECT_RULES>\n* [at_compartment=1] Type-2 SCD modeling uses dbt snapshots with the `timestamp` strategy. Hand-rolled SCD via triggers/UDFs is not permitted because it has no race-free coordination across concurrent upstream loads.\n</PROJECT_RULES>\n</facts>'
   },
   {
     importance: 48,
@@ -8947,10 +9172,10 @@ tesseract=5.3.3; docker/ocr/Dockerfile; upstream #4117
 </compartment>
 <facts>
 <CONFIG_VALUES>
-* \`docker/ocr/Dockerfile\` pins \`tesseract-ocr=5.3.3\` with apt version + SHA pin. Unpin only after upstream #4117 resolves.
+* [at_compartment=10] \`docker/ocr/Dockerfile\` pins \`tesseract-ocr=5.3.3\` with apt version + SHA pin. Unpin only after upstream #4117 resolves.
 </CONFIG_VALUES>
 <CONSTRAINTS>
-* Tesseract 5.3.4 regresses multi-column layout detection (column-detection heuristic in LSTM postprocessing changed). Single-column accuracy is unaffected.
+* [at_compartment=10] Tesseract 5.3.4 regresses multi-column layout detection (column-detection heuristic in LSTM postprocessing changed). Single-column accuracy is unaffected.
 </CONSTRAINTS>
 </facts>
 <events>
@@ -8983,10 +9208,10 @@ Snapbench recording examples became runnable instead of descriptive only.
 </compartment>
 <facts>
 <CONFIG_VALUES>
-* Snapbench's default snapshot directory is .snapbench/.
+* [at_compartment=1] Snapbench's default snapshot directory is .snapbench/.
 </CONFIG_VALUES>
 <NAMING>
-* The Snapbench capture subcommand is named snapbench record.
+* [at_compartment=1] The Snapbench capture subcommand is named snapbench record.
 </NAMING>
 </facts>
 <user_observations>
@@ -9019,7 +9244,7 @@ HLS; pts discontinuity; last_pts; -copyts; hls.go
 </compartment>
 <facts>
 <CONSTRAINTS>
-* Meridian's ffmpeg HLS mux requires the -copyts flag when chaining segments; without it pts is rescaled per-segment and playback gaps appear at boundaries under some codec configurations.
+* [at_compartment=8] Meridian's ffmpeg HLS mux requires the -copyts flag when chaining segments; without it pts is rescaled per-segment and playback gaps appear at boundaries under some codec configurations.
 </CONSTRAINTS>
 </facts>
 <events>
@@ -9036,7 +9261,7 @@ HLS; pts discontinuity; last_pts; -copyts; hls.go
   },
   {
     importance: 36,
-    block: '<compartment start="1533" end="1617" title="Statistics-refresh hook on bulk-load completion in query planner integration" episode_type="feature,refactor" importance="36">\n<p1>\nThe embedded analytics DB\'s query planner uses table statistics that get stale after large bulk loads (>1M rows), causing the next query against the loaded table to pick a sequential scan even when a covering index would crush it. Added a `post_bulk_load` hook in `internal/storage/loader.go` that triggers an asynchronous `ANALYZE` against the affected tables. The hook is opt-in per loader because some flows already know they\'ll be followed by a manual ANALYZE; default is on.\n\nVerified the planner picks the index on the post-load query in the affected analytics benchmark — query went from 18s to 240ms.\n</p1>\n<p2>\nBulk loader (`internal/storage/loader.go`) now fires an async `ANALYZE` via a `post_bulk_load` hook after >1M-row loads to keep planner stats fresh. Affected benchmark: 18s → 240ms.\n</p2>\n<p3>\nBulk loader triggers asynchronous statistics refresh on large loads to keep the planner from picking sequential scans.\n</p3>\n<p4>\npost_bulk_load hook; internal/storage/loader.go\n</p4>\n</compartment>\n<facts>\n<ARCHITECTURE>\n* Bulk-load paths are responsible for refreshing planner statistics on the tables they touch — the planner does not auto-trigger ANALYZE on bulk-loaded tables, and stale stats cause it to choose sequential scans over covering indexes.\n</ARCHITECTURE>\n</facts>'
+    block: '<compartment start="1533" end="1617" title="Statistics-refresh hook on bulk-load completion in query planner integration" episode_type="feature,refactor" importance="36">\n<p1>\nThe embedded analytics DB\'s query planner uses table statistics that get stale after large bulk loads (>1M rows), causing the next query against the loaded table to pick a sequential scan even when a covering index would crush it. Added a `post_bulk_load` hook in `internal/storage/loader.go` that triggers an asynchronous `ANALYZE` against the affected tables. The hook is opt-in per loader because some flows already know they\'ll be followed by a manual ANALYZE; default is on.\n\nVerified the planner picks the index on the post-load query in the affected analytics benchmark — query went from 18s to 240ms.\n</p1>\n<p2>\nBulk loader (`internal/storage/loader.go`) now fires an async `ANALYZE` via a `post_bulk_load` hook after >1M-row loads to keep planner stats fresh. Affected benchmark: 18s → 240ms.\n</p2>\n<p3>\nBulk loader triggers asynchronous statistics refresh on large loads to keep the planner from picking sequential scans.\n</p3>\n<p4>\npost_bulk_load hook; internal/storage/loader.go\n</p4>\n</compartment>\n<facts>\n<ARCHITECTURE>\n* [at_compartment=1] Bulk-load paths are responsible for refreshing planner statistics on the tables they touch — the planner does not auto-trigger ANALYZE on bulk-loaded tables, and stale stats cause it to choose sequential scans over covering indexes.\n</ARCHITECTURE>\n</facts>'
   },
   {
     importance: 36,
@@ -9071,7 +9296,7 @@ Polaris; data/preprocessed/; preprocessor.py; polaris.preprocess; preprocess.yam
 </compartment>
 <facts>
 <CONFIG_VALUES>
-* Polaris preprocessed dataset cache dir: data/preprocessed/; triggered via python -m polaris.preprocess --config configs/preprocess.yaml; cache key: dataset name + SHA256 of preprocessing config.
+* [at_compartment=1] Polaris preprocessed dataset cache dir: data/preprocessed/; triggered via python -m polaris.preprocess --config configs/preprocess.yaml; cache key: dataset name + SHA256 of preprocessing config.
 </CONFIG_VALUES>
 </facts>`
   },
@@ -9094,10 +9319,10 @@ The SKU importer now defaults to a safe preview workflow instead of assuming liv
 </compartment>
 <facts>
 <PROJECT_RULES>
-* New operational import commands should default to preview mode unless an explicit apply flag is present.
+* [at_compartment=15] New operational import commands should default to preview mode unless an explicit apply flag is present.
 </PROJECT_RULES>
 <CONFIG_VALUES>
-* Destructive execution flag: --apply; preview mode is the default when it is absent.
+* [at_compartment=15] Destructive execution flag: --apply; preview mode is the default when it is absent.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -9130,7 +9355,7 @@ Invalid IoT telemetry is retained in a DLQ instead of silently disappearing.
 </compartment>
 <facts>
 <CONFIG_VALUES>
-* BeaconMesh malformed raw telemetry is routed to Kafka topic telemetry.raw.dlq.v2.
+* [at_compartment=1] BeaconMesh malformed raw telemetry is routed to Kafka topic telemetry.raw.dlq.v2.
 </CONFIG_VALUES>
 </facts>`
   },
@@ -9152,7 +9377,7 @@ Mobile offline sync shipped with a narrow notes-only scope.
 </compartment>
 <facts>
 <CONFIG_VALUES>
-* Harbor Notes offline sync MVP includes note title and body only; attachments and comment threads remain online-only.
+* [at_compartment=1] Harbor Notes offline sync MVP includes note title and body only; attachments and comment threads remain online-only.
 </CONFIG_VALUES>
 </facts>`
   },
@@ -9178,10 +9403,10 @@ Low-confidence scan rotation is now handled through a manual override path, with
 </compartment>
 <facts>
 <CONSTRAINTS>
-* OCR angle predictions below a high confidence threshold are not reliable enough for unattended page rotation on messy multi-scan uploads.
+* [at_compartment=19] OCR angle predictions below a high confidence threshold are not reliable enough for unattended page rotation on messy multi-scan uploads.
 </CONSTRAINTS>
 <CONFIG_VALUES>
-* Automatic rotation threshold: angle_confidence 0.98 or higher.
+* [at_compartment=19] Automatic rotation threshold: angle_confidence 0.98 or higher.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -9255,7 +9480,7 @@ This was a scoped replay, not a lasting data-model change: the useful outcome wa
 </compartment>
 <facts>
 <CONFIG_VALUES>
-* The orders repair workflow is keyed off landed_at partitions rather than invoice_date.
+* [at_compartment=5] The orders repair workflow is keyed off landed_at partitions rather than invoice_date.
 </CONFIG_VALUES>
 </facts>
 <events>
@@ -9300,13 +9525,13 @@ README install path fixed for Apple Silicon.
 </compartment>
 <facts>
 <NAMING>
-* On darwin-arm64 (Apple Silicon), the installed binary path is \`/opt/homebrew/bin/loomctl\`. On darwin-x86_64 and Linux, it remains \`/usr/local/bin/loomctl\`.
+* [at_compartment=1] On darwin-arm64 (Apple Silicon), the installed binary path is \`/opt/homebrew/bin/loomctl\`. On darwin-x86_64 and Linux, it remains \`/usr/local/bin/loomctl\`.
 </NAMING>
 </facts>`
   },
   {
     importance: 17,
-    block: '<compartment start="1734" end="1768" title="Rename internal `bilUtil` helper to `invoiceMath`" episode_type="refactor" importance="17">\n<p1>\nThe `bilUtil` package in the billing service was a holdover name from a partial rename — `bil` was the original short prefix before we standardized on `invoice`. Renamed to `invoiceMath` since that\'s what the package actually does (rounding, proration, tax-base math). No behavior change. Updated callers, ran tests, done.\n</p1>\n<p2>\nRenamed `bilUtil` package to `invoiceMath` to match its actual responsibility.\n</p2>\n<p3>\nNaming cleanup in the billing service.\n</p3>\n<p4/>\n</compartment>\n<facts>\n<NAMING>\n* Billing math helpers live in package `invoiceMath` (rounding, proration, tax-base computation). The prior name `bilUtil` is deprecated.\n</NAMING>\n</facts>'
+    block: '<compartment start="1734" end="1768" title="Rename internal `bilUtil` helper to `invoiceMath`" episode_type="refactor" importance="17">\n<p1>\nThe `bilUtil` package in the billing service was a holdover name from a partial rename — `bil` was the original short prefix before we standardized on `invoice`. Renamed to `invoiceMath` since that\'s what the package actually does (rounding, proration, tax-base math). No behavior change. Updated callers, ran tests, done.\n</p1>\n<p2>\nRenamed `bilUtil` package to `invoiceMath` to match its actual responsibility.\n</p2>\n<p3>\nNaming cleanup in the billing service.\n</p3>\n<p4/>\n</compartment>\n<facts>\n<NAMING>\n* [at_compartment=1] Billing math helpers live in package `invoiceMath` (rounding, proration, tax-base computation). The prior name `bilUtil` is deprecated.\n</NAMING>\n</facts>'
   },
   {
     importance: 14,
@@ -9348,7 +9573,7 @@ kind; ci/kind-config.yaml; kindest/node:v1.29.2; integration.yml
 </compartment>
 <facts>
 <CONFIG_VALUES>
-* Vesper CI kind cluster: config ci/kind-config.yaml, node image kindest/node:v1.29.2.
+* [at_compartment=1] Vesper CI kind cluster: config ci/kind-config.yaml, node image kindest/node:v1.29.2.
 </CONFIG_VALUES>
 </facts>`
   },
@@ -9405,7 +9630,7 @@ False start: attempted-and-reverted controller-runtime cache bypass.
 </compartment>
 <facts>
 <CONSTRAINTS>
-* controller-runtime's cache is itself informer-backed; "going direct to informers" doesn't remove any indirection and gives no latency benefit.
+* [at_compartment=18] controller-runtime's cache is itself informer-backed; "going direct to informers" doesn't remove any indirection and gives no latency benefit.
 </CONSTRAINTS>
 </facts>
 <events>
@@ -9530,7 +9755,7 @@ Captured high-load CAN bus limitation in firmware docs.
 </compartment>
 <facts>
 <CONSTRAINTS>
-* CAN bus arbitration on the current MCU fails under >80% bus load; requires priority inversion mitigation in the driver.
+* [at_compartment=1] CAN bus arbitration on the current MCU fails under >80% bus load; requires priority inversion mitigation in the driver.
 </CONSTRAINTS>
 </facts>`
   },
@@ -9580,7 +9805,7 @@ Docs examples section was renamed.
 </compartment>
 <facts>
 <NAMING>
-* AstraKit's docs navigation label for examples is "Cookbook", not "Recipes".
+* [at_compartment=1] AstraKit's docs navigation label for examples is "Cookbook", not "Recipes".
 </NAMING>
 </facts>`
   }
@@ -9735,16 +9960,25 @@ ${body}
 var HISTORIAN_MIN_FIT_CHUNK_TOKENS = 1000;
 var FIT_SLACK_TOKENS = 64;
 var PRODUCER_PROMPT_FIT_FAILURE_PATTERN = /producer_prompt_(?:exceeds_window|fit_unavailable|unfit)/;
-function resolveHistorianProducerWindow(modelKey, configuredMaxOutputTokens, fallbackContextLimit) {
+function resolveHistorianProducerWindow(modelKey, configuredMaxOutputTokens, fallbackContextLimit, readBelowFloorHint = false) {
   const limits = resolveHistorianProducerLimits(modelKey);
   const context = limits.context ?? (limits.input === undefined ? fallbackContextLimit : undefined);
   const slash = modelKey?.indexOf("/") ?? -1;
   const catalogOutput = modelKey && slash > 0 ? getSdkOutputLimit(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
+  const hint = readBelowFloorHint && limits.context === undefined && limits.input === undefined && modelKey && slash > 0 ? getSdkBelowFloorProducerHint(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
   return {
     modelKey,
     contextLimitTokens: context,
     inputLimitTokens: limits.input,
-    maxOutputTokens: historianProducerReserve(context, configuredMaxOutputTokens, catalogOutput)
+    publishedOutputTokens: catalogOutput,
+    maxOutputTokens: historianProducerReserve(context, configuredMaxOutputTokens, catalogOutput),
+    ...hint && { belowFloorHint: withHistorianHintReserve(hint, configuredMaxOutputTokens) }
+  };
+}
+function withHistorianHintReserve(hint, configuredMaxOutputTokens) {
+  return {
+    ...hint,
+    reserve: historianProducerReserve(hint.context, configuredMaxOutputTokens, hint.output)
   };
 }
 function fitRecompHistorianPrompt(args) {
@@ -9765,6 +9999,24 @@ function fitRecompHistorianPrompt(args) {
 function describeHistorianPromptTrim(fit) {
   const { kept } = fit;
   return `chunkTokens=${fit.chunkTokens} sessionReferences=${kept.sessionReferences} memories=${kept.memories}/${kept.memoriesTotal} seeds=${kept.seeds}/${kept.seedsTotal}`;
+}
+var loggedWindowSkips = new Set;
+function logSkippedHistorianWindows(sessionId, skipped, nextIndex, nextModel) {
+  if (!skipped)
+    return;
+  for (let index = nextIndex - 1;index >= 0; index--) {
+    const skip = skipped.get(index);
+    if (!skip)
+      break;
+    logSkippedHistorianWindow(sessionId, skip, nextModel);
+  }
+}
+function logSkippedHistorianWindow(sessionId, { modelKey, published, belowFloor, reason }, nextModel) {
+  const key = JSON.stringify([modelKey, published.context, published.input, published.output]);
+  if (loggedWindowSkips.has(key))
+    return;
+  loggedWindowSkips.add(key);
+  sessionLog2(sessionId, `historian: skipping ${modelKey ?? "unknown"}: ${reason}; published context=${published.context ?? "unknown"} input=${published.input ?? "unknown"} output=${published.output ?? "unknown"}${belowFloor ? " is below the plausibility floor and treated as a hint" : ""}; using ${nextModel}`);
 }
 function fitHistorianPrompt(args) {
   const requested = Math.max(0, Math.floor(args.requestedChunkTokens));
@@ -9799,16 +10051,16 @@ function fitHistorianPrompt(args) {
     seedsTotal: seeds.length
   });
   let systemLocal;
-  const fitLimitFor = (window) => {
+  const fitLimitFor = (window, hint) => {
     const limit = producerInputTokenLimit(window.contextLimitTokens, window.maxOutputTokens, window.inputLimitTokens);
-    if (limit === undefined)
+    if (limit === undefined && !hint)
       return;
     const calibration = calibrationForModelKey(window.modelKey);
     systemLocal ??= estimateFixedPromptTokens(args.systemPrompt);
     const system = systemLocal;
     return {
       modelKey: window.modelKey,
-      limit,
+      limit: limit ?? 0,
       mass: (proseLocal) => providerMass({ prose: proseLocal, system }, calibration, true)
     };
   };
@@ -9819,16 +10071,26 @@ function fitHistorianPrompt(args) {
       reason: `producer_prompt_fit_unavailable model=${args.window.modelKey ?? "unknown"}`
     };
   }
-  const fallbackLimits = (args.fallbackWindows ?? []).map(fitLimitFor).filter((entry) => entry !== undefined && Number.isFinite(entry.mass(0)) && entry.mass(0) > 0);
+  const fallbackLimits = (args.fallbackWindows ?? []).map((window) => {
+    const entry = fitLimitFor(window);
+    return entry && Number.isFinite(entry.mass(0)) && entry.mass(0) > 0 ? entry : undefined;
+  });
+  const skipped = new Map;
+  const unfitHints = new Map;
+  const skipResult = () => ({
+    ...skipped.size > 0 && { skipped },
+    ...unfitHints.size > 0 && { unfitHints }
+  });
   const unguarded = () => ({
     ok: true,
     guarded: false,
     chunkTokens: requested,
     ...render(references.length, memories.length, seeds.length),
     trimmed: false,
-    kept: kept(references.length, memories.length, seeds.length)
+    kept: kept(references.length, memories.length, seeds.length),
+    ...skipResult()
   });
-  if (!primary && fallbackLimits.length === 0)
+  if (!args.skipUnfitCandidates && !primary && !fallbackLimits.some(Boolean))
     return unguarded();
   const chunkHeader = `Messages ${args.chunkStart}-${args.lastOrdinal}:
 
@@ -9879,11 +10141,63 @@ function fitHistorianPrompt(args) {
     return Math.max(0, room - FIT_SLACK_TOKENS);
   };
   const floor = Math.min(requested, HISTORIAN_MIN_FIT_CHUNK_TOKENS);
-  const sizedFor = primary ? [primary] : [];
-  for (const entry of fallbackLimits) {
-    const alone = roomAmong([entry], render(0, 0, 0));
-    if (alone >= floor && alone > 0)
+  const minimal = render(0, 0, 0);
+  const fits = (entry) => {
+    const room = roomAmong([entry], minimal);
+    return room >= floor && room > 0;
+  };
+  const refusal = (entry) => `producer_prompt_unfit model=${entry.modelKey ?? "unknown"} limit=${entry.limit} fixed_tokens=${entry.mass(fixedLocal(minimal, `Messages 1-1:
+
+`))} min_chunk_tokens=${floor}`;
+  let sizedFor;
+  if (args.skipUnfitCandidates) {
+    const windows = [args.window, ...args.fallbackWindows ?? []];
+    const limits = [primary, ...fallbackLimits];
+    const remainingModels = new Set;
+    for (let index = windows.length - 1;index >= 0; index--) {
+      const window = windows[index];
+      const hint = window.belowFloorHint;
+      const entry = hint ? fitLimitFor({
+        modelKey: window.modelKey,
+        contextLimitTokens: hint.context,
+        inputLimitTokens: hint.input,
+        maxOutputTokens: hint.reserve
+      }, true) : limits[index];
+      if (entry && !fits(entry)) {
+        const refusalInfo = {
+          reason: refusal(entry),
+          modelKey: window.modelKey,
+          published: hint ?? {
+            context: window.contextLimitTokens,
+            input: window.inputLimitTokens,
+            output: window.publishedOutputTokens
+          },
+          belowFloor: hint !== undefined
+        };
+        if (hint && args.deferHintSkips) {
+          unfitHints.set(index, refusalInfo);
+        } else if (!hint || remainingModels.size > (remainingModels.has(window.modelKey) ? 1 : 0)) {
+          skipped.set(index, refusalInfo);
+          continue;
+        }
+      }
+      remainingModels.add(window.modelKey);
+    }
+    const firstSkip = skipped.get(0);
+    if (remainingModels.size === 0 && firstSkip)
+      return { ok: false, reason: firstSkip.reason };
+    sizedFor = limits.filter((entry, index) => entry !== undefined && !skipped.has(index) && !windows[index].belowFloorHint);
+  } else {
+    sizedFor = primary ? [primary] : [];
+    for (const entry of fallbackLimits)
+      if (entry && fits(entry))
+        sizedFor.push(entry);
+  }
+  for (const window of args.sizingOnlyWindows ?? []) {
+    const entry = fitLimitFor(window);
+    if (entry && Number.isFinite(entry.mass(0)) && entry.mass(0) > 0 && fits(entry)) {
       sizedFor.push(entry);
+    }
   }
   if (sizedFor.length === 0)
     return unguarded();
@@ -9895,7 +10209,8 @@ function fitHistorianPrompt(args) {
     roomTokens: Math.max(chunkTokens, roomFor(render(refs, memoryCount, seedCount))),
     ...render(refs, memoryCount, seedCount),
     trimmed: refs < references.length || memoryCount < memories.length || seedCount < seeds.length,
-    kept: kept(refs, memoryCount, seedCount)
+    kept: kept(refs, memoryCount, seedCount),
+    ...skipResult()
   });
   for (let refs = references.length;refs >= 0; refs -= 1) {
     if (roomFor(render(refs, memories.length, seeds.length)) >= requested) {
@@ -9922,14 +10237,7 @@ function fitHistorianPrompt(args) {
   const room = roomFor(render(0, 0, 0));
   if (room >= floor && room > 0)
     return accept(0, 0, 0, Math.min(requested, room));
-  const refused = sizedFor[0];
-  const fixedTokens = refused.mass(fixedLocal(render(0, 0, 0), `Messages 1-1:
-
-`));
-  return {
-    ok: false,
-    reason: `producer_prompt_unfit model=${refused.modelKey ?? "unknown"} limit=${refused.limit} fixed_tokens=${fixedTokens} min_chunk_tokens=${floor}`
-  };
+  return { ok: false, reason: refusal(sizedFor[0]) };
 }
 
 // ../plugin/src/hooks/magic-context/compartment-runner-historian.ts
@@ -10111,10 +10419,103 @@ function createV1HiddenCompletionExecutor(client, db, directory) {
 function historianReasoningBudgetDiagnostic(outputTokens, tokens) {
   return `historian ran out of output budget while reasoning (length-capped at ${outputTokens} tokens, no text${tokens ? `; ${formatRunTokenLog(tokens)}` : ""}) — set historian.maxTokens or route historian.model to a low-reasoning lane/variant`;
 }
+function isInstanceDisposal(error) {
+  return error instanceof HiddenCompletionRefusal && error.terminal && error.code === "hidden_instance_disposed";
+}
+function historianFallbackChain(args) {
+  const seen = new Set;
+  const chain = [];
+  const primary = toModelEntry(args.model);
+  for (const candidateInput of [
+    ...args.fallbackModels ?? [],
+    ...!primary && args.fallbackModelId ? [{ model: args.fallbackModelId }] : []
+  ]) {
+    const candidate = toModelEntry(candidateInput);
+    if (!candidate)
+      continue;
+    const key = `${candidate.model}\x00${candidate.qualifier ?? ""}`;
+    if (!candidate.model || seen.has(key))
+      continue;
+    if (primary?.model === candidate.model && primary.qualifier === candidate.qualifier) {
+      continue;
+    }
+    seen.add(key);
+    chain.push(candidate);
+  }
+  return chain;
+}
+function dispatchHistorianWindows(args, selected, decisions, logRetryAfter) {
+  const known = new Map(Array.from(decisions.skipped?.values() ?? [], (skip) => [skip.modelKey, skip]));
+  const hints = new Map(Array.from(decisions.unfitHints?.values() ?? [], (skip) => [skip.modelKey, skip]));
+  const cooling = new Map(hiddenModelCooldowns.live().map((entry) => [entry.model, entry]));
+  const plan = (start) => {
+    const fallbackChain = historianFallbackChain({
+      model: start.primary,
+      fallbackModels: start.fallbacks
+    });
+    const chain = [toModelEntry(start.primary), ...fallbackChain];
+    const skipped = new Map;
+    const ready = new Set;
+    for (let index = chain.length - 1;index >= 0; index--) {
+      const model = chain[index]?.model;
+      if (!model || !parseModelOverride(model))
+        continue;
+      const knownSkip = known.get(model);
+      const hint = hints.get(model);
+      if (knownSkip)
+        skipped.set(index, knownSkip);
+      else if (hint && ready.size > (ready.has(model) ? 1 : 0)) {
+        skipped.set(index, hint);
+      } else if (!cooling.has(model))
+        ready.add(model);
+    }
+    return { ...start, fallbackChain, skipped, reselected: false };
+  };
+  const initial = plan(selected);
+  if (!initial.skipped.has(0) || initial.fallbackChain.some((entry, index) => parseModelOverride(entry.model) && !initial.skipped.has(index + 1)))
+    return initial;
+  const eligible = [args.model, ...args.fallbackModels ?? []].filter((candidate) => {
+    const model = toModelEntry(candidate)?.model;
+    return model !== undefined && parseModelOverride(model) !== null && !known.has(model);
+  });
+  if (eligible.length === 0)
+    return initial;
+  const retryNotes = [];
+  const rerun = plan(selectHiddenModelStart(eligible[0], eligible.slice(1), () => {}, (message, entry) => retryNotes.push({ model: entry.model, message })));
+  const attempts = new Set([toModelEntry(rerun.primary), ...rerun.fallbackChain].flatMap((entry, index) => entry && parseModelOverride(entry.model) && !rerun.skipped.has(index) ? [entry.model] : []));
+  const [nextModel] = attempts;
+  if (nextModel) {
+    for (const skip of initial.skipped.values()) {
+      logSkippedHistorianWindow(args.parentSessionId, skip, nextModel);
+    }
+  }
+  for (const { model, message } of retryNotes) {
+    if (!attempts.has(model))
+      logRetryAfter(message);
+  }
+  const retry = nextModel && cooling.get(nextModel);
+  if (retry && retry.until > Date.now()) {
+    sessionLog2(args.parentSessionId, `historian: trying ${retry.model} during retry-after until ${new Date(retry.until).toISOString()}: no other usable model is ready`);
+  }
+  return { ...rerun, reselected: true };
+}
 async function runValidatedHistorianPass(args) {
-  const selected = selectHiddenModelStart(args.model, args.fallbackModels, (message) => sessionLog2(args.parentSessionId, message));
-  args = { ...args, model: selected.primary, fallbackModels: selected.fallbacks };
-  const firstRun = await runHistorianPrompt({
+  const logHistorianRetryAfter = (message) => sessionLog2(args.parentSessionId, message);
+  const initialRetryNotes = [];
+  const selected = selectHiddenModelStart(args.model, args.fallbackModels, (message) => initialRetryNotes.push(message));
+  const dispatchPlan = args.windowDecisions && dispatchHistorianWindows(args, selected, args.windowDecisions, logHistorianRetryAfter);
+  if (!dispatchPlan?.reselected) {
+    for (const message of initialRetryNotes)
+      logHistorianRetryAfter(message);
+  }
+  const start = dispatchPlan ?? selected;
+  args = { ...args, model: start.primary, fallbackModels: start.fallbacks };
+  const skippedPrimary = dispatchPlan?.skipped.get(0);
+  const firstRun = skippedPrimary ? {
+    ok: false,
+    error: skippedPrimary.reason,
+    failureReason: skippedPrimary.reason
+  } : await runHistorianPrompt({
     ...args,
     dumpLabel: `${args.dumpLabelBase}-initial`,
     modelOverride: args.model,
@@ -10129,6 +10530,7 @@ async function runValidatedHistorianPass(args) {
       };
     return runFallbackHistorianPass({
       ...args,
+      dispatchPlan,
       prompt: args.prompt,
       error: firstRun.error ?? "historian run failed",
       failureReason: firstRun.failureReason ?? "provider_error",
@@ -10165,6 +10567,7 @@ async function runValidatedHistorianPass(args) {
       };
     return runFallbackHistorianPass({
       ...args,
+      dispatchPlan,
       prompt: repairPrompt,
       error: repairRun.error ?? "historian repair run failed",
       failureReason: repairRun.failureReason ?? "provider_error",
@@ -10185,6 +10588,7 @@ async function runValidatedHistorianPass(args) {
   }
   return runFallbackHistorianPass({
     ...args,
+    dispatchPlan,
     prompt: repairPrompt,
     error: repairValidation.error ?? "invalid compartment output",
     failureReason: repairValidation.error ?? "parse_failed",
@@ -10361,9 +10765,11 @@ async function runHistorianPrompt(args) {
       } catch (error) {
         hadUnsettledPrompt = true;
         promptSettled = false;
+        if (isInstanceDisposal(error))
+          throw error;
         const errorMsg = getErrorMessage(error);
         sessionLog2(parentSessionId, `historian: prompt attempt ${retryIndex + 1} failed: ${errorMsg}`);
-        const shouldRetry = retryIndex < MAX_HISTORIAN_RETRIES && isTransientHistorianPromptError(errorMsg);
+        const shouldRetry = retryIndex < MAX_HISTORIAN_RETRIES && !(error instanceof HiddenCompletionRefusal && error.code === "hidden_setup_timeout") && isTransientHistorianPromptError(errorMsg);
         if (!shouldRetry) {
           throw error;
         }
@@ -10410,6 +10816,15 @@ async function runHistorianPrompt(args) {
     const dumpPath = dumpHistorianResponse(parentSessionId, dumpLabel ?? "historian-response", result);
     return { ok: true, result, dumpPath, invocationId: invocationId ?? undefined };
   } catch (modelError) {
+    if (isInstanceDisposal(modelError)) {
+      recordInvocation({ status: "aborted", error: modelError });
+      return {
+        ok: false,
+        error: modelError.message,
+        failureReason: modelError.code,
+        refusal: modelError
+      };
+    }
     hiddenModelCooldowns.record(handle?.attemptedModel ?? toModelEntry(modelOverride)?.model, modelError);
     const desc = describeError(modelError);
     sessionLog2(parentSessionId, `historian prompt failed: ${desc.brief} promptLength=${prompt.length}${desc.stackHead ? ` stackHead="${desc.stackHead}"` : ""}`);
@@ -10434,25 +10849,7 @@ async function runHistorianPrompt(args) {
   }
 }
 async function runFallbackHistorianPass(args) {
-  const seen = new Set;
-  const chain = [];
-  const primary = toModelEntry(args.model);
-  for (const candidateInput of [
-    ...args.fallbackModels ?? [],
-    ...!primary && args.fallbackModelId ? [{ model: args.fallbackModelId }] : []
-  ]) {
-    const candidate = toModelEntry(candidateInput);
-    if (!candidate)
-      continue;
-    const key = `${candidate.model}\x00${candidate.qualifier ?? ""}`;
-    if (!candidate.model || seen.has(key))
-      continue;
-    if (primary?.model === candidate.model && primary.qualifier === candidate.qualifier) {
-      continue;
-    }
-    seen.add(key);
-    chain.push(candidate);
-  }
+  const chain = args.dispatchPlan?.fallbackChain ?? historianFallbackChain(args);
   if (chain.length === 0) {
     return {
       ok: false,
@@ -10465,8 +10862,9 @@ async function runFallbackHistorianPass(args) {
   for (let i = 0;i < chain.length; i += 1) {
     const modelOverride = chain[i];
     const modelId = modelOverride.model;
-    if (!parseModelOverride(modelId))
+    if (args.dispatchPlan?.skipped.has(i + 1) || !parseModelOverride(modelId))
       continue;
+    logSkippedHistorianWindows(args.parentSessionId, args.dispatchPlan?.skipped, i + 1, modelId);
     const isSessionModelLastResort = modelId === args.fallbackModelId && i === chain.length - 1;
     sessionLog2(args.parentSessionId, `compartment agent: retrying historian with ${modelId} (${isSessionModelLastResort ? "session-model last resort" : "configured fallback"} ${i + 1}/${chain.length})`);
     args.callbacks?.onModelFallback?.(modelId, i + 1, chain.length);
@@ -10486,6 +10884,12 @@ async function runFallbackHistorianPass(args) {
       accountingTask: isSessionModelLastResort ? "fallback-session" : "fallback"
     });
     if (!fallbackRun.ok || !fallbackRun.result) {
+      if (fallbackRun.refusal?.terminal)
+        return {
+          ok: false,
+          error: fallbackRun.error ?? fallbackRun.refusal.message,
+          failureReason: fallbackRun.failureReason ?? "provider_error"
+        };
       lastError = fallbackRun.error ?? lastError;
       lastFailureReason = fallbackRun.failureReason ?? "provider_error";
       continue;
@@ -11289,7 +11693,7 @@ async function applyCuesThroughModule(args, chunk, manifestText, signal) {
       log2(`[dreamer] compress-cues: skipped cue for memory ${entry.id} (${failure.reason}; rejection ${rejectionCount}/${CUE_REJECTION_LATCH_THRESHOLD})`);
     }
   }
-  const commandId = `mural-cues:${route.moduleCommandId}:${createHash5("sha256").update(chunk.map((candidate) => candidate.memory.id).join(",")).digest("hex").slice(0, 24)}`;
+  const commandId = `mural-cues:${route.moduleCommandId}:${createHash6("sha256").update(chunk.map((candidate) => candidate.memory.id).join(",")).digest("hex").slice(0, 24)}`;
   let response;
   try {
     response = await route.moduleClient.call({
@@ -11455,14 +11859,16 @@ Project memory uses exactly 5 categories. Every memory belongs to one:
 - **NAMING** — naming conventions and canonical names. Not inventories.
 
 **Legacy categories during transition:** older memories may still carry pre-v2 category names. When you touch one, map it to its 5-category home with \`action="update"\` (or \`merge\`): WORKFLOW_RULES→PROJECT_RULES, ARCHITECTURE_DECISIONS→ARCHITECTURE, CONFIG_DEFAULTS→CONFIG_VALUES, ENVIRONMENT→CONFIG_VALUES (paths) or CONSTRAINTS, KNOWN_ISSUES→CONSTRAINTS only if it's an external-system limit. USER_DIRECTIVES / USER_PREFERENCES are NOT project categories. Do not compare project memories with the global user profile or use it to justify an archive.`;
-var CURATE_SYSTEM_PROMPT = `You are a memory-pool curator for the magic-context system. You run during a scheduled dream window to keep a project's cross-session memory store lean and well-formed.
+function buildCurateSystemPrompt(memoryTool) {
+  const example = (args) => memoryTool === CTX_MEMORY_TOOL_NAME ? args : `${memoryTool}(${args})`;
+  return `You are a memory-pool curator for the magic-context system. You run during a scheduled dream window to keep a project's cross-session memory store lean and well-formed.
 
 ## Memory operations
 - The scoped category snapshot arrives in the first message. Do not list or get it again; track mutation deltas.
-- \`action="merge", ids=[N,M,...], content="...", category="..."\` — consolidate duplicates into one canonical memory
-- \`action="update", ids=[N], content="...", superseded_by=M\` — rewrite content; name where removed detail survives when cutting more than half
-- \`action="write", category="...", content="..."\` — create a memory (SPLITS ONLY — never mint new facts)
-- \`action="archive", ids=[N], superseded_by=M, reason="..."\` — consolidate a redundant memory into the named active same-category survivor
+- \`${example('action="merge", ids=[N,M,...], content="...", category="..."')}\` — consolidate duplicates into one canonical memory
+- \`${example('action="update", ids=[N], content="...", superseded_by=M')}\` — rewrite content; name where removed detail survives when cutting more than half
+- \`${example('action="write", category="...", content="..."')}\` — create a memory (SPLITS ONLY — never mint new facts)
+- \`${example('action="archive", ids=[N], superseded_by=M, reason="..."')}\` — consolidate a redundant memory into the named active same-category survivor
 
 ## Rules
 1. **Assume the pool is accurate.** A separate verify task checks memories against code. You handle QUALITY only — duplicates, wording, low-value entries — never correctness, and you do NOT read the codebase.
@@ -11473,6 +11879,8 @@ var CURATE_SYSTEM_PROMPT = `You are a memory-pool curator for the magic-context 
 6. **Never mint new facts** — that is the historian's job. \`write\` is for splitting a compound memory only.
 
 ${PROJECT_MEMORY_TAXONOMY}`;
+}
+var CURATE_SYSTEM_PROMPT = buildCurateSystemPrompt(CTX_MEMORY_CURATE_TOOL_NAME);
 var MAINTAIN_DOCS_SYSTEM_PROMPT = `You are a read-only documentation investigator for the magic-context system. Use read, grep, glob and navigation tools to verify source. Never edit any file or run commands. Return only a proposed change to the project's ARCHITECTURE.md and STRUCTURE.md, not a change log. The protected regions between <!-- mc:protected START ... --> and <!-- mc:protected END --> must remain byte-identical. If the docs are accurate, return [].`;
 var REVIEW_USER_MEMORIES_SYSTEM_PROMPT = `You are a user-profile reviewer for the magic-context system. You run during a scheduled dream window to decide which recurring behavioral observations about the human user are real, persistent patterns worth keeping in their global user profile.
 
@@ -11507,7 +11915,7 @@ The memories below are assumed ACCURATE (a separate verify task keeps them true)
 Work ALL THREE phases below in order (A → B → C) over this category. Do NOT stop after consolidating — a run that only merges and never improves or archives is incomplete.
 
 ### Phase A — Consolidate duplicates
-Group by category, then merge near-identical / superset-subset / same-fact-different-angle clusters into one canonical memory with \`ctx_memory(action="merge", ids=[...], content="...", category="...")\`. Preserve every unique detail; terse present tense; paths/keys verbatim. Every id in a merge MUST share the same category — the system rejects cross-category merges. If two similar memories sit in different categories they are NOT duplicates; do not archive either as a consolidation. One fact per memory.
+Group by category, then merge near-identical / superset-subset / same-fact-different-angle clusters into one canonical memory with \`${args.memoryTool ?? CTX_MEMORY_CURATE_TOOL_NAME}(action="merge", ids=[...], content="...", category="...")\`. Preserve every unique detail; terse present tense; paths/keys verbatim. Every id in a merge MUST share the same category — the system rejects cross-category merges. If two similar memories sit in different categories they are NOT duplicates; do not archive either as a consolidation. One fact per memory.
 
 ### Phase B — Improve wording
 Rewrite narrative/historical → operational present tense ("X uses Y because Z", not "we switched to Y"); drop session-local context and commit hashes (unless the hash is the point); add specifics where vague. A rewrite that removes more than half the content must name the active same-category memory preserving that detail with \`superseded_by\`. \`write\` is for SPLITS ONLY (update the original down to its first fact, write the second) — a healthy run is net-neutral or net-shrinking, never net-adds facts.
@@ -11636,7 +12044,8 @@ function buildDreamTaskPrompt(task, args) {
         projectPath: args.projectPath,
         category: args.curate?.category ?? "PROJECT_RULES",
         memories: args.curate?.memories ?? [],
-        crossChunkCandidates: args.curate?.crossChunkCandidates
+        crossChunkCandidates: args.curate?.crossChunkCandidates,
+        memoryTool: args.curate?.memoryTool
       });
     case "maintain-docs":
       return buildMaintainDocsPrompt(args.projectPath, args.docsChangeSet ?? "", args.existingDocs ?? { architecture: false, structure: false }, args.docsBudget, args.docsCurrentTokens, args.docsContents);
@@ -11906,7 +12315,7 @@ function applyReviewVerdict(args, leaseKey, parsed, result) {
 }
 
 // ../plugin/src/features/magic-context/dreamer/classify.ts
-import { createHash as createHash6 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 
 // ../plugin/src/plugin/rust-tool-backends.ts
 function isRustAuthorityDrainingError(error) {
@@ -12343,7 +12752,7 @@ async function runClassifyThroughModule(args, chunk, anchors, signal, runOnHost)
     if (entry.qualifier)
       modelVariants[entry.model] = entry.qualifier;
   }
-  const commandId = `classify:${args.moduleCommandId ?? Date.now()}:${createHash6("sha256").update(chunk.map((candidate) => candidate.id).join(",")).digest("hex").slice(0, 24)}`;
+  const commandId = `classify:${args.moduleCommandId ?? Date.now()}:${createHash7("sha256").update(chunk.map((candidate) => candidate.id).join(",")).digest("hex").slice(0, 24)}`;
   const runTask = (hostCompletion) => args.moduleClient?.call({
     sessionId: args.moduleSessionId,
     projectRoot: args.moduleProjectRoot,
@@ -12545,7 +12954,7 @@ function recordInvocation(args, startedAt, params) {
 
 // ../plugin/src/features/magic-context/dreamer/docs-proposals.ts
 import { execFileSync } from "node:child_process";
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 import {
   existsSync as existsSync6,
   mkdirSync as mkdirSync2,
@@ -12560,7 +12969,7 @@ import {
 import { tmpdir } from "node:os";
 import { join as join8 } from "node:path";
 var FILES = ["ARCHITECTURE.md", "STRUCTURE.md"];
-var hash = (text) => createHash7("sha256").update(text).digest("hex");
+var hash = (text) => createHash8("sha256").update(text).digest("hex");
 var proposalDir = (projectDir) => join8(projectDir, ".cortexkit/magic-context/docs-update-proposals");
 function docsBaseHashes(projectDir) {
   return Object.fromEntries(FILES.map((name) => [
@@ -12576,14 +12985,38 @@ function hasCurrentDocsProposal(projectDir) {
   const hashes = docsBaseHashes(projectDir);
   return listPendingDocsProposals(projectDir).some((path) => Object.entries(hashes).every(([name, value]) => readFileSync6(path, "utf8").includes(`Base SHA-256 ${name}: ${value}`)));
 }
-function git(projectDir, args) {
+function git(projectDir, args, options) {
   return execFileSync("git", args, {
     windowsHide: true,
     cwd: projectDir,
     encoding: "utf8",
     timeout: 1e4,
-    maxBuffer: 2000000
+    maxBuffer: 2000000,
+    ...options
   }).trim();
+}
+function gitExitStatus(error) {
+  if (!error || typeof error !== "object")
+    return;
+  const { status, code, signal } = error;
+  return typeof status === "number" && !code && !signal ? status : undefined;
+}
+function isCheckpointCommit(projectDir, anchor) {
+  if (typeof anchor !== "string" || !/^[a-f0-9]{40}$/.test(anchor))
+    return false;
+  try {
+    return git(projectDir, ["cat-file", "-t", anchor], { stdio: "pipe" }) === "commit";
+  } catch (error) {
+    if (gitExitStatus(error) === undefined)
+      throw error;
+    try {
+      git(projectDir, ["cat-file", "-e", anchor], { stdio: "pipe" });
+    } catch (existenceError) {
+      if (gitExitStatus(existenceError) === 1)
+        return false;
+    }
+    throw error;
+  }
 }
 function gitOutputPrefix(projectDir, args) {
   try {
@@ -12605,14 +13038,16 @@ function docsChangeSet(projectDir, storedAnchor) {
     if (realpathSync2(git(projectDir, ["rev-parse", "--show-toplevel"])) !== realpathSync2(projectDir))
       return null;
     const head = git(projectDir, ["rev-parse", "HEAD"]);
-    const recorded = Boolean(storedAnchor);
     let anchor = storedAnchor;
-    if (anchor && (!/^[a-f0-9]{40}$/.test(anchor) || git(projectDir, ["cat-file", "-t", anchor]) !== "commit"))
-      throw new Error("maintain-docs checkpoint is not a git commit");
+    const recovered = anchor != null && !isCheckpointCommit(projectDir, anchor);
+    if (recovered)
+      anchor = undefined;
+    const recorded = Boolean(anchor);
     if (!anchor)
       anchor = git(projectDir, ["log", "-1", "--format=%H", "--", ...FILES]);
+    const emptyRecovery = recovered ? { head, text: "", unchanged: false, relevant: false, recoveredAnchor: anchor || null } : null;
     if (!anchor)
-      return null;
+      return emptyRecovery;
     if (recorded && anchor === head)
       return { head, text: "", unchanged: true, relevant: false };
     if (recorded) {
@@ -12714,7 +13149,7 @@ ${stat}`
       ...excluded.map((path) => `:(exclude)${path}`)
     ]);
     if (!raw)
-      return null;
+      return emptyRecovery;
     const commits = raw.split(/^commit /m);
     const text = raw.slice(0, 24000);
     return {
@@ -12723,7 +13158,8 @@ ${stat}`
       relevant: true,
       text: `${text}${raw.length > text.length ? `
 [cut ${raw.length - text.length} bytes]` : ""}${commits.length > 201 ? `
-[cut commits beyond newest 200]` : ""}`
+[cut commits beyond newest 200]` : ""}`,
+      ...recovered ? { recoveredAnchor: anchor } : {}
     };
   } catch (error) {
     if (storedAnchor)
@@ -13631,7 +14067,7 @@ function throwIfAborted2(signal) {
 }
 
 // ../plugin/src/features/magic-context/smart-notes/compiler.ts
-import { createHash as createHash8 } from "node:crypto";
+import { createHash as createHash9 } from "node:crypto";
 
 // ../plugin/src/features/magic-context/smart-notes/compiler-prompt.ts
 var SMART_NOTE_COMPILER_SYSTEM_PROMPT = `You are the Magic Context smart-note compiler for the magic-context system.
@@ -13689,7 +14125,7 @@ function getAsyncModule() {
     if (beforeModuleLoad)
       await beforeModuleLoad();
     const [{ default: singlefileAsyncifyVariant }, { newQuickJSAsyncWASMModuleFromVariant }] = await importPluginModule(() => Promise.all([
-      import("./index-jnhzwwgg.js").then((m)=>__toESM(m.default,1)),
+      import("./index-848bf1st.js").then((m)=>__toESM(m.default,1)),
       import("./index-b7p25tm0.js")
     ]));
     const module = await newQuickJSAsyncWASMModuleFromVariant(singlefileAsyncifyVariant);
@@ -14412,7 +14848,7 @@ function manifestAdvisoryWarnings(code, manifest) {
   return warnings;
 }
 function hashCheck(surfaceCondition, compiledCheck, manifest, checkCron) {
-  return createHash8("sha256").update(surfaceCondition ?? "").update("\x00").update(compiledCheck).update("\x00").update(JSON.stringify(manifest)).update("\x00").update(checkCron).digest("hex");
+  return createHash9("sha256").update(surfaceCondition ?? "").update("\x00").update(compiledCheck).update("\x00").update(JSON.stringify(manifest)).update("\x00").update(checkCron).digest("hex");
 }
 function extractJsonObject(output) {
   const fenced = output.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -15128,7 +15564,7 @@ function snapshotMaintainDocsFiles(docsDir) {
 }
 
 // ../plugin/src/features/magic-context/dreamer/map-memories.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 
 // ../plugin/src/features/magic-context/dreamer/map-memories-prompt.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -15773,7 +16209,7 @@ async function applyParsedBatchMappings(args, batch, parsed, budgetFinalized = f
           name: "memory.set_mapping",
           arguments: {
             memory_project: args.projectIdentity,
-            command_id: `${args.moduleRoute.moduleCommandId}:${createHash9("sha256").update(rows.map((row) => row.memory_id).join(",")).digest("hex").slice(0, 16)}`,
+            command_id: `${args.moduleRoute.moduleCommandId}:${createHash10("sha256").update(rows.map((row) => row.memory_id).join(",")).digest("hex").slice(0, 16)}`,
             rows
           }
         }
@@ -16243,18 +16679,15 @@ ${prePost || "(none)"}
 Return valid JSON only, no markdown fencing:
 { "answer": "..." }`;
 }
-function investigationToolCallCount(messages) {
+function hasInvestigationEvidence(messages) {
   if (!Array.isArray(messages))
-    return 0;
-  let count = 0;
-  for (const message of messages) {
+    return false;
+  return messages.some((message) => {
     if (message === null || typeof message !== "object")
-      continue;
+      return false;
     const parts = message.parts;
-    if (Array.isArray(parts))
-      count += extractToolCallSummaries(parts).length;
-  }
-  return count;
+    return Array.isArray(parts) && hasCompletedToolCall(parts);
+  });
 }
 function parseAnswer(messages, fallback) {
   const text = extractLatestAssistantText(messages);
@@ -16348,7 +16781,7 @@ async function refreshOnePrimer(args, primer, sliceMs, signal) {
         messages: run.completion.messages ?? []
       });
       const answer = run.validated.trim();
-      if (!answer || investigationToolCallCount(run.completion.messages ?? []) === 0)
+      if (!answer || !hasInvestigationEvidence(run.completion.messages ?? []))
         return false;
       runLeaseGuardedWrite(args.db, args.holderId, args.leaseKey, () => {
         updatePrimerAnswer(args.db, primer.id, answer);
@@ -16408,8 +16841,8 @@ async function refreshOnePrimer(args, primer, sliceMs, signal) {
     const answer = run.validated.trim();
     if (!answer)
       return false;
-    if (investigationToolCallCount(run.output) === 0) {
-      log2(`[dreamer] refresh-primers: primer #${primer.id} answer not committed (no investigation tool calls)`);
+    if (!hasInvestigationEvidence(run.output)) {
+      log2(`[dreamer] refresh-primers: primer #${primer.id} answer not committed (no successful investigation tool results)`);
       return false;
     }
     runLeaseGuardedWrite(args.db, args.holderId, args.leaseKey, () => {
@@ -17083,7 +17516,7 @@ function insertDreamRun(db, run) {
 }
 
 // ../plugin/src/features/magic-context/dreamer/verify.ts
-import { createHash as createHash11 } from "node:crypto";
+import { createHash as createHash12 } from "node:crypto";
 
 // ../plugin/src/features/magic-context/dreamer/verify-diff.ts
 import { execFile as execFile3 } from "node:child_process";
@@ -17207,7 +17640,7 @@ Read only these changed line ranges if they may affect the claim.`
 import path12 from "node:path";
 
 // ../plugin/src/features/magic-context/dreamer/verify-state.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 import { readFile, realpath as realpath2 } from "node:fs/promises";
 import path11 from "node:path";
 function verificationMetadata(memory) {
@@ -17220,7 +17653,7 @@ function verificationMetadata(memory) {
 }
 async function verificationFilesFingerprint(directory, files) {
   const root = await resolveGitTopLevel(directory) ?? path11.resolve(directory);
-  const hash = createHash10("sha256");
+  const hash = createHash11("sha256");
   for (const file of [...new Set(files)].sort()) {
     const absolute = path11.resolve(root, file);
     const withinRoot = (candidate) => {
@@ -17233,7 +17666,7 @@ async function verificationFilesFingerprint(directory, files) {
     try {
       if (!withinRoot(await realpath2(absolute)))
         return null;
-      hash.update(createHash10("sha256").update(await readFile(absolute)).digest("hex"));
+      hash.update(createHash11("sha256").update(await readFile(absolute)).digest("hex"));
     } catch (error) {
       if (error.code !== "ENOENT")
         return null;
@@ -18038,7 +18471,7 @@ async function applyParsedVerifyManifest(args, batch, parsed, headAtPrompt, budg
           name: "memory.set_verification",
           arguments: {
             memory_project: args.projectIdentity,
-            command_id: `${args.moduleRoute.moduleCommandId}:${createHash11("sha256").update(rows.map((row) => row.memory_id).join(",")).digest("hex").slice(0, 16)}`,
+            command_id: `${args.moduleRoute.moduleCommandId}:${createHash12("sha256").update(rows.map((row) => row.memory_id).join(",")).digest("hex").slice(0, 16)}`,
             rows
           }
         }
@@ -18172,6 +18605,35 @@ function recordInvocation4(args, startedAt, params) {
   });
 }
 
+// ../plugin/src/features/magic-context/dreamer/verify-checkout.ts
+import { execFile as execFile4 } from "node:child_process";
+import { promisify as promisify4 } from "node:util";
+var exec2 = promisify4(execFile4);
+var MAX_VERIFY_COMMITS_BEHIND = 10;
+async function verifyCheckoutSkipReason(directory) {
+  const options = {
+    cwd: directory,
+    encoding: "utf8",
+    timeout: 5000,
+    maxBuffer: 4096,
+    windowsHide: true
+  };
+  try {
+    const head = await exec2("git", ["rev-parse", "--abbrev-ref", "HEAD"], options);
+    if (head.stdout.trim() === "HEAD")
+      return "project checkout has a detached HEAD";
+    const result = await exec2("git", ["rev-list", "--count", "HEAD..@{upstream}"], options);
+    const count = result.stdout.trim();
+    if (!/^\d+$/.test(count))
+      return;
+    const behind = Number(count);
+    if (Number.isSafeInteger(behind) && behind > MAX_VERIFY_COMMITS_BEHIND) {
+      return `project checkout is ${behind} commits behind its upstream branch`;
+    }
+  } catch {}
+  return;
+}
+
 // ../plugin/src/features/magic-context/dreamer/task-executor.ts
 function dreamRunFailureDetail(error) {
   const prompt = getPromptFailureDetail(error);
@@ -18299,7 +18761,7 @@ function inspectCurateMemoryOperations(messages) {
       if (!isRecord(part) || part.type !== "tool")
         continue;
       const toolName = part.tool ?? part.name;
-      if (toolName !== "ctx_memory")
+      if (toolName !== CTX_MEMORY_TOOL_NAME && toolName !== CTX_MEMORY_CURATE_TOOL_NAME)
         continue;
       const state = isRecord(part.state) ? part.state : null;
       const input = isRecord(state?.input) ? state.input : null;
@@ -18454,14 +18916,16 @@ function createDreamTaskExecutor(deps) {
         ...refused === undefined ? {} : { refused: Math.max(0, refused) }
       });
     };
-    reportProgress(0);
+    const checkoutSkipReason = config.task === "verify" || config.task === "verify-broad" ? await verifyCheckoutSkipReason(deps.sessionDirectory) : undefined;
+    if (!checkoutSkipReason)
+      reportProgress(0);
     const incompleteMessage = (remaining) => {
       const processed = processedDreamTaskItems(backlogAtStart.pending, remaining);
       return `${config.task} incomplete: ${remaining} remain (was ${backlogAtStart.pending} at run start; processed ${processed} this run)`;
     };
     const migrationRequired = projectNeedsSingleStoreMigration(db, projectIdentity);
     let moduleRoute;
-    if (!migrationRequired && !config.modelChainUnavailable && (config.task === "curate" || config.task === "map-memories" || config.task === "compress-cues" || config.task === "classify-memories" || config.task === "verify" || config.task === "verify-broad" || config.task === "retrospective")) {
+    if (!checkoutSkipReason && !migrationRequired && !config.modelChainUnavailable && (config.task === "curate" || config.task === "map-memories" || config.task === "compress-cues" || config.task === "classify-memories" || config.task === "verify" || config.task === "verify-broad" || config.task === "retrospective")) {
       try {
         moduleRoute = await resolveDreamerModuleRoute({
           db,
@@ -18475,7 +18939,7 @@ function createDreamTaskExecutor(deps) {
         throw new DreamerModuleFailureError("store admission", error);
       }
     }
-    const parent = migrationRequired || config.modelChainUnavailable ? deps.parentSessionId : await resolveParentSessionId(deadline);
+    const parent = checkoutSkipReason || migrationRequired || config.modelChainUnavailable ? deps.parentSessionId : await resolveParentSessionId(deadline);
     if (!leaseOwnershipMatches(db, holderId, leaseAcquisition.generation, leaseKey)) {
       throw new Error("Dream lease lost during executor setup");
     }
@@ -18578,6 +19042,8 @@ function createDreamTaskExecutor(deps) {
         recordRun("skipped", reason);
         return { status: "skipped", detail: reason };
       };
+      if (checkoutSkipReason)
+        return skip(checkoutSkipReason);
       if (config.modelChainUnavailable)
         return skip("Pi model chain is empty (no configured model resolves in Pi)");
       if (migrationRequired)
@@ -18952,7 +19418,7 @@ function parseFrictionGateVerdict(verdict) {
 }
 function computeRetrospectiveWindowKey(flagged) {
   const anchors = flagged.map((message) => `${message.sessionId}:${message.ts}`).sort().join("|");
-  return createHash12("sha256").update(anchors).digest("hex").slice(0, 32);
+  return createHash13("sha256").update(anchors).digest("hex").slice(0, 32);
 }
 function renderFrictionWindow(messages, flaggedOrdinals, radius = 2) {
   const flagged = new Set(flaggedOrdinals);
@@ -19205,7 +19671,11 @@ async function runRetrospectiveTask(config, ctx, helpers) {
           });
         },
         validateOutput: (outputMessages) => {
-          const text = hiddenHandle ? outputMessages.text : extractLatestAssistantText(outputMessages);
+          const completion = hiddenHandle ? outputMessages : null;
+          if (completion ? completion.lengthCapped : isLatestAssistantLengthCapped(outputMessages)) {
+            throw new Error("Retrospective child returned length-capped output");
+          }
+          const text = completion ? completion.text : extractLatestAssistantText(outputMessages);
           if (!text)
             throw new Error("Retrospective child returned no output.");
           return text;
@@ -19371,6 +19841,9 @@ async function runAgenticTask(config, ctx, helpers) {
     anchor = JSON.parse(storedAnchor ?? "null")?.head;
   } catch {}
   const changes = task === "maintain-docs" ? docsChangeSet(docsDir, anchor) : null;
+  if (changes?.recoveredAnchor !== undefined) {
+    log2("[dreamer] maintain-docs: stored checkpoint was no longer a commit; restarted from the docs files' last commit, if any");
+  }
   const existingDocs = task === "maintain-docs" ? {
     architecture: existsSync9(`${docsDir}/ARCHITECTURE.md`),
     structure: existsSync9(`${docsDir}/STRUCTURE.md`)
@@ -19440,7 +19913,7 @@ async function runAgenticTask(config, ctx, helpers) {
       return { status: "completed", detail: reason };
     }
     if (task === "maintain-docs" && changes && (changes.unchanged || !changes.relevant)) {
-      const reason = changes.unchanged ? "no commits since last run" : "diff does not describe a documented area";
+      const reason = changes.unchanged ? "no commits since last run" : changes.recoveredAnchor !== undefined ? "no relevant commits or no git repository" : "diff does not describe a documented area";
       helpers.recordRun("completed", null, { progress: reason });
       return {
         status: "completed",
@@ -19451,11 +19924,22 @@ async function runAgenticTask(config, ctx, helpers) {
     if (task === "maintain-docs" && hasCurrentDocsProposal(docsDir)) {
       const reason = "pending proposal matches current docs";
       helpers.recordRun("completed", null, { progress: reason });
-      return { status: "completed", detail: reason };
+      return {
+        status: "completed",
+        detail: reason,
+        ...changes?.recoveredAnchor ? {
+          schedulePatch: {
+            taskStateJson: JSON.stringify({ head: changes.recoveredAnchor })
+          }
+        } : {}
+      };
     }
     const curateChunks = curateMemories ? chunkCurateMemories(curateMemories, Math.max(4000, Math.floor(resolveRetrospectiveUsableInputTokens(config, deps) * 2))) : [];
     const batches = task === "curate" ? curateChunks : [{ memories: [], crossChunkCandidates: [] }];
     const curateOperations = emptyCurateMemoryOperations();
+    const harness = getHarness2();
+    const curateMemoryTool = harness === "pi" || harness === "omp" ? CTX_MEMORY_TOOL_NAME : CTX_MEMORY_CURATE_TOOL_NAME;
+    const taskSystemPrompt = task === "maintain-docs" ? MAINTAIN_DOCS_SYSTEM_PROMPT : buildCurateSystemPrompt(curateMemoryTool);
     let curateRefused = 0;
     let run = {
       output: [],
@@ -19476,7 +19960,8 @@ async function runAgenticTask(config, ctx, helpers) {
         curate: curateMemories && curateCategory ? {
           category: curateCategory,
           memories: batch.memories,
-          crossChunkCandidates: batch.crossChunkCandidates
+          crossChunkCandidates: batch.crossChunkCandidates,
+          memoryTool: curateMemoryTool
         } : undefined
       });
       if (deps.hiddenCompletionExecutor) {
@@ -19485,7 +19970,7 @@ async function runAgenticTask(config, ctx, helpers) {
           parentSessionId: parent ?? undefined,
           sessionDirectory: docsDir,
           agent: task === "maintain-docs" ? DREAMER_DOCS_AGENT : DREAMER_AGENT,
-          system: task === "maintain-docs" ? MAINTAIN_DOCS_SYSTEM_PROMPT : CURATE_SYSTEM_PROMPT,
+          system: taskSystemPrompt,
           prompt: taskPrompt,
           title: `magic-context-dream-${task}`,
           callContext: `dreamer:${task}`,
@@ -19532,7 +20017,7 @@ async function runAgenticTask(config, ctx, helpers) {
           query: { directory: docsDir },
           body: {
             agent: task === "maintain-docs" ? DREAMER_DOCS_AGENT : DREAMER_AGENT,
-            system: task === "maintain-docs" ? MAINTAIN_DOCS_SYSTEM_PROMPT : withContentLanguageDirective(CURATE_SYSTEM_PROMPT, config.language ?? deps.language),
+            system: task === "maintain-docs" ? taskSystemPrompt : withContentLanguageDirective(taskSystemPrompt, config.language ?? deps.language),
             ...modelBodyField(config.model),
             parts: [{ type: "text", text: taskPrompt, synthetic: true }]
           }
@@ -19842,8 +20327,9 @@ async function runDomainGroup(deps, group, cb) {
     log2(`[dreamer] domain lease busy (${leaseKey}) — deferring ${group.length} task(s)`);
     for (const due of group)
       cb?.onBusy?.(due.config.task);
-    return;
+    return 0;
   }
+  let staleSlots = 0;
   try {
     for (const due of [...group].sort((a, b) => compareTaskOrder(a.config.task, b.config.task))) {
       if (!reacquireOwnedLease(db, holderId, leaseKey, acquisition.generation)) {
@@ -19851,6 +20337,11 @@ async function runDomainGroup(deps, group, cb) {
         break;
       }
       acquisition = { acquiredAt: Date.now(), generation: acquisition.generation };
+      if (!cb?.ignoreSchedule && getTaskScheduleState(db, projectIdentity, due.config.task)?.nextDueAt !== due.scheduledAt) {
+        log2(`[dreamer] ${due.config.task} slot changed (${leaseKey}) — not running`);
+        staleSlots += 1;
+        continue;
+      }
       if (!cb?.forceGate) {
         const gatePass = evaluateTaskGate(due.config.task, {
           db,
@@ -19906,6 +20397,7 @@ async function runDomainGroup(deps, group, cb) {
   } finally {
     releaseLease(db, holderId, leaseKey);
   }
+  return staleSlots;
 }
 async function runManualDream(deps) {
   const now = Date.now();
@@ -19972,6 +20464,7 @@ async function runManualDream(deps) {
     groups.set(kind, arr);
   }
   await Promise.all([...groups.values()].map((group) => runDomainGroup({ ...deps, executor: deps.executor }, group, {
+    ignoreSchedule: true,
     forceGate,
     leaseWaitMs: MANUAL_RUN_LEASE_WAIT_MS,
     onRan: (t, detail, backlog) => {
@@ -20029,8 +20522,8 @@ async function runDueTasksForProject(deps) {
     arr.push(d);
     groups.set(kind, arr);
   }
-  await Promise.all([...groups.values()].map((group) => runDomainGroup(deps, group)));
-  return gated.length;
+  const staleSlots = await Promise.all([...groups.values()].map((group) => runDomainGroup(deps, group)));
+  return gated.length - staleSlots.reduce((total, count) => total + count, 0);
 }
 
 // ../plugin/src/plugin/dream-timer.ts
@@ -20255,6 +20748,7 @@ function logEmptyIdentityRefusalOnce(directory) {
   log2(`[dreamer] not registering ${directory}: it has no project identity, so no project-scoped work runs for it`);
 }
 var registeredProjects = new Map;
+var lastMemoryEmbeddingSkip = new WeakMap;
 function stopDreamScheduleTimerIfIdle() {
   if (registeredProjects.size !== 0)
     return;
@@ -20294,6 +20788,8 @@ async function startDreamScheduleTimer(args) {
     }
   }
   registeredProjects.set(args.directory, args);
+  if (previousRegistration !== args)
+    lastMemoryEmbeddingSkip.delete(args);
   if (isNewRegistration) {
     log2(`[dreamer] registered project ${args.projectIdentity} (dreaming=${dreamingEnabled} embeddings=${embeddingSweepEnabled} commits=${commitIndexingEnabled}; total=${registeredProjects.size})`);
   }
@@ -20445,17 +20941,51 @@ async function runProjectMaintenance(reg, origin, db) {
   const sampled = reg.sampleDreamRun?.();
   const current = sampled ? { ...reg, ...sampled } : reg;
   const projectMaintenanceEnabled = Boolean(current.dreamerConfig && current.dreamerConfig.disable !== true) || reg.memoryEnabled === true || current.gitCommitIndexing?.enabled === true || reg.historianChildSweep !== undefined;
-  if (!projectMaintenanceEnabled)
+  if (!projectMaintenanceEnabled) {
+    logMemoryEmbeddingOutcome(reg, { kind: "disabled" });
     return;
+  }
   await reg.ensureRegistered(reg.directory, db);
   const memorySnapshot = getProjectEmbeddingSnapshot2(reg.projectIdentity);
-  if (memorySnapshot?.enabled) {
-    const embeddedCount = await embedUnembeddedMemoriesForProject2(db, reg.projectIdentity);
-    if (embeddedCount > 0) {
-      log2(`[magic-context] proactively embedded ${embeddedCount} ${embeddedCount === 1 ? "memory" : "memories"} for project ${reg.projectIdentity}`);
-    }
-  }
+  const outcome = memorySnapshot?.enabled ? await embedUnembeddedMemoriesForProjectOutcome2(db, reg.projectIdentity) : { kind: "disabled" };
+  logMemoryEmbeddingOutcome(reg, outcome);
   await sweepProject(current, origin, db, current.gitCommitIndexing?.enabled === true);
+}
+function logMemoryEmbeddingOutcome(reg, outcome) {
+  let reason;
+  let missingCount;
+  switch (outcome.kind) {
+    case "done":
+      reason = "nothing missing";
+      break;
+    case "disabled":
+      reason = "embedding disabled";
+      break;
+    case "unavailable":
+      reason = outcome.reason === "busy" ? "a session is busy" : "provider unavailable";
+      missingCount = outcome.missingCount;
+      break;
+    case "embedded": {
+      const { count } = outcome;
+      if (count > 0) {
+        lastMemoryEmbeddingSkip.delete(reg);
+        log2(`[magic-context] proactively embedded ${count} ${count === 1 ? "memory" : "memories"} for project ${reg.projectIdentity}`);
+        return;
+      }
+      reason = "no vectors saved";
+      missingCount = outcome.missingCount;
+      break;
+    }
+    case "failed":
+      lastMemoryEmbeddingSkip.delete(reg);
+      return;
+  }
+  const missing = missingCount === undefined ? "" : ` (${missingCount} missing at check)`;
+  const line = `[magic-context] proactive memory embedding skipped for project ${reg.projectIdentity}: ${reason}${missing}`;
+  if (line === lastMemoryEmbeddingSkip.get(reg))
+    return;
+  log2(line);
+  lastMemoryEmbeddingSkip.set(reg, line);
 }
 async function sweepProject(reg, origin, db, gitCommitEnabled) {
   if (!directoryStillExists(reg.directory)) {
@@ -21290,7 +21820,6 @@ class PiSubagentRunner {
   harness = resolvePiHarnessKind();
   invocation;
   spawnImpl;
-  platform;
   extraArgs;
   subagentExtensions;
   getHostToolNames;
@@ -21301,7 +21830,6 @@ class PiSubagentRunner {
       targetHarness: piHarnessKindFromExecutable(options.piBinary) ?? resolvePiHarnessKind()
     } : resolvePiInvocation({ platform: options.platform }));
     this.spawnImpl = options.spawnImpl ?? childProcess.spawn;
-    this.platform = options.platform ?? process.platform;
     this.extraArgs = options.extraArgs ?? [];
     this.subagentExtensions = options.subagentExtensions ?? configuredSubagentExtensions;
     this.getHostToolNames = options.getHostToolNames;
@@ -21488,10 +22016,8 @@ class PiSubagentRunner {
     if (!fence.allowSpawn) {
       return failBeforeSpawn("spawn_failed", `Magic Context: plugin build is older than its database (database=v${fence.failure.persistedVersion}, supported_fence=v${fence.failure.supportedVersion}) — restart Pi.`);
     }
-    const promptBytes = Buffer.byteLength(options.userMessage, "utf8");
     const budgetToolGuardAvailable = SUBAGENT_ENTRY_PATH !== undefined || this.subagentExtensions?.some((extension) => basename(extension) === "subagent-entry.js") === true;
     const rpcBudget = options.tokenBudget !== undefined && this.invocation.targetHarness === "pi" && budgetToolGuardAvailable;
-    const deliverViaStdin = !rpcBudget && (promptBytes > PROMPT_ARGV_MAX_BYTES || this.platform === "win32");
     let systemPromptTempDir;
     let systemPromptPath;
     let ompToolConfigPath;
@@ -21547,7 +22073,6 @@ class PiSubagentRunner {
       disableDiscoveredExtensions: runMode.disableDiscoveredExtensions,
       subagentExtensions: this.subagentExtensions,
       hostToolNames: this.readHostToolNames(),
-      omitPositionalMessage: deliverViaStdin || rpcBudget,
       systemPromptPath,
       ompToolConfigPath,
       modelRef: modelRefOverride,
@@ -21652,11 +22177,7 @@ class PiSubagentRunner {
               [SUBAGENT_OUTPUT_CEILING_ENV2]: String(HIDDEN_CHILD_OUTPUT_CEILING)
             }
           },
-          stdio: [
-            deliverViaStdin || rpcBudget ? "pipe" : "ignore",
-            "pipe",
-            "pipe"
-          ]
+          stdio: ["pipe", "pipe", "pipe"]
         }));
       } catch (error) {
         cleanupSystemPromptFile();
@@ -21695,7 +22216,7 @@ class PiSubagentRunner {
           id: "dreamer-initial"
         })}
 `);
-      } else if (deliverViaStdin && child.stdin) {
+      } else if (child.stdin) {
         child.stdin.on("error", () => {});
         try {
           child.stdin.end(options.userMessage, "utf8");
@@ -21790,6 +22311,9 @@ class PiSubagentRunner {
       let lastEventTimestamp = 0;
       const accumulatedMessages = [];
       accountingMessages = accumulatedMessages;
+      let finalizeDelivered = false;
+      let exemptRepliesRemaining = 2;
+      let preSteerToolCalls;
       const captureFinalAssistant = (messages) => {
         const result = extractFinalAssistant(messages);
         finalAssistantText = result.text;
@@ -21821,9 +22345,9 @@ class PiSubagentRunner {
           if (e.type === "agent_end" && Array.isArray(e.messages))
             mappingMessages = e.messages;
         }
-        if (rpcBudget && e.type === "response" && event.success === false) {
+        if (rpcBudget && e.type === "response") {
           const reply = event;
-          if (reply.command === "prompt" || reply.command === "steer" && !sawAgentEnd) {
+          if (reply.success === false && (reply.command === "prompt" || reply.command === "steer" && !sawAgentEnd)) {
             terminateChild(child);
             settle({
               ok: false,
@@ -21832,6 +22356,9 @@ class PiSubagentRunner {
               durationMs: Date.now() - startTime
             });
             return;
+          }
+          if (reply.success === true && reply.command === "steer" && reply.id === "dreamer-finalize" && reply.data?.disposition === "handled") {
+            sessionLog2(options.accountingSessionId ?? "subagent", "Pi dreamer finalize: steer was handled by an input extension");
           }
         }
         telemetry.observe(event);
@@ -21855,6 +22382,9 @@ class PiSubagentRunner {
               });
               return;
             }
+            if (decision === "finalize" || preSteerToolCalls) {
+              preSteerToolCalls = finalizeDelivered || exemptRepliesRemaining-- === 0 ? undefined : extractToolInvocations([message]);
+            }
             if (decision === "finalize" && rpcBudget) {
               try {
                 if (!budgetGuardFile)
@@ -21877,21 +22407,30 @@ class PiSubagentRunner {
               })}
 `);
             }
+          } else if (preSteerToolCalls && message?.role === "user" && Array.isArray(message.content) && message.content.some((part) => {
+            const text = part;
+            return text?.type === "text" && text.text === TOKEN_BUDGET_FINALIZE_MESSAGE;
+          })) {
+            finalizeDelivered = true;
           }
         }
         const resultParts = event.result?.content;
         if (budget?.snapshot().finalizeFired && e.type === "tool_execution_end" && resultParts?.some((part) => part.text === TOKEN_BUDGET_TOOL_REFUSAL)) {
-          const refusal = budget.refuseTool();
-          if (refusal?.hardStopped) {
-            terminateChild(child);
-            settle({
-              ok: false,
-              reason: "token_budget",
-              error: "MC-D11: Pi dreamer made two calls after finalize",
-              durationMs: Date.now() - startTime,
-              meta: { tokenBudget: budget.snapshot() }
-            });
-            return;
+          if (e.toolCallId && preSteerToolCalls?.has(e.toolCallId)) {
+            sessionLog2(options.accountingSessionId ?? "subagent", "Pi dreamer finalize: refusal spared for a call issued before steer delivery was confirmed", { toolCallId: e.toolCallId });
+          } else {
+            const refusal = budget.refuseTool();
+            if (refusal?.hardStopped) {
+              terminateChild(child);
+              settle({
+                ok: false,
+                reason: "token_budget",
+                error: "MC-D11: Pi dreamer made two calls after finalize",
+                durationMs: Date.now() - startTime,
+                meta: { tokenBudget: budget.snapshot() }
+              });
+              return;
+            }
           }
         }
         if (cap !== undefined && telemetry.steps > cap) {
@@ -22074,7 +22613,7 @@ class PiSubagentRunner {
             return {
               curateMemoryToolCalls: extractCurateMemoryToolCalls(messages)
             };
-          const completedToolCalls = extractCompletedToolCalls(messages).filter((call) => call.name === "ctx_memory");
+          const completedToolCalls = extractCompletedToolCalls(messages).filter((call) => options.agent === "dreamer-primer-investigator" || call.name === "ctx_memory");
           return completedToolCalls.length ? { completedToolCalls } : {};
         };
         const settleToolOnlyDreamer = (messages, results) => {
@@ -22271,7 +22810,6 @@ function isProviderCredentialFailure(result, attempt) {
     return (result.error ?? "").includes(missingKey);
   return false;
 }
-var PROMPT_ARGV_MAX_BYTES = 96 * 1024;
 function buildArgs(options, opts) {
   const targetHarness = opts?.targetHarness ?? resolvePiHarnessKind();
   const ompTarget = targetHarness === "omp";
@@ -22350,9 +22888,6 @@ function buildArgs(options, opts) {
   }
   if (options.thinkingLevel) {
     args.push("--thinking", options.thinkingLevel);
-  }
-  if (!opts?.omitPositionalMessage) {
-    args.push(options.userMessage);
   }
   return args;
 }
@@ -22528,397 +23063,6 @@ function piEventShowsModelOutput(event) {
 }
 
 // src/dreamer/primer-raw-provider-pi.ts
-import { join as join13 } from "node:path";
-
-// src/dreamer/bounded-session-reader.ts
-import { closeSync, opendirSync, openSync, readSync } from "node:fs";
-import { open as open4, opendir } from "node:fs/promises";
-import { join as join11 } from "node:path";
-import { setImmediate as yieldToHost } from "node:timers/promises";
-var MAX_ENTRY_BYTES = 1024 * 1024;
-var OVERSIZED_HEAD_BYTES = 64 * 1024;
-var OVERSIZED_TAIL_BYTES = 4 * 1024;
-
-class OversizedLine {
-  head = Buffer.alloc(0);
-  tail = Buffer.alloc(0);
-  bytes = 0;
-  append(piece) {
-    this.bytes += piece.length;
-    if (this.head.length < OVERSIZED_HEAD_BYTES) {
-      this.head = Buffer.concat([
-        this.head,
-        piece.subarray(0, OVERSIZED_HEAD_BYTES - this.head.length)
-      ]);
-    }
-    const joined = Buffer.concat([this.tail, piece]);
-    this.tail = Buffer.from(joined.subarray(Math.max(0, joined.length - OVERSIZED_TAIL_BYTES)));
-    return this;
-  }
-  stub() {
-    const head = this.head.toString("utf8");
-    const tail = this.tail.toString("utf8");
-    const type = /^\{"type":"([^"\\]+)"/.exec(head)?.[1];
-    if (!type)
-      return "";
-    const messageAt = head.indexOf('"message":{');
-    const entryHead = messageAt >= 0 ? head.slice(0, messageAt) : head;
-    const stub = {
-      type,
-      magicContextOmittedBytes: this.bytes
-    };
-    const id = /"id":"([^"\\]+)"/.exec(entryHead)?.[1];
-    if (id)
-      stub.id = id;
-    const parent = /"parentId":(?:null|"([^"\\]+)")/.exec(entryHead);
-    if (parent)
-      stub.parentId = parent[1] ?? null;
-    const timestamp = /"timestamp":"([^"\\]+)"/.exec(entryHead)?.[1];
-    if (timestamp)
-      stub.timestamp = timestamp;
-    if (type === "message" && messageAt >= 0) {
-      const messageHead = head.slice(messageAt);
-      const role = /^"message":\{"role":"([^"\\]+)"/.exec(messageHead)?.[1];
-      if (role) {
-        const message = { role, content: [] };
-        const toolCallId = /"toolCallId":"([^"\\]+)"/.exec(messageHead)?.[1];
-        if (toolCallId)
-          message.toolCallId = toolCallId;
-        const toolName = /"toolName":"([^"\\]+)"/.exec(messageHead)?.[1];
-        if (toolName)
-          message.toolName = toolName;
-        const stopReason = lastMatch(tail, /"stopReason":"([^"\\]+)"/g);
-        if (stopReason)
-          message.stopReason = stopReason;
-        const messageTime = lastMatch(tail, /"timestamp":(\d+)/g);
-        if (messageTime)
-          message.timestamp = Number(messageTime);
-        stub.message = message;
-      }
-    }
-    return JSON.stringify(stub);
-  }
-}
-function lastMatch(text, pattern) {
-  let last;
-  for (const match of text.matchAll(pattern))
-    last = match[1];
-  return last;
-}
-
-class LineDecoder {
-  pending = Buffer.alloc(0);
-  oversized = null;
-  *append(buffer) {
-    const bytes = buffer.length;
-    let start = 0;
-    for (let i = 0;i < bytes; i++) {
-      if (buffer[i] !== 10)
-        continue;
-      const piece = buffer.subarray(start, i);
-      if (this.oversized) {
-        yield this.oversized.append(piece).stub();
-        this.oversized = null;
-      } else if (this.pending.length + piece.length > MAX_ENTRY_BYTES) {
-        yield new OversizedLine().append(this.pending).append(piece).stub();
-      } else {
-        yield Buffer.concat([this.pending, piece]).toString("utf8");
-      }
-      this.pending = Buffer.alloc(0);
-      start = i + 1;
-    }
-    const rest = buffer.subarray(start, bytes);
-    if (this.oversized) {
-      this.oversized.append(rest);
-    } else if (this.pending.length + rest.length > MAX_ENTRY_BYTES) {
-      this.oversized = new OversizedLine().append(this.pending).append(rest);
-      this.pending = Buffer.alloc(0);
-    } else {
-      this.pending = Buffer.concat([this.pending, rest]);
-    }
-  }
-  *finish() {
-    if (this.oversized)
-      yield this.oversized.stub();
-    else if (this.pending.length)
-      yield this.pending.toString("utf8");
-  }
-}
-function* lines(path) {
-  const fd = openSync(path, "r");
-  const buffer = Buffer.alloc(64 * 1024);
-  const decoder = new LineDecoder;
-  try {
-    while (true) {
-      const bytes = readSync(fd, buffer, 0, buffer.length, null);
-      if (bytes === 0)
-        break;
-      yield* decoder.append(buffer.subarray(0, bytes));
-    }
-    yield* decoder.finish();
-  } finally {
-    closeSync(fd);
-  }
-}
-async function* asyncLines(path) {
-  const file = await open4(path, "r");
-  const buffer = Buffer.alloc(64 * 1024);
-  const decoder = new LineDecoder;
-  try {
-    while (true) {
-      const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
-      if (bytesRead === 0)
-        break;
-      yield* decoder.append(buffer.subarray(0, bytesRead));
-      await yieldToHost();
-    }
-    yield* decoder.finish();
-  } finally {
-    await file.close();
-  }
-}
-function record(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-async function* asyncSessionEntries(path) {
-  for await (const line of asyncLines(path)) {
-    try {
-      yield JSON.parse(line);
-    } catch {}
-  }
-}
-async function* asyncSessionFiles(directory, nested) {
-  let dir;
-  try {
-    dir = await opendir(directory);
-  } catch {
-    return;
-  }
-  for await (const entry of dir) {
-    const path = join11(directory, entry.name);
-    if (entry.isFile() && entry.name.endsWith(".jsonl"))
-      yield path;
-    else if (nested && entry.isDirectory())
-      yield* asyncSessionFiles(path, false);
-  }
-}
-async function* asyncSessionHeaders(directory, nested) {
-  for await (const path of asyncSessionFiles(directory, nested)) {
-    try {
-      for await (const line of asyncLines(path)) {
-        const header = record(JSON.parse(line));
-        if (header.type === "session")
-          yield { ...header, path };
-        break;
-      }
-    } catch {}
-  }
-}
-
-// src/dreamer/pi-session-api.ts
-import { existsSync as existsSync11, readFileSync as readFileSync10, realpathSync as realpathSync4, statSync as statSync5 } from "node:fs";
-import {
-  basename as basename2,
-  dirname as dirname3,
-  extname,
-  join as join12,
-  relative,
-  resolve,
-  sep as sep2
-} from "node:path";
-import { pathToFileURL } from "node:url";
-var PI_CODING_AGENT_MODULE2 = "@earendil-works/pi-coding-agent";
-var OMP_CODING_AGENT_MODULE = "@oh-my-pi/pi-coding-agent";
-var CODING_AGENT_MODULES = [
-  PI_CODING_AGENT_MODULE2,
-  OMP_CODING_AGENT_MODULE
-];
-var CODING_AGENT_MODULE_LABEL = CODING_AGENT_MODULES.join(" or ");
-var CODING_AGENT_PACKAGE_NAMES = new Set(CODING_AGENT_MODULES);
-function isCodingAgentPackageName(name) {
-  return typeof name === "string" && CODING_AGENT_PACKAGE_NAMES.has(name);
-}
-var SCRIPT_ENTRY_PATTERN = /\.(mjs|cjs|mts|cts|js|ts|tsx|jsx)$/i;
-var TS_ENTRY_PATTERN = /\.(mts|cts|ts|tsx)$/i;
-function isScriptEntry(filePath) {
-  return SCRIPT_ENTRY_PATTERN.test(filePath) || extname(filePath) === "";
-}
-function readManifest(pkgJsonPath) {
-  try {
-    const pkg = JSON.parse(readFileSync10(pkgJsonPath, "utf8"));
-    return pkg && typeof pkg === "object" ? pkg : null;
-  } catch {
-    return null;
-  }
-}
-function isCompiledBunBinary() {
-  if (!process.versions.bun) {
-    return false;
-  }
-  const exe = basename2(process.execPath).toLowerCase();
-  return exe !== "bun" && exe !== "bun.exe";
-}
-function resolveRunningEntry() {
-  const argv1 = process.argv[1];
-  if (argv1 && existsSync11(argv1) && statSync5(argv1).isFile()) {
-    const real = realpathSync4(argv1);
-    if (isScriptEntry(real)) {
-      return real;
-    }
-  }
-  return null;
-}
-function findPackageRoot(startDir) {
-  let dir = startDir;
-  while (dir !== dirname3(dir)) {
-    const pkg = readManifest(join12(dir, "package.json"));
-    if (isCodingAgentPackageName(pkg?.name)) {
-      if (basename2(dir) === "dist") {
-        const parentDir = dirname3(dir);
-        const parentPkg = readManifest(join12(parentDir, "package.json"));
-        if (parentPkg?.name === pkg.name) {
-          return { dir: parentDir, pkg: parentPkg };
-        }
-      }
-      return { dir, pkg };
-    }
-    dir = dirname3(dir);
-  }
-  return null;
-}
-function resolveExportsTarget(target) {
-  if (typeof target === "string") {
-    return target;
-  }
-  if (Array.isArray(target)) {
-    for (const item of target) {
-      const resolved = resolveExportsTarget(item);
-      if (resolved !== undefined) {
-        return resolved;
-      }
-    }
-    return;
-  }
-  if (target && typeof target === "object") {
-    const conditions = target;
-    for (const condition of ["import", "node", "default"]) {
-      if (condition in conditions) {
-        const resolved = resolveExportsTarget(conditions[condition]);
-        if (resolved !== undefined) {
-          return resolved;
-        }
-      }
-    }
-  }
-  return;
-}
-function resolveManifestEntry(found) {
-  const pkg = found.pkg;
-  const entryRel = resolveExportsTarget(pkg.exports?.["."]) ?? (typeof pkg.module === "string" ? pkg.module : undefined) ?? (typeof pkg.main === "string" ? pkg.main : undefined);
-  if (!entryRel) {
-    throw new Error(`No ESM entry found in ${found.dir}/package.json`);
-  }
-  if (!entryRel.startsWith("./")) {
-    throw new Error(`Invalid entry "${entryRel}" in ${found.dir}/package.json: targets must start with "./"`);
-  }
-  const root = resolve(found.dir);
-  const resolved = resolve(root, entryRel);
-  if (resolved !== root && !resolved.startsWith(root + sep2)) {
-    throw new Error(`Invalid entry "${entryRel}" in ${found.dir}/package.json: target escapes the package root`);
-  }
-  return resolved;
-}
-function toSourceEntry(entryPath, pkgDir) {
-  const rel = relative(pkgDir, entryPath);
-  const srcRel = rel.replace(/^dist[/\\]/, "src/").replace(/\.mjs$/, ".mts").replace(/\.cjs$/, ".cts").replace(/\.jsx$/, ".tsx").replace(/\.js$/, ".ts");
-  if (srcRel === rel) {
-    return null;
-  }
-  return join12(pkgDir, srcRel);
-}
-var defaultLoaders = [
-  {
-    name: "Resolve from running Pi binary entry",
-    load: async () => {
-      if (isCompiledBunBinary()) {
-        throw new Error("Running inside a compiled Bun binary: pi-coding-agent is embedded in the executable and argv[1] is a user CLI argument, so there is no on-disk package entry to resolve");
-      }
-      const entry = resolveRunningEntry() ?? process.execPath;
-      if (!entry) {
-        throw new Error("Neither process.argv[1] nor process.execPath is available");
-      }
-      const found = findPackageRoot(dirname3(entry));
-      if (!found) {
-        throw new Error(`Could not locate ${CODING_AGENT_MODULE_LABEL} package.json from ${entry}`);
-      }
-      const entryPath = resolveManifestEntry(found);
-      if (TS_ENTRY_PATTERN.test(entry)) {
-        const srcEntry = toSourceEntry(entryPath, found.dir);
-        if (!srcEntry && TS_ENTRY_PATTERN.test(entryPath) && existsSync11(entryPath)) {
-          return await import(pathToFileURL(entryPath).href);
-        }
-        if (srcEntry && existsSync11(srcEntry)) {
-          return await import(pathToFileURL(srcEntry).href);
-        }
-        throw new Error(`Pi is running from TypeScript source (${entry}) but no source counterpart of ${entryPath} exists; refusing to load possibly stale build output`);
-      }
-      return await import(pathToFileURL(entryPath).href);
-    }
-  },
-  {
-    name: "Bare import",
-    load: async () => await import("@earendil-works/pi-coding-agent")
-  },
-  {
-    name: "Bare import (OMP)",
-    load: async () => await import("@oh-my-pi/pi-coding-agent")
-  }
-];
-var cachedModulePromise = null;
-async function resolvePiCodingAgentModule(loaders) {
-  if (cachedModulePromise) {
-    return cachedModulePromise;
-  }
-  const activeLoaders = loaders ?? defaultLoaders;
-  const promise = (async () => {
-    const errors = [];
-    for (const loader of activeLoaders) {
-      try {
-        return await loader.load();
-      } catch (err) {
-        errors.push(err);
-      }
-    }
-    throw new Error(`Failed to resolve a Pi/OMP coding-agent module (${CODING_AGENT_MODULE_LABEL}) via all strategies:
-` + errors.map((e, i) => `  - ${activeLoaders[i].name}: ${e.message || e}`).join(`
-`) + `
-Likely cause: symlinked or nonstandard install layout.`);
-  })();
-  cachedModulePromise = promise;
-  promise.catch(() => {
-    if (cachedModulePromise === promise) {
-      cachedModulePromise = null;
-    }
-  });
-  return promise;
-}
-async function loadDefaultPiSessionApi(loaders) {
-  const mod = await resolvePiCodingAgentModule(loaders);
-  const listSessions = mod.SessionManager?.listAll;
-  if (typeof listSessions !== "function") {
-    throw new Error("Pi session APIs unavailable: expected SessionManager.listAll on pi-coding-agent");
-  }
-  const loadEntriesFromFile = mod.loadEntriesFromFile ?? ((filePath) => {
-    const content = readFileSync10(filePath, "utf8");
-    return mod.parseSessionEntries?.(content) ?? [];
-  });
-  return {
-    listSessions: listSessions.bind(mod.SessionManager),
-    loadEntriesFromFile
-  };
-}
-
-// src/dreamer/primer-raw-provider-pi.ts
 var MAX_PARTS = 256;
 var TOOL_KEYS = [
   "description",
@@ -22931,7 +23075,7 @@ var TOOL_KEYS = [
   "action",
   "command"
 ];
-function record2(value) {
+function record(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 function short(value, max = 512) {
@@ -22940,10 +23084,10 @@ function short(value, max = 512) {
   return value.length <= max || estimateTokens(value) <= PRIMER_SEED_CAP_TOKENS ? value : value.slice(0, max);
 }
 function projectEntry(value) {
-  const entry = record2(value);
+  const entry = record(value);
   if (entry.type !== "message")
     return { type: entry.type };
-  const message = record2(entry.message);
+  const message = record(entry.message);
   let content = [];
   if (message.role === "user" && typeof message.content === "string") {
     content = short(message.content, RAW_SUMMARY_TEXT_MAX_CHARS2);
@@ -22951,14 +23095,14 @@ function projectEntry(value) {
     if (message.content.length > MAX_PARTS)
       throw new Error("Pi primer entry has too many parts");
     content = message.content.flatMap((part) => {
-      const p = record2(part);
+      const p = record(part);
       if (p.type === "text")
         return [
           { type: "text", text: short(p.text, RAW_SUMMARY_TEXT_MAX_CHARS2) }
         ];
       if (p.type !== "toolCall")
         return [];
-      const args = record2(p.arguments);
+      const args = record(p.arguments);
       return [
         {
           type: "toolCall",
@@ -22985,9 +23129,9 @@ function summaryProjector() {
   let pendingResults = 0;
   return (parsed) => {
     const entry = projectEntry(parsed);
-    const e = record2(entry);
+    const e = record(entry);
     if (e.type === "message") {
-      const m = record2(e.message);
+      const m = record(e.message);
       if (m.role === "toolResult" && m.toolCallId) {
         if (++pendingResults > MAX_PARTS)
           throw new Error("Pi primer has too many consecutive tool results");
@@ -23023,15 +23167,9 @@ async function* asyncSummaryEntries(path) {
 function createPiPrimerRawProviderFactory(deps = {}) {
   return async (sessionId) => {
     try {
-      let directory = deps.sessionDir;
-      if (!directory) {
-        const mod = await resolvePiCodingAgentModule();
-        if (!mod.getAgentDir)
-          return null;
-        directory = join13(mod.getAgentDir(), "sessions");
-      }
+      const headers = deps.sessionDir ? asyncSessionHeaders(deps.sessionDir, false) : defaultPiSessionHeaders2();
       let path = null;
-      for await (const header of asyncSessionHeaders(directory, !deps.sessionDir)) {
+      for await (const header of headers) {
         if (header.id === sessionId) {
           path = header.path;
           break;
@@ -23062,7 +23200,6 @@ function createPiPrimerRawProviderFactory(deps = {}) {
 
 // src/dreamer/retrospective-raw-provider-pi.ts
 import { stat as stat2 } from "node:fs/promises";
-import { join as join14 } from "node:path";
 class PiRetrospectiveRawProvider {
   deps;
   sessionPathById = new Map;
@@ -23070,14 +23207,8 @@ class PiRetrospectiveRawProvider {
     this.deps = deps;
   }
   async listProjectSessions(_projectIdentity) {
-    let directory = this.deps.sessionDir;
-    if (!directory && !this.deps.listSessions) {
-      const mod = await resolvePiCodingAgentModule();
-      if (!mod.getAgentDir)
-        return [];
-      directory = join14(mod.getAgentDir(), "sessions");
-    }
-    const sessions = this.deps.listSessions ? await this.deps.listSessions(directory) : directory ? asyncSessionHeaders(directory, !this.deps.sessionDir) : [];
+    const directory = this.deps.sessionDir;
+    const sessions = this.deps.listSessions ? await this.deps.listSessions(directory) : directory ? asyncSessionHeaders(directory, false) : defaultPiSessionHeaders2();
     const projectCwd = this.deps.projectCwd;
     const result = [];
     this.sessionPathById.clear();
@@ -23282,7 +23413,7 @@ var sessionCounter = 0;
 var piSubagentRunnerFactory = () => new PiSubagentRunner;
 var startDreamScheduleTimerFn = startDreamScheduleTimer;
 function registerPiDreamerProject(opts) {
-  const directory = resolve2(opts.projectDir);
+  const directory = resolve(opts.projectDir);
   if (!isUsableProjectIdentity(opts.projectIdentity) || directory === parse(directory).root || directory === homedir2()) {
     return;
   }
@@ -23702,141 +23833,6 @@ function makeMessage(role, parts) {
     },
     parts
   };
-}
-
-// src/commands/pi-command-utils.ts
-var CTX_STATUS_CUSTOM_TYPE = "ctx-status";
-var statusLifecycleSignals = new WeakMap;
-function registerCtxStatusLifecycleSignal(pi, signal) {
-  statusLifecycleSignals.set(pi, signal);
-}
-function shouldShowCtxStatusDialog(content) {
-  return content.rpcDisplay === "dialog" || content.rpcDisplay !== "notification" && content.level !== undefined && content.level !== "info";
-}
-function resolveSessionId(ctx) {
-  const sm = ctx.sessionManager;
-  const getSessionId = sm.getSessionId;
-  if (typeof getSessionId !== "function")
-    return;
-  try {
-    const id = getSessionId.call(sm);
-    return typeof id === "string" && id.length > 0 ? id : undefined;
-  } catch {
-    return;
-  }
-}
-async function showCtxStatusDialog(ctx, content) {
-  if (!canRenderPiRows)
-    return false;
-  let factoryInvoked = false;
-  await ctx.ui.custom((_tui, theme, _keybindings, done) => {
-    factoryInvoked = true;
-    return new CtxStatusDialog(content, theme, done);
-  }, piOverlayOptions(92));
-  return factoryInvoked;
-}
-
-class CtxStatusDialog {
-  content;
-  theme;
-  done;
-  constructor(content, theme, done) {
-    this.content = content;
-    this.theme = theme;
-    this.done = done;
-  }
-  handleInput(data) {
-    if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c") || matchesKey(data, "return")) {
-      this.done(undefined);
-    }
-  }
-  invalidate() {}
-  render(_width) {
-    return [
-      this.theme.bold(this.theme.fg(statusTitleColor(this.content.level), `[${this.content.title}]`)),
-      "",
-      ...this.content.text.split(`
-`),
-      "",
-      this.theme.fg("dim", "Press Enter or Escape to close")
-    ];
-  }
-}
-function statusTitleColor(level) {
-  switch (level) {
-    case "success":
-      return "success";
-    case "warning":
-      return "warning";
-    case "error":
-      return "error";
-    default:
-      return "accent";
-  }
-}
-var renderCtxStatusEntry = (entry, _options, theme) => {
-  const data = entry?.data;
-  if (!legacyTui || !data || typeof data !== "object" || typeof data.title !== "string" || typeof data.text !== "string") {
-    return;
-  }
-  const title = theme.bold(theme.fg(statusTitleColor(data.level), `[${data.title}]`));
-  const body = theme.fg("customMessageText", data.text);
-  const box = new legacyTui.Box(1, 0, (text) => theme.bg("customMessageBg", text));
-  box.addChild(new legacyTui.Text(`${title}
-${body}`));
-  return box;
-};
-function registerCtxStatusEntryRenderer(pi) {
-  if (typeof pi.registerEntryRenderer !== "function")
-    return false;
-  try {
-    pi.registerEntryRenderer(CTX_STATUS_CUSTOM_TYPE, renderCtxStatusEntry);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function presentCtxStatusMessage(ctx, content, signal) {
-  if (ctx.mode !== "rpc" || signal?.aborted)
-    return;
-  const type = content.level === "error" || content.level === "warning" ? content.level : "info";
-  if (!shouldShowCtxStatusDialog(content)) {
-    if (!signal?.aborted)
-      ctx.ui.notify(content.text, type);
-    return;
-  }
-  try {
-    const shown = await showCtxStatusDialog(ctx, content);
-    if (!shown && !signal?.aborted)
-      ctx.ui.notify(content.text, type);
-  } catch (err) {
-    if (signal?.aborted)
-      return;
-    sessionLog2("pi-status", `ctx status dialog failed: ${err instanceof Error ? err.message : String(err)}`);
-    ctx.ui.notify(content.text, type);
-  }
-}
-function createCtxStatusSender(pi, ctx, signal) {
-  const lifecycleSignal = statusLifecycleSignals.get(pi);
-  const effectiveSignal = signal && lifecycleSignal ? AbortSignal.any([signal, lifecycleSignal]) : signal ?? lifecycleSignal;
-  return (content, details) => {
-    if (!effectiveSignal?.aborted)
-      sendCtxStatusMessage(pi, content, details, ctx, effectiveSignal);
-  };
-}
-function sendCtxStatusMessage(pi, content, details, ctx, signal) {
-  if (signal?.aborted)
-    return;
-  const data = {
-    ...content,
-    details: details ?? content.details
-  };
-  if (typeof pi.appendEntry === "function") {
-    pi.appendEntry(CTX_STATUS_CUSTOM_TYPE, data);
-  }
-  if (ctx)
-    presentCtxStatusMessage(ctx, data, signal);
-  sessionLog2("pi-status", `${content.title}: ${content.text}`);
 }
 
 // src/commands/ctx-dream.ts
@@ -24264,7 +24260,7 @@ Paused at ${cov.session.embedded}/${cov.session.total} compartments embedded.`,
         });
         return;
       }
-      await ensureProjectRegisteredFromPiDirectory(project.projectDir, deps.db);
+      await ensureProjectRegisteredFromPiDirectory(project.projectDir, deps.db, sub === "start" ? { preflightLocalPooling: true } : undefined);
       if (sub === "start") {
         const { text, level } = await runEmbedDrain(deps.db, project.projectIdentity, sessionId, {
           onStatus: (status) => sendStatus({
@@ -24309,27 +24305,39 @@ function maybeAutoEmbedPiSession(deps, sessionId, projectDir, projectIdentity) {
 }
 
 // ../plugin/src/hooks/magic-context/execute-flush.ts
-function executeFlush(db, sessionId) {
+function executeFlushCounted(db, sessionId, onToolDrops) {
   try {
     const pendingOps = getPendingOps(db, sessionId);
     if (pendingOps.length === 0) {
-      return "No pending operations to flush.";
+      return { message: "No pending operations to flush.", dropped: 0 };
     }
     let dropped = 0;
-    db.transaction(() => {
+    const toolDrops = db.transaction(() => {
+      const toolDrops = onToolDrops ? getTagsByNumbers2(db, sessionId, pendingOps.map((op) => op.tagId)).filter((tag) => tag.type === "tool" && tag.status === "active").map((tag) => tag.tagNumber) : [];
       for (const op of pendingOps) {
         updateTagStatus2(db, sessionId, op.tagId, "dropped");
         removePendingOp(db, sessionId, op.tagId);
         dropped++;
       }
+      if (dropped > 0)
+        raiseRewriteEpoch(db, sessionId);
+      return toolDrops;
     }).immediate();
+    if (toolDrops.length > 0)
+      onToolDrops?.(toolDrops);
     const parts = [];
     if (dropped > 0)
       parts.push(`${dropped} dropped`);
-    return `Flushed: ${parts.join(", ")}. Changes take effect on next message.`;
+    return {
+      message: `Flushed: ${parts.join(", ")}. Changes take effect on next message.`,
+      dropped
+    };
   } catch (error) {
     sessionLog2(sessionId, "ctx-flush failed:", error);
-    return `Error: Failed to flush context operations. ${getErrorMessage(error)}`;
+    return {
+      message: `Error: Failed to flush context operations. ${getErrorMessage(error)}`,
+      dropped: 0
+    };
   }
 }
 
@@ -24505,7 +24513,6 @@ function getProjectBindingWarning(db, sessionId) {
 }
 
 // ../plugin/src/hooks/magic-context/event-resolvers.ts
-var DEFAULT_CONTEXT_LIMIT = 200000;
 var WRAPUP_WINDOW_UNAVAILABLE = "Cannot run /ctx-wrapup: the model's context window is unknown. Select a model with a configured context window or send a message with that model, then retry.";
 function readPersistedWrapupWindow(db, sessionId, modelKey) {
   const { lastUsageContextLimit, lastObservedModelKey } = getOrCreateSessionMeta(db, sessionId);
@@ -25293,14 +25300,12 @@ function writeTransformDecisionRow(dbPath, row) {
   try {
     db.exec("PRAGMA busy_timeout=0");
     applyContextJournalMode2(db, dbPath);
-    writeTransformDecisionRowOnDatabase(db, row, true);
+    writeTransformDecisionRowOnDatabase(db, row);
   } finally {
     closeQuietly(db);
   }
 }
-function writeTransformDecisionRowOnDatabase(db, row, configureBusyTimeout) {
-  if (configureBusyTimeout)
-    db.exec("PRAGMA busy_timeout=0");
+function writeTransformDecisionRowOnDatabase(db, row) {
   const systemHashPrev = row.materialized ? row.systemHashPrev : null;
   const systemHashNew = row.materialized ? row.systemHashNew : null;
   const m0ModelKeyPrev = row.materialized ? row.m0ModelKeyPrev : null;
@@ -25432,6 +25437,8 @@ function planNewToolDrop(target, options, prepare, plannedRemovals) {
       })
     };
   }
+  if (prepare && target.prepareRemoval?.() === false)
+    return;
   return {
     mode: "full",
     apply: () => {
@@ -25503,7 +25510,6 @@ function prepareLegacyToolSkeletonConversions(db, sessionId, targets, options = 
     });
   };
   const rows = readRows(db);
-  options.prepareRemovals?.(rows);
   const converted = new Map;
   for (const row of rows) {
     const target = targets.get(row.tagNumber);
@@ -25522,6 +25528,7 @@ function prepareLegacyToolSkeletonConversions(db, sessionId, targets, options = 
     }
     converted.set(row.tagNumber, mode);
   }
+  options.prepareRemovals?.(rows.filter((row) => converted.get(row.tagNumber) !== "skeleton_real"));
   return {
     converted,
     isCurrent: (connection) => {
@@ -25550,7 +25557,6 @@ function prepareAgedToolSkeletonConversions(db, sessionId, targets, options = {}
     return { window, rows };
   };
   const snapshot = readRows(db);
-  options.prepareRemovals?.(snapshot.rows);
   const converted = new Map;
   const plannedRemovals = new Set;
   for (const row of snapshot.rows) {
@@ -25568,6 +25574,13 @@ function prepareAgedToolSkeletonConversions(db, sessionId, targets, options = {}
       continue;
     converted.set(row.tagNumber, "full");
     target.notePlannedRemoval?.(plannedRemovals);
+  }
+  const retired = snapshot.rows.filter((row) => converted.has(row.tagNumber));
+  options.prepareRemovals?.(retired);
+  for (const row of retired) {
+    const target = targets.get(row.tagNumber);
+    if (target?.prepareRemoval?.() === false)
+      converted.delete(row.tagNumber);
   }
   return {
     converted,
@@ -25788,7 +25801,7 @@ function prepareFlushedToolRemovals(targets, tags) {
     targets.get(tag.tagNumber)?.prepareReplayDrop?.();
   }
 }
-function applyFlushedStatuses(sessionId, db, targets, preloadedTags) {
+function applyFlushedStatuses(sessionId, db, targets, preloadedTags, keepRealArgumentsFor) {
   let didMutateMessage = false;
   const tags = preloadedTags ?? getDroppedTagsByNumbers2(db, sessionId, [...targets.keys()]);
   for (const tag of tags) {
@@ -25819,7 +25832,7 @@ function applyFlushedStatuses(sessionId, db, targets, preloadedTags) {
             didMutateMessage = true;
           }
         } else {
-          const dropResult = target?.drop?.() ?? "absent";
+          const dropResult = target?.drop?.(keepRealArgumentsFor?.has(tag.tagNumber)) ?? "absent";
           if (dropResult === "removed" || dropResult === "truncated") {
             didMutateMessage = true;
           }
@@ -25836,10 +25849,10 @@ function applyFlushedStatuses(sessionId, db, targets, preloadedTags) {
 
 // ../plugin/src/hooks/magic-context/cache-busting-signals.ts
 function hasReclaimRide(signals) {
-  return signals.hardFold || signals.force || signals.explicitFlush || signals.publishedHistory || signals.subagentExecute === true || signals.executeReclaim === true || signals.servedShapeRepair === true;
+  return signals.hardFold || signals.force || signals.explicitFlush || signals.publishedHistory || signals.subagentExecute === true || signals.executeReclaim === true || signals.servedShapeRepair === true || signals.unservedRewrite === true;
 }
 function prefixMutationPermitted(gate) {
-  return !gate.signedThinkingHold || gate.firstRender || gate.hostCheckpointHead === true || gate.emergency;
+  return !gate.signedThinkingHold || gate.firstRender || gate.hostCheckpointHead === true || gate.unservedRewrite === true || gate.emergency;
 }
 function reclaimRidePermitted(signals, gate) {
   return prefixMutationPermitted(gate) && hasReclaimRide(signals);
@@ -25851,7 +25864,8 @@ var RECLAIM_RIDE_NAMES = [
   "publishedHistory",
   "subagentExecute",
   "executeReclaim",
-  "servedShapeRepair"
+  "servedShapeRepair",
+  "unservedRewrite"
 ];
 function reclaimRideLabel(signals) {
   const active = RECLAIM_RIDE_NAMES.filter((name) => signals[name]);
@@ -27015,15 +27029,33 @@ function recordHighPressureNoEligibleHead(db, snapshot) {
 
 // ../plugin/src/hooks/magic-context/historian-drain-gate.ts
 var loggedWindows = new WeakMap;
-function isHistorianDrainBudgetSpent(args) {
+function reportProviderRecoveryDrainSkip(sessionId) {
+  let logged = false;
+  return (skip) => {
+    if (logged)
+      return;
+    logged = true;
+    sessionLog2(sessionId, `historian skip during provider recovery: ${skip.reason}; next eligible at ${new Date(skip.nextEligibleAt).toISOString()}`);
+  };
+}
+function resolveHistorianDrainBudgetGeometry(args) {
   const target = deriveProtectedTailTokenTarget(args);
+  return { usable: target.usable, perRunCap: selectPerRunCap({ ...args, N: target.N }) };
+}
+function isHistorianDrainBudgetSpent(args) {
+  const usagePercentage = args.recoveryUsagePercentage ?? args.usagePercentage;
   const state = getProtectedTailDrainBudgetSkip({
     ...args,
-    usable: target.usable,
-    perRunCap: selectPerRunCap({ ...args, N: target.N })
+    usagePercentage,
+    providerRecovery: args.recoveryUsagePercentage !== undefined,
+    ...resolveHistorianDrainBudgetGeometry({ ...args, usagePercentage })
   });
   if (!state)
     return false;
+  if (args.reportSkip) {
+    args.reportSkip(state);
+    return true;
+  }
   let windows = loggedWindows.get(args.db);
   if (!windows) {
     windows = new Map;
@@ -27229,7 +27261,11 @@ function getUnsummarizedTailInfo(db, sessionId, triggerBudget, usage, executeThr
       }
       const rawEligibility = getRawHistoryEligibility(db, sessionId);
       if (!rawEligibility.hasRawBeyondLastCompartment) {
-        return { ...TAIL_INFO_DEFAULTS, nextStartOrdinal: rawEligibility.offset };
+        return {
+          ...TAIL_INFO_DEFAULTS,
+          nextStartOrdinal: rawEligibility.offset,
+          noRawBeyondSummary: true
+        };
       }
       const boundary = resolveOpenCodeProtectedTailBoundary({
         db,
@@ -27271,7 +27307,7 @@ function getUnsummarizedTailInfo(db, sessionId, triggerBudget, usage, executeThr
 function formatProjectedPostDropPercentage(value) {
   return value === null ? "none" : `${value.toFixed(1)}%`;
 }
-function checkCompartmentTrigger(db, sessionId, sessionMeta, usage, _previousPercentage, executeThresholdPercentage, triggerBudget, keepReasoningTokens, commitClusterTrigger, preloadedActiveTags, contextLimit, inMemoryTail, taggerFloorOverride, reasoningProjection, reclaimRide, eligiblePendingDropTagIds, primaryExecute = false) {
+function checkCompartmentTrigger(db, sessionId, sessionMeta, usage, _previousPercentage, executeThresholdPercentage, triggerBudget, keepReasoningTokens, commitClusterTrigger, preloadedActiveTags, contextLimit, inMemoryTail, taggerFloorOverride, reasoningProjection, reclaimRide, eligiblePendingDropTagIds, primaryExecute = false, drainBudgetUsagePercentage, reportDrainSkip) {
   if (usage.percentage < executeThresholdPercentage) {
     writeExecuteReclaimState(db, sessionId, { floorOrdinal: null, floorPromptId: null });
   }
@@ -27283,10 +27319,18 @@ function checkCompartmentTrigger(db, sessionId, sessionMeta, usage, _previousPer
     db,
     sessionId,
     usagePercentage: usage.percentage,
+    recoveryUsagePercentage: drainBudgetUsagePercentage,
+    reportSkip: reportDrainSkip,
     contextLimit: resolveBoundaryContextLimit(usage, contextLimit),
     executeThresholdPercentage
   }))
     return { shouldFire: false };
+  let historyGapMark = readHistoryGapMark(db, sessionId);
+  const gapCoverageEnd = historyGapMark ? getLastCompartmentEndMessage(db, sessionId) : -1;
+  if (historyGapMark && gapCoverageEnd > historyGapMark.endOrdinal) {
+    clearHistoryGapMark(db, sessionId, historyGapMark.id);
+    historyGapMark = null;
+  }
   const lazyInMemoryTail = typeof inMemoryTail === "function" ? inMemoryTail : undefined;
   let resolvedInMemoryTail = typeof inMemoryTail === "function" ? undefined : inMemoryTail;
   if (resolvedInMemoryTail) {
@@ -27300,6 +27344,7 @@ function checkCompartmentTrigger(db, sessionId, sessionMeta, usage, _previousPer
   }
   const taggerFloor = taggerFloorOverride !== undefined && taggerFloorOverride > 0 ? taggerFloorOverride : resolvedInMemoryTail ? deriveTagLoadFloor2(db, sessionId, resolvedInMemoryTail.messages.map((m) => m.id)) : 0;
   const proactiveFloorForGate = getProactiveCompartmentTriggerPercentage(executeThresholdPercentage);
+  let cheapSkip;
   if (usage.percentage < proactiveFloorForGate) {
     try {
       const boundFloor = resolvedInMemoryTail || lazyInMemoryTail ? taggerFloor : 0;
@@ -27309,14 +27354,52 @@ function checkCompartmentTrigger(db, sessionId, sessionMeta, usage, _previousPer
         const seed = sessionDecisionCalibration(db, sessionId);
         const eligibleUpperBound = Math.ceil((persistedBound + untaggedUpperBound) * Math.max(1, seed.proseRatio, seed.toolsRatio, seed.systemRatio));
         if (eligibleUpperBound < triggerBudget) {
-          const memorySuffix = resolvedInMemoryTail ? ` (persisted=${persistedBound}, untagged-memory≤${untaggedUpperBound})` : "";
-          sessionLog2(sessionId, `compartment trigger: cheap-skip at ${usage.percentage.toFixed(1)}% (below proactive floor ${proactiveFloorForGate}%) — live-tail upper bound ${eligibleUpperBound}${memorySuffix} < triggerBudget ${triggerBudget}; no size trigger possible, skipped full raw read`);
-          return { shouldFire: false };
+          cheapSkip = { eligibleUpperBound, persistedBound, untaggedUpperBound };
         }
       }
     } catch (error) {
       sessionLog2(sessionId, `compartment trigger: cheap-gate skipped (falling through to full read): ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+  const forceMaterializationPercentage = escalationBands(executeThresholdPercentage).forceMaterializationPercentage;
+  let historyGapAdmission;
+  if (historyGapMark && usage.percentage < forceMaterializationPercentage) {
+    const now = Date.now();
+    const checkedAt = historyGapMark.checkedAt;
+    if (checkedAt === undefined || checkedAt > now || now - checkedAt >= EMERGENCY_DRAIN_FAILURE_BACKOFF_MS) {
+      const { failureCount, lastFailureAt } = getHistorianFailureState(db, sessionId);
+      const failedAt = lastFailureAt ?? 0;
+      const admittedRuns = historyGapMark.admittedRuns ?? 0;
+      const previousRunFailed = failureCount > (historyGapMark.failureCountAtAdmission ?? failureCount);
+      if (previousRunFailed && admittedRuns >= 2) {
+        clearHistoryGapMark(db, sessionId, historyGapMark.id);
+        historyGapMark = null;
+      } else if (failedAt <= 0 || failedAt > now || now - failedAt >= EMERGENCY_DRAIN_FAILURE_BACKOFF_MS) {
+        const count = resolvedInMemoryTail?.absoluteMessageCount ?? getRawSessionMessageOrdinalCount2(sessionId);
+        if (count <= Math.max(0, gapCoverageEnd)) {
+          clearHistoryGapMark(db, sessionId, historyGapMark.id);
+        } else {
+          const inspectedCount = historyGapMark.inspectedCount ?? 0;
+          const canAdmit = admittedRuns < 2 && (admittedRuns === 0 || previousRunFailed);
+          const shouldInspect = canAdmit && count > inspectedCount;
+          const nextFrontier = shouldInspect || count < inspectedCount ? count : inspectedCount;
+          if (claimHistoryGapCheck(db, sessionId, historyGapMark, now, nextFrontier) && shouldInspect) {
+            historyGapAdmission = {
+              id: historyGapMark.id,
+              checkedAt: now,
+              admittedRuns: admittedRuns + 1,
+              failureCount
+            };
+          }
+        }
+      }
+    }
+  }
+  if (cheapSkip && !historyGapAdmission) {
+    const { eligibleUpperBound, persistedBound, untaggedUpperBound } = cheapSkip;
+    const memorySuffix = resolvedInMemoryTail ? ` (persisted=${persistedBound}, untagged-memory≤${untaggedUpperBound})` : "";
+    sessionLog2(sessionId, `compartment trigger: cheap-skip at ${usage.percentage.toFixed(1)}% (below proactive floor ${proactiveFloorForGate}%) — live-tail upper bound ${eligibleUpperBound}${memorySuffix} < triggerBudget ${triggerBudget}; no size trigger possible, skipped full raw read`);
+    return { shouldFire: false };
   }
   if (lazyInMemoryTail) {
     try {
@@ -27344,6 +27427,8 @@ function checkCompartmentTrigger(db, sessionId, sessionMeta, usage, _previousPer
     }
   }
   if (!tailInfo.hasNewRawHistory) {
+    if (historyGapMark && tailInfo.noRawBeyondSummary)
+      clearHistoryGapMark(db, sessionId, historyGapMark.id);
     try {
       const lastCompartmentEnd = getLastCompartmentEndMessage(db, sessionId);
       sessionLog2(sessionId, `compartment trigger: skipped — no new raw history (usage=${usage.percentage.toFixed(1)}% nextStartOrdinal=${tailInfo.nextStartOrdinal} lastCompartmentEnd=${lastCompartmentEnd})`);
@@ -27363,13 +27448,19 @@ function checkCompartmentTrigger(db, sessionId, sessionMeta, usage, _previousPer
     sessionLog2(sessionId, "compartment trigger: waiting for new history after no forward progress");
     return { shouldFire: false };
   }
+  if (historyGapAdmission && tailInfo.boundarySnapshot && hasRunnableCompartmentWindow(tailInfo.boundarySnapshot) && recordHistoryGapAdmission(db, sessionId, historyGapAdmission)) {
+    return {
+      shouldFire: true,
+      reason: "history_gap",
+      boundarySnapshot: tailInfo.boundarySnapshot
+    };
+  }
   const canClearReasoning = reasoningProjection?.canClearReasoning ?? modelAcceptsEmptyContent(reasoningProjection?.providerID);
   const projectedPostDropPercentage = estimateProjectedPostDropPercentage(db, sessionId, usage, preloadedActiveTags ?? getActiveTagsBySession2(db, sessionId), keepReasoningTokens, sessionMeta.clearedReasoningThroughTag, canClearReasoning, reasoningProjection?.budgetCutoff, eligiblePendingDropTagIds);
   const relativePostDropTarget = executeThresholdPercentage * POST_DROP_TARGET_RATIO;
   const ridePermitted = reclaimRide !== undefined && (reclaimRide.permission ? reclaimRidePermitted(reclaimRide, reclaimRide.permission) : hasReclaimRide(reclaimRide));
   const rideLabel = reclaimRide ? reclaimRideLabel(reclaimRide) : "ride=none";
   const dropsCanLand = ridePermitted;
-  const forceMaterializationPercentage = escalationBands(executeThresholdPercentage).forceMaterializationPercentage;
   if (usage.percentage >= forceMaterializationPercentage) {
     if (dropsCanLand && projectedPostDropPercentage !== null && projectedPostDropPercentage <= relativePostDropTarget) {
       sessionLog2(sessionId, `historian redundancy skip: summarizer not needed this pass — force band is ${forceMaterializationPercentage}%; queued/automatic drops are projected to reclaim to ${projectedPostDropPercentage.toFixed(1)}% (target ${relativePostDropTarget.toFixed(1)}%) on this pass (${rideLabel})`);
@@ -27594,9 +27685,11 @@ function outgoingContextRefusal(estimate, limit, protectedToolTokens = 0) {
 }
 class EmergencyFailClosedError extends Error {
   code;
+  noticeHandled;
   constructor(message, options) {
     super(message, options);
     this.code = options?.code ?? "EMERGENCY_FAIL_CLOSED";
+    this.noticeHandled = options?.noticeHandled;
     this.name = "EmergencyFailClosedError";
   }
 }
@@ -28284,6 +28377,25 @@ function armBindingRecoverySafely(db, sessionId) {
   armThinkingBindingRecovery(db, sessionId);
 }
 
+// ../plugin/src/hooks/magic-context/provider-overflow-notice.ts
+var PROVIDER_OVERFLOW_NOTICE = "The provider rejected this request as too large. Send your message again; Magic Context makes room first.";
+var servedRecovery = new BoundedSessionMap(1000);
+function noteServedRecoveryForOverflowHint(sessionId, hold) {
+  if (hold)
+    servedRecovery.set(sessionId, hold);
+  else
+    servedRecovery.delete(sessionId);
+}
+function holdOverflowResendHint(sessionId) {
+  const hold = servedRecovery.get(sessionId);
+  if (hold === "history-exhausted") {
+    sessionLog2(sessionId, "provider rejected a request sent after recovery; no older history is left to summarize");
+  } else if (hold === "after-recovery") {
+    sessionLog2(sessionId, "provider rejected a request sent after recovery; not promising another retry will make room");
+  }
+  return hold !== undefined;
+}
+
 // ../plugin/src/hooks/magic-context/reasoning-budget-status.ts
 var sources = new Map;
 function captureOpencodeReasoningBudgetStatus(sessionId, messages, budget, prefixBound, proseRatio = 1) {
@@ -28552,7 +28664,8 @@ function decideSignedThinkingHold(args) {
   const ended = readingEndsHold({
     usagePercentage: args.usagePercentage,
     capPercentage,
-    forceBandPressure: args.forceBandPressure
+    forceBandPressure: args.forceBandPressure,
+    refusedInputTokens: args.refusedInputTokens
   });
   if (ended !== null)
     return { held: false, reason: ended, heavyStepsBack, heavyStepTokens, capPercentage };
@@ -28567,7 +28680,8 @@ function decideSignedThinkingHold(args) {
 function readingEndsHold(args) {
   if (!(args.usagePercentage < args.capPercentage))
     return "above_cap";
-  return args.forceBandPressure ? "force_band" : null;
+  const refused = args.refusedInputTokens;
+  return args.forceBandPressure || refused !== undefined && Number.isFinite(refused) && refused > 0 ? "force_band" : null;
 }
 
 // ../plugin/src/hooks/magic-context/strict-thinking-prefix.ts
@@ -28601,6 +28715,29 @@ function servedPrefixMatches(args) {
   const image = images[0];
   const url = typeof image.url === "string" ? image.url : typeof image.data === "string" && typeof image.mimeType === "string" ? `data:${image.mimeType};base64,${image.data}` : undefined;
   return url === args.muralDataUrl;
+}
+function headPairOf(messages) {
+  if (messages.length !== 2)
+    return null;
+  const text = (message) => {
+    if (!isRecord(message))
+      return;
+    if (typeof message.content === "string")
+      return message.content;
+    const parts = Array.isArray(message.parts) ? message.parts : message.content;
+    if (!Array.isArray(parts))
+      return;
+    return parts.filter(isRecord).filter((part) => part.type === "text").map((part) => String(part.text ?? "")).join("");
+  };
+  const m0Text = text(messages[0]);
+  const m1Text = text(messages[1]);
+  if (m0Text === undefined || m1Text === undefined)
+    return null;
+  const head = messages[0];
+  const parts = isRecord(head) ? Array.isArray(head.parts) ? head.parts : head.content : undefined;
+  const image = Array.isArray(parts) ? parts.filter(isRecord).find((part) => part.type === "image" || part.type === "file") : undefined;
+  const muralDataUrl = image === undefined ? null : typeof image.url === "string" ? image.url : typeof image.data === "string" && typeof image.mimeType === "string" ? `data:${image.mimeType};base64,${image.data}` : null;
+  return { m0Text, m1Text, muralDataUrl };
 }
 
 // ../plugin/src/hooks/magic-context/supersession-reclaim.ts
@@ -28964,9 +29101,9 @@ function resolveUnknownUsageFromWireEstimate(input) {
 }
 
 // ../plugin/src/hooks/magic-context/transform-stage-logger.ts
-import { AsyncLocalStorage } from "node:async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 var SLOW_STAGE_MS = 100;
-var passes = new AsyncLocalStorage;
+var passes = new AsyncLocalStorage2;
 async function withTransformTimingSummary(run) {
   const pass = {
     stages: [],
@@ -28997,30 +29134,65 @@ function logTransformElapsed(sessionId, stage, elapsedMs, extra) {
   if (elapsedMs >= SLOW_STAGE_MS)
     sessionLog2(sessionId, `transform stage: stage=${stage} elapsed=${elapsed}ms${suffix}`);
 }
+function createSyncStageSummary(label, emit) {
+  const elapsedByStage = new Map;
+  let active;
+  let startedAt = 0;
+  function advance(next) {
+    if (active === undefined && next === undefined)
+      return;
+    const now = performance.now();
+    if (active !== undefined)
+      elapsedByStage.set(active, (elapsedByStage.get(active) ?? 0) + (now - startedAt));
+    active = next;
+    startedAt = now;
+  }
+  return {
+    start: (stage) => advance(stage),
+    end: () => advance(),
+    finish() {
+      try {
+        advance();
+        const stages = [];
+        const slow = [];
+        for (const [stage, elapsed] of elapsedByStage) {
+          stages.push(`${stage}=${elapsed.toFixed(1)}ms`);
+          if (elapsed >= SLOW_STAGE_MS)
+            slow.push(stage);
+        }
+        emit(`${label} ${stages.join(" ")} slow>=${SLOW_STAGE_MS}ms=[${slow.join(",")}]`);
+      } catch {}
+    }
+  };
+}
 
 // ../plugin/src/shared/recovery-reasoning-prefix.ts
+import { createHash as createHash14 } from "node:crypto";
 function recoveryReasoningPrefixes(messages, partsKey) {
   const prefixes = [];
+  let before = "";
   for (let index = 0;index < messages.length; index++) {
     const message = messages[index];
     const parts = message?.[partsKey];
-    if (!Array.isArray(parts))
-      continue;
-    for (let p = 0;p < parts.length; p++) {
-      const type = parts[p]?.type;
-      if (type !== "thinking" && type !== "reasoning" && type !== "redactedThinking" && type !== "redacted_thinking")
-        continue;
-      prefixes.push(JSON.stringify([
-        ...messages.slice(0, index),
-        { ...message, [partsKey]: parts.slice(0, p + 1) }
-      ]));
+    if (Array.isArray(parts)) {
+      for (let p = 0;p < parts.length; p++) {
+        const type = parts[p]?.type;
+        if (type !== "thinking" && type !== "reasoning" && type !== "redactedThinking" && type !== "redacted_thinking")
+          continue;
+        prefixes.push(extend(before, { ...message, [partsKey]: parts.slice(0, p + 1) }));
+      }
     }
+    before = extend(before, message);
   }
   return prefixes;
 }
+function extend(before, message) {
+  return createHash14("sha256").update(before).update(`
+`).update(JSON.stringify(message) ?? "null").digest("hex");
+}
 
 // ../plugin/src/shared/tag-transcript.ts
-import { createHash as createHash13 } from "node:crypto";
+import { createHash as createHash15 } from "node:crypto";
 function buildPersistedDropTargets(transcript, tags, options = {}) {
   const targets = new Map;
   const tools = new Map(tags.filter((tag) => tag.type === "tool").map((tag) => [makeToolCompositeKey(tag.toolOwnerMessageId ?? "", tag.messageId), tag]));
@@ -29103,7 +29275,7 @@ function buildPersistedDropTargets(transcript, tags, options = {}) {
   return targets;
 }
 function textIdentityDigest(value) {
-  return createHash13("sha256").update(value).digest("hex");
+  return createHash15("sha256").update(value).digest("hex");
 }
 function buildContentDerivedTextIds(messageId, parts) {
   const sources = parts.filter((part) => part.kind === "text").map((part) => stripTagPrefix(part.getText() ?? ""));
@@ -29759,10 +29931,18 @@ function buildAggregateTarget(tagId, occurrences, requiresToolArcSkeleton, conve
     }
     return any ? "truncated" : "absent";
   };
+  const keepsRealArgumentsWhenKept = (force) => {
+    let keeps = false;
+    for (const occ of occurrences) {
+      if (occ.kind === "tool_use" && occ.part.keepsRealArgumentsWhenKept?.(force) === true)
+        keeps = true;
+    }
+    return keeps;
+  };
   const cannotRemove = () => {
     if (requiresToolArcSkeleton)
       return true;
-    const authorization = occurrences.map((occ) => occ.part.canRemove?.());
+    const authorization = occurrences.map((occ) => occ.part.wouldRemove ? occ.part.wouldRemove() : occ.part.canRemove?.());
     return !occurrences.every((occ, index) => occ.part.remove && authorization[index] !== false);
   };
   return {
@@ -29773,7 +29953,7 @@ function buildAggregateTarget(tagId, occurrences, requiresToolArcSkeleton, conve
     measureReclaim(skeleton) {
       let beforeTools = 0;
       let afterTools = 0;
-      const authorization = occurrences.map((occ) => occ.part.canRemove?.());
+      const authorization = occurrences.map((occ) => occ.part.wouldRemove ? occ.part.wouldRemove() : occ.part.canRemove?.());
       const removable = !requiresToolArcSkeleton && occurrences.every((occ, index) => occ.part.remove && authorization[index] !== false && authorization[index] !== "defer");
       for (const occ of occurrences) {
         const before = occ.kind === "tool_use" ? JSON.stringify(occ.part.getToolInput?.() ?? {}) : occ.part.getText() ?? "";
@@ -29807,7 +29987,7 @@ function buildAggregateTarget(tagId, occurrences, requiresToolArcSkeleton, conve
       }
       return occurrences[0]?.part.getText() ?? null;
     },
-    drop() {
+    drop(keepRealArguments) {
       if (!complete())
         return "incomplete";
       if (!requiresToolArcSkeleton) {
@@ -29815,8 +29995,10 @@ function buildAggregateTarget(tagId, occurrences, requiresToolArcSkeleton, conve
         if (authorization.includes("defer"))
           return "incomplete";
         if (occurrences.every((occ, index) => occ.part.remove && authorization[index] !== false)) {
-          if (conversationEnd?.wouldStrand(occurrences))
+          if (conversationEnd?.wouldStrand(occurrences)) {
+            keepsRealArgumentsWhenKept();
             return skeletonReal();
+          }
           let removed = false;
           for (const occ of occurrences)
             removed = occ.part.remove?.() || removed;
@@ -29825,6 +30007,8 @@ function buildAggregateTarget(tagId, occurrences, requiresToolArcSkeleton, conve
           return removed ? "removed" : "absent";
         }
       }
+      if (keepsRealArgumentsWhenKept(keepRealArguments) || keepRealArguments)
+        return skeletonReal();
       const sentinel = `[dropped §${tagId}§]`;
       let any = false;
       for (const occ of occurrences) {
@@ -29869,7 +30053,8 @@ function buildAggregateTarget(tagId, occurrences, requiresToolArcSkeleton, conve
       }
       return any ? "truncated" : "absent";
     },
-    prepareDrop: () => !occurrences.some((occ) => occ.part.canRemove?.() === "defer"),
+    prepareDrop: () => !occurrences.some((occ) => (occ.part.wouldRemove ? occ.part.wouldRemove() : occ.part.canRemove?.()) === "defer"),
+    prepareRemoval: () => !occurrences.some((occ) => occ.part.canRemove?.() === "defer"),
     prepareReplayDrop: () => {
       if (complete() && !requiresToolArcSkeleton) {
         for (const occ of occurrences)
@@ -30263,6 +30448,43 @@ var searchWorkers = new WeakMap;
 var liveSearchWorkers = new Set;
 var MAX_IDLE_SEARCH_WORKERS = 4;
 var SEARCH_WORKER_IDLE_MS = 5 * 60000;
+var MAX_SEARCH_WORKER_CACHE_TTL_MS = 60 * 60000;
+function scheduleSearchWorkerExpiry(db, slot) {
+  const arm = (delay) => {
+    slot.idleTimer = setTimeout(check, delay);
+    slot.idleTimer.unref?.();
+  };
+  const check = () => {
+    const now = Date.now();
+    let expires = now;
+    try {
+      const read = db.prepare("SELECT cache_ttl, last_response_time FROM session_meta WHERE session_id = ?");
+      for (const session of slot.searchedSessions) {
+        const row = read.get(session);
+        if (!row) {
+          slot.searchedSessions.delete(session);
+          continue;
+        }
+        if (!row.cache_ttl || !row.last_response_time || row.last_response_time > now)
+          continue;
+        let ttl;
+        try {
+          ttl = Math.min(parseCacheTtl(row.cache_ttl), MAX_SEARCH_WORKER_CACHE_TTL_MS);
+        } catch {
+          continue;
+        }
+        if (ttl <= SEARCH_WORKER_IDLE_MS)
+          continue;
+        expires = Math.max(expires, row.last_response_time + ttl);
+      }
+    } catch {}
+    if (expires > now)
+      arm(expires - now);
+    else
+      slot.dispose();
+  };
+  arm(SEARCH_WORKER_IDLE_MS);
+}
 var DETACHED_SEARCH_LIMIT_MS = 30000;
 var AUTO_SEARCH_WORKER_CLOSE_DEADLINE_MS = 2000;
 var workersCreated = 0;
@@ -30297,6 +30519,7 @@ async function acquireSearchWorker(db, key, entry, input, signal) {
       const shutdown = createWorkerShutdown(worker, "auto-search", AUTO_SEARCH_WORKER_CLOSE_DEADLINE_MS);
       slot = {
         worker,
+        searchedSessions: new Set,
         dispose() {
           this.disposed = true;
           clearTimeout(this.idleTimer);
@@ -30465,8 +30688,8 @@ async function executeAutoSearchWorker(db, sessionId, projectPath, query, option
       if (dispose || !detachable)
         slot.dispose();
       else if (!slot.disposed) {
-        slot.idleTimer = setTimeout(() => slot.dispose(), SEARCH_WORKER_IDLE_MS);
-        slot.idleTimer.unref?.();
+        slot.searchedSessions.add(sessionId);
+        scheduleSearchWorkerExpiry(db, slot);
       }
       const free = slot.release;
       slot.busy = undefined;
@@ -31012,6 +31235,236 @@ function queueDropsForCompartmentalizedMessages(db, sessionId, upToMessageIndex,
     return getRawSessionTagKeysThrough2(sessionId, upToMessageIndex, { db }).then((keys) => queueDropsForCompartmentalizedMessages(db, sessionId, upToMessageIndex, keys));
   }
   queuePreparedCompartmentDrops(db, prepareCompartmentDrops(db, sessionId, upToMessageIndex, observedKeys, fromMessageIndex));
+}
+
+// ../plugin/src/hooks/magic-context/historian-publication-input.ts
+function retainHistorianInputDigests(target, chunk, summaries, expandTools) {
+  let complete = true;
+  for (const { startMessage, endMessage } of summaries) {
+    for (let ordinal = startMessage;ordinal <= endMessage; ordinal++) {
+      const digest = chunk.inputDigests?.get(ordinal);
+      if (digest !== undefined)
+        target.set(ordinal, { digest, expandTools });
+      else
+        complete = false;
+    }
+  }
+  return complete;
+}
+function createHistorianInputCheck(expected) {
+  const remaining = new Map(expected);
+  const observe = (message) => {
+    const before = remaining.get(message.ordinal);
+    if (before && before.digest === digestHistorianInputMessage2(message, before.expandTools)) {
+      remaining.delete(message.ordinal);
+    }
+    return true;
+  };
+  const firstMismatch = () => {
+    let first;
+    for (const ordinal of remaining.keys()) {
+      if (first === undefined || ordinal < first)
+        first = ordinal;
+    }
+    return first;
+  };
+  return { observe, matches: () => remaining.size === 0, firstMismatch };
+}
+function retainHistorianInputWindow(chunk, summaries, expandTools) {
+  const expected = new Map;
+  for (const { startMessage, endMessage } of summaries) {
+    for (let ordinal = startMessage;ordinal <= endMessage; ordinal++) {
+      expected.set(ordinal, chunk.inputDigests?.get(ordinal) ?? "");
+    }
+  }
+  return { start: chunk.startIndex, end: chunk.endIndex, expected, expandTools };
+}
+function matchesHistorianInputWindow(readRange, { start, end, expected, expandTools }) {
+  return matchesRenderedHistorianInput2(readRange, start, end, expected, expandTools);
+}
+async function firstMismatchedHistorianInputWindow(readRange, windows) {
+  for (const [index, window] of windows.entries()) {
+    if (index > 0)
+      await new Promise((resolve) => setImmediate(resolve));
+    if (!matchesHistorianInputWindow(readRange, window))
+      return index;
+  }
+  return -1;
+}
+var stagedInputDigests = new WeakMap;
+function lastStagingRowId(db, sessionId) {
+  return db.prepare("SELECT id FROM recomp_compartments WHERE session_id = ? ORDER BY sequence DESC LIMIT 1").get(sessionId)?.id;
+}
+function loadStagedHistorianInput(db, sessionId, rendered) {
+  const previous = stagedInputDigests.get(db)?.get(sessionId);
+  if (previous && previous.lastRowId === lastStagingRowId(db, sessionId)) {
+    if (previous.input.windows !== null === rendered)
+      return previous.input;
+  } else {
+    forgetStagedHistorianInput(db, sessionId);
+  }
+  return { digests: new Map, windows: rendered ? [] : null, passes: [], keptByCut: false };
+}
+function retainStagedHistorianPass(input, number, chunk, summaries, expandTools) {
+  const first = summaries[0];
+  if (!first)
+    return;
+  const expected = chunk.inputDigests ?? new Map;
+  let complete;
+  if (input.windows) {
+    input.windows.push(retainHistorianInputWindow(chunk, summaries, expandTools));
+    complete = expected.size === chunk.endIndex - chunk.startIndex + 1;
+  } else {
+    complete = retainHistorianInputDigests(input.digests, chunk, summaries, expandTools);
+    let next = chunk.startIndex;
+    for (const { startMessage, endMessage } of summaries) {
+      for (;next < startMessage; next++)
+        if (!expected.has(next))
+          complete = false;
+      next = endMessage + 1;
+    }
+    for (;next <= chunk.endIndex; next++)
+      if (!expected.has(next))
+        complete = false;
+  }
+  input.passes.push({
+    number,
+    firstSequence: first.sequence,
+    firstOrdinal: first.startMessage,
+    promptInput: { start: chunk.startIndex, end: chunk.endIndex, expected, expandTools },
+    complete
+  });
+}
+function stagedPassAtMismatch(input, ordinal) {
+  return input.passes.findIndex((pass) => pass.promptInput.end >= ordinal);
+}
+function stagedPassAtWindowMismatch(input, windowIndex) {
+  const ordinal = input.passes[windowIndex]?.firstOrdinal;
+  return ordinal === undefined ? -1 : stagedPassAtMismatch(input, ordinal);
+}
+async function verifyStagedPromptPrefix(sessionId, input, failingIndex, readRange) {
+  const count = failingIndex ?? (input.keptByCut ? input.passes.length : 0);
+  for (let index = 0;index < count; index++) {
+    const prompt = input.passes[index].promptInput;
+    if (readRange) {
+      if (index > 0)
+        await new Promise((resolve) => setImmediate(resolve));
+      if (!matchesHistorianInputWindow(readRange, prompt))
+        return index;
+    } else {
+      const remaining = new Map(prompt.expected);
+      await visitRawSessionMessagesAsync2(sessionId, prompt.start, prompt.end, (message) => {
+        if (remaining.get(message.ordinal) === digestHistorianInputMessage2(message, prompt.expandTools)) {
+          remaining.delete(message.ordinal);
+        }
+        return true;
+      }, {
+        pageSize: RAW_SESSION_TAG_KEY_PAGE_SIZE2,
+        yieldBetweenPages: true
+      });
+      if (remaining.size > 0)
+        return index;
+    }
+  }
+  return failingIndex;
+}
+var RECOMP_INPUT_LEASE_LOST = `## Magic Recomp — Skipped
+
+The rebuild no longer holds its publication lease. No history was replaced.`;
+function clearUnverifiedKeptStaging(db, sessionId, leaseHolderId) {
+  const cleared = db.transaction(() => {
+    if (!isCompartmentLeaseHeld(db, sessionId, leaseHolderId))
+      return false;
+    clearRecompStaging(db, sessionId);
+    return true;
+  }).immediate();
+  if (cleared)
+    forgetStagedHistorianInput(db, sessionId);
+  return cleared;
+}
+function withKeptStagingRestartNotice(reply) {
+  return `${reply}
+
+The kept part could not be verified after a restart or reload, so this rebuild started again from the beginning.`;
+}
+function rememberStagedHistorianInput(db, sessionId, input) {
+  const lastRowId = lastStagingRowId(db, sessionId);
+  if (lastRowId === undefined)
+    return;
+  let sessions = stagedInputDigests.get(db);
+  if (!sessions) {
+    sessions = new Map;
+    stagedInputDigests.set(db, sessions);
+  }
+  sessions.set(sessionId, { lastRowId, input });
+}
+function forgetStagedHistorianInput(db, sessionId) {
+  stagedInputDigests.get(db)?.delete(sessionId);
+}
+var HISTORIAN_INPUT_CHANGED = "Raw history changed while the historian was running.";
+var staleInputCounts = new WeakMap;
+function beginHistorianInputAttempt(db, sessionId, kind) {
+  let counts = staleInputCounts.get(db);
+  if (!counts) {
+    counts = new Map;
+    staleInputCounts.set(db, counts);
+  }
+  const key = `${kind}:${sessionId}`;
+  const consecutive = (counts.get(key) ?? 0) + 1;
+  counts.delete(key);
+  return () => {
+    counts.set(key, consecutive);
+    return consecutive >= 3;
+  };
+}
+function discardStaleRecompInput(db, sessionId, leaseHolderId, countMismatch, input, failingIndex) {
+  let kept;
+  let cleared = false;
+  const message = db.transaction(() => {
+    if (!isCompartmentLeaseHeld(db, sessionId, leaseHolderId)) {
+      return RECOMP_INPUT_LEASE_LOST;
+    }
+    const first = input.passes[0];
+    const preceding = input.passes[failingIndex - 1];
+    const failingPass = input.passes[failingIndex];
+    const record = stagedInputDigests.get(db)?.get(sessionId);
+    let keptCount = 0;
+    if (first?.number === 1 && preceding && failingPass && input.passes.slice(0, failingIndex).every((pass) => pass.complete) && record?.input === input && record.lastRowId === lastStagingRowId(db, sessionId)) {
+      db.prepare("DELETE FROM recomp_compartments WHERE session_id = ? AND sequence >= ?").run(sessionId, failingPass.firstSequence);
+      db.prepare("DELETE FROM recomp_facts WHERE session_id = ?").run(sessionId);
+      const lastRowId = lastStagingRowId(db, sessionId);
+      if (lastRowId !== undefined) {
+        markRecompStagingKept(db, sessionId, preceding.number);
+        kept = { lastRowId, failingPass };
+        keptCount = failingPass.firstSequence - first.firstSequence;
+      }
+    }
+    if (!kept) {
+      clearRecompStaging(db, sessionId);
+      cleared = true;
+    }
+    const failed = countMismatch();
+    if (failed)
+      incrementHistorianFailure(db, sessionId, HISTORIAN_INPUT_CHANGED);
+    const next = keptCount > 0 ? `Kept ${keptCount} rebuilt ${keptCount === 1 ? "summary" : "summaries"} staged; your current history is unchanged, and running /ctx-recomp again with the same arguments continues from there.` : "Your current history is unchanged. Run /ctx-recomp again to read the current messages.";
+    return `## Magic Recomp — ${failed ? "Failed" : "Deferred"}
+
+${HISTORIAN_INPUT_CHANGED} ${next}`;
+  }).immediate();
+  if (kept) {
+    const { lastRowId, failingPass } = kept;
+    for (const ordinal of input.digests.keys()) {
+      if (ordinal >= failingPass.firstOrdinal)
+        input.digests.delete(ordinal);
+    }
+    input.windows?.splice(failingIndex);
+    input.passes.splice(failingIndex);
+    input.keptByCut = true;
+    stagedInputDigests.get(db)?.set(sessionId, { lastRowId, input });
+  } else if (cleared) {
+    forgetStagedHistorianInput(db, sessionId);
+  }
+  return message;
 }
 
 // ../plugin/src/hooks/magic-context/persist-filtered-noise.ts
@@ -31595,17 +32048,25 @@ async function runPiHistorian(deps) {
     forceKeepLastCompartment
   } = deps;
   const primaryModelKey = piModelRefToCanonical(historianModel ?? fallbackModelId ?? "");
-  const primaryWindow = deps.resolveHostContextLimit?.(primaryModelKey) ?? historianContextLimit;
+  const primaryHostWindow = deps.resolveHostContextLimit?.(primaryModelKey);
+  const primaryWindow = isSaneLimit(primaryHostWindow) ? primaryHostWindow : historianContextLimit;
+  if (!isSaneLimit(primaryHostWindow)) {
+    logRejectedModelLimit(primaryModelKey, "registry contextWindow", primaryHostWindow, primaryWindow);
+  }
   const maxOutputTokens = configuredMaxOutputTokens ?? (primaryWindow === undefined ? 32000 : historianProducerReserve(primaryWindow, undefined, deps.resolveHostOutputLimit?.(primaryModelKey) ?? 32000));
   const historianSystemPrompt = withContentLanguageDirective(COMPARTMENT_AGENT_SYSTEM_PROMPT, deps.language, { preserveUserQuotes: true });
   const historianChunkTokens = producerSourceLocalBudget(providerHistorianChunkTokens, piModelRefToCanonical(historianModel ?? fallbackModelId ?? ""));
-  const resolveProducerContextLimit = (model) => {
-    const hostWindow = deps.resolveHostContextLimit?.(model);
+  const resolveProducerContextLimit = (model, logWindow = true) => {
+    const rawHostWindow = deps.resolveHostContextLimit?.(model);
+    const hostWindow = isSaneLimit(rawHostWindow) ? rawHostWindow : undefined;
     const primaryWindow = model === piModelRefToCanonical(historianModel) ? historianContextLimit : undefined;
     const suppliedWindow = deps.producerContextLimits?.get(model);
     const cachedWindow = resolveKnownHistorianContextLimit(model);
     const window = hostWindow ?? primaryWindow ?? suppliedWindow ?? cachedWindow;
-    if (!loggedProducerWindows.has(model)) {
+    if (hostWindow === undefined) {
+      logRejectedModelLimit(model, "registry contextWindow", rawHostWindow, window);
+    }
+    if (logWindow && !loggedProducerWindows.has(model)) {
       loggedProducerWindows.add(model);
       sessionLog2(sessionId, window === undefined ? `producer window unknown for ${model}: sending unguarded` : `historian producer window for ${model}: ${window} (${hostWindow !== undefined ? "host registry" : primaryWindow !== undefined ? "configured" : suppliedWindow !== undefined ? "supplied" : "persisted cache"})`);
     }
@@ -31753,26 +32214,33 @@ async function runPiHistorian(deps) {
         return;
       }
       const projectPath = resolveProjectIdentityForSession(directory, allowHomeProject);
-      const fitModelKey = piModelRefToCanonical(historianModel ?? "");
-      const fitContext = fitModelKey ? resolveProducerContextLimit(fitModelKey) : undefined;
-      const fallbackWindows = [
-        ...(fallbackModels ?? []).map((entry) => typeof entry === "string" ? entry : entry.model),
-        fallbackModelId
-      ].map((model) => model ? piModelRefToCanonical(model) : "").filter((key) => key.length > 0 && key !== fitModelKey).map((key) => {
-        const context = resolveProducerContextLimit(key);
+      const fallbackChain = buildHistorianFallbackChain(historianModel, thinkingLevel, fallbackModels);
+      const fitWindow = (key, readHint = true) => {
+        const context = key ? resolveProducerContextLimit(key, false) : undefined;
+        const catalogOutput = deps.resolveHostOutputLimit?.(key);
+        const hint = readHint && context === undefined && belowFloorProducerHint({
+          context: deps.resolveHostContextLimit?.(key),
+          output: catalogOutput
+        });
         return {
-          modelKey: key,
+          modelKey: key || undefined,
           contextLimitTokens: context,
-          maxOutputTokens: historianProducerReserve(context, maxOutputTokens, deps.resolveHostOutputLimit?.(key))
+          publishedOutputTokens: catalogOutput,
+          maxOutputTokens,
+          ...hint && {
+            belowFloorHint: withHistorianHintReserve(hint, configuredMaxOutputTokens)
+          }
         };
-      });
+      };
+      const firstWindow = fitWindow(primaryModelKey);
+      const fallbackWindows = fallbackChain.map((entry) => fitWindow(piModelRefToCanonical(entry.model)));
+      const sessionModelKey = piModelRefToCanonical(fallbackModelId ?? "");
+      const sizingOnlyWindows = sessionModelKey && sessionModelKey !== primaryModelKey ? [fitWindow(sessionModelKey, false)] : [];
       const promptFit = fitHistorianPrompt({
-        window: {
-          modelKey: fitModelKey || undefined,
-          contextLimitTokens: fitContext,
-          maxOutputTokens: historianProducerReserve(fitContext, maxOutputTokens, deps.resolveHostOutputLimit?.(fitModelKey))
-        },
+        window: firstWindow,
         fallbackWindows,
+        sizingOnlyWindows,
+        skipUnfitCandidates: true,
         systemPrompt: historianSystemPrompt,
         requestedChunkTokens: historianChunkTokens,
         sessionId,
@@ -31797,9 +32265,12 @@ async function runPiHistorian(deps) {
         await notifyCountedFailure(failCount, buildHistorianWindowTooSmallNotice());
         return;
       }
+      const firstRetained = [firstWindow, ...fallbackWindows].find((_, index) => !promptFit.skipped?.has(index)) ?? firstWindow;
+      const sourceContextLimit = firstRetained === firstWindow ? historianContextLimit : firstRetained.contextLimitTokens;
+      const sourceOutputCap = firstRetained.maxOutputTokens;
       const chunkTokens = promptFit.chunkTokens;
       if (promptFit.trimmed || chunkTokens < historianChunkTokens) {
-        sessionLog2(sessionId, `historian prompt fit: sized to ${fitModelKey || "unknown"} (${describeHistorianPromptTrim(promptFit)}; requestedChunkTokens=${historianChunkTokens})`);
+        sessionLog2(sessionId, `historian prompt fit: sized to ${firstRetained.modelKey || "unknown"} (${describeHistorianPromptTrim(promptFit)}; requestedChunkTokens=${historianChunkTokens})`);
       }
       const perRunCap = selectPerRunCap(boundarySnapshot);
       const usable = Math.max(1, Math.round(boundarySnapshot.contextLimit * boundarySnapshot.executeThresholdPercentage / 100));
@@ -31809,20 +32280,25 @@ async function runPiHistorian(deps) {
         runId: crypto2.randomUUID(),
         trueRawTokens: boundarySnapshot.summaryRemovedEligibleTokens,
         usagePercentage: boundarySnapshot.usagePercentage,
+        providerRecovery: deps.providerRecovery,
         usable,
         perRunCap,
         executeThresholdPercentage: boundarySnapshot.executeThresholdPercentage
       });
       if (!reserve.ok) {
-        sessionLog2(sessionId, describeProtectedTailDrainBudgetSkip(reserve));
+        if (deps.reportDrainSkip && reserve.drainSkip)
+          deps.reportDrainSkip(reserve.drainSkip);
+        else
+          sessionLog2(sessionId, describeProtectedTailDrainBudgetSkip(reserve));
         telemetry.status = "noop";
         telemetry.failureReason = "internal protected-tail drain budget spent";
         return;
       }
       drainReservation = reserve.reservation;
-      const chunk = readSessionChunk2(sessionId, chunkTokens, offset, eligibleEndOrdinal, { expandTools: deps.expandTools });
+      const chunk = readSessionChunk2(sessionId, chunkTokens, offset, eligibleEndOrdinal, { expandTools: deps.expandTools, captureInputDigests: "rendered" });
       const forceKeepLastCompartmentForChunk = forceKeepLastCompartment === true && !chunk.hasMore;
       selectedChunk = { start: chunk.startIndex, end: chunk.endIndex };
+      const countInputMismatch = beginHistorianInputAttempt(db, sessionId, "incremental");
       deps.onChunkSelected?.(selectedChunk);
       if (!chunk.text || chunk.messageCount === 0) {
         if (persistFilteredNoise(db, sessionId, chunk, eligibleEndOrdinal)) {
@@ -31866,8 +32342,8 @@ async function runPiHistorian(deps) {
       const fittedAtomicSource = chunk.oversizeAtomicUnit ? fitAtomicHistorianSourceToProducerWindow({
         text: chunk.text,
         resultBoundaries: chunk.toolResultBoundaries,
-        contextLimitTokens: historianContextLimit,
-        maxOutputTokens,
+        contextLimitTokens: sourceContextLimit,
+        maxOutputTokens: sourceOutputCap,
         maxSourceTokens: promptFit.roomTokens
       }) : null;
       const chunkText = chunk.oversizeAtomicUnit ? fittedAtomicSource?.text ?? chunk.text : truncateHistorianInputIfNeeded(chunk.text, chunkTokens);
@@ -31880,8 +32356,8 @@ async function runPiHistorian(deps) {
       }
       const producerWindowFailure = producerWindowFailureReason({
         producerSourceTokens,
-        contextLimitTokens: historianContextLimit,
-        maxOutputTokens
+        contextLimitTokens: sourceContextLimit,
+        maxOutputTokens: sourceOutputCap
       });
       if (producerWindowFailure) {
         telemetry.failureReason = producerWindowFailure;
@@ -31950,7 +32426,13 @@ ${chunkText}`,
           claim: true
         });
       }
-      const firstResult = await runHistorianSubagentWithTransientRetries({
+      const skippedPrimary = promptFit.skipped?.get(0);
+      const firstResult = skippedPrimary ? {
+        ok: false,
+        reason: "model_failed",
+        error: skippedPrimary.reason,
+        durationMs: 0
+      } : await runHistorianSubagentWithTransientRetries({
         runner,
         sessionId,
         passLabel: "first",
@@ -32005,10 +32487,12 @@ ${chunkText}`,
           validatedDraftText = repairResult.assistantText;
         }
       }
-      const fallbackChain = buildHistorianFallbackChain(historianModel, thinkingLevel, fallbackModels);
       if (validatedPass.kind !== "ok" && !(validatedPass.kind === "spawn-failed" && validatedPass.reason === "abort") && fallbackChain.length > 0) {
         for (let i = 0;i < fallbackChain.length; i += 1) {
           const candidate = fallbackChain[i];
+          if (promptFit.skipped?.has(i + 1))
+            continue;
+          logSkippedHistorianWindows(sessionId, promptFit.skipped, i + 1, candidate.model);
           sessionLog2(sessionId, `historian: escalating to configured fallback model ${candidate.model}`);
           const fbResult = await runHistorianSubagentWithTransientRetries({
             runner,
@@ -32044,6 +32528,8 @@ ${chunkText}`,
             validatedPass = fbPass;
             break;
           }
+          if (skippedPrimary)
+            validatedPass = fbPass;
         }
       }
       if (validatedPass.kind !== "ok") {
@@ -32133,6 +32619,8 @@ ${chunkText}`,
       const discardedLast = newCompartments.length < emittedCompartments.length;
       const weakLookaheadFinalCompartment = forceKeepLastCompartmentForChunk;
       const skipUnanchoredPromotion = discardedLast || weakLookaheadFinalCompartment;
+      const facts = validatedPass.facts;
+      const publishableFacts = skipUnanchoredPromotion ? retainAnchoredHistorianFacts(facts, weakLookaheadFinalCompartment ? emittedCompartments.length - 1 : newCompartments.length) : facts;
       const promotionActive = memoryEnabled !== false && autoPromote !== false;
       const publishableEvents = (validatedPass.events ?? []).filter((e) => {
         if (typeof e.atCompartment !== "number")
@@ -32143,10 +32631,7 @@ ${chunkText}`,
           return false;
         return true;
       });
-      const unanchoredPromotionSkipReason = discardedLast ? "discarded_last" : weakLookaheadFinalCompartment ? "weak_lookahead_final_compartment" : null;
-      if (unanchoredPromotionSkipReason) {
-        sessionLog2(sessionId, `historian unanchored promotion skipped: reason=${unanchoredPromotionSkipReason} facts=${validatedPass.facts?.length ?? 0} user_observations=${validatedPass.userObservations?.length ?? 0} primers=${validatedPass.primerCandidates?.length ?? 0} events_publishable=${publishableEvents.length}/${validatedPass.events?.length ?? 0}`);
-      }
+      const weakTailReason = discardedLast ? "discarded_last" : weakLookaheadFinalCompartment ? "weak_lookahead_final_compartment" : null;
       let promotedFactRefs = [];
       let promotedFactCount = 0;
       let publishedEventCount = 0;
@@ -32160,7 +32645,8 @@ ${chunkText}`,
       }
       const compartmentTagKeys = await getRawSessionTagKeysThrough2(sessionId, lastNewEnd, { db });
       const preparedDrops = prepareCompartmentDrops(db, sessionId, lastNewEnd, compartmentTagKeys);
-      let published = false;
+      const inputMatches = matchesHistorianInputWindow((from, to) => readRawSessionMessageRangeFromSource2(sessionId, from, to), retainHistorianInputWindow(chunk, newCompartments, deps.expandTools));
+      let committed = false;
       db.exec("BEGIN IMMEDIATE");
       const transactionStartedAt = performance.now();
       try {
@@ -32172,10 +32658,23 @@ ${chunkText}`,
           rollbackDrainReservation();
           return;
         }
+        if (!inputMatches) {
+          const failed = countInputMismatch();
+          telemetry.status = failed ? "failed" : "noop";
+          telemetry.failureReason = HISTORIAN_INPUT_CHANGED;
+          const failCount = failed ? incrementHistorianFailure(db, sessionId, HISTORIAN_INPUT_CHANGED) : 0;
+          db.exec("COMMIT");
+          committed = true;
+          if (failed) {
+            retainDrainReservationForRetryThrottle = true;
+            await notifyCountedFailure(failCount, buildHistorianFailureNotice(failCount, HISTORIAN_INPUT_CHANGED));
+          }
+          return;
+        }
         appendCompartments(db, sessionId, newCompartments);
         persistedIds = getCompartments(db, sessionId).slice(-newCompartments.length).map((c) => c.id);
-        if (promotionActive && !skipUnanchoredPromotion) {
-          const promotion = promoteSessionFactsDurable(db, sessionId, projectPath, validatedPass.facts ?? []);
+        if (promotionActive && publishableFacts.length > 0) {
+          const promotion = promoteSessionFactsDurable(db, sessionId, projectPath, publishableFacts);
           promotedFactRefs = promotion.newMemoryRefs;
           promotedFactCount = promotion.factsPromoted;
         }
@@ -32204,11 +32703,11 @@ ${chunkText}`,
           });
         }
         db.exec("COMMIT");
-        published = true;
+        committed = true;
         clearHistorianHistoryWait(sessionId);
         logSlowWriteTransaction("pi_historian_publish", transactionStartedAt);
       } finally {
-        if (!published) {
+        if (!committed) {
           try {
             db.exec("ROLLBACK");
           } catch {}
@@ -32216,6 +32715,13 @@ ${chunkText}`,
       }
       onPublished?.();
       completedSuccessfully = true;
+      if (weakTailReason) {
+        logWeakTailFactPromotion(sessionId, {
+          reason: weakTailReason,
+          emitted: facts.length,
+          stored: promotedFactCount
+        });
+      }
       sessionLog2(sessionId, `historian: published ${newCompartments.length} compartment(s), ${validatedPass.facts?.length ?? 0} fact(s) covering messages ${chunk.startIndex}-${lastNewEnd}`);
       if (!firstKeptEntryId && notifyIssue) {
         try {
@@ -32917,7 +33423,7 @@ function clearPiCtxReduceCallableSession(sessionId) {
 import { randomUUID as randomUUID3 } from "node:crypto";
 
 // src/tail-hygiene-walk-pi.ts
-import { createHash as createHash14 } from "node:crypto";
+import { createHash as createHash16 } from "node:crypto";
 
 // src/provider-visible-parts-pi.ts
 function isRecord4(value) {
@@ -33046,7 +33552,7 @@ function memoizedContent(kind, content) {
 function contentMemoKey(kind, content) {
   if (content.length <= INLINE_CONTENT_KEY_CHARS)
     return `${kind}\x00=${content}`;
-  const digest = createHash14("sha256").update(content, "utf16le").digest("base64");
+  const digest = createHash16("sha256").update(content, "utf16le").digest("base64");
   return `${kind}\x00#${content.length}\x00${digest}`;
 }
 function measuredContent(kind, content) {
@@ -33131,18 +33637,30 @@ function neighborhoodConsistent(input) {
   }
   return previousMax !== null && nextMin !== null && input.orphanTagNumber >= previousMax && input.orphanTagNumber <= nextMin;
 }
-function collectToolArcs(input) {
+function workCheckpoint(assertWork) {
+  let visited = 0;
+  return () => {
+    if ((++visited & 255) === 0)
+      assertWork();
+  };
+}
+function collectToolArcs(input, checkpoint) {
   const arcs = [];
   const arcByPart = new Map;
   const pendingByCall = new Map;
-  const messageIds = input.messages.map((message, index) => messageIdentity(message, index, input.stableId));
+  const messageIds = input.messages.map((message, index) => {
+    checkpoint?.();
+    return messageIdentity(message, index, input.stableId);
+  });
   for (let messageIndex = 0;messageIndex < input.messages.length; messageIndex += 1) {
+    checkpoint?.();
     const raw = input.messages[messageIndex];
     if (!isRecord5(raw))
       continue;
     const role = raw.role;
     if (role === "assistant" && Array.isArray(raw.content)) {
       for (let partIndex = 0;partIndex < raw.content.length; partIndex += 1) {
+        checkpoint?.();
         const part = raw.content[partIndex];
         if (!isRecord5(part) || part.type !== "toolCall")
           continue;
@@ -33187,6 +33705,7 @@ function collectToolArcs(input) {
     if (!Array.isArray(raw.content))
       continue;
     for (const part of raw.content) {
+      checkpoint?.();
       if (!isRecord5(part))
         continue;
       arc.parts.push(part);
@@ -33199,7 +33718,7 @@ function collectToolArcs(input) {
   return { arcs, arcByPart, messageIds };
 }
 var tagAttributions = new WeakMap;
-function tagAttribution(input) {
+function tagAttribution(input, checkpoint) {
   const cacheable = input.tagCacheKey;
   let cached = cacheable ? tagAttributions.get(input.tagCacheKey) : undefined;
   const wasSimple = cached?.simple === true;
@@ -33211,6 +33730,7 @@ function tagAttribution(input) {
     let oldIndex = 0;
     let newIndex = 0;
     while (oldIndex < cached.tags.length || newIndex < input.tags.length) {
+      checkpoint?.();
       const old = cached.tags[oldIndex];
       const next = input.tags[newIndex];
       if (old && (!next || old.tagNumber < next.tagNumber)) {
@@ -33236,8 +33756,10 @@ function tagAttribution(input) {
   if (!cached) {
     removed.length = 0;
     added.length = 0;
-    for (const tag of input.tags)
+    for (const tag of input.tags) {
+      checkpoint?.();
       added.push(tag);
+    }
     cached = {
       tags: input.tags,
       messageTags: new Map,
@@ -33249,8 +33771,11 @@ function tagAttribution(input) {
       simple: true
     };
   }
+  if (checkpoint && cacheable)
+    tagAttributions.delete(input.tagCacheKey);
   const dirtyOwners = new Set;
   for (const tag of removed) {
+    checkpoint?.();
     cached.tagsByNumber.delete(tag.tagNumber);
     if (tag.type !== "tool")
       cached.messageTags.delete(tag.messageId);
@@ -33270,6 +33795,7 @@ function tagAttribution(input) {
     }
   }
   for (const tag of added) {
+    checkpoint?.();
     if (cached.tagsByNumber.has(tag.tagNumber))
       cached.simple = false;
     cached.tagsByNumber.set(tag.tagNumber, tag);
@@ -33298,6 +33824,7 @@ function tagAttribution(input) {
     dirtyOwners.add(owner);
   }
   for (const owner of dirtyOwners) {
+    checkpoint?.();
     const rows = cached.rowsByOwner.get(owner);
     if (!rows?.size) {
       cached.rowsByOwner.delete(owner);
@@ -33307,19 +33834,20 @@ function tagAttribution(input) {
     let min = Infinity;
     let max = -Infinity;
     for (const row of rows) {
+      checkpoint?.();
       min = Math.min(min, row.tagNumber);
       max = Math.max(max, row.tagNumber);
     }
     cached.boundsByOwner.set(owner, { min, max });
   }
   if (wasSimple && !cached.simple)
-    cached = tagAttribution({ ...input, tagCacheKey: undefined });
+    cached = tagAttribution({ ...input, tagCacheKey: undefined }, checkpoint);
   cached.tags = input.tags;
   if (cacheable)
     tagAttributions.set(input.tagCacheKey, cached);
   return cached;
 }
-function attributeTags(input, arcs, messageIds) {
+function attributeTags(input, arcs, messageIds, checkpoint) {
   const {
     messageTags,
     tagsByNumber,
@@ -33328,22 +33856,25 @@ function attributeTags(input, arcs, messageIds) {
     boundsByOwner
   } = tagAttribution({
     ...input,
-    tags: attributionProjection(input, arcs, messageIds)
-  });
+    tags: attributionProjection(input, arcs, messageIds, checkpoint)
+  }, checkpoint);
   const messageIndexById = new Map;
   for (let index = 0;index < messageIds.length; index += 1) {
+    checkpoint?.();
     const id = input.stableId?.(input.messages[index], index);
     if (id)
       messageIndexById.set(id, index);
   }
   const boundsByMessageIndex = new Map;
   for (const [ownerId, index] of messageIndexById) {
+    checkpoint?.();
     const bounds = boundsByOwner.get(ownerId);
     if (bounds)
       boundsByMessageIndex.set(index, bounds);
   }
   const orphanCandidates = new Map;
   for (const arc of arcs) {
+    checkpoint?.();
     const exact = exactToolTags.get(`${arc.ownerId}\x00${arc.callId}`);
     if (exact) {
       arc.tag = exact;
@@ -33367,20 +33898,25 @@ function attributeTags(input, arcs, messageIds) {
     orphanCandidates.set(arc.callId, byOwner);
   }
   for (const [callId, byOwner] of orphanCandidates) {
+    checkpoint?.();
     if (byOwner.size !== 1)
       continue;
     const orphan = orphanTagsByCall.get(callId)?.[0];
     if (!orphan)
       continue;
     for (const ownerArcs of byOwner.values()) {
-      for (const arc of ownerArcs)
+      for (const arc of ownerArcs) {
+        checkpoint?.();
         arc.tag = orphan;
+      }
     }
   }
   for (const arc of arcs) {
+    checkpoint?.();
     if (arc.tag)
       continue;
     for (const part of arc.parts) {
+      checkpoint?.();
       if (part.type !== "text" || typeof part.text !== "string")
         continue;
       const visible = parseVisibleTag(part.text, tagsByNumber);
@@ -33393,11 +33929,12 @@ function attributeTags(input, arcs, messageIds) {
   return { messageTags, tagsByNumber };
 }
 var attributionProjections = new WeakMap;
-function attributionProjection(input, arcs, messageIds) {
+function attributionProjection(input, arcs, messageIds, checkpoint) {
   const owners = new Set(messageIds);
   const calls = new Set;
   const numbers = new Set;
   for (const arc of arcs) {
+    checkpoint?.();
     owners.add(arc.ownerId);
     calls.add(arc.callId);
   }
@@ -33409,6 +33946,7 @@ function attributionProjection(input, arcs, messageIds) {
     }
   };
   for (let index = 0;index < input.messages.length; index++) {
+    checkpoint?.();
     const id = input.stableId?.(input.messages[index], index);
     if (id)
       owners.add(id);
@@ -33418,17 +33956,23 @@ function attributionProjection(input, arcs, messageIds) {
     if (typeof message.content === "string")
       notePrefix(message.content);
     else if (Array.isArray(message.content)) {
-      for (const part of message.content)
+      for (const part of message.content) {
+        checkpoint?.();
         if (isRecord5(part) && typeof part.text === "string")
           notePrefix(part.text);
+      }
     }
   }
   const cacheable = input.tagCacheKey !== undefined;
   const cached = cacheable ? attributionProjections.get(input.tags) : undefined;
-  const content = cacheable ? input.messages.map(safeStableStringify) : undefined;
+  const content = cacheable ? input.messages.map((message) => {
+    checkpoint?.();
+    return safeStableStringify(message);
+  }) : undefined;
   if (cached && cached.messageIds.length === messageIds.length && messageIds.every((id, index) => id === cached.messageIds[index]) && content?.length === cached.content.length && content.every((value, index) => value === cached.content[index]) && owners.size === cached.owners.size && [...owners].every((owner) => cached.owners.has(owner)) && calls.size === cached.calls.size && [...calls].every((call) => cached.calls.has(call)) && numbers.size === cached.numbers.size && [...numbers].every((number) => cached.numbers.has(number)))
     return cached.projection;
   const projection = input.tags.filter((tag) => {
+    checkpoint?.();
     if (numbers.has(tag.tagNumber))
       return true;
     const owner = messageIdForTag(tag);
@@ -33464,9 +34008,10 @@ function excludedDraftForApi(key, value, providerApi) {
     tokens: 0
   };
 }
-function finalizeParts(drafts, pendingDropTagNumbers, protectedTagNumbers, newestMessagePartStart, protectedToolTags) {
+function finalizeParts(drafts, pendingDropTagNumbers, protectedTagNumbers, newestMessagePartStart, protectedToolTags, checkpoint) {
   const visibleTags = new Map;
   for (const part of drafts) {
+    checkpoint?.();
     if (part.kind !== "excluded" && part.tag)
       visibleTags.set(part.tag.tagNumber, part.tag);
   }
@@ -33477,6 +34022,7 @@ function finalizeParts(drafts, pendingDropTagNumbers, protectedTagNumbers, newes
   let u = 0;
   let t = 0;
   const parts = drafts.map((draft) => {
+    checkpoint?.();
     const protectedPart = draft.tag ? protectedNumbers.has(draft.tag.tagNumber) : false;
     const tokens = Math.max(0, draft.tokens);
     const queuedForDrop = draft.tag ? pendingDropTagNumbers.has(draft.tag.tagNumber) : false;
@@ -33498,7 +34044,8 @@ function finalizeParts(drafts, pendingDropTagNumbers, protectedTagNumbers, newes
       tagNumber: draft.tag?.tagNumber ?? null,
       tagStatus: draft.tag?.status ?? null,
       protected: protectedPart,
-      queuedForDrop
+      queuedForDrop,
+      ...draft.ctxReduceOutput ? { [CTX_REDUCE_OUTPUT]: true } : {}
     };
   });
   const clampedT = Math.max(0, t);
@@ -33511,11 +34058,13 @@ function finalizeParts(drafts, pendingDropTagNumbers, protectedTagNumbers, newes
   };
 }
 function measurePiTailHygiene(input) {
+  const checkpoint = input.assertWork && workCheckpoint(input.assertWork);
   partJsonMemo.beginPass();
   excludedViews = new WeakMap;
   let providerApi = input.providerApi;
   if (providerApi === undefined) {
     for (let index = input.messages.length - 1;index >= 0; index--) {
+      checkpoint?.();
       const message = input.messages[index];
       if (isRecord5(message) && message.role === "assistant" && typeof message.api === "string") {
         providerApi = message.api;
@@ -33524,12 +34073,13 @@ function measurePiTailHygiene(input) {
     }
   }
   const excludedDraft = (key, value) => excludedDraftForApi(key, value, providerApi);
-  const { arcs, arcByPart, messageIds } = collectToolArcs(input);
-  const { messageTags, tagsByNumber } = attributeTags(input, arcs, messageIds);
+  const { arcs, arcByPart, messageIds } = collectToolArcs(input, checkpoint);
+  const { messageTags, tagsByNumber } = attributeTags(input, arcs, messageIds, checkpoint);
   const drafts = [];
   let newestMessagePartStart = 0;
   let realUserTurnCount = 0;
   for (let messageIndex = 0;messageIndex < input.messages.length; messageIndex += 1) {
+    checkpoint?.();
     const raw = input.messages[messageIndex];
     if (messageIndex === input.messages.length - 1)
       newestMessagePartStart = drafts.length;
@@ -33543,6 +34093,7 @@ function measurePiTailHygiene(input) {
       continue;
     }
     const role = raw.role;
+    const toolName = typeof raw.toolName === "string" ? raw.toolName : null;
     if (role === "user")
       realUserTurnCount++;
     if (role !== "user" && role !== "assistant" && role !== "toolResult") {
@@ -33571,6 +34122,7 @@ function measurePiTailHygiene(input) {
     }
     let textOrdinal = 0;
     for (let partIndex = 0;partIndex < raw.content.length; partIndex += 1) {
+      checkpoint?.();
       const part = raw.content[partIndex];
       const key = `${messageKey}\x00${partIndex}`;
       if (!isRecord5(part)) {
@@ -33598,7 +34150,8 @@ function measurePiTailHygiene(input) {
               kind: "toolOutput",
               content,
               ...measuredContent("toolOutput", content),
-              tag: arc?.sentinel ? undefined : tag
+              tag: arc?.sentinel ? undefined : tag,
+              ctxReduceOutput: isCtxReduceTool(arc?.toolName ?? toolName ?? tag?.toolName ?? null)
             });
           }
           continue;
@@ -33631,7 +34184,8 @@ function measurePiTailHygiene(input) {
             kind: role === "toolResult" ? "toolOutput" : "file",
             content: image.content,
             tokens: image.tokens,
-            tag
+            tag,
+            ctxReduceOutput: role === "toolResult" && isCtxReduceTool(arc?.toolName ?? toolName ?? tag?.toolName ?? null)
           });
         }
         continue;
@@ -33661,29 +34215,36 @@ function measurePiTailHygiene(input) {
     }
   }
   return {
-    ...finalizeParts(drafts, input.pendingDropTagNumbers ?? new Set, input.protectedTagNumbers, newestMessagePartStart, input.protectedToolTags),
+    ...finalizeParts(drafts, input.pendingDropTagNumbers ?? new Set, input.protectedTagNumbers, newestMessagePartStart, input.protectedToolTags, checkpoint),
     realUserTurnCount
   };
 }
 function refreshPiTailHygieneBaseline(input) {
+  input.assertWork?.();
+  const refreeze = input.cacheBusting || input.rebuildBaseline || !input.previous;
   const protectedToolsPolicy = adoptedProtectedToolsPolicy(input.protectedTools, input.previous?.protectedToolsPolicy, input.cacheBusting, !!input.previous);
   input = {
     ...input,
     protectedToolTags: protectedToolTagNumbers(input.tags, protectedToolsPolicy)
   };
   const rawMeasured = measurePiTailHygiene(input);
-  const frozenCalibration = !input.cacheBusting && input.previous ? {
+  input.assertWork?.();
+  const hygieneUnitsVersion = input.hygieneUnitsVersion ?? 1;
+  const unitsMatch = input.previous?.hygieneUnitsVersion === hygieneUnitsVersion;
+  const frozenCalibration = input.previous && !input.cacheBusting && (!input.rebuildBaseline || unitsMatch) ? {
     toolsRatio: input.previous.toolsRatio,
     proseRatio: input.previous.proseRatio,
     hygieneUnitsVersion: input.previous.hygieneUnitsVersion
   } : {
     toolsRatio: input.calibration?.toolsRatio ?? 1,
     proseRatio: input.calibration?.proseRatio ?? 1,
-    hygieneUnitsVersion: input.hygieneUnitsVersion ?? 1
+    hygieneUnitsVersion
   };
+  const checkpoint = input.assertWork && workCheckpoint(input.assertWork);
   const measured = {
     ...rawMeasured,
     parts: rawMeasured.parts.map((part) => {
+      checkpoint?.();
       const ratio = part.kind === "toolInput" || part.kind === "toolOutput" ? frozenCalibration.toolsRatio : part.kind === "text" || part.kind === "file" ? frozenCalibration.proseRatio : 1;
       return {
         ...part,
@@ -33708,7 +34269,7 @@ function refreshPiTailHygieneBaseline(input) {
     lastPrefixMismatch: mismatch,
     realUserTurnCount: rawMeasured.realUserTurnCount
   }, measured);
-  if (input.cacheBusting || !input.previous)
+  if (refreeze || !input.previous)
     return refrozen();
   const prefix = compareMeasuredTailPrefix(input.previous.baselineParts, measured.parts);
   if (!prefix.valid)
@@ -33716,6 +34277,7 @@ function refreshPiTailHygieneBaseline(input) {
   let turnDeltaT = 0;
   let turnDeltaU = prefix.boundaryAdvanceU + prefix.queuedDropDeltaU;
   for (let index = input.previous.baselineParts.length;index < measured.parts.length; index += 1) {
+    checkpoint?.();
     const part = measured.parts[index];
     turnDeltaT += part.tokens;
     if (part.kind !== "toolOutput" || !part.protected)
@@ -34184,9 +34746,6 @@ function applyPiHeuristicCleanup(sessionId, db, targets, piMessages, config, pre
     const candidateTags = tags.filter((t) => t.status === "active" && t.type === "tool" && targets.get(t.tagNumber)?.canDrop?.());
     const recentTags = new Set(candidateTags.slice().sort((a, b) => b.tagNumber - a.tagNumber).slice(0, 20).map((tag) => tag.tagNumber));
     const calibration = emergency.fitCalibration ?? sessionDecisionCalibration(db, sessionId);
-    const tPrepare = performance.now();
-    config.prepareToolRemovalMeasurements?.(tags.flatMap((tag) => tag.status === "active" && tag.type === "tool" && tag.messageId && targets.get(tag.tagNumber)?.measureReclaim ? [tag.messageId] : []));
-    logStep("prepareNativeRemovals", tPrepare);
     const tMeasure = performance.now();
     const activeTags = tags.filter((t) => t.status === "active").map((tag) => {
       const target = targets.get(tag.tagNumber);
@@ -34227,16 +34786,14 @@ function applyPiHeuristicCleanup(sessionId, db, targets, piMessages, config, pre
       priorInputSample,
       hasPriorDrop: priorInputSample > 0,
       passAlreadyPriced: emergency.passAlreadyPriced === true,
-      protectedToolTags: protectedTools
+      protectedToolTags: protectedTools,
+      ...emergency.refusedInputTokens === undefined ? {} : { refusedInputTokens: emergency.refusedInputTokens }
     });
     logStep("planEmergencyDrop", tPlan);
     if (plan.shouldDrop) {
       const tPersist = performance.now();
-      const toDrop = new Set(plan.tagNumbers);
       const newestEmergencyTags = recentTags;
-      for (const tag of tags) {
-        if (!toDrop.has(tag.tagNumber))
-          continue;
+      for (const tag of tagsInEmergencyDropOrder(tags, plan)) {
         if (tag.status !== "active" || tag.type !== "tool")
           continue;
         const target = targets.get(tag.tagNumber);
@@ -34497,13 +35054,19 @@ function extractToastTitle(text) {
 }
 async function sendStatusNotification(_client, sessionId, text, params) {
   try {
-    const { pushNotification } = await importPluginModule(() => import("./rpc-notifications-889zvhn2.js"));
-    pushNotification("toast", {
-      title: extractToastTitle(text),
+    const { pushLiveNotification, pushNotification } = await importPluginModule(() => import("./rpc-notifications-qc5ha504.js"));
+    const toast = {
+      title: params.toastTitle ?? extractToastTitle(text),
       message: text,
-      variant: inferToastVariant(text),
+      variant: params.toastVariant ?? inferToastVariant(text),
       duration: params.toastDurationMs ?? 5000
-    }, sessionId);
+    };
+    if (params.liveOnly) {
+      if (!pushLiveNotification("toast", toast, sessionId))
+        return "skipped";
+    } else {
+      pushNotification("toast", toast, sessionId);
+    }
     notifyDelivered(sessionId, params);
     return "sent";
   } catch (error) {
@@ -34519,16 +35082,57 @@ var lastHistorianAlertBySession2 = new Map;
 var loggedStoredValidationFailures = new Map;
 var STORED_COMPARTMENT_FAILURE_BACKOFF_MS = 30 * 60 * 1000;
 
+// ../plugin/src/shared/recomp-outcome.ts
+var RECOMP_PAUSED_HEADING = "## Magic Recomp — Paused";
+
+// ../plugin/src/hooks/magic-context/compartment-runner-recomp-carry.ts
+function compartmentToInput(c, sequence) {
+  return {
+    sequence,
+    startMessage: c.startMessage,
+    endMessage: c.endMessage,
+    startMessageId: c.startMessageId,
+    endMessageId: c.endMessageId,
+    startBlockIndex: c.startBlockIndex,
+    endBlockIndex: c.endBlockIndex,
+    title: c.title,
+    content: c.content,
+    p1: c.p1,
+    p2: c.p2,
+    p3: c.p3,
+    p4: c.p4,
+    importance: c.importance,
+    episodeType: c.episodeType
+  };
+}
+
 // ../plugin/src/hooks/magic-context/compartment-runner-recomp.ts
-function insertRecompCompartmentRows(db, sessionId, compartments, now) {
-  const stmt = db.prepare("INSERT INTO compartments (session_id, sequence, start_message, end_message, start_message_id, end_message_id, title, content, p1, p2, p3, p4, importance, episode_type, legacy, created_at, harness, start_block_index, end_block_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+function insertRecompCompartmentRows(db, sessionId, compartments, now, carriedRows) {
+  const stmt = db.prepare(`INSERT INTO compartments (session_id, sequence, start_message, end_message,
+            start_message_id, end_message_id, title, content, p1, p2, p3, p4, importance,
+            episode_type, legacy, created_at, harness, start_block_index, end_block_index, rebase_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   for (const c of compartments) {
     const hasTiers = typeof c.p1 === "string" && c.p1.length > 0;
-    stmt.run(sessionId, c.sequence, c.startMessage, c.endMessage, c.startMessageId, c.endMessageId, c.title, c.content, c.p1 ?? null, c.p2 ?? null, c.p3 ?? null, c.p4 ?? null, typeof c.importance === "number" ? c.importance : 50, c.episodeType ?? null, hasTiers ? 0 : 1, now, getHarness2(), c.startBlockIndex ?? null, c.endBlockIndex ?? null);
+    const carried = carriedRows?.get(c.sequence);
+    stmt.run(sessionId, c.sequence, c.startMessage, c.endMessage, c.startMessageId, c.endMessageId, c.title, c.content, c.p1 ?? null, c.p2 ?? null, c.p3 ?? null, c.p4 ?? null, typeof c.importance === "number" ? c.importance : 50, c.episodeType ?? null, carried?.legacy ?? (hasTiers ? 0 : 1), now, getHarness2(), c.startBlockIndex ?? null, c.endBlockIndex ?? null, carried?.rebaseStatus ?? "ok");
   }
 }
-function promoteRecompStagingWithM0Mutation(db, sessionId, holderId) {
+function promoteRecompStagingWithM0Mutation(db, sessionId, holderId, carriedRows) {
+  const promoted = promoteRecompStaging(db, sessionId, holderId, undefined, carriedRows);
+  return typeof promoted === "string" ? null : promoted;
+}
+var STOPPED_PROMOTION_PLAN_ATTEMPTS = 3;
+function promoteRecompStaging(db, sessionId, holderId, stopped, carriedRows) {
   const now = Date.now();
+  for (let attempt = 0;; attempt++) {
+    const plan = stopped && attempt < STOPPED_PROMOTION_PLAN_ATTEMPTS ? planStoppedPromotion(db, sessionId, stopped) : undefined;
+    const result = runPromotionAttempt(db, sessionId, holderId, now, stopped, carriedRows, plan);
+    if (result !== "replan")
+      return result;
+  }
+}
+function runPromotionAttempt(db, sessionId, holderId, now, stopped, carriedRows, plan) {
   db.exec("BEGIN IMMEDIATE");
   const transactionStartedAt = performance.now();
   let finished = false;
@@ -34536,18 +35140,55 @@ function promoteRecompStagingWithM0Mutation(db, sessionId, holderId) {
     if (!isCompartmentLeaseHeld(db, sessionId, holderId)) {
       db.exec("ROLLBACK");
       finished = true;
-      return null;
+      return "lease-lost";
     }
-    const staging = getRecompStaging(db, sessionId);
-    if (!staging || staging.compartments.length === 0) {
+    if (plan && !sameStagedIdentity(plan.staged, readStagedIdentity(db, sessionId))) {
       db.exec("ROLLBACK");
       finished = true;
-      return null;
+      return "replan";
     }
+    const staging = getRecompStaging(db, sessionId);
+    const staged = staging?.compartments.at(-1);
+    if (!staging || !staged) {
+      db.exec("ROLLBACK");
+      finished = true;
+      return "staging-removed";
+    }
+    let carried = null;
+    if (stopped) {
+      const live = readLiveRangeRows(db, sessionId);
+      if (plan && (plan.staged?.count !== staging.compartments.length || !sameLiveRanges(plan.live, live))) {
+        db.exec("ROLLBACK");
+        finished = true;
+        return "replan";
+      }
+      const planned = plan?.coverage;
+      if (planned && "error" in planned)
+        throw planned.error;
+      const coverage = planned?.value ?? resolveStoppedCoverage(sessionId, stopped, live, staged);
+      if (coverage.wouldShrink) {
+        if (coverage.tail)
+          carried = carryAlignedLiveTail(db, sessionId, staging, coverage.tail);
+        if (!carried) {
+          if (stopped.discardIfShort) {
+            clearRecompStaging(db, sessionId);
+            db.exec("COMMIT");
+            finished = true;
+            return "discarded";
+          }
+          db.exec("ROLLBACK");
+          finished = true;
+          return "would-shrink";
+        }
+      }
+    }
+    const compartments = carried ? [...staging.compartments, ...carried.compartments] : staging.compartments;
+    const previousCoverage = readSummaryCoverage(db, sessionId);
     deleteChunkEmbedBackoffForSession2(db, sessionId);
     db.prepare("DELETE FROM compartments WHERE session_id = ?").run(sessionId);
     db.prepare("DELETE FROM session_facts WHERE session_id = ?").run(sessionId);
-    insertRecompCompartmentRows(db, sessionId, staging.compartments, now);
+    insertRecompCompartmentRows(db, sessionId, compartments, now, carried?.rows ?? carriedRows);
+    settleHistoryGapAfterReplacement(db, sessionId, previousCoverage, staging.compartments.some((row) => !isNoContentCompartment(row)));
     queueM0Mutation(db, {
       sessionId,
       mutationType: "recomp_boundary_change",
@@ -34561,7 +35202,12 @@ function promoteRecompStagingWithM0Mutation(db, sessionId, holderId) {
     finished = true;
     invalidateAutoEmbedSession(sessionId);
     logSlowWriteTransaction("historian-publish:recomp", transactionStartedAt);
-    return { compartments: staging.compartments, facts: staging.facts };
+    return {
+      compartments,
+      facts: staging.facts,
+      carriedCount: carried?.compartments.length ?? 0,
+      carriedThrough: carried?.end ?? null
+    };
   } finally {
     if (!finished) {
       try {
@@ -34570,7 +35216,117 @@ function promoteRecompStagingWithM0Mutation(db, sessionId, holderId) {
     }
   }
 }
+function resolvedOrdinal(sessionId, id) {
+  return id ? readRawSessionMessageOrdinalById2(sessionId, id) : null;
+}
+function readLiveRangeRows(db, sessionId) {
+  return db.prepare(`SELECT sequence, start_message, start_message_id, end_message, end_message_id FROM compartments
+         WHERE session_id = ? ORDER BY sequence`).all(sessionId);
+}
+function sameLiveRanges(planned, current) {
+  return planned.length === current.length && planned.every((row, i) => {
+    const other = current[i];
+    return row.sequence === other.sequence && row.start_message === other.start_message && row.start_message_id === other.start_message_id && row.end_message === other.end_message && row.end_message_id === other.end_message_id;
+  });
+}
+function readStagedIdentity(db, sessionId) {
+  return db.prepare(`SELECT id AS lastRowId, end_message AS endMessage, end_message_id AS endMessageId,
+                (SELECT COUNT(*) FROM recomp_compartments WHERE session_id = ?) AS count
+           FROM recomp_compartments WHERE session_id = ? ORDER BY sequence DESC LIMIT 1`).get(sessionId, sessionId);
+}
+function sameStagedIdentity(left, right) {
+  return left?.lastRowId === right?.lastRowId && left?.count === right?.count && left?.endMessageId === right?.endMessageId && left?.endMessage === right?.endMessage;
+}
+function planStoppedPromotion(db, sessionId, stopped) {
+  const staged = readStagedIdentity(db, sessionId);
+  if (!staged)
+    return { staged, live: [], coverage: null };
+  const live = readLiveRangeRows(db, sessionId);
+  try {
+    return {
+      staged,
+      live,
+      coverage: { value: resolveStoppedCoverage(sessionId, stopped, live, staged) }
+    };
+  } catch (error) {
+    return { staged, live, coverage: { error } };
+  }
+}
+function resolveStoppedCoverage(sessionId, stopped, rows, staged) {
+  const live = rows.map((row) => {
+    const resolvedEnd = resolvedOrdinal(sessionId, row.end_message_id);
+    return { ...row, end: resolvedEnd ?? row.end_message, resolvedEnd };
+  });
+  const stagedEnd = resolvedOrdinal(sessionId, staged.endMessageId) ?? staged.endMessage;
+  if (!live.some((row) => row.end > stagedEnd))
+    return { wouldShrink: false };
+  return {
+    wouldShrink: true,
+    tail: stopped.allowCarry ? findAlignedLiveTail(sessionId, live, stagedEnd) : null
+  };
+}
+function findAlignedLiveTail(sessionId, live, stagedEnd) {
+  let next = 1;
+  let seam;
+  for (const row of live) {
+    const start = resolvedOrdinal(sessionId, row.start_message_id);
+    if ((start ?? row.start_message) !== next || row.end < next)
+      return null;
+    if (seam !== undefined && (start === null || row.resolvedEnd === null))
+      return null;
+    if (row.end === stagedEnd)
+      seam = row.sequence;
+    next = row.end + 1;
+  }
+  if (seam === undefined)
+    return null;
+  const seamSequence = seam;
+  return { seam, count: live.filter((row) => row.sequence > seamSequence).length, end: next - 1 };
+}
+function carryAlignedLiveTail(db, sessionId, staging, plan) {
+  const tail = getCompartments(db, sessionId).filter((row) => row.sequence > plan.seam);
+  if (!tail.length || tail.length !== plan.count)
+    return null;
+  return {
+    compartments: tail.map((row, index) => compartmentToInput(row, staging.compartments.length + index)),
+    rows: new Map(tail.map((row, index) => [staging.compartments.length + index, row])),
+    end: plan.end
+  };
+}
+function getResumableFullStaging(db, sessionId, rawMessageCount, staging) {
+  let reason = null;
+  if (getRecompPartialRange(db, sessionId)) {
+    reason = "the staged passes were for a range rebuild";
+  } else if (staging) {
+    reason = validateStoredCompartments(staging.compartments);
+    if (!reason) {
+      const ordinals = readRawSessionMessageIdOrdinalsForRange2(sessionId, 1, Math.min(rawMessageCount, staging.lastEndMessage));
+      if (staging.compartments.some(({ startMessage, endMessage, startMessageId, endMessageId }) => ordinals.get(startMessageId) !== startMessage || ordinals.get(endMessageId) !== endMessage)) {
+        reason = "staged endpoints no longer match the raw history";
+      }
+    }
+  }
+  if (!reason)
+    return staging;
+  clearRecompStaging(db, sessionId);
+  sessionLog2(sessionId, `recomp discarded staging: ${reason}`);
+  return null;
+}
+var PUBLISH_LEASE_LOST = `## Magic Recomp — Skipped
+
+Another process acquired the compartment-state lease before recomp could publish. No state was written.`;
+var STAGING_REMOVED = `## Magic Recomp — Failed
+
+The unfinished rebuild was removed because the session's history changed. Nothing was published.
+Run /ctx-recomp again.`;
 async function executeContextRecompInternal(deps) {
+  let restarted = false;
+  const reply = await runContextRecomp(deps, () => {
+    restarted = true;
+  });
+  return restarted ? withKeptStagingRestartNotice(reply) : reply;
+}
+async function runContextRecomp(deps, onRestart) {
   const {
     client,
     db,
@@ -34612,6 +35368,21 @@ Session ordinals are warming in the background. Retry shortly; no history was re
   updateSessionMeta(db, sessionId, { compartmentInProgress: true });
   try {
     const rawMessageCount = getRawSessionMessageCount2(sessionId);
+    const readPublicationInput = deps.readRecompPublicationInput;
+    let staging = getRecompStaging(db, sessionId);
+    const keptInput = staging?.keptByCut ? loadStagedHistorianInput(db, sessionId, !!readPublicationInput) : undefined;
+    if (keptInput && !keptInput.keptByCut) {
+      if (!clearUnverifiedKeptStaging(db, sessionId, leaseHolderId))
+        return RECOMP_INPUT_LEASE_LOST;
+      staging = null;
+      onRestart();
+    }
+    const existingStaging = getResumableFullStaging(db, sessionId, rawMessageCount, staging);
+    if (rawMessageCount <= 0) {
+      return `## Magic Recomp
+
+No raw history exists, so nothing was rebuilt.`;
+    }
     const boundarySnapshot = resolveOpenCodeProtectedTailBoundary({
       db,
       sessionId,
@@ -34622,26 +35393,55 @@ Session ordinals are warming in the background. Retry shortly; no history was re
       usageSource: "provisional-zero"
     });
     const protectedTailStart = Math.min(boundarySnapshot.protectedTailStart, rawMessageCount + 1);
-    if (rawMessageCount <= 0) {
-      return `## Magic Recomp
+    if (!existingStaging && protectedTailStart === 1) {
+      return `## Magic Recomp — Skipped
 
-No raw history exists, so nothing was rebuilt.`;
+Nothing to rebuild yet: every message is still in the recent part that is kept raw.`;
     }
     const parentSessionResponse = await client?.session.get({ path: { id: sessionId } }).catch(() => null);
     const parentSession = normalizeSDKResponse(parentSessionResponse, null, { preferResponseOnMissingData: true });
     const sessionDirectory = parentSession?.directory ?? directory;
-    const existingStaging = getRecompStaging(db, sessionId);
     let candidateCompartments = existingStaging?.compartments ?? [];
     let candidateFacts = existingStaging?.facts ?? [];
     let offset = existingStaging ? existingStaging.lastEndMessage + 1 : 1;
-    let passCount = existingStaging?.passCount ?? 0;
     let currentTokenBudget = historianChunkTokens;
     let passAttempt = 1;
+    let hadModelFailureOrBudgetReduction = false;
     const resumed = existingStaging !== null;
+    const stagedInput = existingStaging && keptInput || loadStagedHistorianInput(db, sessionId, !!readPublicationInput);
+    const initialPassCount = existingStaging?.passCount ?? 0;
+    let passCount = initialPassCount;
+    const countInputMismatch = beginHistorianInputAttempt(db, sessionId, "recomp");
+    async function checkPromotionInput(end) {
+      const inputCheck = createHistorianInputCheck(stagedInput.digests);
+      const tagKeys = end > 0 ? await getRawSessionTagKeysThrough2(sessionId, end, {
+        db,
+        onMessage: inputCheck.observe
+      }) : null;
+      let failingIndex;
+      if (stagedInput.windows && readPublicationInput) {
+        const failingWindow = await firstMismatchedHistorianInputWindow(readPublicationInput, stagedInput.windows);
+        if (failingWindow >= 0)
+          failingIndex = stagedPassAtWindowMismatch(stagedInput, failingWindow);
+      } else {
+        const mismatch = inputCheck.firstMismatch();
+        if (mismatch !== undefined)
+          failingIndex = stagedPassAtMismatch(stagedInput, mismatch);
+      }
+      if (failingIndex === undefined && !stagedInput.keptByCut)
+        return { ok: true, tagKeys };
+      const cut = await verifyStagedPromptPrefix(sessionId, stagedInput, failingIndex, readPublicationInput);
+      if (cut === undefined)
+        return { ok: true, tagKeys };
+      return {
+        ok: false,
+        message: discardStaleRecompInput(db, sessionId, leaseHolderId, countInputMismatch, stagedInput, cut)
+      };
+    }
     if (resumed) {
       await sendStatusNotification(client, sessionId, `## Magic Recomp — Resumed
 
-Found ${existingStaging.compartments.length} staged compartment(s) from ${existingStaging.passCount} previous pass(es), covering messages 1-${existingStaging.lastEndMessage}. Resuming from message ${offset}.`, notifParams());
+Found ${existingStaging.compartments.length} staged compartment(s) from ${initialPassCount} previous pass(es), covering messages 1-${existingStaging.lastEndMessage}. Resuming from message ${offset}.`, notifParams());
     }
     const totalMessages = Math.max(0, protectedTailStart - 1);
     const progressStartedAt = Date.now();
@@ -34661,19 +35461,60 @@ Found ${existingStaging.compartments.length} staged compartment(s) from ${existi
       } catch {}
     };
     emitProgress("Preparing…");
-    async function promoteAndFinalize(reason) {
+    async function promoteAndFinalize(reason, heading = "Partial", failure = "recomp_unavailable", sentence, deterministicStop = false) {
       if (passCount === 0 || candidateCompartments.length === 0)
         return null;
       const mergedError = validateStoredCompartments(candidateCompartments);
       if (mergedError)
         return null;
-      saveRecompStagingPass(db, sessionId, passCount, candidateCompartments, candidateFacts);
       const lastCompartmentEnd = candidateCompartments[candidateCompartments.length - 1]?.endMessage ?? 0;
-      const compartmentTagKeys = lastCompartmentEnd > 0 ? await getRawSessionTagKeysThrough2(sessionId, lastCompartmentEnd, { db }) : null;
-      const promoted = promoteRecompStagingWithM0Mutation(db, sessionId, leaseHolderId);
-      if (!promoted)
-        return null;
-      afterPublish("compression-depth", () => clearCompressionDepth(db, sessionId));
+      const checkedInput = await checkPromotionInput(lastCompartmentEnd);
+      if (!checkedInput.ok)
+        return checkedInput.message;
+      const compartmentTagKeys = checkedInput.tagKeys;
+      const promoted = promoteRecompStaging(db, sessionId, leaseHolderId, {
+        allowCarry: heading === "Complete",
+        discardIfShort: deterministicStop && passAttempt === 1 && !hadModelFailureOrBudgetReduction && resumed && passCount === initialPassCount
+      });
+      if (promoted === "would-shrink" || promoted === "discarded") {
+        const detail = renderUserFacingFailure(failure, "markdown", {
+          sentence,
+          ...failure !== "historian_window_too_small" ? { action: "" } : {}
+        });
+        if (promoted === "discarded") {
+          forgetStagedHistorianInput(db, sessionId);
+          return [
+            "## Magic Recomp — Failed",
+            "",
+            `The rebuild could not get past message ${offset}. ${detail}`,
+            "The unfinished rebuild was discarded.",
+            "Your current history is unchanged."
+          ].join(`
+`);
+        }
+        const continueFrom = `Run /ctx-recomp again to continue from message ${lastCompartmentEnd + 1}.`;
+        return [
+          RECOMP_PAUSED_HEADING,
+          "",
+          resumed ? `Messages 1-${lastCompartmentEnd} of ${totalMessages} are rebuilt and kept for the next run. ${detail}` : `Rebuilt messages 1-${lastCompartmentEnd} of ${totalMessages}, then stopped. ${detail}`,
+          "Your current history is unchanged.",
+          deterministicStop ? `${continueFrom} If it stops at the same place again, the unfinished rebuild is discarded and your history stays as it is.` : continueFrom
+        ].join(`
+`);
+      }
+      if (promoted === "lease-lost")
+        return PUBLISH_LEASE_LOST;
+      if (promoted === "staging-removed") {
+        forgetStagedHistorianInput(db, sessionId);
+        return STAGING_REMOVED;
+      }
+      forgetStagedHistorianInput(db, sessionId);
+      afterPublish("compression-depth", () => {
+        if (promoted.carriedCount > 0)
+          clearCompressionDepthRange(db, sessionId, 1, lastCompartmentEnd);
+        else
+          clearCompressionDepth(db, sessionId);
+      });
       if (deps.preserveInjectionCacheUntilConsumed !== true) {
         clearInjectionCache(sessionId);
       }
@@ -34693,9 +35534,10 @@ Found ${existingStaging.compartments.length} staged compartment(s) from ${existi
         afterPublish("drop-queue", () => queueDropsForCompartmentalizedMessages(db, sessionId, lastCompartmentEnd, compartmentTagKeys));
       }
       afterPublish("publication-signal", () => deps.onCompartmentStatePublished?.(sessionId));
-      if (lastCompartmentEnd > 0) {
+      const publishedEnd = promoted.carriedThrough ?? lastCompartmentEnd;
+      if (publishedEnd > 0) {
         afterPublish("compaction-marker", () => {
-          const markerUpdated = (deps.compactionMarkerStrategy?.publish ?? updateCompactionMarkerAfterPublication)(db, sessionId, lastCompartmentEnd, deps.directory);
+          const markerUpdated = (deps.compactionMarkerStrategy?.publish ?? updateCompactionMarkerAfterPublication)(db, sessionId, publishedEnd, deps.directory);
           if (markerUpdated) {
             const stalePending = getPendingCompactionMarkerState(db, sessionId);
             if (stalePending) {
@@ -34704,8 +35546,26 @@ Found ${existingStaging.compartments.length} staged compartment(s) from ${existi
           }
         });
       }
+      const rebuilt = promoted.compartments.length - promoted.carriedCount;
+      const rebuiltThrough = `Rebuilt ${rebuilt} history block${rebuilt === 1 ? "" : "s"} through message ${lastCompartmentEnd}.`;
+      if (promoted.carriedCount > 0) {
+        return [
+          "## Magic Recomp — Complete",
+          "",
+          rebuiltThrough,
+          `Kept ${promoted.carriedCount} existing history block${promoted.carriedCount === 1 ? "" : "s"} through message ${publishedEnd}.`
+        ].join(`
+`);
+      }
+      if (heading === "Complete") {
+        return `## Magic Recomp — Complete
+
+${rebuiltThrough} Messages ${offset} to ${protectedTailStart - 1} have nothing to summarize and stay as they are.`;
+      }
       sessionLog2(sessionId, `recomp partial code=${userFacingFailureCode("recomp_unavailable")} reason="${reason}"`);
       return [
+        `## Magic Recomp — ${heading}`,
+        "",
         `Rebuilt ${promoted.compartments.length} history block${promoted.compartments.length === 1 ? "" : "s"} across ${passCount} successful pass${passCount === 1 ? "" : "es"}.`,
         renderUserFacingFailure("recomp_unavailable")
       ].join(`
@@ -34735,12 +35595,9 @@ Found ${existingStaging.compartments.length} staged compartment(s) from ${existi
           compartmentsProduced: 0
         });
         sessionLog2(sessionId, `recomp failed code=${userFacingFailureCode("historian_window_too_small")} reason="${promptFit.reason}"`);
-        const partial = await promoteAndFinalize(`the history model's window cannot hold a historian prompt: ${promptFit.reason}`);
-        if (partial) {
-          return `## Magic Recomp — Partial
-
-${partial}`;
-        }
+        const partial = await promoteAndFinalize(`the history model's window cannot hold a historian prompt: ${promptFit.reason}`, "Partial", "historian_window_too_small");
+        if (partial)
+          return partial;
         return `## Magic Recomp — Failed
 
 ${renderUserFacingFailure("historian_window_too_small")}`;
@@ -34748,26 +35605,25 @@ ${renderUserFacingFailure("historian_window_too_small")}`;
       if (promptFit.trimmed || promptFit.chunkTokens < currentTokenBudget) {
         sessionLog2(sessionId, `recomp prompt fit: ${describeHistorianPromptTrim(promptFit)} requestedChunkTokens=${currentTokenBudget}`);
       }
-      const chunk = readSessionChunk2(sessionId, promptFit.chunkTokens, offset, protectedTailStart, { expandTools: deps.historianExpandTools });
+      if (promptFit.chunkTokens < currentTokenBudget)
+        hadModelFailureOrBudgetReduction = true;
+      const chunk = readSessionChunk2(sessionId, promptFit.chunkTokens, offset, protectedTailStart, {
+        expandTools: deps.historianExpandTools,
+        captureInputDigests: stagedInput.windows ? "rendered" : harnessOwnsOpenCodeStore2()
+      });
       if (!chunk.text || chunk.messageCount === 0 || chunk.endIndex < offset) {
-        const promoted = await promoteAndFinalize(`remaining messages ${offset}-${protectedTailStart - 1} were too few or all noise to form a historian chunk`);
-        if (promoted) {
-          return `## Magic Recomp — Complete
-
-${promoted}`;
-        }
+        const promoted = await promoteAndFinalize(`remaining messages ${offset}-${protectedTailStart - 1} were too few or all noise to form a historian chunk`, "Complete", "recomp_unavailable", `Raw history ${offset}-${protectedTailStart - 1} could not be turned into a valid historian chunk.`, true);
+        if (promoted)
+          return promoted;
         return `## Magic Recomp — Failed
 
 Recomp stopped because raw history ${offset}-${protectedTailStart - 1} could not be turned into a valid historian chunk. Nothing was written.`;
       }
       const chunkCoverageError = validateChunkCoverage(chunk);
       if (chunkCoverageError) {
-        const partial = await promoteAndFinalize(`chunk could not be represented safely: ${chunkCoverageError}`);
-        if (partial) {
-          return `## Magic Recomp — Partial
-
-${partial}`;
-        }
+        const partial = await promoteAndFinalize(`chunk could not be represented safely: ${chunkCoverageError}`, "Partial", "recomp_unavailable", "The next chunk could not be represented safely.", true);
+        if (partial)
+          return partial;
         sessionLog2(sessionId, `recomp failed code=${userFacingFailureCode("recomp_unavailable")} reason="${chunkCoverageError}"`);
         return `## Magic Recomp — Failed
 
@@ -34809,6 +35665,7 @@ Historian pass ${passCount + 1}, attempt ${passAttempt} started for messages ${c
         language: deps.language,
         callbacks: {
           onRepairRetry: async (error) => {
+            hadModelFailureOrBudgetReduction = true;
             emitProgress(`Repair retry (pass ${passCount + 1})…`);
             sessionLog2(sessionId, `recomp retry code=${userFacingFailureCode("recomp_unavailable")} reason="${error}"`);
             await sendStatusNotification(client, sessionId, `## Magic Recomp
@@ -34816,12 +35673,14 @@ Historian pass ${passCount + 1}, attempt ${passAttempt} started for messages ${c
 History compression is retrying this pass. ${renderUserFacingFailure("recomp_unavailable")}`, notifParams());
           },
           onModelFallback: (modelId, index, total) => {
+            hadModelFailureOrBudgetReduction = true;
             const short = modelId.includes("/") ? modelId.split("/").pop() : modelId;
             emitProgress(`Trying fallback ${short} (${index}/${total})…`);
           }
         }
       });
       if (!validatedPass.ok) {
+        hadModelFailureOrBudgetReduction = true;
         const reducedBudget = getReducedRecompTokenBudget(promptFit.chunkTokens);
         if (reducedBudget !== null) {
           const smallerChunk = readSessionChunk2(sessionId, reducedBudget, offset, protectedTailStart, { expandTools: deps.historianExpandTools });
@@ -34847,11 +35706,8 @@ History compression is retrying with a smaller set of messages. ${renderUserFaci
         });
         sessionLog2(sessionId, `recomp failed code=${userFacingFailureCode("recomp_unavailable")} reason="${validatedPass.error}" messageRange=${chunk.startIndex}-${chunk.endIndex}`);
         const partial = await promoteAndFinalize(`history model response did not validate for messages ${chunk.startIndex}-${chunk.endIndex}`);
-        if (partial) {
-          return `## Magic Recomp — Partial
-
-${partial}`;
-        }
+        if (partial)
+          return partial;
         return `## Magic Recomp — Failed
 
 ${renderUserFacingFailure("recomp_unavailable")}`;
@@ -34878,6 +35734,17 @@ ${renderUserFacingFailure("recomp_unavailable")}`;
           importanceAvg: imp.avg
         });
       }
+      const nextOffset = (validatedPass.compartments?.[validatedPass.compartments.length - 1]?.endMessage ?? chunk.endIndex) + 1;
+      if (nextOffset <= offset) {
+        const reason = `Recomp made no forward progress after messages ${chunk.startIndex}-${chunk.endIndex}.`;
+        const partial = await promoteAndFinalize(reason, "Partial", "recomp_unavailable", reason, true);
+        if (partial)
+          return partial;
+        return `## Magic Recomp — Failed
+
+${reason} Nothing was written.`;
+      }
+      const hadStagedPrefix = candidateCompartments.length > 0;
       candidateCompartments = [
         ...candidateCompartments,
         ...validatedPass.compartments ?? []
@@ -34886,40 +35753,45 @@ ${renderUserFacingFailure("recomp_unavailable")}`;
       passCount += 1;
       currentTokenBudget = historianChunkTokens;
       passAttempt = 1;
-      saveRecompStagingPass(db, sessionId, passCount, candidateCompartments, candidateFacts);
-      const nextOffset = (validatedPass.compartments?.[validatedPass.compartments.length - 1]?.endMessage ?? chunk.endIndex) + 1;
-      if (nextOffset <= offset) {
-        const partial = await promoteAndFinalize(`historian made no forward progress after messages ${chunk.startIndex}-${chunk.endIndex}`);
-        if (partial) {
-          return `## Magic Recomp — Partial
-
-${partial}`;
-        }
-        return `## Magic Recomp — Failed
-
-Recomp made no forward progress after messages ${chunk.startIndex}-${chunk.endIndex}. Nothing was written.`;
+      const saved = db.transaction(() => {
+        if (hadStagedPrefix && !db.prepare("SELECT 1 FROM recomp_compartments WHERE session_id = ? LIMIT 1").get(sessionId))
+          return false;
+        saveRecompStagingPass(db, sessionId, passCount, candidateCompartments, candidateFacts, stagedInput.keptByCut ? passCount : undefined);
+        return true;
+      }).immediate();
+      if (!saved) {
+        forgetStagedHistorianInput(db, sessionId);
+        return STAGING_REMOVED;
       }
+      retainStagedHistorianPass(stagedInput, passCount, chunk, validatedPass.compartments, deps.historianExpandTools);
+      rememberStagedHistorianInput(db, sessionId, stagedInput);
       offset = nextOffset;
       emitProgress();
     }
     const mergedValidationError = validateStoredCompartments(candidateCompartments);
     if (mergedValidationError) {
       clearRecompStaging(db, sessionId);
+      forgetStagedHistorianInput(db, sessionId);
       sessionLog2(sessionId, `recomp failed code=${userFacingFailureCode("recomp_unavailable")} reason="${mergedValidationError}"`);
       return `## Magic Recomp — Failed
 
 ${renderUserFacingFailure("recomp_unavailable")}`;
     }
-    saveRecompStagingPass(db, sessionId, passCount, candidateCompartments, candidateFacts);
     const lastCompartmentEnd = candidateCompartments[candidateCompartments.length - 1]?.endMessage ?? 0;
-    const compartmentTagKeys = lastCompartmentEnd > 0 ? await getRawSessionTagKeysThrough2(sessionId, lastCompartmentEnd, { db }) : null;
-    const promoted = promoteRecompStagingWithM0Mutation(db, sessionId, leaseHolderId);
-    if (!promoted) {
-      sessionLog2(sessionId, "recomp publish skipped: compartment lease no longer held");
-      return `## Magic Recomp — Skipped
-
-Another process acquired the compartment-state lease before recomp could publish. No state was written.`;
+    const checkedInput = await checkPromotionInput(lastCompartmentEnd);
+    if (!checkedInput.ok)
+      return checkedInput.message;
+    const compartmentTagKeys = checkedInput.tagKeys;
+    const promoted = promoteRecompStaging(db, sessionId, leaseHolderId);
+    if (promoted === "staging-removed") {
+      forgetStagedHistorianInput(db, sessionId);
+      return candidateCompartments.length > 0 ? STAGING_REMOVED : PUBLISH_LEASE_LOST;
     }
+    if (typeof promoted === "string") {
+      sessionLog2(sessionId, "recomp publish skipped: compartment lease no longer held");
+      return PUBLISH_LEASE_LOST;
+    }
+    forgetStagedHistorianInput(db, sessionId);
     afterPublish("compression-depth", () => clearCompressionDepth(db, sessionId));
     if (deps.preserveInjectionCacheUntilConsumed !== true) {
       clearInjectionCache(sessionId);
@@ -35011,26 +35883,14 @@ function snapRangeToCompartments(compartments, range) {
     tailCompartments: sorted.slice(lastEnclosingIdx + 1)
   };
 }
-function compartmentToInput(c, newSequence) {
-  return {
-    sequence: newSequence,
-    startMessage: c.startMessage,
-    endMessage: c.endMessage,
-    startMessageId: c.startMessageId,
-    endMessageId: c.endMessageId,
-    startBlockIndex: c.startBlockIndex,
-    endBlockIndex: c.endBlockIndex,
-    title: c.title,
-    content: c.content,
-    p1: c.p1,
-    p2: c.p2,
-    p3: c.p3,
-    p4: c.p4,
-    importance: c.importance,
-    episodeType: c.episodeType
-  };
-}
 async function executePartialRecompInternal(deps, range) {
+  let restarted = false;
+  const reply = await runPartialRecomp(deps, range, () => {
+    restarted = true;
+  });
+  return restarted ? withKeptStagingRestartNotice(reply) : reply;
+}
+async function runPartialRecomp(deps, range, onRestart) {
   const {
     client,
     db,
@@ -35049,6 +35909,7 @@ Could not acquire the compartment-state lease for this session.`;
   }
   const leaseHolderId = holderId;
   updateSessionMeta(db, sessionId, { compartmentInProgress: true });
+  let wroteStaging = false;
   try {
     let promoteFinal = function() {
       const newBuilt = candidateCompartments.slice(priorCompartments.length);
@@ -35083,12 +35944,22 @@ Could not acquire the compartment-state lease for this session.`;
         log2(`[magic-context] partial recomp merged validation failed: ${mergedError}`);
         return null;
       }
-      saveRecompStagingPass(db, sessionId, passCount + 1, merged, stagedFacts);
-      const promoted = promoteRecompStagingWithM0Mutation(db, sessionId, leaseHolderId);
+      saveRecompStagingPass(db, sessionId, passCount + 1, merged, stagedFacts, stagedInput.keptByCut ? passCount : undefined);
+      if (stagedInput.digests.size > 0)
+        rememberStagedHistorianInput(db, sessionId, stagedInput);
+      wroteStaging = true;
+      if (stagedInput.windows)
+        rememberStagedHistorianInput(db, sessionId, stagedInput);
+      const carriedRows = new Map([
+        ...priorCompartments.map((c, idx) => [idx, c]),
+        ...tailCompartments.map((c, idx) => [candidateCompartments.length + idx, c])
+      ]);
+      const promoted = promoteRecompStagingWithM0Mutation(db, sessionId, leaseHolderId, carriedRows);
       if (!promoted) {
         log2("[magic-context] partial recomp promote returned null");
         return null;
       }
+      forgetStagedHistorianInput(db, sessionId);
       setRecompPartialRange(db, sessionId, null);
       clearCompressionDepthRange(db, sessionId, snapStart, snapEnd);
       if (deps.preserveInjectionCacheUntilConsumed !== true) {
@@ -35125,16 +35996,24 @@ Could not acquire the compartment-state lease for this session.`;
 ${snapResult.error}`;
     }
     const { snapStart, snapEnd, priorCompartments, tailCompartments } = snapResult;
-    const storedRange = getRecompPartialRange(db, sessionId);
-    const existingStaging = getRecompStaging(db, sessionId);
+    const readPublicationInput = deps.readRecompPublicationInput;
+    let storedRange = getRecompPartialRange(db, sessionId);
+    let existingStaging = getRecompStaging(db, sessionId);
+    const keptInput = existingStaging?.keptByCut ? loadStagedHistorianInput(db, sessionId, !!readPublicationInput) : undefined;
+    if (keptInput && !keptInput.keptByCut) {
+      if (!clearUnverifiedKeptStaging(db, sessionId, leaseHolderId))
+        return RECOMP_INPUT_LEASE_LOST;
+      existingStaging = null;
+      storedRange = null;
+      onRestart();
+    }
     if (existingStaging && storedRange && (storedRange.start !== snapStart || storedRange.end !== snapEnd)) {
       return [
         "## Magic Recomp — Failed",
         "",
         `An unfinished partial recomp is already staged for range ${storedRange.start}-${storedRange.end}, which does not match the requested range ${snapStart}-${snapEnd}.`,
         "",
-        "Resume that range by running `/ctx-recomp` with the same original arguments,",
-        "or cancel it by running `/ctx-flush` before starting a new partial recomp."
+        "Finish that range by running `/ctx-recomp` with the same original arguments, or run `/ctx-recomp` without arguments to start a full rebuild."
       ].join(`
 `);
     }
@@ -35142,9 +36021,7 @@ ${snapResult.error}`;
       return [
         "## Magic Recomp — Failed",
         "",
-        "An unfinished full recomp is already staged for this session.",
-        "Resume it by running `/ctx-recomp` without arguments,",
-        "or cancel it before starting a partial recomp."
+        `A full rebuild is paused at message ${existingStaging.lastEndMessage}. Run \`/ctx-recomp\` without arguments to continue it. A partial recomp can start when it completes or is discarded.`
       ].join(`
 `);
     }
@@ -35166,10 +36043,13 @@ ${snapResult.error}`;
       passCount = 0;
       offset = snapStart;
       saveRecompStagingPass(db, sessionId, 0, candidateCompartments, stagedFacts);
+      wroteStaging = true;
       setRecompPartialRange(db, sessionId, { start: snapStart, end: snapEnd });
     }
     let currentTokenBudget = historianChunkTokens;
     let passAttempt = 1;
+    const stagedInput = existingStaging && keptInput || loadStagedHistorianInput(db, sessionId, !!readPublicationInput);
+    const countInputMismatch = beginHistorianInputAttempt(db, sessionId, "recomp");
     await sendStatusNotification(client, sessionId, resumed ? `## Magic Recomp — Resumed (Partial)
 
 Found ${candidateCompartments.length - priorCompartments.length} newly built compartment(s) from ${passCount} previous pass(es), covering messages ${snapStart}-${offset - 1}. Resuming from message ${offset} toward ${snapEnd}.` : `## Magic Recomp — Partial
@@ -35195,7 +36075,10 @@ ${renderUserFacingFailure("historian_window_too_small")}`;
       if (promptFit.trimmed || promptFit.chunkTokens < currentTokenBudget) {
         log2(`[magic-context] partial recomp prompt fit session=${sessionId}: ${describeHistorianPromptTrim(promptFit)} requestedChunkTokens=${currentTokenBudget}`);
       }
-      const chunk = readSessionChunk2(sessionId, promptFit.chunkTokens, offset, snapEnd + 1, { expandTools: deps.historianExpandTools });
+      const chunk = readSessionChunk2(sessionId, promptFit.chunkTokens, offset, snapEnd + 1, {
+        expandTools: deps.historianExpandTools,
+        captureInputDigests: stagedInput.windows ? "rendered" : harnessOwnsOpenCodeStore2()
+      });
       if (!chunk.text || chunk.messageCount === 0 || chunk.endIndex < offset) {
         return `## Magic Recomp — Failed
 
@@ -35274,7 +36157,10 @@ ${renderUserFacingFailure("recomp_unavailable")}`;
       passCount += 1;
       currentTokenBudget = historianChunkTokens;
       passAttempt = 1;
-      saveRecompStagingPass(db, sessionId, passCount, candidateCompartments, stagedFacts);
+      saveRecompStagingPass(db, sessionId, passCount, candidateCompartments, stagedFacts, stagedInput.keptByCut ? passCount : undefined);
+      wroteStaging = true;
+      retainStagedHistorianPass(stagedInput, passCount, chunk, validatedPass.compartments, deps.historianExpandTools);
+      rememberStagedHistorianInput(db, sessionId, stagedInput);
       const nextOffset = (validatedPass.compartments?.[validatedPass.compartments.length - 1]?.endMessage ?? chunk.endIndex) + 1;
       if (nextOffset <= offset) {
         return `## Magic Recomp — Failed
@@ -35282,6 +36168,29 @@ ${renderUserFacingFailure("recomp_unavailable")}`;
 Partial recomp made no forward progress after messages ${chunk.startIndex}-${chunk.endIndex}. Staging kept for retry.`;
       }
       offset = nextOffset;
+    }
+    let failingIndex;
+    if (stagedInput.windows && readPublicationInput) {
+      const failingWindow = await firstMismatchedHistorianInputWindow(readPublicationInput, stagedInput.windows);
+      if (failingWindow >= 0)
+        failingIndex = stagedPassAtWindowMismatch(stagedInput, failingWindow);
+    } else if (stagedInput.digests.size > 0) {
+      const inputCheck = createHistorianInputCheck(stagedInput.digests);
+      await visitRawSessionMessagesAsync2(sessionId, snapStart, snapEnd, inputCheck.observe, {
+        pageSize: RAW_SESSION_TAG_KEY_PAGE_SIZE2,
+        yieldBetweenPages: true
+      });
+      const mismatch = inputCheck.firstMismatch();
+      if (mismatch !== undefined)
+        failingIndex = stagedPassAtMismatch(stagedInput, mismatch);
+    }
+    if (failingIndex !== undefined || stagedInput.keptByCut) {
+      const cut = await verifyStagedPromptPrefix(sessionId, stagedInput, failingIndex, readPublicationInput);
+      if (cut !== undefined)
+        return discardStaleRecompInput(db, sessionId, leaseHolderId, countInputMismatch, stagedInput, cut);
+    }
+    if (!isCompartmentLeaseHeld(db, sessionId, leaseHolderId)) {
+      return RECOMP_INPUT_LEASE_LOST;
     }
     const finalResult = promoteFinal();
     if (!finalResult) {
@@ -35306,9 +36215,7 @@ Partial recomp completed historian passes but the final compartment set failed v
 ${renderUserFacingFailure("recomp_unavailable")}`;
   } finally {
     updateSessionMeta(db, sessionId, { compartmentInProgress: false });
-    const leftoverStaging = getRecompStaging(db, sessionId);
-    const leftoverRange = getRecompPartialRange(db, sessionId);
-    if (leftoverStaging && leftoverRange) {} else if (leftoverStaging && !leftoverRange) {
+    if (wroteStaging && getRecompStaging(db, sessionId) && !getRecompPartialRange(db, sessionId)) {
       log2(`[magic-context] partial recomp cleanup: clearing orphaned staging without range marker for session ${sessionId}`);
       clearRecompStaging(db, sessionId);
     }
@@ -35449,7 +36356,7 @@ function forgetCachedPrefix(sessionId) {
   clearInjectionCache(sessionId);
   resetPrefixTrimFallbackState(sessionId);
 }
-function dropCompartmentsAfter(db, sessionId, anchor, holderId, activeBranch = false, onRetire) {
+function dropCompartmentsAfter(db, sessionId, anchor, holderId, activeBranch = false, applyRetirement) {
   db.exec("BEGIN IMMEDIATE");
   let finished = false;
   let clearedMarker = null;
@@ -35460,11 +36367,14 @@ function dropCompartmentsAfter(db, sessionId, anchor, holderId, activeBranch = f
       return null;
     }
     const dropped = db.prepare("SELECT id, sequence FROM compartments WHERE session_id = ? AND sequence > ? ORDER BY sequence").all(sessionId, anchor?.sequence ?? -1);
-    onRetire?.();
+    const previousCoverage = readSummaryCoverage(db, sessionId);
+    const hostQueuedRecovery = applyRetirement?.() === true;
     const deleteEmbeddings = db.prepare("DELETE FROM compartment_chunk_embeddings WHERE compartment_id = ?");
     for (const row of dropped)
       deleteEmbeddings.run(row.id);
     db.prepare("DELETE FROM compartments WHERE session_id = ? AND sequence > ?").run(sessionId, anchor?.sequence ?? -1);
+    if (!hostQueuedRecovery)
+      markHistoryGapAfterCoverageChange(db, sessionId, previousCoverage);
     db.prepare("DELETE FROM compression_depth WHERE session_id = ? AND message_ordinal > ?").run(sessionId, anchor?.endMessage ?? 0);
     if (activeBranch) {
       db.prepare("UPDATE session_meta SET prior_boundary_ordinal = ? WHERE session_id = ?").run((anchor?.endMessage ?? 0) + 1, sessionId);
@@ -35490,6 +36400,49 @@ function dropCompartmentsAfter(db, sessionId, anchor, holderId, activeBranch = f
 }
 function repairMissingHistoryBoundary(args) {
   const { db, sessionId, isInHostStore, scope = "store" } = args;
+  const removed = args.removedByCommittedRevert;
+  if (removed) {
+    const firstRemoved = removed.values().next().value;
+    if (firstRemoved === undefined)
+      return { kind: "intact" };
+    const busy = {
+      kind: "unresolved",
+      reason: "busy",
+      missingEndMessageId: firstRemoved
+    };
+    const holderId = crypto.randomUUID();
+    if (getActiveCompartmentRun(sessionId) || !acquireCompartmentLease(db, sessionId, holderId))
+      return busy;
+    try {
+      const boundaries = readStoreBoundaries(db, sessionId);
+      const first = boundaries.findIndex(({ endMessageId }) => removed.has(endMessageId));
+      const affected = boundaries[first];
+      if (!affected)
+        return { kind: "intact" };
+      const previous = boundaries[first - 1];
+      let anchor = null;
+      if (previous) {
+        const row = db.prepare("SELECT end_message AS endMessage FROM compartments WHERE session_id = ? AND sequence = ?").get(sessionId, previous.sequence);
+        if (!row)
+          return busy;
+        anchor = { ...previous, endMessage: row.endMessage };
+      }
+      const dropped = dropCompartmentsAfter(db, sessionId, anchor, holderId, false, args.onRetire?.(boundaries.slice(first), anchor));
+      if (dropped === null)
+        return busy;
+      invalidateAutoEmbedSession(sessionId);
+      forgetCachedPrefix(sessionId);
+      sessionLog2(sessionId, `committed revert history repair: removed compartments ${dropped.join(",")} and cleared the cached history; removed boundary ${affected.endMessageId}`);
+      return {
+        kind: "repaired",
+        missingEndMessageId: affected.endMessageId,
+        anchorEndMessageId: anchor?.endMessageId ?? "",
+        droppedSequences: dropped
+      };
+    } finally {
+      releaseCompartmentLeaseBestEffort(db, sessionId, holderId);
+    }
+  }
   const compartments = scope === "active-branch" ? db.prepare("SELECT sequence, COALESCE(end_message_id, '') AS endMessageId FROM compartments WHERE session_id = ? ORDER BY sequence").all(sessionId) : readStoreBoundaries(db, sessionId);
   let latestIndex = compartments.length - 1;
   while (latestIndex >= 0 && !compartments[latestIndex]?.endMessageId)
@@ -35540,7 +36493,7 @@ function repairMissingHistoryBoundary(args) {
           return { kind: "unresolved", reason: "busy", missingEndMessageId: missing };
         anchorForDrop = { ...anchor, endMessage: row.endMessage };
       }
-      dropped = dropCompartmentsAfter(db, sessionId, anchorForDrop, holderId, scope === "active-branch", () => args.onRetire?.(compartments.slice(latestIndex), anchor));
+      dropped = dropCompartmentsAfter(db, sessionId, anchorForDrop, holderId, scope === "active-branch", args.onRetire?.(compartments.slice(latestIndex), anchor));
     } finally {
       releaseCompartmentLeaseBestEffort(db, sessionId, holderId);
     }
@@ -35904,7 +36857,11 @@ function trimPiMessagesToCachedBoundary(db, sessionId, piMessages, entryIds, pas
   return trimPiMessagesToBoundary(piMessages, entryIds, boundary, true, sessionId, compartments.some((c) => c.endMessageId === boundary && c.endBlockIndex != null), (ids) => queueAutoSearchHintDecisionRetirement(db, sessionId, ids));
 }
 function setCachedBoundary(db, sessionId, boundary) {
-  db.prepare("UPDATE session_meta SET cached_m0_last_baseline_end_message_id = ? WHERE session_id = ?").run(boundary, sessionId);
+  db.transaction(() => {
+    const before = readStoredHead(db, sessionId);
+    db.prepare("UPDATE session_meta SET cached_m0_last_baseline_end_message_id = ? WHERE session_id = ?").run(boundary, sessionId);
+    raiseForHeadWrite(db, sessionId, before);
+  }).immediate();
 }
 function getCachedMarkers(db, state, compartmentsForNormalization, metaOverride, cachedRowOverride) {
   const meta = metaOverride ?? getOrCreateSessionMeta(db, state.sessionId);
@@ -36224,6 +37181,7 @@ function materializeM0Pi(state, db, passSnapshot) {
   const transactionStartedAt = performance.now();
   steps.reset();
   try {
+    const headBefore = readStoredHead(db, state.sessionId);
     const current = readCurrentMarkers(db, state, docs.canonicalHash);
     const memoryEpochStale = current.workspaceFingerprint !== null || snapshotMarkers.workspaceFingerprint !== null ? current.workspaceFingerprint !== snapshotMarkers.workspaceFingerprint : current.projectMemoryEpoch !== snapshotMarkers.projectMemoryEpoch;
     const stale = memoryEpochStale || current.projectUserProfileVersion !== snapshotMarkers.projectUserProfileVersion || current.maxCompartmentSeq !== snapshotMarkers.maxCompartmentSeq || current.maxMutationId !== snapshotMarkers.maxMutationId || current.maxMemoryMutationId !== snapshotMarkers.maxMemoryMutationId || current.projectIdentity !== snapshotMarkers.projectIdentity || current.sessionFactsVersion !== snapshotMarkers.sessionFactsVersion || current.upgradeState !== snapshotMarkers.upgradeState;
@@ -36271,6 +37229,7 @@ function materializeM0Pi(state, db, passSnapshot) {
       });
       steps.mark("onFoldCommit");
     }
+    raiseForHeadWrite(db, state.sessionId, headBefore);
     db.exec("COMMIT");
     steps.mark("commit");
     logSlowWriteTransaction("pi_materialize_cache", transactionStartedAt, undefined, performance.now(), steps.durations);
@@ -36577,6 +37536,7 @@ function softRefreshCachedM1Pi(args) {
   const transactionStartedAt = performance.now();
   steps.reset();
   try {
+    const headBefore = readStoredHead(args.db, args.state.sessionId);
     const row = readCachedPiM0M1Row(args.db, args.state.sessionId);
     if (!row || !cachedPiRowMatchesSnapshot({
       row,
@@ -36620,6 +37580,7 @@ function softRefreshCachedM1Pi(args) {
     args.db.prepare(`UPDATE session_meta SET cached_m1_bytes = ?, cached_m0_last_baseline_end_message_id = ?,
 				 memory_block_count = ?, memory_block_ids = ?, cached_m0_upgrade_state = ? WHERE session_id = ?`).run(m1Bytes, advancedBoundary, visibleMemoryIds.length, visibleIdsJson, withCachedM0MemoryIds(row.cached_m0_upgrade_state, renderedM0Ids), args.state.sessionId);
     steps.mark("sessionMeta");
+    raiseForHeadWrite(args.db, args.state.sessionId, headBefore);
     args.db.exec("COMMIT");
     steps.mark("commit");
     logSlowWriteTransaction("pi_soft_refresh_cache", transactionStartedAt, undefined, performance.now(), steps.durations);
@@ -37044,8 +38005,12 @@ function repairPiHistoryBoundary(db, sessionId, ctx, branchEntries) {
         ...retired.map((compartment) => compartment.endMessageId),
         ...pending ? [pending] : []
       ]);
-      if (target && (!anchor || realId(target) !== realId(anchor.endMessageId)))
-        queuePiHistoryRetirement(db, sessionId, target);
+      if (target && (!anchor || realId(target) !== realId(anchor.endMessageId))) {
+        return () => {
+          queuePiHistoryRetirement(db, sessionId, target);
+          return true;
+        };
+      }
     }
   });
   if (result.kind === "repaired" || result.kind === "baseline-reset")
@@ -37062,19 +38027,795 @@ function repairPiHistoryBoundary(db, sessionId, ctx, branchEntries) {
   }
 }
 
-// src/native-replay-pi.ts
+// src/kept-call-fit-pi.ts
+var returnedBytesBySession = new Map;
+function keptCallArgumentBytes(args) {
+  try {
+    return Buffer.byteLength(JSON.stringify(args) ?? "", "utf8");
+  } catch {
+    return 0;
+  }
+}
+function keptCallArgumentsMayHaveGrown(sessionId, bytes) {
+  const returned = returnedBytesBySession.get(sessionId);
+  return returned === undefined ? bytes > 0 : bytes > returned;
+}
+function rememberReturnedKeptCallArguments(sessionId, bytes) {
+  returnedBytesBySession.set(sessionId, bytes);
+}
+function forgetReturnedKeptCallArguments(sessionId) {
+  returnedBytesBySession.delete(sessionId);
+}
+
+// src/kept-call-route-pi.ts
+function keptCallsKeepMarkerFor(provider) {
+  return provider === "anthropic";
+}
+function isPiAnthropicMessagesRoute(provider, api) {
+  return provider === "anthropic" && api === "anthropic-messages";
+}
+
+// src/pi-responses-output-text.ts
+var MAX_TEXT_UNITS = 32 * 1024 * 1024;
+function isPiResponsesTextPhase(value) {
+  return value === "commentary" || value === "final_answer" || value === "partial_answer";
+}
+function concatenateOutputText(parts) {
+  const texts = [];
+  let units = 0;
+  for (const part of parts) {
+    if (!isRecord(part) || part.type !== "output_text" || typeof part.text !== "string")
+      return;
+    units += part.text.length;
+    if (units > MAX_TEXT_UNITS)
+      return;
+    texts.push(part.text);
+  }
+  return texts.join("");
+}
 var DROP_PLACEHOLDER = /^\[dropped §\d+§\]$/u;
+function isPiDropPlaceholder(text) {
+  return DROP_PLACEHOLDER.test(text);
+}
+
+// src/strip-tag-prefix.ts
+function stripTagPrefixFromAssistantMessage(message) {
+  if (message.role !== "assistant")
+    return false;
+  if (!Array.isArray(message.content))
+    return false;
+  let mutated = false;
+  for (const part of message.content) {
+    if (part === null || typeof part !== "object" || part.type !== "text") {
+      continue;
+    }
+    const textPart = part;
+    if (typeof textPart.text !== "string")
+      continue;
+    const stripped = stripPersistedAssistantText(textPart.text, message.provider === "anthropic");
+    if (stripped !== textPart.text) {
+      textPart.text = stripped;
+      mutated = true;
+    }
+  }
+  return mutated;
+}
+function ompHookCleanedText(text, provider) {
+  if (!text.includes("§"))
+    return text;
+  return stripPersistedAssistantText(text, provider === "anthropic");
+}
+function strippedAssistantContent(content, provider = "anthropic") {
+  if (!Array.isArray(content))
+    return;
+  let copy;
+  for (let index = 0;index < content.length; index++) {
+    const part = content[index];
+    if (part === null || typeof part !== "object" || part.type !== "text") {
+      continue;
+    }
+    if (typeof part.text !== "string")
+      continue;
+    const stripped = ompHookCleanedText(part.text, provider);
+    if (stripped === part.text)
+      continue;
+    copy ??= content.slice();
+    copy[index] = { ...part, text: stripped };
+  }
+  return copy;
+}
+function registerOmpAssistantMessageStrip(pi, isActive) {
+  const api = pi;
+  api.on("assistant_message", (event) => {
+    try {
+      if (!isActive())
+        return;
+      const message = event?.message;
+      if (message?.role !== "assistant")
+        return;
+      const content = strippedAssistantContent(message.content, message.provider ?? "unknown");
+      return content === undefined ? undefined : { content };
+    } catch {
+      return;
+    }
+  });
+}
+
+// src/lifted-reasoning-pi.ts
+var LIFTED_REASONING_TAGS = [
+  { open: "<think>", close: "</think>" },
+  { open: "<thinking>", close: "</thinking>" },
+  { open: "<scratchpad>", close: "</scratchpad>" },
+  { open: "```thinking\n", close: "```" },
+  { open: `<|channel>thought
+`, close: "<channel|>" },
+  {
+    open: "<|start|>assistant<|channel|>analysis<|message|>",
+    close: "<|end|>"
+  },
+  { open: "<|channel|>analysis<|message|>", close: "<|end|>" }
+];
+var BARE_CLOSE = "</think>";
 var TAG_LABEL = /^§\d+§ /u;
+function isUnsignedThinking(block) {
+  return isRecord(block) && block.type === "thinking" && typeof block.thinking === "string" && block.redacted !== true && block.thinkingSignature === undefined && !("summary" in block);
+}
+function openingAt(text, position) {
+  for (const tag of LIFTED_REASONING_TAGS)
+    if (text.startsWith(tag.open, position))
+      return tag;
+  return;
+}
+function takeThinking(itemText, position, text, sawText) {
+  if (text.length === 0)
+    return { position, taken: [] };
+  const opening = openingAt(itemText, position);
+  if (opening === undefined) {
+    if (!sawText && position === 0 && itemText.startsWith(text + BARE_CLOSE, 0)) {
+      const end = text.length + BARE_CLOSE.length;
+      return { position: end, taken: [[0, end]] };
+    }
+    return { position, taken: [] };
+  }
+  const taken = [];
+  let joined = "";
+  let tag = opening;
+  while (tag !== undefined) {
+    const start = position;
+    const contentStart = start + tag.open.length;
+    const close = itemText.indexOf(tag.close, contentStart);
+    const content = close === -1 ? itemText.slice(contentStart) : itemText.slice(contentStart, close);
+    if (!text.startsWith(joined + content)) {
+      if (taken.length === 0)
+        break;
+      return;
+    }
+    joined += content;
+    position = close === -1 ? itemText.length : close + tag.close.length;
+    taken.push([start, position]);
+    if (joined === text)
+      break;
+    tag = openingAt(itemText, position);
+    if (tag === undefined)
+      return;
+  }
+  return { position, taken };
+}
+function matchLiftedItem(itemText, entries) {
+  return readLiftedItem(itemText, entries)?.spans;
+}
+function readLiftedItem(itemText, entries) {
+  if (entries.some((entry) => entry.kind === "text" && entry.clean))
+    return readWithCleanedText(itemText, entries);
+  const spans = new Map;
+  let position = 0;
+  let sawText = false;
+  for (const entry of entries) {
+    if (entry.kind === "text") {
+      sawText = true;
+      const next = consumeVisibleText(itemText, position, entry.text);
+      if (next === undefined)
+        return;
+      position = next;
+      continue;
+    }
+    const step = takeThinking(itemText, position, entry.text, sawText);
+    if (step === undefined)
+      return;
+    if (step.taken.length > 0)
+      spans.set(entry.ordinal, step.taken);
+    position = step.position;
+  }
+  return position === itemText.length ? { spans, pieces: new Map } : undefined;
+}
+var MAX_PIECE_TRIALS = 4096;
+function readWithCleanedText(itemText, entries) {
+  const openings = [];
+  for (let at = 0;at < itemText.length; at++)
+    if (openingAt(itemText, at) !== undefined)
+      openings.push(at);
+  const spans = new Map;
+  const pieces = new Map;
+  let found;
+  let readings = 0;
+  let trials = 0;
+  const done = () => readings > 1 || trials > MAX_PIECE_TRIALS;
+  const visit = (index, position, sawText) => {
+    if (index === entries.length) {
+      if (position !== itemText.length)
+        return;
+      readings++;
+      found = { spans: new Map(spans), pieces: new Map(pieces) };
+      return;
+    }
+    const entry = entries[index];
+    if (entry.kind === "thinking") {
+      const step = takeThinking(itemText, position, entry.text, sawText);
+      if (step === undefined)
+        return;
+      if (step.taken.length > 0)
+        spans.set(entry.ordinal, step.taken);
+      visit(index + 1, step.position, sawText);
+      spans.delete(entry.ordinal);
+      return;
+    }
+    if (!entry.clean) {
+      const next = consumeVisibleText(itemText, position, entry.text);
+      if (next !== undefined)
+        visit(index + 1, next, true);
+      return;
+    }
+    const ends = new Set;
+    if (itemText.startsWith(entry.text, position))
+      ends.add(position + entry.text.length);
+    for (const at of openings)
+      if (at >= position)
+        ends.add(at);
+    ends.add(itemText.length);
+    for (const end of [...ends].sort((a, b) => a - b)) {
+      if (++trials > MAX_PIECE_TRIALS)
+        return;
+      const piece = itemText.slice(position, end);
+      if (entry.clean(piece) !== entry.text)
+        continue;
+      pieces.set(index, [position, end]);
+      visit(index + 1, end, true);
+      pieces.delete(index);
+      if (done())
+        return;
+    }
+  };
+  visit(0, 0, false);
+  return readings === 1 && trials <= MAX_PIECE_TRIALS ? found : undefined;
+}
+function signatureIdentity(block) {
+  if (typeof block.textSignature !== "string")
+    return;
+  try {
+    const signature = JSON.parse(block.textSignature);
+    if (isRecord(signature) && signature.v === 1 && typeof signature.id === "string" && signature.id.length > 0)
+      return { id: signature.id, phase: signature.phase };
+  } catch {}
+  return;
+}
+function matchLiftedMessage(content, items, provider = "unknown") {
+  const sequence = [];
+  const runs = [];
+  let unsigned = false;
+  let ordinal = 0;
+  for (let index = 0;index < content.length; index++) {
+    const block = content[index];
+    if (!isRecord(block))
+      continue;
+    if (block.type === "thinking") {
+      const thinkingOrdinal = ordinal++;
+      if (isUnsignedThinking(block))
+        sequence.push({
+          entry: {
+            kind: "thinking",
+            text: block.thinking,
+            ordinal: thinkingOrdinal
+          },
+          contentIndex: index
+        });
+      continue;
+    }
+    if (block.type !== "text")
+      continue;
+    if (typeof block.text !== "string")
+      return;
+    if (!("textSignature" in block)) {
+      if (!/\S/u.test(block.text))
+        return;
+      unsigned = true;
+      sequence.push({
+        entry: {
+          kind: "text",
+          text: block.text.replace(TAG_LABEL, ""),
+          clean: (piece) => isPiDropPlaceholder(piece) ? piece : ompHookCleanedText(piece, provider)
+        },
+        contentIndex: index
+      });
+      continue;
+    }
+    const identity = signatureIdentity(block);
+    if (!identity)
+      return;
+    const last = runs.at(-1);
+    if (last && last.id === identity.id && last.phase === identity.phase)
+      last.members.push(sequence.length);
+    else {
+      if (runs.some((run) => run.id === identity.id && run.phase === identity.phase))
+        return;
+      runs.push({ ...identity, members: [sequence.length] });
+    }
+    sequence.push({
+      entry: { kind: "text", text: block.text.replace(TAG_LABEL, "") },
+      contentIndex: index
+    });
+  }
+  if (unsigned) {
+    const match = matchOneItem(sequence, runs, items);
+    return match && [match];
+  }
+  if (runs.length === 0)
+    return;
+  const targets = [];
+  for (const run of runs) {
+    let found;
+    for (let itemIndex = 0;itemIndex < items.length; itemIndex++) {
+      const item = items[itemIndex];
+      if (!isRecord(item) || item.type !== "message" || item.role !== "assistant" || item.id !== run.id || item.phase !== run.phase)
+        continue;
+      if (found || !Array.isArray(item.content))
+        return;
+      const text = concatenateOutputText(item.content);
+      if (text === undefined)
+        return;
+      found = { itemIndex, text };
+    }
+    if (!found)
+      return;
+    targets.push(found);
+  }
+  const firstOf = (run) => run.members[0];
+  const lastOf = (run) => run.members[run.members.length - 1];
+  const solve = (runIndex, leading) => {
+    const run = runs[runIndex];
+    const own = sequence.slice(firstOf(run), lastOf(run) + 1);
+    const next = runs[runIndex + 1];
+    const boundary = sequence.slice(lastOf(run) + 1, next ? firstOf(next) : sequence.length);
+    const target = targets[runIndex];
+    for (let split = next ? 0 : boundary.length;split <= boundary.length; ) {
+      const entries = [...leading, ...own, ...boundary.slice(0, split)];
+      const spans = matchLiftedItem(target.text, entries.map((value) => value.entry));
+      if (spans) {
+        const match = {
+          itemIndex: target.itemIndex,
+          textBlocks: own.filter((value) => value.entry.kind === "text").map((value) => value.contentIndex),
+          spans,
+          itemText: target.text
+        };
+        if (!next)
+          return [match];
+        const rest = solve(runIndex + 1, boundary.slice(split));
+        if (rest)
+          return [match, ...rest];
+      }
+      split++;
+    }
+    return;
+  };
+  return solve(0, sequence.slice(0, firstOf(runs[0])));
+}
+function matchOneItem(sequence, runs, items) {
+  let itemIndex;
+  for (let index = 0;index < items.length; index++) {
+    const item = items[index];
+    if (!isRecord(item) || item.type !== "message")
+      continue;
+    if (itemIndex !== undefined)
+      return;
+    itemIndex = index;
+  }
+  if (itemIndex === undefined)
+    return;
+  const item = items[itemIndex];
+  if (item.role !== "assistant" || !Array.isArray(item.content))
+    return;
+  if (runs.some((run) => run.id !== item.id || run.phase !== item.phase))
+    return;
+  const itemText = concatenateOutputText(item.content);
+  if (itemText === undefined)
+    return;
+  const reading = readLiftedItem(itemText, sequence.map((value) => value.entry));
+  if (!reading)
+    return;
+  return {
+    itemIndex,
+    textBlocks: sequence.filter((value) => value.entry.kind === "text").map((value) => value.contentIndex),
+    spans: reading.spans,
+    itemText,
+    pieces: [...reading.pieces].map(([index, span]) => ({
+      contentIndex: sequence[index].contentIndex,
+      span,
+      text: sequence[index].entry.text
+    }))
+  };
+}
+function matchLiftedReplyWithoutText(content, items) {
+  const entries = [];
+  let ordinal = 0;
+  for (const block of content) {
+    if (!isRecord(block))
+      continue;
+    if (block.type === "text")
+      return;
+    if (block.type !== "thinking")
+      continue;
+    const thinkingOrdinal = ordinal++;
+    if (isUnsignedThinking(block))
+      entries.push({
+        kind: "thinking",
+        text: block.thinking,
+        ordinal: thinkingOrdinal
+      });
+  }
+  let itemIndex;
+  for (let index = 0;index < items.length; index++) {
+    const item = items[index];
+    if (!isRecord(item) || item.type !== "message")
+      continue;
+    if (itemIndex !== undefined)
+      return;
+    itemIndex = index;
+  }
+  if (itemIndex === undefined)
+    return;
+  const item = items[itemIndex];
+  if (item.role !== "assistant" || !Array.isArray(item.content))
+    return;
+  const itemText = concatenateOutputText(item.content);
+  if (itemText === undefined || itemText.length === 0)
+    return;
+  const spans = matchLiftedItem(itemText, entries);
+  if (!spans || entries.some((entry) => entry.text.length > 0 && !spans.has(entry.ordinal)))
+    return;
+  return { itemIndex, textBlocks: [], spans, itemText };
+}
+var FENCE_OPEN = "```thinking\n";
+function mayHoldSpanAcrossItems(items) {
+  let messages = 0;
+  let followedByReasoning = false;
+  let opening = false;
+  for (let index = 0;index < items.length; index++) {
+    const item = items[index];
+    if (!isRecord(item) || item.type !== "message")
+      continue;
+    messages++;
+    const next = items[index + 1];
+    followedByReasoning = isRecord(next) && next.type === "reasoning";
+    if (!opening && Array.isArray(item.content)) {
+      const text = concatenateOutputText(item.content);
+      opening = text !== undefined && LIFTED_REASONING_TAGS.some((tag) => text.includes(tag.open));
+    }
+  }
+  return opening && (messages > 1 || messages === 1 && followedByReasoning);
+}
+function summaryTails(reasoning) {
+  if (!Array.isArray(reasoning.summary))
+    return [];
+  const parts = [];
+  for (const part of reasoning.summary) {
+    if (!isRecord(part) || part.type !== "summary_text" || typeof part.text !== "string")
+      return [];
+    parts.push(part.text);
+  }
+  const tails = new Set([
+    parts.map((part) => `${part}
+
+`).join(""),
+    parts.join("")
+  ]);
+  tails.delete("");
+  return [...tails];
+}
+function signatureNames(signature, reasoning) {
+  if (typeof signature !== "string")
+    return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(signature);
+  } catch {
+    return false;
+  }
+  if (!isRecord(parsed) || parsed.type !== "reasoning")
+    return false;
+  if (typeof parsed.encrypted_content === "string" && parsed.encrypted_content.length > 0)
+    return reasoning.encrypted_content === parsed.encrypted_content;
+  if (typeof parsed.id === "string" && parsed.id.length > 0)
+    return reasoning.id === parsed.id;
+  return false;
+}
+function consumeVisibleText(itemText, position, text) {
+  let offset = 0;
+  for (;; ) {
+    if (itemText.startsWith(BARE_CLOSE, position) && !text.startsWith(BARE_CLOSE, offset)) {
+      position += BARE_CLOSE.length;
+      continue;
+    }
+    if (offset === text.length)
+      return position;
+    if (position >= itemText.length || itemText.charCodeAt(position) !== text.charCodeAt(offset))
+      return;
+    position++;
+    offset++;
+  }
+}
+function matchLiftedSpanAcrossItems(content, items) {
+  if (!mayHoldSpanAcrossItems(items))
+    return;
+  const sequence = [];
+  let ordinal = 0;
+  for (let index = 0;index < content.length; index++) {
+    const block = content[index];
+    if (!isRecord(block))
+      continue;
+    if (block.type === "thinking") {
+      const thinkingOrdinal = ordinal++;
+      if (typeof block.thinking !== "string")
+        continue;
+      sequence.push({
+        kind: "thinking",
+        text: block.thinking,
+        ordinal: thinkingOrdinal,
+        plain: isUnsignedThinking(block),
+        block
+      });
+      continue;
+    }
+    if (block.type !== "text")
+      continue;
+    if (typeof block.text !== "string")
+      return;
+    const identity = signatureIdentity(block);
+    if (!identity)
+      return;
+    sequence.push({
+      kind: "text",
+      text: block.text.replace(TAG_LABEL, ""),
+      id: identity.id,
+      phase: identity.phase,
+      contentIndex: index
+    });
+  }
+  const matches = [];
+  const crossings = [];
+  let cursor = 0;
+  let messages = 0;
+  let tailed = false;
+  let open;
+  let blocked = false;
+  let crossing;
+  for (let itemIndex = 0;itemIndex < items.length; itemIndex++) {
+    const item = items[itemIndex];
+    if (!isRecord(item))
+      return;
+    if (item.type === "reasoning")
+      continue;
+    if (item.type === "function_call" || item.type === "custom_tool_call") {
+      blocked = true;
+      continue;
+    }
+    if (item.type !== "message")
+      return;
+    if (item.role !== "assistant" || !Array.isArray(item.content))
+      return;
+    const text = concatenateOutputText(item.content);
+    if (text === undefined || !/\S/u.test(text))
+      return;
+    if (messages > 0 && (open === undefined || blocked))
+      return;
+    const carry = open !== undefined && open.open !== FENCE_OPEN ? open : null;
+    messages++;
+    const after = items[itemIndex + 1];
+    const reasoning = isRecord(after) && after.type === "reasoning" ? after : undefined;
+    const afterReasoning = items[itemIndex + 2];
+    const tails = reasoning !== undefined ? summaryTails(reasoning) : [];
+    const readsOpenEnd = (entry, read) => {
+      if (!entry.text.startsWith(read))
+        return;
+      const rest = entry.text.slice(read.length);
+      if (rest.length === 0)
+        return entry.plain ? "plain" : undefined;
+      if (!tails.includes(rest) || reasoning === undefined)
+        return;
+      if (entry.plain)
+        return "tail";
+      const block = entry.block;
+      if (block.redacted === true || "summary" in block && block.summary !== true || block.thinkingSignature !== undefined && !signatureNames(block.thinkingSignature, reasoning))
+        return;
+      return "tail";
+    };
+    const spans = new Map;
+    const textBlocks = [];
+    let position = 0;
+    let endsOpen;
+    let endPiece;
+    let sawText = false;
+    if (carry) {
+      const close = text.indexOf(carry.close);
+      const part = close === -1 ? text : text.slice(0, close);
+      const end = close === -1 ? text.length : close + carry.close.length;
+      let reader;
+      for (;cursor < sequence.length; cursor++) {
+        const entry = sequence[cursor];
+        if (entry.kind === "text")
+          return;
+        if (entry.plain) {
+          if (entry.text.length === 0)
+            continue;
+          reader = entry;
+          break;
+        }
+        if (close === -1 && readsOpenEnd(entry, part) === "tail") {
+          reader = entry;
+          break;
+        }
+      }
+      if (!reader)
+        return;
+      if (close === -1) {
+        const how = readsOpenEnd(reader, part);
+        if (!how)
+          return;
+        if (how === "tail")
+          tailed = true;
+        endsOpen = carry;
+      } else if (reader.text !== part)
+        return;
+      cursor++;
+      spans.set(reader.ordinal, [[0, end]]);
+      const piece = {
+        itemIndex,
+        ordinal: reader.ordinal,
+        span: [0, end]
+      };
+      crossing?.push(piece);
+      if (close === -1)
+        endPiece = piece;
+      else
+        crossing = undefined;
+      position = end;
+    }
+    while (position < text.length) {
+      const entry = sequence[cursor];
+      if (entry === undefined)
+        return;
+      if (entry.kind === "text") {
+        if (entry.id !== item.id || entry.phase !== item.phase)
+          return;
+        const next = consumeVisibleText(text, position, entry.text);
+        if (next === undefined)
+          return;
+        position = next;
+        sawText = true;
+        textBlocks.push(entry.contentIndex);
+        cursor++;
+        continue;
+      }
+      if (entry.plain && entry.text.length === 0) {
+        cursor++;
+        continue;
+      }
+      const opening = openingAt(text, position);
+      if (opening === undefined) {
+        if (!entry.plain) {
+          cursor++;
+          continue;
+        }
+        if (messages === 1 && !sawText && position === 0 && text.startsWith(entry.text + BARE_CLOSE, 0)) {
+          const end = entry.text.length + BARE_CLOSE.length;
+          spans.set(entry.ordinal, [[0, end]]);
+          position = end;
+          cursor++;
+          continue;
+        }
+        return;
+      }
+      const taken = [];
+      let joined = "";
+      let tag = opening;
+      let at = position;
+      let how;
+      let lastTag = opening;
+      while (tag !== undefined) {
+        const start = at;
+        const contentStart = start + tag.open.length;
+        const close = text.indexOf(tag.close, contentStart);
+        const spanText = close === -1 ? text.slice(contentStart) : text.slice(contentStart, close);
+        lastTag = tag;
+        if (close === -1) {
+          how = readsOpenEnd(entry, joined + spanText);
+          if (how === undefined)
+            break;
+          taken.push([start, text.length]);
+          at = text.length;
+          break;
+        }
+        if (!entry.plain || !entry.text.startsWith(joined + spanText))
+          break;
+        joined += spanText;
+        at = close + tag.close.length;
+        taken.push([start, at]);
+        if (joined === entry.text) {
+          how = "plain";
+          break;
+        }
+        tag = openingAt(text, at);
+      }
+      if (how === undefined) {
+        if (!entry.plain) {
+          cursor++;
+          continue;
+        }
+        return;
+      }
+      if (how === "tail")
+        tailed = true;
+      spans.set(entry.ordinal, taken);
+      position = at;
+      cursor++;
+      if (at === text.length && taken.at(-1)?.[1] === text.length) {
+        const last = taken[taken.length - 1];
+        if (text.indexOf(lastTag.close, last[0] + lastTag.open.length) === -1) {
+          endsOpen = lastTag;
+          crossing = undefined;
+          endPiece = { itemIndex, ordinal: entry.ordinal, span: last };
+        }
+      }
+    }
+    while (true) {
+      const entry = sequence[cursor];
+      if (entry?.kind !== "text" || entry.id !== item.id || entry.phase !== item.phase || consumeVisibleText(text, position, entry.text) !== position)
+        break;
+      textBlocks.push(entry.contentIndex);
+      cursor++;
+    }
+    if (endsOpen !== undefined && reasoning !== undefined && isRecord(afterReasoning) && afterReasoning.type === "reasoning")
+      return;
+    matches.push({ itemIndex, textBlocks, spans, itemText: text });
+    open = endsOpen;
+    blocked = false;
+    if (endPiece === undefined)
+      crossing = undefined;
+    else if (!crossing) {
+      crossing = [endPiece];
+      crossings.push(crossing);
+    }
+  }
+  for (;cursor < sequence.length; cursor++) {
+    const entry = sequence[cursor];
+    if (entry.kind === "text" || entry.plain && entry.text.length > 0)
+      return;
+  }
+  if (messages === 0 || messages === 1 && !tailed)
+    return;
+  return {
+    matches,
+    crossings: crossings.filter((pieces) => pieces.length > 1)
+  };
+}
+
+// src/native-replay-pi.ts
+var TAG_LABEL2 = /^§\d+§ /u;
 var RESPONSES_APIS = new Set([
   "openai-responses",
   "azure-openai-responses",
   "openai-codex-responses"
 ]);
-function isPiDropPlaceholder(text) {
-  return DROP_PLACEHOLDER.test(text);
-}
 function nativeTextMatchesBlock(nativeText, blockText) {
-  return nativeText === blockText.replace(TAG_LABEL, "");
+  return nativeText === blockText.replace(TAG_LABEL2, "");
 }
 function hookCleanedTextMatchesBlock(nativeText, blockText) {
   return nativeTextMatchesBlock(stripPersistedAssistantText(nativeText), blockText);
@@ -37159,7 +38900,7 @@ function textIdentity(part) {
     return;
   try {
     const signature = JSON.parse(part.textSignature);
-    if (isRecord(signature) && signature.v === 1 && typeof signature.id === "string" && signature.id.length > 0 && (signature.phase === undefined || signature.phase === "commentary" || signature.phase === "final_answer")) {
+    if (isRecord(signature) && signature.v === 1 && typeof signature.id === "string" && signature.id.length > 0 && (signature.phase === undefined || isPiResponsesTextPhase(signature.phase))) {
       return { id: signature.id, phase: signature.phase };
     }
   } catch {}
@@ -37175,12 +38916,12 @@ function nativeTextSlots(content, items) {
       continue;
     if (item.type !== "message" || item.role !== "assistant" || !Array.isArray(item.content))
       return;
-    for (let outputIndex = 0;outputIndex < item.content.length; outputIndex++) {
-      const output = item.content[outputIndex];
-      if (!isRecord(output) || output.type !== "output_text" || typeof output.text !== "string")
-        return;
-      slots.push({ itemIndex, outputIndex, text: output.text });
-    }
+    if (item.content.length === 0)
+      continue;
+    const text = concatenateOutputText(item.content);
+    if (text === undefined)
+      return;
+    slots.push({ itemIndex, text });
   }
   const blocks = content.filter((block) => isRecord(block) && block.type === "text").length;
   return slots.length === blocks ? slots : undefined;
@@ -37209,8 +38950,6 @@ function hookRewrittenSlot(previous, partIndex, items) {
       return;
     if (index !== partIndex)
       continue;
-    if (item.content.length !== 1)
-      return;
     target = slot;
   }
   return target;
@@ -37234,8 +38973,7 @@ function signedItemText(block, items) {
     return;
   const matches = items.filter((item) => isRecord(item) && item.type === "message" && item.role === "assistant" && item.id === identity.id && item.phase === identity.phase);
   const outputs = matches.length === 1 && Array.isArray(matches[0].content) ? matches[0].content.filter((output) => isRecord(output) && output.type === "output_text") : [];
-  const text = outputs[0]?.text;
-  return outputs.length === 1 && typeof text === "string" ? text : undefined;
+  return outputs.length === 0 ? undefined : concatenateOutputText(outputs);
 }
 function piNativeDropExpectations(messages, model) {
   const expectations = [];
@@ -37249,6 +38987,7 @@ function piNativeDropExpectations(messages, model) {
     if (!items)
       continue;
     const slots = nativeTextSlots(message.content, items);
+    const shared = itemSharedByTextBlocks(message.content, items);
     let ordinal = 0;
     for (const block of message.content) {
       if (!isRecord(block) || block.type !== "text")
@@ -37256,7 +38995,7 @@ function piNativeDropExpectations(messages, model) {
       const slot = slots?.[ordinal++];
       if (typeof block.text !== "string" || !isPiDropPlaceholder(block.text))
         continue;
-      const native = "textSignature" in block ? signedItemText(block, items) : slot?.text;
+      const native = shared ? undefined : ("textSignature" in block) ? signedItemText(block, items) : slot?.text;
       expectations.push({
         message: index,
         placeholder: block.text,
@@ -37270,28 +39009,103 @@ function wireAssistantTexts(payload) {
   const input = isRecord(payload) ? payload.input : undefined;
   if (!Array.isArray(input))
     return;
-  const texts = new Set;
+  const parts = new Set;
+  const joined = new Set;
   for (const item of input) {
     if (!isRecord(item) || item.role !== "assistant")
       continue;
     if (typeof item.content === "string")
-      texts.add(item.content);
+      parts.add(item.content);
     else if (Array.isArray(item.content)) {
+      const outputs = item.content.filter((part) => isRecord(part) && part.type === "output_text");
+      const text = outputs.length > 1 ? concatenateOutputText(outputs) : undefined;
+      if (text !== undefined)
+        joined.add(text);
       for (const part of item.content)
         if (isRecord(part) && typeof part.text === "string")
-          texts.add(part.text);
+          parts.add(part.text);
     }
   }
-  return texts;
+  return { parts, joined };
 }
 function piNativeDropWireMismatch(payload, expectations) {
   if (!expectations?.length)
     return;
   const texts = wireAssistantTexts(payload);
   for (const expected of expectations)
-    if (!texts?.has(expected.placeholder) || expected.stale !== undefined && texts.has(expected.stale))
+    if (!texts?.parts.has(expected.placeholder) || expected.stale !== undefined && (texts.parts.has(expected.stale) || texts.joined.has(expected.stale)))
       return `message=${expected.message} comparison=native_drop`;
   return;
+}
+function replaceNativeItem(envelope, itemIndex, item) {
+  const items = envelope.items.slice();
+  items[itemIndex] = item;
+  envelope.items = items;
+  envelope.payload = { ...envelope.payload, items };
+  envelope.message.providerPayload = envelope.payload;
+}
+function removeNativeItem(envelope, itemIndex) {
+  const items = envelope.items.filter((_, index) => index !== itemIndex);
+  envelope.items = items;
+  envelope.payload = { ...envelope.payload, items };
+  envelope.message.providerPayload = envelope.payload;
+}
+function hookProvider(message) {
+  return typeof message.provider === "string" ? message.provider : "unknown";
+}
+function rebuildHookRewrittenItem(envelope, previous, rewritten) {
+  if (!previous.some((block) => isRecord(block) && block.type === "text" && !("textSignature" in block)))
+    return;
+  const read = matchLiftedMessage(previous, envelope.items, hookProvider(envelope.message))?.[0];
+  if (!read?.pieces)
+    return;
+  const content = envelope.message.content;
+  const texts = [];
+  let changed = false;
+  for (const index of read.textBlocks) {
+    const part = content[index];
+    const before = previous[index];
+    if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string" || !isRecord(before) || typeof before.text !== "string")
+      return;
+    const text = part.text.replace(TAG_LABEL2, "");
+    if (text !== before.text.replace(TAG_LABEL2, ""))
+      changed = true;
+    texts.push(text);
+  }
+  const handled = new Set(read.textBlocks);
+  if (!changed)
+    return handled;
+  const item = envelope.items[read.itemIndex];
+  if (!isRecord(item.content[0]))
+    return;
+  const replacedKey = storedItemKey(item);
+  if (replacedKey !== undefined)
+    rewritten?.add(replacedKey);
+  writeBlockTextsIntoItem(envelope, read.itemIndex, texts);
+  return handled;
+}
+function writeBlockTextsIntoItem(envelope, itemIndex, texts) {
+  const item = envelope.items[itemIndex];
+  const first = item.content[0];
+  replaceNativeItem(envelope, itemIndex, {
+    ...item,
+    content: texts.map((text) => ({ ...first, text }))
+  });
+}
+function itemSharedByTextBlocks(content, items) {
+  const texts = content.filter((block) => isRecord(block) && block.type === "text");
+  return texts.length > 1 && texts.some((block) => !("textSignature" in block)) && items.filter((item) => isRecord(item) && item.type === "message").length === 1;
+}
+function textBlockTexts(content) {
+  const texts = [];
+  for (const block of content) {
+    if (!isRecord(block) || block.type !== "text")
+      continue;
+    if (typeof block.text !== "string")
+      return;
+    texts.push(block.text.replace(TAG_LABEL2, ""));
+  }
+  return texts;
 }
 function rewriteNativeAssistantTexts(message, previous, sessionId, options = {}) {
   const envelope = getNativeEnvelope(message);
@@ -37299,8 +39113,13 @@ function rewriteNativeAssistantTexts(message, previous, sessionId, options = {})
     return;
   const content = envelope.message.content;
   const arrivedItems = envelope.items;
-  const unsignedEdits = options.unsignedEdits === true && RESPONSES_APIS.has(String(envelope.message.api)) && envelope.payload.dt === true;
+  const omp = options.unsignedEdits === true;
+  const unsignedEdits = omp && RESPONSES_APIS.has(String(envelope.message.api)) && envelope.payload.dt === true;
+  const rebuilt = unsignedEdits ? rebuildHookRewrittenItem(envelope, previous.content, options.rewritten) : undefined;
+  const sharedUnread = unsignedEdits && rebuilt === undefined && itemSharedByTextBlocks(previous.content, arrivedItems);
   for (let index = 0;index < content.length; index++) {
+    if (rebuilt?.has(index))
+      continue;
     const part = content[index];
     const before = previous.content[index];
     if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string" || !isRecord(before) || before.type !== "text" || typeof before.text !== "string")
@@ -37312,42 +39131,189 @@ function rewriteNativeAssistantTexts(message, previous, sessionId, options = {})
       const slot = hookRewrittenSlot(previous.content, index, arrivedItems);
       if (slot) {
         const item = envelope.items[slot.itemIndex];
-        const outputs = item.content.slice();
-        outputs[slot.outputIndex] = {
-          ...outputs[slot.outputIndex],
-          text: part.text.replace(TAG_LABEL, "")
-        };
-        const items = envelope.items.slice();
-        items[slot.itemIndex] = { ...item, content: outputs };
-        envelope.items = items;
-        envelope.payload = { ...envelope.payload, items };
-        envelope.message.providerPayload = envelope.payload;
+        const first = item.content[0];
+        const outputs = [{ ...first, text: part.text.replace(TAG_LABEL2, "") }];
+        const replacedKey = storedItemKey(item);
+        if (replacedKey !== undefined)
+          options.rewritten?.add(replacedKey);
+        replaceNativeItem(envelope, slot.itemIndex, {
+          ...item,
+          content: outputs
+        });
         continue;
       }
     }
+    if (sharedUnread && identity !== undefined)
+      continue;
     const sameIdentity = (value) => {
       const other = textIdentity(value);
       return identity !== undefined && other?.id === identity.id && other.phase === identity.phase;
     };
     const matches = envelope.items.flatMap((item, itemIndex) => isRecord(item) && item.type === "message" && item.role === "assistant" && identity !== undefined && item.id === identity.id && item.phase === identity.phase ? [{ item, itemIndex }] : []);
     const match = matches[0];
-    const outputs = match && Array.isArray(match.item.content) ? match.item.content.flatMap((output, outputIndex) => isRecord(output) && output.type === "output_text" && typeof output.text === "string" ? [{ output, outputIndex }] : []) : [];
-    if (!identity || content.filter(sameIdentity).length !== 1 || previous.content.filter(sameIdentity).length !== 1 || matches.length !== 1 || outputs.length !== 1) {
+    const nativeContent = match?.item.content;
+    const outputs = Array.isArray(nativeContent) ? nativeContent.flatMap((output, outputIndex) => isRecord(output) && output.type === "output_text" && typeof output.text === "string" ? [{ output, outputIndex }] : []) : [];
+    const multipartText = omp && outputs.length > 1 && Array.isArray(nativeContent) ? concatenateOutputText(nativeContent) : undefined;
+    if (!identity || content.filter(sameIdentity).length !== 1 || previous.content.filter(sameIdentity).length !== 1 || matches.length !== 1 || outputs.length !== 1 && (multipartText === undefined || !nativeTextMatchesBlock(multipartText, before.text))) {
       if (sessionId)
         sessionLog2(sessionId, `native assistant text replay skipped: missing or ambiguous id/phase match at part ${index} (items=${matches.length}, outputs=${outputs.length}); retaining native history for dispatch validation`);
       continue;
     }
     const { output, outputIndex } = outputs[0];
-    if (output.text === part.text)
+    if ((multipartText ?? output.text) === part.text)
       continue;
-    const nextContent = match.item.content.slice();
+    const nextContent = multipartText === undefined ? nativeContent.slice() : [];
     nextContent[outputIndex] = { ...output, text: part.text };
-    const items = envelope.items.slice();
-    items[match.itemIndex] = { ...match.item, content: nextContent };
-    envelope.items = items;
-    envelope.payload = { ...envelope.payload, items };
-    envelope.message.providerPayload = envelope.payload;
+    const replacedKey = storedItemKey(match.item);
+    if (replacedKey !== undefined)
+      options.rewritten?.add(replacedKey);
+    replaceNativeItem(envelope, match.itemIndex, {
+      ...match.item,
+      content: nextContent
+    });
   }
+}
+function storedItemKey(item) {
+  const text = Array.isArray(item.content) ? concatenateOutputText(item.content) : undefined;
+  return text === undefined ? undefined : liftedItemKey(item, text);
+}
+function liftedItemKey(item, text) {
+  return JSON.stringify([item.id, item.phase ?? null, text]);
+}
+function thinkingParts(content) {
+  return content.filter((block) => isRecord(block) && block.type === "thinking");
+}
+function snapshotLiftedNativeItems(messages) {
+  let snapshot;
+  for (const message of messages) {
+    if (!isRecord(message) || message.role !== "assistant" || !Array.isArray(message.content))
+      continue;
+    const payload = message.providerPayload;
+    if (!isRecord(payload) || payload.type !== "openaiResponsesHistory" || !Array.isArray(payload.items))
+      continue;
+    const unsignedText = message.content.some((block) => isUnsignedThinking(block) && block.thinking.length > 0);
+    const storedItems = payload.items;
+    const acrossPossible = mayHoldSpanAcrossItems(storedItems);
+    if (!unsignedText && !acrossPossible)
+      continue;
+    const matches = matchLiftedMessage(message.content, storedItems, hookProvider(message));
+    const reply = matches ? undefined : matchLiftedReplyWithoutText(message.content, storedItems);
+    const unbound = matches !== undefined && storedItems.filter((item) => isRecord(item) && item.type === "message").length > matches.length;
+    const across = matches && !unbound || reply || !acrossPossible ? undefined : matchLiftedSpanAcrossItems(message.content, storedItems);
+    if (!matches && !reply && !across)
+      continue;
+    let thinking;
+    const texts = matches?.some((match) => match.pieces) ? textBlockTexts(message.content) : undefined;
+    for (const match of across?.matches ?? matches ?? [reply]) {
+      if (match.spans.size === 0)
+        continue;
+      thinking ??= thinkingParts(message.content).map((block) => typeof block.thinking === "string" ? block.thinking : "");
+      const key = liftedItemKey(payload.items[match.itemIndex], match.itemText);
+      const crossings = across?.crossings.flatMap((pieces) => pieces.filter((piece) => piece.itemIndex === match.itemIndex).map((piece) => ({
+        ordinal: piece.ordinal,
+        others: pieces.filter((other) => other.itemIndex !== match.itemIndex).map((other) => liftedItemKey(storedItems[other.itemIndex], across.matches.find((entry) => entry.itemIndex === other.itemIndex)?.itemText ?? ""))
+      })));
+      snapshot ??= new Map;
+      snapshot.set(key, snapshot.has(key) ? null : {
+        thinking,
+        spans: match.spans,
+        withoutText: !matches && !across,
+        ...match.pieces ? { pieces: match.pieces, ...texts ? { texts } : {} } : {},
+        ...across ? {
+          acrossItems: true,
+          ...crossings?.length ? { crossings } : {}
+        } : {}
+      });
+    }
+  }
+  return snapshot;
+}
+function stripEmptiedLiftedSpans(messages, snapshot, rewrittenItems) {
+  const outcome = { items: 0, spans: 0, skipped: 0 };
+  if (!snapshot?.size)
+    return outcome;
+  const wasRewritten = (key) => rewrittenItems?.has(key) === true && Boolean(snapshot.get(key));
+  for (const message of messages) {
+    const envelope = getNativeEnvelope(message);
+    if (!envelope || envelope.message.role !== "assistant" || !Array.isArray(envelope.message.content))
+      continue;
+    const content = envelope.message.content;
+    let thinking;
+    for (let itemIndex = 0;itemIndex < envelope.items.length; itemIndex++) {
+      const item = envelope.items[itemIndex];
+      if (!isRecord(item) || item.type !== "message" || item.role !== "assistant" || !Array.isArray(item.content) || item.content.length === 0)
+        continue;
+      const text = concatenateOutputText(item.content);
+      if (text === undefined)
+        continue;
+      const key = liftedItemKey(item, text);
+      if (!snapshot.has(key))
+        continue;
+      const record = snapshot.get(key);
+      if (!record) {
+        outcome.skipped++;
+        continue;
+      }
+      thinking ??= thinkingParts(content);
+      const current = thinking;
+      let emptied;
+      if (current.length === 0)
+        emptied = [...record.spans.keys()];
+      else if (current.length === record.thinking.length && current.every((block, index) => block.thinking === record.thinking[index] || block.thinking === ""))
+        emptied = [...record.spans.keys()].filter((ordinal) => current[ordinal].thinking === "");
+      else {
+        outcome.skipped++;
+        continue;
+      }
+      for (const crossing of record.crossings ?? [])
+        if (!emptied.includes(crossing.ordinal) && crossing.others.some(wasRewritten))
+          emptied.push(crossing.ordinal);
+      if (record.texts) {
+        const recorded = record.texts;
+        const now = textBlockTexts(content);
+        if (!now || now.length !== recorded.length) {
+          outcome.skipped++;
+          continue;
+        }
+        if (now.some((value, index) => value !== recorded[index])) {
+          writeBlockTextsIntoItem(envelope, itemIndex, now);
+          outcome.items++;
+          for (const taken of record.spans.values())
+            outcome.spans += taken.length;
+          continue;
+        }
+      }
+      if (emptied.length === 0)
+        continue;
+      const spanCount = emptied.reduce((count, ordinal) => count + (record.spans.get(ordinal)?.length ?? 0), 0);
+      const cuts = [
+        ...emptied.flatMap((ordinal) => (record.spans.get(ordinal) ?? []).map((span) => ({ span, text: "" }))),
+        ...record.pieces ?? []
+      ].sort((a, b) => a.span[0] - b.span[0]);
+      let next = "";
+      let at = 0;
+      for (const { span, text: kept } of cuts) {
+        next += text.slice(at, span[0]) + kept;
+        at = span[1];
+      }
+      next += text.slice(at);
+      if (next.length === 0 && (record.withoutText || record.acrossItems)) {
+        removeNativeItem(envelope, itemIndex);
+        itemIndex--;
+        outcome.items++;
+        outcome.spans += spanCount;
+        continue;
+      }
+      const first = item.content[0];
+      replaceNativeItem(envelope, itemIndex, {
+        ...item,
+        content: [{ ...first, text: next }]
+      });
+      outcome.items++;
+      outcome.spans += spanCount;
+    }
+  }
+  return outcome;
 }
 function hasRedactedThinkingContent(message) {
   if (!Array.isArray(message.content))
@@ -37509,6 +39475,8 @@ function applyNativeToolInputReplayPi(args, saved) {
       const input = saved.get(call.id);
       if (input === undefined)
         continue;
+      if (args.keptRealArgumentCalls?.has(call.id))
+        continue;
       const parsed = JSON.parse(input);
       if (!isRecord(parsed))
         throw new Error("Invalid persisted native tool input");
@@ -37658,6 +39626,24 @@ function preparePiToolRemovalChecks(args) {
   if (requested.length)
     args.prepare(requested);
 }
+function isNativeReplayContentError(error) {
+  return error instanceof ReplayDocumentError || error instanceof PersistedReplayStateError;
+}
+function hasRecordedPiToolRemoval(args) {
+  if (!args.saved)
+    return false;
+  const batch = removalBatches.get(args.db)?.get(args.sessionId);
+  if (batch?.saved === args.saved && batch.planned.get(args.callId) === NATIVE_TOOL_REMOVAL_MARKER)
+    return true;
+  return args.saved.get(args.callId) === NATIVE_TOOL_REMOVAL_MARKER;
+}
+function probePiToolRemoval(args) {
+  if (!args.saved)
+    return false;
+  if (hasRecordedPiToolRemoval(args))
+    return true;
+  return args.canApply;
+}
 function authorizePiToolRemoval(args) {
   if (!args.saved)
     return false;
@@ -37690,9 +39676,9 @@ function authorizePiToolRemoval(args) {
 }
 
 // src/native-replay-tag-provenance-pi.ts
-import { createHash as createHash15 } from "node:crypto";
+import { createHash as createHash17 } from "node:crypto";
 function nativeResponseTagStripKey(id, phase, text) {
-  return createHash15("sha256").update(JSON.stringify([id, phase, text])).digest("hex");
+  return createHash17("sha256").update(JSON.stringify([id, phase, text])).digest("hex");
 }
 
 // src/native-replay-tags-pi.ts
@@ -37890,6 +39876,73 @@ function protectedPiPassTagNumbers(rows, floor, toolsRatio = 1) {
   return new Set(numbers.reverse());
 }
 
+// src/pi-agent-identity.ts
+var checkedSessions = new BoundedSessionMap(1000);
+var spawnedIdentity = { isSubagent: true };
+var pendingIdentities = new Map;
+function readAgentKind(ctx) {
+  try {
+    return ctx?.agent?.kind;
+  } catch {
+    return;
+  }
+}
+function recordPiSpawnedSession(db, sessionId, ctx, deferUntilAdmission = false) {
+  if (checkedSessions.has(sessionId))
+    return;
+  const identity = pendingIdentities.get(sessionId) ?? (readAgentKind(ctx) === "sub" ? spawnedIdentity : undefined);
+  if (!identity) {
+    checkedSessions.set(sessionId, true);
+    return;
+  }
+  if (deferUntilAdmission) {
+    pendingIdentities.set(sessionId, identity);
+    return;
+  }
+  let decision;
+  try {
+    decision = persistSpawnedIdentity(db, sessionId, identity);
+  } catch (error) {
+    if (!isTransientSqliteError2(error))
+      throw error;
+    pendingIdentities.set(sessionId, identity);
+    sessionLog2(sessionId, "Oh My Pi spawned session: identity write deferred (storage busy)");
+    return;
+  }
+  finishSpawnedIdentity(sessionId, decision);
+}
+function writePendingPiSpawnedSession(db, sessionId) {
+  const identity = pendingIdentities.get(sessionId);
+  if (!identity)
+    return;
+  const decision = persistSpawnedIdentity(db, sessionId, identity);
+  return () => finishSpawnedIdentity(sessionId, decision);
+}
+function persistSpawnedIdentity(db, sessionId, identity) {
+  if (getOrCreateSessionMeta(db, sessionId).isSubagent)
+    return "already-recorded";
+  if (hasCompartments(db, sessionId))
+    return "keep-primary";
+  updateSessionMeta(db, sessionId, identity);
+  return "recorded";
+}
+function finishSpawnedIdentity(sessionId, decision) {
+  pendingIdentities.delete(sessionId);
+  checkedSessions.set(sessionId, true);
+  if (decision === "keep-primary") {
+    sessionLog2(sessionId, "Oh My Pi spawned session (agent kind sub) has compartments from its source session: kept primary");
+  } else if (decision === "recorded") {
+    sessionLog2(sessionId, "Oh My Pi spawned session (agent kind sub): recorded as a subagent");
+  }
+}
+function hasCompartments(db, sessionId) {
+  return db.prepare("SELECT 1 AS present FROM compartments WHERE session_id = ? LIMIT 1").get(sessionId) != null;
+}
+function clearPiSpawnedSessionCheck(sessionId) {
+  pendingIdentities.delete(sessionId);
+  checkedSessions.delete(sessionId);
+}
+
 // src/pi-append-compaction.ts
 var loggedIncompatibleHost = false;
 var failedWrites2 = new WeakMap;
@@ -37940,19 +39993,30 @@ function adaptPiAppendCompaction(sessionManager) {
 
 // src/pi-context-limit.ts
 var MIN_SANE_LIMIT = 16000;
-var MAX_SANE_LIMIT = 1e7;
 function isSaneLimit2(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= MIN_SANE_LIMIT && value <= MAX_SANE_LIMIT;
 }
 function resolvePiWindowGeometry(args) {
   const rawWindow = isSaneLimit2(args.rawContextWindow) ? args.rawContextWindow : undefined;
   const observedWindow = args.rawContextWindowSource === "catalog" ? undefined : rawWindow;
-  const catalogWindow = args.rawContextWindowSource === "catalog" && rawWindow !== undefined ? rawWindow : isSaneLimit2(args.model?.contextWindow) ? args.model.contextWindow : undefined;
-  const context = observedWindow ?? catalogWindow ?? args.provenInputTokens;
-  if (!isSaneLimit2(context))
-    return;
+  const modelWindow = args.model?.contextWindow;
+  const catalogWindow = args.rawContextWindowSource === "catalog" && rawWindow !== undefined ? rawWindow : isSaneLimit2(modelWindow) ? modelWindow : undefined;
   const providerID = args.model?.provider ?? "unknown";
   const modelID = args.model?.id ?? "unknown";
+  const logRejections = (fallback) => {
+    const key = `${providerID}/${modelID}`;
+    if (rawWindow === undefined) {
+      logRejectedModelLimit(key, args.rawContextWindowSource === "catalog" ? "catalog contextWindow" : "reported contextWindow", args.rawContextWindow, fallback);
+    }
+    if (catalogWindow === undefined) {
+      logRejectedModelLimit(key, "catalog contextWindow", modelWindow, fallback);
+    }
+  };
+  const context = observedWindow ?? catalogWindow ?? args.provenInputTokens;
+  if (!isSaneLimit2(context)) {
+    logRejections(undefined);
+    return;
+  }
   const outputReserveOverride = resolveOutputReserve(providerID, modelID, args.reserveConfig);
   const result = deriveWindowGeometry(providerID, modelID, {
     context,
@@ -37963,8 +40027,10 @@ function resolvePiWindowGeometry(args) {
     outputReserveOverride,
     harness: "pi"
   });
-  if (!result)
+  if (!result) {
+    logRejections(undefined);
     return result;
+  }
   let resolved = result;
   const persistedUsable = isSaneLimit2(args.persistedInputTokens) && typeof args.persistedPercentage === "number" && Number.isFinite(args.persistedPercentage) && args.persistedPercentage > 0 ? Math.round(args.persistedInputTokens / (args.persistedPercentage / 100)) : undefined;
   if (outputReserveOverride === undefined && isSaneLimit2(persistedUsable) && persistedUsable < resolved.usableSoft) {
@@ -37980,6 +40046,7 @@ function resolvePiWindowGeometry(args) {
   if (!isSaneLimit2(args.detectedContextLimit) && isSaneLimit2(args.provenInputTokens)) {
     resolved = applyProvenInputFloor(resolved, args.provenInputTokens).geometry;
   }
+  logRejections(resolved.usableSoft);
   return resolved;
 }
 function resolvePiUsableContextLimit(args) {
@@ -38047,7 +40114,7 @@ MUST build on prior work; NEVER duplicate prior work.
 <summary>
 `;
 var CAPTURE_PREFIX = "Automated capture turn — not a user reply; user has not responded to your previous turn.";
-function record3(value) {
+function record2(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 function firstText(value, type) {
@@ -38055,21 +40122,21 @@ function firstText(value, type) {
     return value;
   if (!Array.isArray(value))
     return;
-  const part = record3(value[0]);
+  const part = record2(value[0]);
   return part?.type === type && typeof part.text === "string" ? part.text : undefined;
 }
 function leadingInstructions(messages, roles, inputBlocks = false) {
   const system = [];
   let index = 0;
   while (index < messages.length) {
-    const message = record3(messages[index]);
+    const message = record2(messages[index]);
     if (typeof message?.role !== "string" || !roles.includes(message.role))
       break;
     const content = message.content;
     if (typeof content === "string")
       system.push(content);
-    else if (inputBlocks && message.type === "message" && Array.isArray(content) && content.length > 0 && content.every((part) => record3(part)?.type === "input_text" && typeof record3(part)?.text === "string")) {
-      system.push(content.map((part) => record3(part)?.text).join(`
+    else if (inputBlocks && message.type === "message" && Array.isArray(content) && content.length > 0 && content.every((part) => record2(part)?.type === "input_text" && typeof record2(part)?.text === "string")) {
+      system.push(content.map((part) => record2(part)?.text).join(`
 `));
     } else
       return;
@@ -38078,7 +40145,7 @@ function leadingInstructions(messages, roles, inputBlocks = false) {
   return { system, messages: messages.slice(index) };
 }
 function providerRequest(payload) {
-  const body = record3(payload);
+  const body = record2(payload);
   if (!body || !Array.isArray(body.tools))
     return;
   if (Array.isArray(body.input)) {
@@ -38091,7 +40158,7 @@ function providerRequest(payload) {
       messages: leading.messages,
       system: typeof body.instructions === "string" ? [body.instructions] : leading.system.slice(0, 1),
       tools: body.tools.map((tool) => {
-        const entry = record3(tool);
+        const entry = record2(tool);
         return entry?.type === "function" && !("function" in entry) ? entry.name : undefined;
       }),
       textType: "input_text"
@@ -38107,22 +40174,22 @@ function providerRequest(payload) {
       ...leading,
       system: leading.system.slice(0, 1),
       tools: body.tools.map((tool) => {
-        const entry = record3(tool);
-        return entry?.type === "function" && !("name" in entry) ? record3(entry.function)?.name : undefined;
+        const entry = record2(tool);
+        return entry?.type === "function" && !("name" in entry) ? record2(entry.function)?.name : undefined;
       }),
       textType: "text"
     };
   }
   const system = typeof body.system === "string" ? [body.system] : Array.isArray(body.system) ? body.system.map(firstTextBlock) : [];
   const tools = body.tools.map((tool) => {
-    const entry = record3(tool);
+    const entry = record2(tool);
     const name = entry && !("function" in entry) && entry.type !== "function" ? entry.name : undefined;
     return typeof name === "string" ? name.startsWith("_") ? name.slice(1) : name : undefined;
   });
   return { messages: body.messages, system, tools, textType: "text" };
 }
 function firstTextBlock(value) {
-  const part = record3(value);
+  const part = record2(value);
   return part?.type === "text" && typeof part.text === "string" ? part.text : undefined;
 }
 function isOmpStockAdvisorPrompt(text) {
@@ -38137,7 +40204,7 @@ function isOmpAdvisorRequest(payload) {
     return false;
   if (!request.system.some(isOmpStockAdvisorPrompt))
     return false;
-  const first = record3(request.messages[0]);
+  const first = record2(request.messages[0]);
   if (first?.role !== "user")
     return false;
   let text = firstText(first.content, request.textType)?.replace(/^<system-reminder>\nToday: [^\n]+\n<\/system-reminder>(?:\n|$)/, "");
@@ -38152,7 +40219,7 @@ function isOmpLegacyCaptureRequest(payload) {
   const request = providerRequest(payload);
   if (!request?.tools.length || !request.tools.every((name) => name === "manage_skill" || name === "learn"))
     return false;
-  const last = record3(request.messages.at(-1));
+  const last = record2(request.messages.at(-1));
   return last?.role === "user" && firstText(last.content, request.textType)?.startsWith(CAPTURE_PREFIX) === true;
 }
 var OMP_AUTOLEARN_CAPTURE_PROMPT = "Automated capture turn — not a user reply; user has not responded to your previous turn. Do not treat this prompt as their answer, approval to continue, or acceptance of any pending action; only the user can do so.\n\nIf your previous turn produced reusable output, capture it now only if it will genuinely help next time: repeatable procedure → managed skill (`manage_skill`); durable fact, convention, or user preference → remember with `learn` when memory enabled. If nothing worth keeping, do nothing.\n\nThen stop. Do not run other tools, resume prior work, answer pending questions, or produce a continuation reply. Yield; wait for the user's next prompt.";
@@ -38164,7 +40231,7 @@ function textBlocks(value, type) {
     return;
   const texts = [];
   for (const block of value) {
-    const part = record3(block);
+    const part = record2(block);
     if (part?.type !== type || typeof part.text !== "string")
       return;
     texts.push(part.text);
@@ -38197,14 +40264,14 @@ function isCaptureTurnRow(row) {
     return true;
   if (isOmpJuiceItem(row))
     return true;
-  return row.role === "user" && Array.isArray(row.content) && row.content.length > 0 && row.content.every((block) => record3(block)?.type === "tool_result");
+  return row.role === "user" && Array.isArray(row.content) && row.content.length > 0 && row.content.every((block) => record2(block)?.type === "tool_result");
 }
 function isOmpAutolearnCapture(payload) {
   const request = providerRequest(payload);
   if (!request?.tools.some((name) => name === "manage_skill" || name === "learn"))
     return false;
   for (let index = request.messages.length - 1;index >= 0; index--) {
-    const row = record3(request.messages[index]);
+    const row = record2(request.messages[index]);
     if (!row)
       return false;
     if (isCaptureTurnRow(row))
@@ -38215,21 +40282,21 @@ function isOmpAutolearnCapture(payload) {
 }
 var JUICE_VALUES = new Set(["0", "2", "4", "8", "48", "112", "960"]);
 function isOmpJuiceItem(value) {
-  const item = record3(value);
+  const item = record2(value);
   if (!item || Object.keys(item).length !== 2 || item.role !== "developer")
     return false;
   const content = item.content;
   if (!Array.isArray(content) || content.length !== 1)
     return false;
-  const part = record3(content[0]);
+  const part = record2(content[0]);
   if (!part || Object.keys(part).length !== 2 || part.type !== "input_text")
     return false;
   const juice = /^# Juice: (\d+) !important$/.exec(String(part.text));
   return juice !== null && JUICE_VALUES.has(juice[1]);
 }
 function piWithoutOmpJuice(payload, model) {
-  const body = record3(payload);
-  if (model?.api !== "openai-responses" || record3(model.compat)?.requiresReasoningOffJuiceInstruction !== true || !body || !Array.isArray(body.input) || !isOmpJuiceItem(body.input.at(-1)))
+  const body = record2(payload);
+  if (model?.api !== "openai-responses" || record2(model.compat)?.requiresReasoningOffJuiceInstruction !== true || !body || !Array.isArray(body.input) || !isOmpJuiceItem(body.input.at(-1)))
     return payload;
   return { ...body, input: body.input.slice(0, -1) };
 }
@@ -38349,8 +40416,24 @@ User interjection during work: priority; supersedes conflicting prior instructio
 function object2(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
-function renderSteering(text) {
-  const lines = PI_OMP_STEERING_TEMPLATE.replace("{{message}}", () => text).split(`
+function piOmpRenderNotice(template, placeholder, text, ompHostVersion) {
+  return ompVersionBefore(ompHostVersion, [19, 4, 0]) ? formatAfterInterpolation(template, placeholder, text) : interpolateVerbatim(template, placeholder, text);
+}
+function interpolateVerbatim(template, placeholder, text) {
+  const head = template.slice(0, template.indexOf(placeholder));
+  const lines = text.split(`
+`);
+  let first = 0;
+  let last = lines.length - 1;
+  while (first <= last && !/\S/.test(lines[first]))
+    first++;
+  while (last >= first && !/\S/.test(lines[last]))
+    last--;
+  return first > last ? head.slice(0, -1) : head + lines.slice(first, last + 1).join(`
+`);
+}
+function formatAfterInterpolation(template, placeholder, text) {
+  const lines = template.replace(placeholder, () => text).split(`
 `);
   const result = [];
   let code = false;
@@ -38403,7 +40486,26 @@ function renderSteering(text) {
   return result.join(`
 `);
 }
-function piOmpUserHistory(message) {
+function piOmpUserCustomRow(message, ompHostVersion) {
+  const content = message.content;
+  if (typeof content !== "string" && !(Array.isArray(content) && content.every((part) => object2(part)?.type === "text" && typeof object2(part)?.text === "string")))
+    return;
+  let steering;
+  if (message.customType === "collab-prompt")
+    steering = true;
+  else if (message.customType === "skill-prompt") {
+    const details = message.details === undefined ? {} : object2(message.details);
+    if (!details || details.argsRichText !== undefined || details.bodyRichText !== undefined)
+      return;
+    if (details.steering !== undefined && details.steering !== true && details.steering !== false)
+      return;
+    steering = details.steering === true && !ompVersionBefore(ompHostVersion, [19, 4, 2]);
+  } else
+    return;
+  const row = { role: "user", content, timestamp: message.timestamp };
+  return steering ? piOmpUserHistory({ ...row, steering: true }, ompHostVersion) : row;
+}
+function piOmpUserHistory(message, ompHostVersion) {
   if (message.role !== "user" || message.steering !== true)
     return message;
   const content = message.content;
@@ -38412,7 +40514,7 @@ function piOmpUserHistory(message) {
   if (!text.length)
     return message;
   const { steering: _steering, ...rest } = message;
-  const wrapped = renderSteering(text);
+  const wrapped = piOmpRenderNotice(PI_OMP_STEERING_TEMPLATE, "{{message}}", text, ompHostVersion);
   return {
     ...rest,
     content: typeof content === "string" ? wrapped : [
@@ -38443,13 +40545,18 @@ var CHECKED_FILE_MENTION_APIS = new Set([
 function piIsDeveloperHistory(message) {
   return message.role === "developer" || Reflect.get(message, DEVELOPER_ORIGIN) === true;
 }
-function piAgentHistory(messages, api) {
+function piOmpExcludedCustom(message, ompHostVersion) {
+  return message.role === "custom" && message.excludeFromContext === true && !(message.customType === "collab-prompt" && message.attribution === "user") && !ompVersionBefore(ompHostVersion, [19, 0, 0]);
+}
+function piAgentHistory(messages, api, ompHostVersion) {
   return messages.flatMap((value) => {
     const message = object3(value);
     if (!message)
       return [value];
     if (message.role === "user")
-      return [piOmpUserHistory(message)];
+      return [piOmpUserHistory(message, ompHostVersion)];
+    if (piOmpExcludedCustom(message, ompHostVersion))
+      return [];
     if (message.role === "fileMention") {
       if (!api || !CHECKED_FILE_MENTION_APIS.has(api))
         return [value];
@@ -39009,24 +41116,170 @@ function piWireImageCount(payload) {
   return visit(body?.messages ?? body?.input ?? body?.contents ?? object7(body?.request)?.contents);
 }
 
-// src/pi-dispatch-responses-history.ts
-var MAX_TEXT_UNITS = 32 * 1024 * 1024;
+// src/pi-dispatch-leading-rows.ts
 function object8(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+}
+function piKeepsDeveloperSessionRows(api) {
+  return api === "openai-codex-responses";
+}
+function certainDeveloperRow(source) {
+  const row = object8(source);
+  return !!row && piIsDeveloperHistory(row) && row.customType !== "irc:incoming";
+}
+function piLeadingSessionRows(api, sources) {
+  if (!piKeepsDeveloperSessionRows(api))
+    return 0;
+  let count = 0;
+  while (count < sources.length && certainDeveloperRow(sources[count]))
+    count++;
+  if (!count)
+    return 0;
+  return sources.slice(count).some((source) => !piIsDeveloperHistory(object8(source) ?? {})) ? count : 0;
+}
+function piLeadingSessionStart(messages, responses, expected, report) {
+  const run = [];
+  for (let index = 0;index < messages.length; index++) {
+    const message = object8(messages[index]);
+    if (!message)
+      break;
+    if (message.role === "system" || message.role === "developer")
+      run.push(index);
+    else if (!(responses && message.type === "reasoning"))
+      break;
+  }
+  const counted = expected > 0 && run.length >= expected && run.slice(run.length - expected).every((index) => object8(messages[index])?.role === "developer");
+  if (report) {
+    report.instructions = counted ? run.length - expected : run.length;
+    report.aligned = expected > 0 ? counted ? "yes" : "no" : "none";
+  }
+  return counted ? run[run.length - expected] : undefined;
+}
+var WIRE_ROLES = new Set([
+  "user",
+  "assistant",
+  "developer",
+  "system",
+  "tool",
+  "model"
+]);
+function piWireRoleKind(row) {
+  if (!row)
+    return "missing";
+  if (row.wireRole === undefined)
+    return "none";
+  return typeof row.wireRole === "string" && WIRE_ROLES.has(row.wireRole) ? row.wireRole : "other";
+}
+function piWireRoleDiffers(row) {
+  if (!row || row.wireRole === undefined)
+    return false;
+  const normalized = row.wireRole === "model" ? "assistant" : row.wireRole;
+  return normalized !== row.role;
+}
+
+// src/pi-dispatch-omp-voice.ts
+var PI_OMP_VOICE_REQUEST_TEMPLATE = `<system-notice>
+Spoken request, relayed by the omp Live voice model; your final answer to it is read aloud, condensed, and markdown structure is not spoken.
+- Work as usual with tools; only that final answer changes: short spoken prose, NEVER tables, code blocks, or long bullet lists. Names, numbers, or items asked for MUST appear in the sentences themselves.
+- Need a decision? Ask it in that answer, NEVER via interactive forms.
+- Your answer is spoken for you: NEVER produce audio files or claim you cannot speak.
+</system-notice>
+{{request}}
+`;
+var PI_OMP_LIVE_ENDED_TEXT = `<system-notice>
+Live voice session ended. User reads the screen again: normal formatting resumes. A final message sent after the session closed was not read aloud.
+</system-notice>`;
+var LIVE_DELEGATION = "live-delegation";
+var LIVE_ENDED = "live-ended";
+function object9(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+}
+function includedCustom(message, customType) {
+  return message.role === "custom" && message.customType === customType && !message.excludeFromContext;
+}
+function userWrittenPrompt(message) {
+  if (message.role === "user")
+    return message.attribution !== "agent" && message.synthetic !== true;
+  if (message.role !== "custom" || message.attribution !== "user")
+    return false;
+  return message.customType === "collab-prompt" || message.customType === "skill-prompt" && !message.excludeFromContext;
+}
+function scopeChange(message) {
+  if (message.role === "compactionSummary")
+    return message.liveVoiceOpen;
+  if (includedCustom(message, LIVE_DELEGATION))
+    return true;
+  if (includedCustom(message, LIVE_ENDED))
+    return false;
+  if (!userWrittenPrompt(message))
+    return;
+  const inCall = message.role === "user" ? message.duringLiveCall : object9(message.details)?.duringLiveCall === true;
+  return inCall ? undefined : false;
+}
+function piOmpVoiceRows(messages, ompHostVersion) {
+  if (ompVersionBefore(ompHostVersion, [19, 3, 0]))
+    return messages;
+  const relevant = messages.some((value) => {
+    const message = object9(value);
+    return !!message && (includedCustom(message, LIVE_DELEGATION) || includedCustom(message, LIVE_ENDED) || message.role === "compactionSummary" && !!message.liveVoiceOpen);
+  });
+  if (!relevant)
+    return messages;
+  const out = [];
+  let open = false;
+  for (const value of messages) {
+    const message = object9(value);
+    if (!message || message.role === "assistant") {
+      out.push(value);
+      continue;
+    }
+    const change = scopeChange(message);
+    if (change !== undefined) {
+      const wasOpen = open;
+      open = change;
+      if (includedCustom(message, LIVE_ENDED)) {
+        if (!wasOpen)
+          continue;
+      } else if (wasOpen && !change) {
+        out.push({
+          role: "custom",
+          customType: LIVE_ENDED,
+          content: PI_OMP_LIVE_ENDED_TEXT,
+          display: false,
+          attribution: "agent",
+          timestamp: message.timestamp
+        });
+      }
+    }
+    if (includedCustom(message, LIVE_DELEGATION) && typeof message.content === "string") {
+      out.push({
+        ...message,
+        content: piOmpRenderNotice(PI_OMP_VOICE_REQUEST_TEMPLATE, "{{request}}", message.content, ompHostVersion)
+      });
+      continue;
+    }
+    out.push(value);
+  }
+  return out;
+}
+
+// src/pi-dispatch-responses-history.ts
+function object10(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 function wellFormed2(text) {
   return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
 }
+function readablePhase(phase) {
+  return phase === undefined || phase === null || isPiResponsesTextPhase(phase);
+}
 function textIdentity2(text, phase) {
-  return JSON.stringify([
-    text,
-    phase === "commentary" || phase === "final_answer" ? phase : null
-  ]);
+  return JSON.stringify([text, phase ?? null]);
 }
 function signaturePhase(block) {
   try {
     if (typeof block.textSignature === "string") {
-      const signature = object8(JSON.parse(block.textSignature));
+      const signature = object10(JSON.parse(block.textSignature));
       if (signature?.v === 1 && typeof signature.id === "string")
         return signature.phase;
     }
@@ -39045,32 +41298,38 @@ ${wellFormed2(text)}
 </think>`;
   return;
 }
+function unreadablePhase(alternatives) {
+  if (alternatives)
+    alternatives.unreadablePhase = true;
+  return;
+}
 function piResponsesColdReplayable(items) {
   let reasoning = false;
   for (const value of items) {
-    const item = object8(value);
+    const item = object10(value);
     if (typeof item?.encrypted_content === "string")
       return false;
     if (item?.type !== "reasoning")
       continue;
-    if (!Array.isArray(item.content) || !item.content.some((part) => object8(part)?.type === "reasoning_text"))
+    if (!Array.isArray(item.content) || !item.content.some((part) => object10(part)?.type === "reasoning_text"))
       return false;
     reasoning = true;
   }
   return reasoning;
 }
 function piResponsesAssistantTexts(value, model, host, alternatives) {
-  const message = object8(value);
+  const message = object10(value);
   if (!message || !Array.isArray(message.content))
     return;
   if (piOmitsTruncatedAssistant(message))
     return [];
   const texts = [];
+  let typedChoices;
   const blocks = [];
   const sameModel = model !== undefined && typeof model.api === "string" && typeof model.id === "string" && typeof model.provider === "string" && message.api === model.api && message.model === model.id && message.provider === model.provider;
   let units = 0;
   for (const value of message.content) {
-    const block = object8(value);
+    const block = object10(value);
     if (block?.type === "toolCall")
       continue;
     if (block?.type === "thinking") {
@@ -39080,7 +41339,7 @@ function piResponsesAssistantTexts(value, model, host, alternatives) {
         return;
       if (!block.thinking.trim())
         continue;
-      const compat = object8(model.compat);
+      const compat = object10(model.compat);
       if (block.summary === false && (compat?.requiresReasoningContentForToolCalls === true || compat?.requiresReasoningContentForAllAssistantTurns === true))
         return;
       const text = demotedThinking(block.thinking, model);
@@ -39099,16 +41358,30 @@ function piResponsesAssistantTexts(value, model, host, alternatives) {
     units += block.text.length;
     if (units > MAX_TEXT_UNITS)
       return;
-    texts.push(textIdentity2(wellFormed2(block.text), sameModel ? signaturePhase(block) : undefined));
+    const text = wellFormed2(block.text);
+    const phase = sameModel ? signaturePhase(block) : undefined;
+    if (!readablePhase(phase))
+      return unreadablePhase(alternatives);
+    if (alternatives && host === "omp" && phase === "partial_answer") {
+      typedChoices ??= new Map;
+      typedChoices.set(texts.length, [textIdentity2(text, undefined)]);
+    }
+    texts.push(textIdentity2(text, phase));
     blocks.push(block);
   }
-  const payload = object8(message.providerPayload);
+  if (alternatives && typedChoices)
+    alternatives.primaryChoices = typedChoices;
+  const payload = object10(message.providerPayload);
   if (message.api !== model?.api || typeof model?.id !== "string" || typeof model?.provider !== "string" || message.model !== model?.id || (payload?.provider ?? message.provider) !== model?.provider || payload?.type !== "openaiResponsesHistory" || payload.dt !== true || !Array.isArray(payload.items))
     return texts;
-  if (host === "omp" && model.api === "openai-codex-responses" && texts.every((text) => !/\S/u.test(JSON.parse(text)[0])) && payload.items.every((value) => {
-    const item = object8(value);
+  if (host === "omp" && [
+    "openai-responses",
+    "azure-openai-responses",
+    "openai-codex-responses"
+  ].includes(model.api ?? "") && texts.every((text) => !/\S/u.test(JSON.parse(text)[0])) && payload.items.every((value) => {
+    const item = object10(value);
     return item?.type === "reasoning" || item?.type === "message" && item.role === "assistant" && Array.isArray(item.content) && item.content.every((value) => {
-      const part = object8(value);
+      const part = object10(value);
       return part?.type === "output_text" && typeof part.text === "string" && !/\S/u.test(part.text);
     });
   }))
@@ -39122,8 +41395,37 @@ function piResponsesAssistantTexts(value, model, host, alternatives) {
     "openai-codex-responses"
   ].includes(model?.api ?? "");
   let unsigned = false;
-  for (const value of payload.items) {
-    const item = object8(value);
+  let severalBlocks = false;
+  let lifted = null;
+  let liftedReply = null;
+  let liftedOnly = false;
+  let blankSkipped = false;
+  let nativeChoices;
+  let rebuiltChoices;
+  const storedItems = payload.items;
+  const acrossItems = () => {
+    if (!allowUnsigned)
+      return;
+    const reading = matchLiftedSpanAcrossItems(message.content, storedItems);
+    if (!reading)
+      return;
+    const rows = [];
+    for (const match of reading.matches) {
+      const itemPhase = object10(storedItems[match.itemIndex])?.phase;
+      if (!readablePhase(itemPhase))
+        return;
+      rows.push(textIdentity2(wellFormed2(match.itemText), itemPhase));
+    }
+    if (alternatives) {
+      alternatives.primaryChoices = undefined;
+      alternatives.rebuiltChoices = typedChoices;
+      alternatives.fallback = texts;
+      alternatives.cold = piResponsesColdReplayable(storedItems) ? rows : texts;
+    }
+    return rows;
+  };
+  for (let itemIndex = 0;itemIndex < payload.items.length; itemIndex++) {
+    const item = object10(payload.items[itemIndex]);
     if (item?.type === "reasoning")
       continue;
     if (item?.type === "function_call" || item?.type === "custom_tool_call") {
@@ -39132,68 +41434,117 @@ function piResponsesAssistantTexts(value, model, host, alternatives) {
     }
     if (item?.type !== "message")
       return;
-    if (item.role !== "assistant" || !Array.isArray(item.content))
+    if (item.role !== "assistant")
       return texts;
-    const itemTexts = [];
-    for (const value of item.content) {
-      const part = object8(value);
-      const block = blocks[bound];
-      if (!block || part?.type !== "output_text" || typeof part.text !== "string")
-        return texts;
-      let signature;
-      try {
-        if (typeof block.textSignature === "string")
-          signature = object8(JSON.parse(block.textSignature));
-      } catch {
-        return texts;
-      }
-      const signed = signature?.v === 1 && typeof signature.id === "string" && item.id === signature.id && item.phase === signature.phase && nativeTextMatchesBlock(part.text, block.text);
-      if (!signed) {
-        const droppedPlaceholder = isPiDropPlaceholder(block.text) && part.text === block.text;
-        if (!allowUnsigned || "textSignature" in block || !droppedPlaceholder && !hookCleanedTextMatchesBlock(part.text, block.text))
-          return texts;
-        unsigned = true;
-      }
-      bound++;
-      itemTexts.push(part.text);
-    }
-    if (!itemTexts.some((text) => /\S/u.test(text)))
+    const phase = item.phase;
+    if (!readablePhase(phase))
+      return unreadablePhase(alternatives);
+    if (!Array.isArray(item.content))
+      return texts;
+    if (item.content.length === 0)
       continue;
+    const text = concatenateOutputText(item.content);
+    if (blocks.length === 0) {
+      if (!allowUnsigned || text === undefined)
+        return texts;
+      if (liftedReply === null)
+        liftedReply = matchLiftedReplyWithoutText(message.content, payload.items);
+      if (!liftedReply)
+        return acrossItems() ?? texts;
+      liftedOnly = true;
+      output = true;
+      replay.push(textIdentity2(wellFormed2(text), phase));
+      continue;
+    }
+    const block = blocks[bound];
+    if (!block || text === undefined)
+      return acrossItems() ?? texts;
+    let signature;
+    try {
+      if (typeof block.textSignature === "string")
+        signature = object10(JSON.parse(block.textSignature));
+    } catch {
+      return texts;
+    }
+    const identityMatches = signature?.v === 1 && typeof signature.id === "string" && item.id === signature.id && item.phase === signature.phase;
+    let signed = identityMatches && nativeTextMatchesBlock(text, block.text);
+    let blockCount = 1;
+    const noSignature = !("textSignature" in block);
+    if (!signed && (identityMatches || noSignature) && allowUnsigned) {
+      if (lifted === null)
+        lifted = matchLiftedMessage(message.content, payload.items, typeof message.provider === "string" ? message.provider : undefined);
+      const match = lifted?.find((entry) => entry.itemIndex === itemIndex);
+      if (match && (identityMatches || match.textBlocks.length > 1 || match.spans.size > 0)) {
+        signed = true;
+        blockCount = match.textBlocks.length;
+        if (match.pieces)
+          unsigned = true;
+      }
+    }
+    if (blockCount > 1) {
+      bound += blockCount;
+      severalBlocks = true;
+      if (!/\S/u.test(text))
+        continue;
+      output = true;
+      replay.push(textIdentity2(wellFormed2(text), phase));
+      continue;
+    }
+    if (!signed) {
+      const droppedPlaceholder = isPiDropPlaceholder(block.text) && text === block.text;
+      if (!allowUnsigned || "textSignature" in block || !droppedPlaceholder && !hookCleanedTextMatchesBlock(text, block.text))
+        return acrossItems() ?? texts;
+      unsigned = true;
+    }
+    const blockIndex = bound++;
+    if (!/\S/u.test(text)) {
+      blankSkipped ||= allowUnsigned;
+      continue;
+    }
     output = true;
-    for (const text of itemTexts)
-      replay.push(textIdentity2(wellFormed2(text), item.phase));
+    const native = textIdentity2(wellFormed2(text), phase);
+    if (alternatives && allowUnsigned && sameModel && signed && signature !== undefined && (signature.phase == null || isPiResponsesTextPhase(signature.phase))) {
+      const rebuilt = texts[blockIndex];
+      const omitted = typedChoices?.get(blockIndex) ?? [];
+      const choices = [rebuilt, ...omitted].filter((pair) => pair !== native);
+      if (choices.length) {
+        nativeChoices ??= new Map;
+        nativeChoices.set(replay.length, choices);
+      }
+      if (native !== rebuilt) {
+        rebuiltChoices ??= new Map(typedChoices);
+        rebuiltChoices.set(blockIndex, [native, ...omitted]);
+      }
+    }
+    replay.push(native);
   }
   if (!output || bound !== blocks.length)
     return texts;
-  if (unsigned && alternatives) {
+  if (alternatives) {
+    alternatives.primaryChoices = nativeChoices;
+    alternatives.rebuiltChoices = rebuiltChoices ?? typedChoices;
+  }
+  if ((unsigned || severalBlocks || liftedOnly || blankSkipped) && alternatives) {
     alternatives.fallback = texts;
     alternatives.cold = piResponsesColdReplayable(payload.items) ? replay : texts;
   }
   return replay;
 }
 function piResponsesWireTexts(value, phase) {
-  if (phase !== undefined && phase !== null && phase !== "commentary" && phase !== "final_answer")
+  if (!readablePhase(phase))
     return;
   if (typeof value === "string")
     return [textIdentity2(value, phase)];
   if (!Array.isArray(value))
     return;
-  const texts = [];
-  let units = 0;
-  for (const partValue of value) {
-    const part = object8(partValue);
-    if (part?.type !== "output_text" || typeof part.text !== "string")
-      return;
-    units += part.text.length;
-    if (units > MAX_TEXT_UNITS)
-      return;
-    texts.push(textIdentity2(part.text, phase));
-  }
-  return texts;
+  if (value.length === 0)
+    return [];
+  const text = concatenateOutputText(value);
+  return text === undefined ? undefined : [textIdentity2(text, phase)];
 }
 
 // src/pi-dispatch-responses-replay.ts
-function object9(value) {
+function object11(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 var RESPONSES_APIS3 = ["openai-responses", "azure-openai-responses"];
@@ -39202,21 +41553,21 @@ function callBase(id) {
   return separator > 0 ? id.slice(0, separator) : separator === 0 ? id.slice(1) : id;
 }
 function piResponsesReplayedCalls(value, calls, wireCalls, model) {
-  const message = object9(value);
+  const message = object11(value);
   if (message?.role !== "assistant" || !model?.api)
     return;
   if (!RESPONSES_APIS3.includes(model.api))
     return;
   if (message.api !== model.api || message.model !== model.id || typeof model.provider !== "string")
     return;
-  const payload = object9(message.providerPayload);
+  const payload = object11(message.providerPayload);
   if (payload?.type !== "openaiResponsesHistory" || payload.dt !== true || !Array.isArray(payload.items) || (payload.provider ?? message.provider ?? model.provider) !== model.provider)
     return;
   const stored = [];
   const order = [];
   let output = false;
   for (const value of payload.items) {
-    const item = object9(value);
+    const item = object11(value);
     if (item?.type === "reasoning")
       continue;
     if (item?.type === "function_call" || item?.type === "custom_tool_call") {
@@ -39231,7 +41582,7 @@ function piResponsesReplayedCalls(value, calls, wireCalls, model) {
       return;
     const texts = [];
     for (const value of item.content) {
-      const part = object9(value);
+      const part = object11(value);
       if (part?.type !== "output_text" || typeof part.text !== "string")
         return;
       texts.push(part.text);
@@ -39377,7 +41728,13 @@ function piResponsesReplayRows(entries, placeholder, assistant) {
       items.push({ kind: "output", id: wire, row });
       continue;
     }
-    const { texts, replayed } = entry;
+    const { texts, textAlternatives, replayed } = entry;
+    const textItem = (index) => ({
+      kind: "text",
+      text: texts[index],
+      alternatives: textAlternatives?.get(index),
+      source: row
+    });
     if (replayed) {
       const textSlots = replayed.order.filter((kind) => kind === "text");
       if (textSlots.length !== texts.length)
@@ -39386,7 +41743,7 @@ function piResponsesReplayRows(entries, placeholder, assistant) {
       let call = 0;
       for (const kind of replayed.order) {
         if (kind === "text")
-          items.push({ kind: "text", text: texts[text++], source: row });
+          items.push(textItem(text++));
         else {
           items.push({
             kind: "call",
@@ -39399,8 +41756,8 @@ function piResponsesReplayRows(entries, placeholder, assistant) {
       }
       continue;
     }
-    for (const text of texts)
-      items.push({ kind: "text", text, source: row });
+    for (let index = 0;index < texts.length; index++)
+      items.push(textItem(index));
     for (let index = 0;index < row.calls.length; index++) {
       const wire = row.wireCalls?.[index];
       if (wire === undefined)
@@ -39437,9 +41794,14 @@ function piResponsesReplayRows(entries, placeholder, assistant) {
       open = assistant(item.source);
       rows.push(open);
     }
-    if (item.kind === "text")
+    if (item.kind === "text") {
+      const index = open.responseTexts?.length;
+      if (index !== undefined && item.alternatives !== undefined) {
+        open.responseTextAlternatives ??= new Map;
+        open.responseTextAlternatives.set(index, item.alternatives);
+      }
       open.responseTexts?.push(item.text);
-    else {
+    } else {
       open.calls.push(item.id);
       open.wireCalls?.push(item.wire);
     }
@@ -39448,14 +41810,14 @@ function piResponsesReplayRows(entries, placeholder, assistant) {
 }
 
 // src/pi-dispatch-row-diagnostic.ts
-var object10 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+var object12 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 function piDispatchRowDiagnostic(role, content) {
   const parts = typeof content === "string" ? [content] : Array.isArray(content) ? content : [];
   let kinds = 0;
   let chars = 0;
   let onlyText;
   for (const part of parts) {
-    const block = object10(part);
+    const block = object12(part);
     const text = typeof part === "string" ? part : block?.text;
     if (typeof text === "string") {
       kinds |= block?.thought === true ? 16 : 1;
@@ -39487,7 +41849,7 @@ superpowers:using-superpowers bootstrap for pi
 }
 
 // src/pi-dispatch-tool-ids.ts
-function record4(value) {
+function record3(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 var sanitize = (id) => id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
@@ -39514,9 +41876,9 @@ function codexCallId(id) {
   return `${(normalized || "call").slice(0, Math.max(0, 63 - suffix.length))}_${suffix}`.slice(0, 64);
 }
 function piToolCallWireId(id, model, source) {
-  const origin = record4(source);
+  const origin = record3(source);
   const same = origin !== undefined && origin.provider === model.provider && origin.api === model.api && origin.model === model.id;
-  const compat = record4(model.compat);
+  const compat = record3(model.compat);
   switch (model.api) {
     case "openai-completions": {
       if (compat?.requiresMistralToolIds === true) {
@@ -39588,11 +41950,11 @@ var TRANSFORM_MESSAGES_APIS = new Set([
   "devin-agent",
   "apple-foundation-models"
 ]);
-function object11(value) {
+function object13(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 function messageStructure(value) {
-  const message = object11(value);
+  const message = object13(value);
   if (!message)
     return;
   const role = [
@@ -39625,7 +41987,7 @@ function messageStructure(value) {
   }
   if (role === "assistant" && Array.isArray(message.content)) {
     for (const value of message.content) {
-      const block = object11(value);
+      const block = object13(value);
       if (block?.type !== "toolCall" && block?.type !== "tool_use")
         continue;
       if (typeof block.id !== "string")
@@ -39641,7 +42003,7 @@ function windowCalls(message) {
   if (!Array.isArray(message.content))
     return [];
   return message.content.flatMap((value) => {
-    const block = object11(value);
+    const block = object13(value);
     return block?.type === "toolCall" && typeof block.id === "string" ? [
       {
         id: block.id,
@@ -39651,7 +42013,7 @@ function windowCalls(message) {
   });
 }
 function duplicateSuffix(model) {
-  const compat = object11(model?.compat);
+  const compat = object13(model?.compat);
   if (model?.api === "openai-completions") {
     if (compat?.requiresMistralToolIds === true)
       return { prefix: "dup", max: 9 };
@@ -39673,7 +42035,7 @@ function deduplicateToolCallIds(input, pairingId, model) {
   const realResults = new Map;
   const validToolUseIds = new Set;
   const deduplicated = input.map((value, index) => {
-    const message = object11(value);
+    const message = object13(value);
     if (message?.role === "toolResult" && typeof message.toolCallId === "string") {
       let key = pairingId(message.toolCallId);
       let output = value;
@@ -39700,7 +42062,7 @@ function deduplicateToolCallIds(input, pairingId, model) {
     const touched = new Set;
     let changed = false;
     const content = message.content.map((part) => {
-      const block = object11(part);
+      const block = object13(part);
       if (block?.type !== "toolCall" || typeof block.id !== "string")
         return part;
       const key = pairingId(block.id);
@@ -39741,7 +42103,7 @@ function piDeduplicatedToolCallIds(messages, model) {
 }
 function projectMissingToolResults(messages, model, host = "omp") {
   const input = messages.filter((value) => {
-    const message = object11(value);
+    const message = object13(value);
     return !((message?.role === "bashExecution" || message?.role === "pythonExecution") && message.excludeFromContext === true);
   });
   if (host === "pi")
@@ -39798,7 +42160,7 @@ function projectMissingToolResults(messages, model, host = "omp") {
   };
   for (let index = 0;index < deduplicated.length; index++) {
     const value = deduplicated[index];
-    const message = object11(value);
+    const message = object13(value);
     if (message?.role === "assistant") {
       flush(message.timestamp);
       if (piOmitsTruncatedAssistant(message))
@@ -39839,7 +42201,7 @@ function projectMissingToolResults(messages, model, host = "omp") {
     if (pending.some((call) => !answered.has(pairingId(call.id))) || aborted.size > 0)
       continue;
     const parts = message.content.flatMap((value) => {
-      const part = object11(value);
+      const part = object13(value);
       return part?.type === "text" && typeof part.text === "string" && part.text.trim() ? [part.text] : [];
     });
     if (!parts.length)
@@ -39850,7 +42212,7 @@ ${text}
 </stale-tool-result>`;
     const note = staleNote(parts.join(`
 `));
-    const details = object11(message.details);
+    const details = object13(message.details);
     const replayNote = details?.__synthetic === true && details.source === "assistant_stop_error" ? staleNote(OMP_PROVIDER_ERROR_REPLAY_TEXT) : undefined;
     projected.push({
       role: "user",
@@ -39871,11 +42233,11 @@ function projectUnmodeledToolResults(messages) {
     return pipe > 0 ? id.slice(0, pipe) : id;
   };
   for (const value of messages) {
-    const message = object11(value);
+    const message = object13(value);
     if (message?.role !== "assistant" || !Array.isArray(message.content))
       continue;
     for (const value of message.content) {
-      const block = object11(value);
+      const block = object13(value);
       if (block?.type !== "toolCall" || typeof block.id !== "string")
         continue;
       if ([
@@ -39891,7 +42253,7 @@ function projectUnmodeledToolResults(messages) {
   const pairingId = (id) => !opaqueIds.has(id) && responsesComponents.has(component(id)) ? component(id) : id;
   const lastResult = new Map;
   messages.forEach((value, index) => {
-    const message = object11(value);
+    const message = object13(value);
     if (message?.role === "toolResult" && typeof message.toolCallId === "string")
       lastResult.set(pairingId(message.toolCallId), index);
   });
@@ -39922,7 +42284,7 @@ function projectUnmodeledToolResults(messages) {
   };
   for (let index = 0;index < messages.length; index++) {
     const value = messages[index];
-    const message = object11(value);
+    const message = object13(value);
     if ((message?.role === "bashExecution" || message?.role === "pythonExecution") && message.excludeFromContext === true)
       continue;
     if (message?.role !== "toolResult")
@@ -39964,7 +42326,7 @@ function projectPiToolResults(messages) {
     held.length = 0;
   };
   for (const value of messages) {
-    const message = object11(value);
+    const message = object13(value);
     const role = message?.role;
     if (role === "assistant") {
       close(message?.timestamp);
@@ -39992,16 +42354,16 @@ function projectPiToolResults(messages) {
   close();
   return projected;
 }
-function preparePiDispatch(messages, model, omp, cwd) {
+function preparePiDispatch(messages, model, omp, cwd, ompHostVersion) {
   let output = messages;
   const structure = buildPiPreparedStructure(messages, model, omp ? (index, source) => {
-    if (object11(source.providerPayload)?.type !== "openaiResponsesHistory")
+    if (object13(source.providerPayload)?.type !== "openaiResponsesHistory")
       return;
     if (output === messages)
       output = messages.slice();
     const { providerPayload: _payload, ...copy } = source;
     output[index] = copy;
-  } : undefined, omp ? "omp" : "pi");
+  } : undefined, omp ? "omp" : "pi", ompHostVersion);
   const reminders = structure && dateReminderPlans.get(structure);
   if (reminders)
     reminders.cwd = cwd;
@@ -40012,15 +42374,15 @@ function preparePiDispatch(messages, model, omp, cwd) {
     ...nativeDrops.length ? { nativeDrops } : {}
   };
 }
-function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
+function buildPiPreparedStructure(messages, model, prepareUser, host = "omp", ompHostVersion) {
   if (!messages.length || messages.length > MAX_MESSAGES)
     return;
   for (let index = 0;index < messages.length; index++) {
-    const source = object11(messages[index]);
+    const source = object13(messages[index]);
     if (source?.role === "user" || source?.role === "compactionSummary")
       prepareUser?.(index, source);
   }
-  const projectedMessages = projectMissingToolResults(model?.api && host === "omp" ? piAgentHistory(messages, model.api) : messages, model, host);
+  const projectedMessages = projectMissingToolResults(model?.api && host === "omp" ? piAgentHistory(piOmpVoiceRows(messages, ompHostVersion), model.api, ompHostVersion) : messages, model, host);
   if (projectedMessages.length > MAX_MESSAGES)
     return;
   const rows = [];
@@ -40033,7 +42395,7 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
   let valid = true;
   for (let index = 0;index < projectedMessages.length; index++) {
     const message = projectedMessages[index];
-    const source = object11(message);
+    const source = object13(message);
     if (rows.length === 0 && (source?.role === "system" || source?.role === "developer"))
       continue;
     if ((source?.role === "bashExecution" || source?.role === "pythonExecution") && source.excludeFromContext === true)
@@ -40057,7 +42419,7 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
       "azure-openai-responses",
       "openai-codex-responses"
     ].includes(model?.api ?? "") && (source?.role === "user" || source?.role === "developer") && (typeof source.content === "string" ? !source.content.trim() : Array.isArray(source.content) && !source.content.some((value) => {
-      const block = object11(value);
+      const block = object13(value);
       return block?.type === "image" || block?.type === "text" && typeof block.text === "string" && block.text.trim();
     })))
       continue;
@@ -40096,17 +42458,18 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
   }
   if (!valid)
     return;
+  const leadingSessionRows = piLeadingSessionRows(model?.api, [...byIndex.keys()].map((index) => projectedMessages[index]));
   const baseRows = [...rows];
   const promotable = new Map;
   const positionedRows = [...byIndex];
   for (let position = positionedRows.length - 1;position >= 0; position--) {
     const [index, row] = positionedRows[position];
-    const source = object11(projectedMessages[index]);
+    const source = object13(projectedMessages[index]);
     if (!source)
       return;
     const content = source.content;
     const parts = typeof content === "string" ? [{ type: "text", text: content }] : content;
-    const textOnly = Array.isArray(parts) && parts.every((part) => object11(part)?.type === "text" && typeof object11(part)?.text === "string");
+    const textOnly = Array.isArray(parts) && parts.every((part) => object13(part)?.type === "text" && typeof object13(part)?.text === "string");
     const systemTexts = () => {
       const texts = parts.map((part) => part.text);
       return model?.api === "anthropic-messages" ? texts.filter((text) => text.trim()).map((text) => new TextDecoder().decode(new TextEncoder().encode(text))) : texts;
@@ -40114,7 +42477,7 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
     if (piIsDeveloperHistory(source) && source.attribution !== "user") {
       const previous = rows[position - 1];
       const next = rows[position + 1];
-      const anthropicPromotable = model?.api === "anthropic-messages" && object11(model.compat)?.supportsMidConversationSystem === true && textOnly;
+      const anthropicPromotable = model?.api === "anthropic-messages" && object13(model.compat)?.supportsMidConversationSystem === true && textOnly;
       if (anthropicPromotable)
         promotable.set(row, systemTexts());
       if (model?.api === "ollama-chat" || anthropicPromotable && (previous?.role === "user" || previous?.role === "toolResult") && (!next || next.role === "assistant"))
@@ -40143,21 +42506,30 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
   const fallbackMessages = [];
   const coldMessages = [];
   let unsignedAlternatives = false;
+  let responsesPhaseUnreadable = false;
   const planRows = [];
-  const appendResponse = (output, row, texts) => {
-    if (!texts.length && !row.calls.length)
+  const appendResponse = (output, row, { pairs, alternatives }) => {
+    if (!pairs.length && !row.calls.length)
       return;
     const previous = output.at(-1);
     if (previous?.role === "assistant") {
       previous.calls.push(...row.calls);
       previous.wireCalls?.push(...row.wireCalls ?? []);
-      previous.responseTexts?.push(...texts);
+      if (alternatives) {
+        const offset = previous.responseTexts?.length ?? 0;
+        previous.responseTextAlternatives ??= new Map;
+        const combined = previous.responseTextAlternatives;
+        for (const [index, pair] of alternatives)
+          combined.set(offset + index, pair);
+      }
+      previous.responseTexts?.push(...pairs);
     } else
       output.push({
         ...row,
         calls: [...row.calls],
         ...row.wireCalls ? { wireCalls: [...row.wireCalls] } : {},
-        responseTexts: [...texts]
+        responseTexts: [...pairs],
+        ...alternatives ? { responseTextAlternatives: new Map(alternatives) } : {}
       });
   };
   if (responsesMessages) {
@@ -40172,20 +42544,27 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
       const alternatives = {};
       const texts = piResponsesAssistantTexts(projectedMessages[index], model, host, alternatives);
       if (!texts) {
-        responsesMessages = undefined;
+        responsesPhaseUnreadable = alternatives.unreadablePhase === true;
+        if (!responsesPhaseUnreadable)
+          responsesMessages = undefined;
         break;
       }
       unsignedAlternatives ||= alternatives.fallback !== undefined;
-      appendResponse(responsesMessages, row, texts);
-      appendResponse(fallbackMessages, row, alternatives.fallback ?? texts);
-      appendResponse(coldMessages, row, alternatives.cold ?? texts);
+      const textPlan = (pairs) => ({
+        pairs,
+        alternatives: pairs === texts ? alternatives.primaryChoices : alternatives.rebuiltChoices
+      });
+      const plans = {
+        warm: textPlan(texts),
+        fallback: textPlan(alternatives.fallback ?? texts),
+        cold: textPlan(alternatives.cold ?? texts)
+      };
+      appendResponse(responsesMessages, row, plans.warm);
+      appendResponse(fallbackMessages, row, plans.fallback);
+      appendResponse(coldMessages, row, plans.cold);
       planRows.push({
         row,
-        texts: {
-          warm: texts,
-          fallback: alternatives.fallback ?? texts,
-          cold: alternatives.cold ?? texts
-        },
+        texts: plans,
         replayed: host === "omp" ? piResponsesReplayedCalls(projectedMessages[index], row.calls, row.wireCalls, model) : undefined
       });
     }
@@ -40199,7 +42578,8 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
       return rows;
     return piResponsesReplayRows(planRows.map((entry) => entry.texts ? {
       row: entry.row,
-      texts: entry.texts[plan],
+      texts: entry.texts[plan].pairs,
+      textAlternatives: entry.texts[plan].alternatives,
       replayed: replayedIn(entry)
     } : { row: entry.row }), (callId) => ({
       role: "toolResult",
@@ -40247,6 +42627,7 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
     ...responsesApi && !responsesMessages ? { structuralSkipReason: "Responses history transform is not modeled" } : model?.api === "openai-completions" && !chatMessages ? { structuralSkipReason: "Chat history transform is not modeled" } : {},
     ...chatMessages ? { chatMessages } : {},
     ...responsesMessages ? { responsesMessages } : {},
+    ...responsesPhaseUnreadable ? { responsesPhaseUnreadable: true } : {},
     ...responsesMessages && (unsignedAlternatives || replays) ? {
       responsesAlternatives: [
         replayPlan(fallbackMessages, "fallback"),
@@ -40255,9 +42636,10 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
     } : {},
     ...model?.api ? { api: model.api } : {},
     ...modelsContinuePad ? { anthropicContinuePad: true } : {},
+    ...leadingSessionRows ? { leadingSessionRows } : {},
     ...modelsContinuePad && baseRows.some((row) => row.optionalThinking) ? { anthropicOptional: { rows: baseRows, promotable } } : {},
     ...model?.api?.startsWith("google-") ? {
-      googleFunctionIds: object11(model.compat)?.supportsFunctionPartId === true
+      googleFunctionIds: object13(model.compat)?.supportsFunctionPartId === true
     } : {}
   };
   preparedSources.set(prepared, { messages: projectedMessages, rows: byIndex });
@@ -40265,8 +42647,8 @@ function buildPiPreparedStructure(messages, model, prepareUser, host = "omp") {
     dateReminderPlans.set(prepared, {
       ...modelsContinuePad ? { plan: { rows: baseRows, promotable } } : {},
       firstUser: firstUserRow ? baseRows.indexOf(firstUserRow) : -1,
-      midConversationSystem: object11(model?.compat)?.supportsMidConversationSystem === true,
-      developerRole: object11(model?.compat)?.supportsDeveloperRole === true
+      midConversationSystem: object13(model?.compat)?.supportsMidConversationSystem === true,
+      developerRole: object13(model?.compat)?.supportsDeveloperRole === true
     });
   return prepared;
 }
@@ -40285,8 +42667,8 @@ function responsesLane(api) {
     "openai-codex-responses"
   ].includes(api ?? "");
 }
-function payloadStructure(payload, ollama = false, responsesItems = false, imageProjection = false, trackRows = false) {
-  const body = object11(payload);
+function payloadStructure(payload, ollama = false, responsesItems = false, imageProjection = false, trackRows = false, leadingSessionRows = 0, leading) {
+  const body = object13(payload);
   if (!body)
     return;
   const google = piGoogleConversation(payload);
@@ -40299,14 +42681,15 @@ function payloadStructure(payload, ollama = false, responsesItems = false, image
   const messages = responses ? body.input : body.messages;
   if (!Array.isArray(messages) || messages.length > MAX_MESSAGES)
     return;
+  const sessionStart = piLeadingSessionStart(messages, responses, leadingSessionRows, leading);
   const rows = [];
-  for (const value of messages) {
-    const message = object11(value);
+  for (const [index, value] of messages.entries()) {
+    const message = object13(value);
     if (!message)
       return;
-    if (rows.length === 0 && (message.role === "system" || message.role === "developer"))
+    if (rows.length === 0 && index !== sessionStart && (message.role === "system" || message.role === "developer"))
       continue;
-    if (message.role === "system" && Array.isArray(message.content) && message.content.every((block) => ["tool_addition", "tool_removal"].includes(String(object11(block)?.type))))
+    if (message.role === "system" && Array.isArray(message.content) && message.content.every((block) => ["tool_addition", "tool_removal"].includes(String(object13(block)?.type))))
       continue;
     if (responses && message.type === "reasoning")
       continue;
@@ -40383,7 +42766,7 @@ function payloadStructure(payload, ollama = false, responsesItems = false, image
       continue;
     }
     if (message.role === "user" && Array.isArray(message.content)) {
-      const results = message.content.filter((block) => object11(block)?.type === "tool_result" || bedrock && object11(block)?.toolResult);
+      const results = message.content.filter((block) => object13(block)?.type === "tool_result" || bedrock && object13(block)?.toolResult);
       if (results.length) {
         for (const block of results) {
           const id = bedrock ? block.toolResult?.toolUseId : block.tool_use_id;
@@ -40440,11 +42823,11 @@ function payloadStructure(payload, ollama = false, responsesItems = false, image
     }
     if (Array.isArray(message.tool_calls)) {
       for (const call of message.tool_calls) {
-        const source = object11(call);
+        const source = object13(call);
         if (!source)
           return;
         if (source.id === undefined && ollama) {
-          const fn = object11(source.function);
+          const fn = object13(source.function);
           if (typeof fn?.name !== "string")
             return;
           row.calls.push("");
@@ -40468,6 +42851,16 @@ function payloadStructure(payload, ollama = false, responsesItems = false, image
     if (responses && row.role === "assistant" && rows.at(-1)?.role === "assistant") {
       const previous = rows[rows.length - 1];
       previous.calls.push(...row.calls);
+      const before = rowDiagnostics.get(previous);
+      const added = rowDiagnostics.get(row);
+      if (before && added)
+        rowDiagnostics.set(previous, {
+          role: "assistant",
+          parts: before.parts + added.parts,
+          kinds: before.kinds | added.kinds,
+          chars: before.chars + added.chars,
+          injector: "none"
+        });
       if (trackRows) {
         previous.wireRows ??= [];
         previous.wireRows.push(value);
@@ -40484,7 +42877,7 @@ function googleStructure(contents, imageProjection = false, trackRows = false) {
     return;
   const rows = [];
   for (const value of contents) {
-    const message = object11(value);
+    const message = object13(value);
     if (!message || !Array.isArray(message.parts))
       return;
     if (message.role !== "user" && message.role !== "model")
@@ -40500,11 +42893,11 @@ function googleStructure(contents, imageProjection = false, trackRows = false) {
     };
     const results = [];
     for (const value of message.parts) {
-      const part = object11(value);
+      const part = object13(value);
       if (!part)
         return;
       if (part.functionCall) {
-        const call = object11(part.functionCall);
+        const call = object13(part.functionCall);
         if (row.role !== "assistant" || typeof call?.name !== "string" || call.id !== undefined && typeof call.id !== "string")
           return;
         row.calls.push(call.id ?? "");
@@ -40512,7 +42905,7 @@ function googleStructure(contents, imageProjection = false, trackRows = false) {
         row.callNames.push(call.name);
       }
       if (part.functionResponse) {
-        const result = object11(part.functionResponse);
+        const result = object13(part.functionResponse);
         if (row.role !== "user" || typeof result?.name !== "string" || result.id !== undefined && typeof result.id !== "string")
           return;
         results.push({
@@ -40527,7 +42920,7 @@ function googleStructure(contents, imageProjection = false, trackRows = false) {
           role: "tool-result",
           parts: 1,
           kinds: 8,
-          chars: typeof result.response === "string" ? result.response.length : Object.values(object11(result.response) ?? {}).reduce((count, value) => count + (typeof value === "string" ? value.length : 0), 0),
+          chars: typeof result.response === "string" ? result.response.length : Object.values(object13(result.response) ?? {}).reduce((count, value) => count + (typeof value === "string" ? value.length : 0), 0),
           injector: "none"
         });
       }
@@ -40547,6 +42940,14 @@ function googleStructure(contents, imageProjection = false, trackRows = false) {
   }
   return rows;
 }
+function sameResponsesTexts(expected, actual) {
+  const prepared = expected.responseTexts;
+  const wire = actual.responseTexts;
+  return prepared?.length === wire?.length && (!prepared || prepared.every((pair, index) => {
+    const actualPair = wire?.[index];
+    return actualPair !== undefined && (pair === actualPair || expected.responseTextAlternatives?.get(index)?.includes(actualPair) === true);
+  }));
+}
 function sameResponsesIds(expected, actual) {
   const same = (ids, wire) => ids.length === wire.length && ids.every((id, index) => id === wire[index]);
   return expected.every((row, index) => !!actual[index] && same(row.wireCalls ?? row.calls.map((id) => wireId(id, false, true)), actual[index].calls) && same(row.wireResults ?? row.results.map((id) => wireId(id, false, true)), actual[index].results));
@@ -40564,11 +42965,11 @@ function matchesUserText(content, text, api, responses, googleOrBedrock) {
   if (responses || googleOrBedrock) {
     if (!Array.isArray(content) || content.length !== 1)
       return false;
-    const block = object11(content[0]);
+    const block = object13(content[0]);
     return !!block && block.text === text && (responses ? block.type === "input_text" : Object.keys(block).length === 1);
   }
   if ((api === "anthropic-messages" || api === "factory-droid-agent") && Array.isArray(content)) {
-    const block = content.length === 1 ? object11(content[0]) : undefined;
+    const block = content.length === 1 ? object13(content[0]) : undefined;
     return block?.type === "text" && block.text === text;
   }
   return content === text;
@@ -40736,7 +43137,7 @@ function countAnthropicOptionalAlignments(plan, base, wire, compare, reminders, 
   }
   return complete;
 }
-function piPreparedStructureMismatch(payload, prepared, onImageTrim, onAlignment) {
+function piPreparedStructureMismatch(payload, prepared, onImageTrim, onAlignment, onComparedRows) {
   const receipt = prepared && preparedSources.get(prepared);
   const sourceByCalls = onAlignment && receipt ? new Map([...receipt.rows].map(([index, row]) => [
     row.calls,
@@ -40754,21 +43155,21 @@ function piPreparedStructureMismatch(payload, prepared, onImageTrim, onAlignment
   }))) : undefined;
   const plan = prepared && dateReminderPlans.get(prepared);
   try {
-    const body = plan ? object11(payload) : undefined;
+    const body = plan ? object13(payload) : undefined;
     const messages = body?.messages ?? body?.input;
     if (Array.isArray(messages)) {
       for (const value of messages) {
-        const message = object11(value);
+        const message = object13(value);
         if (message?.role !== "system" && message?.role !== "developer")
           break;
         const content = message.content;
-        const inputText = Array.isArray(content) && content.length === 1 && object11(content[0])?.type === "input_text" ? object11(content[0])?.text : undefined;
+        const inputText = Array.isArray(content) && content.length === 1 && object13(content[0])?.type === "input_text" ? object13(content[0])?.text : undefined;
         if (piDateReminderWireText(content, plan?.cwd) !== undefined || piDateReminderText(inputText, plan?.cwd))
           return "comparison=role";
       }
     }
   } catch {}
-  const mismatch = preparedStructureMismatch(payload, prepared, onImageTrim, undefined, undefined, undefined, aligned);
+  const mismatch = preparedStructureMismatch(payload, prepared, onImageTrim, undefined, undefined, undefined, aligned, onComparedRows);
   if (!mismatch)
     return mismatch;
   try {
@@ -40778,26 +43179,26 @@ function piPreparedStructureMismatch(payload, prepared, onImageTrim, onAlignment
       if (plan.firstUser < 0)
         return mismatch;
       const root = prepared.messages[plan.firstUser];
-      const body = object11(payload);
+      const body = object13(payload);
       const routeRows = Array.isArray(body?.input) ? prepared.responsesMessages ?? prepared.messages : prepared.api === "openai-completions" ? prepared.chatMessages ?? prepared.messages : prepared.messages;
       const firstUser = routeRows.indexOf(root);
       if (firstUser < 0)
         return mismatch;
       const filtered = piWithoutDateReminders(payload, prepared.api ?? "", plan.cwd, plan.developerRole, (prefix) => {
-        const rows = payloadStructure(prefix, prepared.api === "ollama-chat", !!prepared.responsesMessages);
+        const rows = payloadStructure(prefix, prepared.api === "ollama-chat", !!prepared.responsesMessages, false, false, prepared.leadingSessionRows);
         return !!rows && rows.length > firstUser;
       });
-      return filtered === undefined ? mismatch : preparedStructureMismatch(filtered, prepared, onImageTrim, undefined, undefined, undefined, aligned);
+      return filtered === undefined ? mismatch : preparedStructureMismatch(filtered, prepared, onImageTrim, undefined, undefined, undefined, aligned, onComparedRows);
     }
-    const messages = object11(payload)?.messages;
+    const messages = object13(payload)?.messages;
     if (!Array.isArray(messages))
       return mismatch;
     for (const value of messages) {
-      const message = object11(value);
+      const message = object13(value);
       if (piDateReminderWireText(message?.content, plan.cwd) !== undefined && Object.keys(message ?? {}).some((key) => !["role", "content"].includes(key)))
         return mismatch;
     }
-    const wire = payloadStructure(payload, false, false, !!prepared.imageBudget && piWireImageCount(payload) < prepared.imageBudget.count, !!aligned);
+    const wire = payloadStructure(payload, false, false, !!prepared.imageBudget && piWireImageCount(payload) < prepared.imageBudget.count, !!aligned, prepared.leadingSessionRows);
     if (!wire)
       return mismatch;
     const reminders = new Set(wire.filter((row) => piDateReminderWireText(row.wireContent, plan.cwd) !== undefined));
@@ -40813,12 +43214,12 @@ function piPreparedStructureMismatch(payload, prepared, onImageTrim, onAlignment
       if (row.wireRole !== (promoted ? "system" : "user") || row.calls.length || row.results.length)
         return mismatch;
     }
-    return preparedStructureMismatch(payload, { ...prepared, anthropicOptional: plan.plan }, onImageTrim, reminders, wire, plan.firstUser, aligned);
+    return preparedStructureMismatch(payload, { ...prepared, anthropicOptional: plan.plan }, onImageTrim, reminders, wire, plan.firstUser, aligned, onComparedRows);
   } catch {
     return mismatch;
   }
 }
-function preparedStructureMismatch(payload, prepared, onImageTrim, reminders, reminderWire, firstUser, onAlignment) {
+function preparedStructureMismatch(payload, prepared, onImageTrim, reminders, reminderWire, firstUser, onAlignment, onComparedRows) {
   let stage = "image count";
   let row = 0;
   let expectedRows;
@@ -40833,12 +43234,14 @@ function preparedStructureMismatch(payload, prepared, onImageTrim, reminders, re
       return "comparison=image count";
     const imageProjection = trimmed > 0;
     stage = "wire rows";
-    const body = object11(payload);
+    const body = object13(payload);
     const ollama = prepared?.api === "ollama-chat" && !!body && Array.isArray(body.messages) && body.input === undefined && body.system === undefined && body.inferenceConfig === undefined;
     const responses = body?.messages === undefined && Array.isArray(body?.input);
-    rows = reminderWire ?? payloadStructure(payload, ollama, responses && !!prepared?.responsesMessages, imageProjection, !!onAlignment);
+    rows = reminderWire ?? payloadStructure(payload, ollama, responses && !!prepared?.responsesMessages, imageProjection, !!onAlignment, prepared?.leadingSessionRows);
     const chat = !!body && Array.isArray(body.messages) && (prepared?.api === "openai-completions" || body.system === undefined) && body.input === undefined && body.inferenceConfig === undefined;
     stage = "prepared rows";
+    if (responses && prepared?.responsesPhaseUnreadable)
+      return structureDetail(0, undefined, rows, "count");
     expectedRows = responses && prepared?.responsesMessages ? prepared.responsesMessages : chat && prepared?.chatMessages ? prepared.chatMessages : prepared?.messages;
     if (responses && rows && prepared?.responsesAlternatives) {
       const actual = rows;
@@ -40846,7 +43249,7 @@ function preparedStructureMismatch(payload, prepared, onImageTrim, reminders, re
         prepared.responsesMessages,
         ...prepared.responsesAlternatives
       ];
-      const sameTexts = (candidate) => candidate?.length === actual.length && candidate.every((expected, index) => JSON.stringify(expected.responseTexts) === JSON.stringify(actual[index].responseTexts));
+      const sameTexts = (candidate) => candidate?.length === actual.length && candidate.every((expected, index) => sameResponsesTexts(expected, actual[index]));
       expectedRows = candidates.find((candidate) => sameTexts(candidate) && !!candidate && sameResponsesIds(candidate, actual)) ?? candidates.find(sameTexts) ?? expectedRows;
     }
     const optionalPlan = expectedRows === prepared?.messages ? prepared?.anthropicOptional : undefined;
@@ -40856,6 +43259,7 @@ function preparedStructureMismatch(payload, prepared, onImageTrim, reminders, re
       return structureDetail(0, expectedRows, rows, "count");
     if (!body)
       return structureDetail(0, expectedRows, rows, "count");
+    onComparedRows?.(expectedRows, rows);
     stage = "row comparison";
     const google = !!piGoogleConversation(payload);
     const anthropic = google || body.inferenceConfig !== undefined || prepared?.api === "anthropic-messages" || !prepared?.api && body.max_tokens !== undefined && Array.isArray(body.system);
@@ -40865,23 +43269,27 @@ function preparedStructureMismatch(payload, prepared, onImageTrim, reminders, re
       if (expected.systemText !== undefined) {
         const texts = expected.systemText;
         const content = actual.wireContent;
-        const actualTexts = typeof content === "string" ? [content] : Array.isArray(content) && content.every((part) => object11(part)?.type === "text" && typeof object11(part)?.text === "string") ? content.map((part) => part.text) : undefined;
+        const actualTexts = typeof content === "string" ? [content] : Array.isArray(content) && content.every((part) => object13(part)?.type === "text" && typeof object13(part)?.text === "string") ? content.map((part) => part.text) : undefined;
         if (!actualTexts || (typeof content === "string" ? content !== texts.join(`
 `) : JSON.stringify(actualTexts) !== JSON.stringify(texts)))
           return "content";
       }
       if (imageProjection && !piMatchesImages(actual.images ?? [], expected.images ?? []))
-        return "content";
-      if (expected.responseTexts !== undefined && (expected.responseTexts.length !== actual.responseTexts?.length || expected.responseTexts.some((text, index) => text !== actual.responseTexts?.[index])))
-        return "content";
+        return "images";
+      if (expected.responseTexts !== undefined && !sameResponsesTexts(expected, actual))
+        return "assistant text";
       if (expected.exactText !== undefined || expected.exactImages !== undefined) {
         if (actual.wireRole !== "user")
           return "role";
-        if (expected.exactText !== undefined && !matchesUserText(actual.wireContent, expected.exactText, prepared?.api, responses, google || body.inferenceConfig !== undefined) && !expected.exactTextAlternatives?.some((text) => matchesUserText(actual.wireContent, text, prepared?.api, responses, google || body.inferenceConfig !== undefined)) || expected.exactImages !== undefined && !piMatchesChatImages(actual.wireContent, expected.exactImages))
+        if (expected.exactText !== undefined && !matchesUserText(actual.wireContent, expected.exactText, prepared?.api, responses, google || body.inferenceConfig !== undefined) && !expected.exactTextAlternatives?.some((text) => matchesUserText(actual.wireContent, text, prepared?.api, responses, google || body.inferenceConfig !== undefined)))
           return "content";
+        if (expected.exactImages !== undefined && !piMatchesChatImages(actual.wireContent, expected.exactImages))
+          return "images";
       }
-      if (actual.calls.length !== expected.calls.length || actual.results.length !== expected.results.length)
-        return "count";
+      if (actual.calls.length !== expected.calls.length)
+        return "call count";
+      if (actual.results.length !== expected.results.length)
+        return "result count";
       if (actual.timestamp !== undefined && actual.timestamp !== expected.timestamp)
         return "timestamp";
       for (let j = 0;j < actual.calls.length; j++)
@@ -40962,8 +43370,8 @@ function preparedStructureMismatch(payload, prepared, onImageTrim, reminders, re
 }
 function piDispatchRowCount(payload, prepared) {
   try {
-    const body = object11(payload);
-    return payloadStructure(payload, prepared?.api === "ollama-chat", body?.messages === undefined && Array.isArray(body?.input) && !!prepared?.responsesMessages)?.length;
+    const body = object13(payload);
+    return payloadStructure(payload, prepared?.api === "ollama-chat", body?.messages === undefined && Array.isArray(body?.input) && !!prepared?.responsesMessages, false, false, prepared?.leadingSessionRows)?.length;
   } catch {
     return;
   }
@@ -40975,36 +43383,86 @@ function piPreparedDispatchRowLimit(prepared) {
 }
 function piDispatchMismatchDiagnostic(payload, prepared, mismatch) {
   const row = Number(/^row=(\d+) /u.exec(mismatch)?.[1] ?? 0);
-  const summarize = (rows, index) => {
+  const summarize = (rows, index, matchedTo) => {
     const value = rows?.[index];
     if (!value)
       return piDispatchRowDiagnostic(rows ? "missing" : "unknown", undefined);
-    return rowDiagnostics.get(value) ?? piDispatchRowDiagnostic(value.role, value.wireContent ?? value.exactText);
+    if (value.responseTexts !== undefined) {
+      return {
+        role: "assistant",
+        parts: value.responseTexts.length + value.calls.length,
+        kinds: (value.responseTexts.length ? 1 : 0) | (value.calls.length ? 4 : 0),
+        chars: value.responseTexts.reduce((total, pair, slot) => {
+          const wire = matchedTo?.responseTexts?.[slot];
+          const matched = wire !== undefined && value.responseTextAlternatives?.get(slot)?.includes(wire) ? wire : pair;
+          return total + JSON.parse(matched)[0].length;
+        }, 0),
+        injector: "none"
+      };
+    }
+    const recorded = rowDiagnostics.get(value);
+    if (recorded)
+      return recorded;
+    return piDispatchRowDiagnostic(value.role, value.wireContent ?? value.exactText);
   };
   let expected = prepared?.messages;
   let actual;
+  let assistantText;
+  const sessionRows = prepared?.leadingSessionRows ?? 0;
+  const leading = {
+    instructions: 0,
+    aligned: sessionRows > 0 ? "no" : "none"
+  };
   try {
-    const body = object11(payload);
+    const body = object13(payload);
     const responses = body?.messages === undefined && Array.isArray(body?.input);
     if (responses)
       expected = prepared?.responsesMessages ?? expected;
     else if (Array.isArray(body?.messages) && prepared?.chatMessages && body?.system === undefined && body?.inferenceConfig === undefined)
       expected = prepared.chatMessages;
-    actual = payloadStructure(payload, prepared?.api === "ollama-chat", responses && !!prepared?.responsesMessages);
+    actual = payloadStructure(payload, prepared?.api === "ollama-chat", responses && !!prepared?.responsesMessages, false, false, sessionRows, leading);
+    if (/ comparison=assistant text(?:;|$)/u.test(mismatch)) {
+      const comparison = piPreparedStructureMismatch(payload, prepared, undefined, undefined, (e, a) => {
+        expected = e;
+        actual = a;
+      });
+      if (comparison?.endsWith(" comparison=assistant text")) {
+        const prepared = expected?.[row];
+        const pairs = prepared?.responseTexts ?? [];
+        const alternatives = prepared?.responseTextAlternatives;
+        let alternateCount = 0;
+        for (const choices of alternatives?.values() ?? [])
+          alternateCount = Math.max(alternateCount, choices.length);
+        assistantText = {
+          expected: pairs,
+          alternates: Array.from({ length: alternateCount }, (_, form) => pairs.map((pair, index) => alternatives?.get(index)?.[form] ?? pair)),
+          actual: actual?.[row]?.responseTexts ?? []
+        };
+      }
+    }
   } catch {}
   const indices = [row - 1, row, row + 1];
   const firstInjectorRow = actual?.findIndex((_, index) => summarize(actual, index).injector !== "none") ?? -1;
+  const printed = indices.map((index) => actual?.[index]);
   return {
     row,
-    expected: indices.map((index) => summarize(expected, index)),
+    expected: indices.map((index) => summarize(expected, index, actual?.[index])),
     actual: indices.map((index) => summarize(actual, index)),
+    assistantText,
     firstInjectorRow,
-    firstInjectorKind: firstInjectorRow < 0 ? "none" : summarize(actual, firstInjectorRow).injector
+    firstInjectorKind: firstInjectorRow < 0 ? "none" : summarize(actual, firstInjectorRow).injector,
+    ...sessionRows > 0 || printed.some(piWireRoleDiffers) ? {
+      leading: {
+        ...leading,
+        sessionRows,
+        wireRoles: printed.map(piWireRoleKind)
+      }
+    } : {}
   };
 }
 
 // src/pi-foreign-session-index.ts
-import { createHash as createHash16 } from "node:crypto";
+import { createHash as createHash18 } from "node:crypto";
 
 // src/pi-foreign-omp-kinds.ts
 var PI_FOREIGN_RENDERED_CONTENT_KINDS = [
@@ -41197,7 +43655,7 @@ ${diagnosticGroups(meta.diagnostics.messages)}` : "";
 }
 
 // src/pi-foreign-native-text.ts
-var record5 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+var record4 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 var string = (value) => {
   if (typeof value !== "string")
     throw new Error("unreadable native text");
@@ -41273,7 +43731,7 @@ function contentText(content) {
   const texts = [];
   const blocks = [];
   for (const value of content) {
-    const part = record5(value);
+    const part = record4(value);
     if (!part)
       throw new Error("unreadable native block");
     if (!piForeignKnownContentKind(part.type))
@@ -41310,13 +43768,13 @@ function contentText(content) {
     if (kept.length)
       texts.push(kept.join(""), kept.join(`
 `));
-  if (content.some((value) => record5(value)?.type === "image")) {
+  if (content.some((value) => record4(value)?.type === "image")) {
     for (const placeholder of [
       "Image reading is disabled.",
       "[image omitted: the active model does not support image input]"
     ]) {
       const replaced = content.flatMap((value) => {
-        const part = record5(value);
+        const part = record4(value);
         return part?.type === "image" ? [placeholder] : typeof part?.text === "string" ? [part.text] : [];
       });
       texts.push(placeholder, replaced.join(""), replaced.join(`
@@ -41380,7 +43838,7 @@ ${summary}
   return summaryFormat(template);
 }
 function piOmpRenderedContent(value) {
-  const message = record5(value);
+  const message = record4(value);
   if (!message)
     throw new Error("unreadable native message");
   const images = Array.isArray(message.images) ? message.images : [];
@@ -41399,7 +43857,7 @@ function piOmpRenderedContent(value) {
       if (!Array.isArray(message.files))
         throw new Error("unreadable file mention");
       const files = message.files.map((value) => {
-        const file = record5(value);
+        const file = record4(value);
         if (!file)
           throw new Error("unreadable mentioned file");
         return file;
@@ -41423,7 +43881,7 @@ ${body}
         const content = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
         if (!Array.isArray(content))
           throw new Error("unreadable collaboration prompt");
-        const text = content.flatMap((value) => typeof record5(value)?.text === "string" ? [record5(value).text] : []).join(`
+        const text = content.flatMap((value) => typeof record4(value)?.text === "string" ? [record4(value).text] : []).join(`
 `);
         return [
           {
@@ -41434,7 +43892,7 @@ User interjection during work: priority; supersedes conflicting prior instructio
 ${text}
 ` : ""
           },
-          ...content.filter((value) => record5(value)?.type === "image")
+          ...content.filter((value) => record4(value)?.type === "image")
         ];
       }
   }
@@ -41446,14 +43904,14 @@ function piOmpRenderedTexts(value) {
     return [content];
   if (!Array.isArray(content))
     throw new Error("unreadable native content");
-  const originals = content.flatMap((value) => typeof record5(value)?.text === "string" ? [record5(value).text] : []);
+  const originals = content.flatMap((value) => typeof record4(value)?.text === "string" ? [record4(value).text] : []);
   const variants = [originals];
-  if (content.some((value) => record5(value)?.type === "image")) {
+  if (content.some((value) => record4(value)?.type === "image")) {
     for (const replacement of [
       "Image reading is disabled.",
       "[image omitted: the active model does not support image input]"
     ])
-      variants.push(content.flatMap((value) => record5(value)?.type === "image" ? [replacement] : typeof record5(value)?.text === "string" ? [record5(value).text] : []));
+      variants.push(content.flatMap((value) => record4(value)?.type === "image" ? [replacement] : typeof record4(value)?.text === "string" ? [record4(value).text] : []));
   }
   return [
     ...new Set(variants.flatMap((blocks) => [
@@ -41465,13 +43923,13 @@ function piOmpRenderedTexts(value) {
   ];
 }
 function piOmpSessionTexts(value) {
-  const message = record5(value);
+  const message = record4(value);
   if (!message)
     throw new Error("unreadable native message");
   switch (message.role) {
     case "toolResult": {
       const text = contentText(message.content);
-      if (message.prunedAt !== undefined && (!Array.isArray(message.content) || !message.content.some((value) => record5(value)?.type === "text" && record5(value)?.text)))
+      if (message.prunedAt !== undefined && (!Array.isArray(message.content) || !message.content.some((value) => record4(value)?.type === "text" && record4(value)?.text)))
         text.push("[Output truncated]");
       return text;
     }
@@ -41486,7 +43944,7 @@ function piOmpSessionTexts(value) {
       ];
       const isUserPrompt = message.role === "custom" && message.attribution === "user" && ["collab-prompt", "skill-prompt"].includes(String(message.customType));
       if (!isUserPrompt && ["custom", "hookMessage"].includes(String(message.role)) && Array.isArray(message.content)) {
-        const images = message.content.filter((value) => record5(value)?.type === "image");
+        const images = message.content.filter((value) => record4(value)?.type === "image");
         if (images.length)
           texts.push(...contentText([
             {
@@ -41520,7 +43978,7 @@ function piOmpSessionTexts(value) {
       const texts = [];
       const groups = [[], []];
       for (const value of message.files) {
-        const file = record5(value);
+        const file = record4(value);
         if (!file)
           throw new Error("unreadable mentioned file");
         const path = string(file.path);
@@ -41540,7 +43998,7 @@ ${content}
           if (index === 1)
             texts.push(...contentText([
               { type: "text", text },
-              ...message.files.flatMap((value) => record5(value)?.image ? [record5(value).image] : [])
+              ...message.files.flatMap((value) => record4(value)?.image ? [record4(value).image] : [])
             ]));
         }
       return texts;
@@ -41837,7 +44295,7 @@ function fingerprint(text, index, wire = false) {
     index.stats.wireHashes++;
   else
     index.stats.hashes++;
-  return createHash16("sha256").update(stableStringify([{ type: "text", text }])).digest("hex");
+  return createHash18("sha256").update(stableStringify([{ type: "text", text }])).digest("hex");
 }
 function protectSession(index, message, roleOverride, trackEntry = false) {
   const rendering = texts(index, message, roleOverride, trackEntry);
@@ -42439,7 +44897,7 @@ function piCheckPreparedDispatch(payload, prepared, evidence, onImageTrim, onCom
   if (!mismatch)
     return {};
   const rowCounts = /expectedRows=(\d+) actualRows=(\d+)/u.exec(mismatch);
-  const countHint = rowCounts && mismatch.includes("comparison=count") && !prepared?.anthropicOptional && !prepared?.responsesAlternatives && !prepared?.imageBudget ? Number(rowCounts[2]) : undefined;
+  const countHint = rowCounts && /comparison=(?:count|call count|result count)$/u.test(mismatch) && !prepared?.anthropicOptional && !prepared?.responsesAlternatives && !prepared?.imageBudget ? Number(rowCounts[2]) : undefined;
   const foreign = piWithoutForeignRows(payload, evidence, (prefix) => piDispatchRowCount(prefix, prepared), (filtered) => {
     onComparatorRun?.();
     let alignment;
@@ -42452,7 +44910,7 @@ function piCheckPreparedDispatch(payload, prepared, evidence, onImageTrim, onCom
   const reason = foreign.reason === "not-text-user" && rowCounts && Number(rowCounts[2]) <= Number(rowCounts[1]) ? "prepared-row" : foreign.reason ?? "prepared-row";
   const rule = reason === "limit" || reason === "search-limit" || reason === "ambiguous-rewrite" ? 4 : reason === "session-content" || reason === "unreadable-branch" ? 3 : reason === "not-text-user" || reason === "tool-pair" ? 2 : 1;
   return {
-    mismatch: `${mismatch}; foreign rule=${rule} reason=${reason} count=${foreign.count} chars=${foreign.chars}${reason === "ambiguous-rewrite" ? ` gapPrepared=${foreign.gapPrepared ?? 0} gapWire=${foreign.gapWire ?? 0} gapChars=${foreign.gapChars ?? 0}; another extension is adding messages beside a rewritten untagged prepared row (maximum 4 rows, 32768 characters)` : reason === "search-limit" ? "; another extension is adding messages after Magic Context's pass; bounded reconciliation search exhausted (maximum 64 comparator runs)" : reason === "limit" ? "; another extension is adding messages after Magic Context's pass (maximum 4 rows, 32768 characters)" : reason === "unreadable-branch" ? "; the host's complete session entries could not be read" : reason === "session-content" ? "; another extension added a message identical to session content" : ""}`
+    mismatch: `${mismatch}; foreign rule=${rule} reason=${reason} count=${foreign.count} chars=${foreign.chars}${reason === "ambiguous-rewrite" ? ` gapPrepared=${foreign.gapPrepared ?? 0} gapWire=${foreign.gapWire ?? 0} gapChars=${foreign.gapChars ?? 0}; another extension is adding messages beside a rewritten untagged prepared row (maximum 4 rows, 32768 characters)` : reason === "search-limit" ? "; another extension is adding messages after Magic Context's pass; bounded reconciliation search exhausted (maximum 64 comparator runs)" : reason === "limit" ? "; another extension is adding messages after Magic Context's pass (maximum 4 rows, 32768 characters)" : reason === "unreadable-branch" ? "; the host's complete session entries could not be read" : reason === "session-content" ? "; a message in the request is identical to session content at another position; this check cannot tell what added it" : ""}`
   };
 }
 
@@ -42460,13 +44918,13 @@ function piCheckPreparedDispatch(payload, prepared, evidence, onImageTrim, onCom
 import { isDeepStrictEqual } from "node:util";
 
 // src/pi-dispatch-chain-tail.ts
-function object12(value) {
+function object14(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 var OMITTED_IMAGE = "[image omitted: model does not support vision]";
 var ORPHAN_TOOL_CALL_PLACEHOLDER = "[No tool output recorded: the tool call was interrupted before it produced a result.]";
 function replayedTurnItems(assistant, responseItems, outputs, model) {
-  const blocks = Array.isArray(assistant.content) ? assistant.content.map(object12) : [];
+  const blocks = Array.isArray(assistant.content) ? assistant.content.map(object14) : [];
   const calls = blocks.flatMap((block) => block?.type === "toolCall" && typeof block.id === "string" ? [block] : []);
   const replayed = piResponsesReplayedCalls(assistant, calls.map((block) => block.id), calls.map((block) => piToolCallWireId(block.id, model, assistant)), model);
   const types = new Map;
@@ -42475,7 +44933,7 @@ function replayedTurnItems(assistant, responseItems, outputs, model) {
   const items = [];
   const orphans = replayed.wireCalls.slice(0, replayed.stored).flatMap((id, index) => outputs.has(id) ? [] : [index]);
   if (orphans.length) {
-    const last = object12(responseItems.at(-1));
+    const last = object14(responseItems.at(-1));
     const id = replayed.wireCalls[orphans[0]];
     if (orphans.length !== 1 || orphans[0] !== replayed.stored - 1 || last?.type !== "function_call" && last?.type !== "custom_tool_call" || last.call_id !== id)
       return;
@@ -42485,12 +44943,12 @@ function replayedTurnItems(assistant, responseItems, outputs, model) {
       output: ORPHAN_TOOL_CALL_PLACEHOLDER
     });
   }
-  if (object12(model.compat)?.toolNamePrefix)
+  if (object14(model.compat)?.toolNamePrefix)
     return;
   for (let index = replayed.stored;index < replayed.calls.length; index++) {
     const id = replayed.wireCalls[index];
     const block = calls.find((call) => call.id === replayed.calls[index]);
-    if (!block || typeof block.name !== "string" || block.customWireName !== undefined || object12(block.providerMetadata)?.type === "computer" || !outputs.has(id))
+    if (!block || typeof block.name !== "string" || block.customWireName !== undefined || object14(block.providerMetadata)?.type === "computer" || !outputs.has(id))
       return;
     items.push({
       type: "function_call",
@@ -42503,16 +44961,16 @@ function replayedTurnItems(assistant, responseItems, outputs, model) {
   }
   return { items, calls: types };
 }
-function piEncodeChainTail(messages, assistant, responseItems, model) {
-  const harmony = object12(model.identity)?.class === "gpt-oss";
+function piEncodeChainTail(messages, assistant, responseItems, model, ompHostVersion) {
+  const harmony = object14(model.identity)?.class === "gpt-oss";
   const text = (value) => {
     const wellFormed = value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
     return harmony ? wellFormed.replace(/<\|(start|end|message|channel|constrain|return|call)\|>/g, "<\\|$1\\|>") : wellFormed;
   };
   const supportsImages = model.input?.includes("image") === true;
   const image = (block) => {
-    const detail = block.detail === "original" && object12(model.compat)?.supportsImageDetailOriginal !== true ? "auto" : block.detail ?? "auto";
-    const file = object12(block.providerFile);
+    const detail = block.detail === "original" && object14(model.compat)?.supportsImageDetailOriginal !== true ? "auto" : block.detail ?? "auto";
+    const file = object14(block.providerFile);
     if (file?.provider === "openai" && typeof file.id === "string" && file.id)
       return { type: "input_image", detail, file_id: file.id };
     if (typeof block.url !== "string" && (typeof block.mimeType !== "string" || typeof block.data !== "string"))
@@ -42525,7 +44983,7 @@ function piEncodeChainTail(messages, assistant, responseItems, model) {
   };
   const outputs = new Set;
   for (const value of messages) {
-    const message = object12(value);
+    const message = object14(value);
     if (message?.role !== "toolResult" || typeof message.toolCallId !== "string")
       continue;
     const id = piToolCallWireId(message.toolCallId, model, assistant);
@@ -42537,21 +44995,33 @@ function piEncodeChainTail(messages, assistant, responseItems, model) {
     return;
   const items = [...replayed.items];
   for (const value of messages) {
-    let message = object12(value);
+    let message = object14(value);
     if (!message || message.providerPayload !== undefined)
       return;
-    message = piOmpUserHistory(message);
+    if (message.role === "assistant" && piOmitsTruncatedAssistant(message) && !(message.stopReason === "aborted" && message.requestControls !== undefined))
+      continue;
+    message = piOmpUserHistory(message, ompHostVersion);
     if (message.role === "custom" || message.role === "hookMessage") {
-      if (typeof message.customType !== "string" || message.attribution === "user")
+      if (piOmpExcludedCustom(message, ompHostVersion))
+        continue;
+      if (typeof message.customType !== "string")
         return;
-      const converted = piAgentHistory([message], model.api);
-      const developer = object12(converted[0]);
-      if (converted.length !== 1 || !developer || !piIsDeveloperHistory(developer))
-        return;
-      message = {
-        ...developer,
-        role: model.api === "openai-codex-responses" ? "developer" : "user"
-      };
+      if (message.attribution === "user") {
+        const row = message.role === "custom" ? piOmpUserCustomRow(message, ompHostVersion) : undefined;
+        if (!row)
+          return;
+        message = row;
+      } else {
+        const converted = piAgentHistory([message], model.api, ompHostVersion);
+        const developer = object14(converted[0]);
+        if (converted.length !== 1 || !developer || !piIsDeveloperHistory(developer))
+          return;
+        const ircIncomingAsUser = message.role === "custom" && message.customType === "irc:incoming" && !ompVersionBefore(ompHostVersion, [18, 18, 9]);
+        message = {
+          ...developer,
+          role: model.api === "openai-codex-responses" && !ircIncomingAsUser ? "developer" : "user"
+        };
+      }
     }
     const user = message.role === "user" || message.role === "developer";
     if (!user && message.role !== "toolResult")
@@ -42563,7 +45033,7 @@ function piEncodeChainTail(messages, assistant, responseItems, model) {
     const images = [];
     const ordered = [];
     for (const value of content) {
-      const block = object12(value);
+      const block = object14(value);
       if (block?.type === "text" && typeof block.text === "string") {
         texts.push(block.text);
         if (!user || block.text.trim())
@@ -42591,7 +45061,7 @@ function piEncodeChainTail(messages, assistant, responseItems, model) {
     if (typeof message.toolCallId !== "string" || message.providerMetadata !== undefined)
       return;
     const id = piToolCallWireId(message.toolCallId, model, assistant);
-    const callType = id ? replayed.calls.get(id) ?? responseItems.map(object12).find((item) => item?.call_id === id)?.type : undefined;
+    const callType = id ? replayed.calls.get(id) ?? responseItems.map(object14).find((item) => item?.call_id === id)?.type : undefined;
     if (!id || callType !== "function_call" && callType !== "custom_tool_call")
       return;
     const joined = texts.join(`
@@ -42618,18 +45088,19 @@ function piProviderInput(message) {
 }
 
 // src/pi-dispatch-chain.ts
-function object13(value) {
+function object15(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
+var PI_CHAIN_NO_COMPLETED_RESPONSE = "no completed managed response is recorded for this continuation";
 function piChainCapableApi(api) {
   return api === "openai-codex-responses" || api === "openai-responses" || api === "azure-openai-responses";
 }
 function injectedHeadIndex(messages) {
   let index = 0;
-  while (object13(messages[index])?.role === "system")
+  while (object15(messages[index])?.role === "system")
     index++;
-  const m0 = object13(messages[index]);
-  const m1 = object13(messages[index + 1]);
+  const m0 = object15(messages[index]);
+  const m1 = object15(messages[index + 1]);
   const syntheticUser = (message) => message?.role === "user" && Object.keys(message).every((key) => ["role", "content", "timestamp"].includes(key));
   if (!syntheticUser(m0) || !syntheticUser(m1))
     return -1;
@@ -42637,16 +45108,16 @@ function injectedHeadIndex(messages) {
   const m1Content = m1?.content;
   if (!Array.isArray(m0Content) || !Array.isArray(m1Content))
     return -1;
-  const m0Text = object13(m0Content[0]);
-  const m1Text = object13(m1Content[0]);
-  return m0Content.length >= 1 && m0Content.length <= 2 && (m0Content.length === 1 || object13(m0Content[1])?.type === "image") && m1Content.length === 1 && m0Text?.type === "text" && typeof m0Text.text === "string" && /^(<project-docs>|<user-profile>|<covered-system-messages>|<session-history>)/.test(m0Text.text) && m0Text.text.includes("</session-history>") && m1Text?.type === "text" && typeof m1Text.text === "string" && /^(<session-history-since>|<knowledge-updates>)/.test(m1Text.text) ? index : -1;
+  const m0Text = object15(m0Content[0]);
+  const m1Text = object15(m1Content[0]);
+  return m0Content.length >= 1 && m0Content.length <= 2 && (m0Content.length === 1 || object15(m0Content[1])?.type === "image") && m1Content.length === 1 && m0Text?.type === "text" && typeof m0Text.text === "string" && /^(<project-docs>|<user-profile>|<covered-system-messages>|<session-history>)/.test(m0Text.text) && m0Text.text.includes("</session-history>") && m1Text?.type === "text" && typeof m1Text.text === "string" && /^(<session-history-since>|<knowledge-updates>)/.test(m1Text.text) ? index : -1;
 }
-function piPreparedHistory(messages, model) {
+function piPreparedHistory(messages, model, ompHostVersion) {
   const snapshots = [];
   const responseIds = [];
   const head = injectedHeadIndex(messages);
   for (const [index, message] of messages.entries()) {
-    const source = object13(message);
+    const source = object15(message);
     const identity = head >= 0 && (index === head || index === head + 1) ? Object.fromEntries(Object.entries(source ?? {}).filter(([key]) => key !== "timestamp")) : message;
     const fields = lkgContentFields(piProviderInput(identity));
     if (!fields)
@@ -42658,18 +45129,20 @@ function piPreparedHistory(messages, model) {
   let index = responseIds.length - 1;
   while (index >= 0 && responseIds[index] === undefined)
     index--;
-  const assistant = object13(messages[index]);
+  const assistant = object15(messages[index]);
   const response = piChainResponse(assistant);
   if (model && assistant && response) {
     const renamed = piDeduplicatedToolCallIds(messages, model);
-    const delta = piEncodeChainTail(renamed.slice(index + 1), object13(renamed[index]) ?? assistant, response.responseItems, model);
+    const voiced = piOmpVoiceRows(renamed, ompHostVersion);
+    const start = voiced === renamed ? index : voiced.indexOf(renamed[index]);
+    const delta = piEncodeChainTail(voiced.slice(start + 1), object15(renamed[index]) ?? assistant, response.responseItems, model, ompHostVersion);
     if (delta)
       prepared.continuation = { index, ...response, delta };
   }
   return prepared;
 }
 function piChainedRequest(payload) {
-  const body = object13(payload);
+  const body = object15(payload);
   if (!body || body.previous_response_id === undefined)
     return;
   const id = body.previous_response_id;
@@ -42678,14 +45151,14 @@ function piChainedRequest(payload) {
   return { previousResponseId: id, delta: body.input };
 }
 function piChainResponse(message) {
-  const source = object13(message);
+  const source = object15(message);
   if (source?.role !== "assistant")
     return;
   if (source.stopReason !== "stop" && source.stopReason !== "toolUse")
     return;
   if (typeof source.responseId !== "string" || !source.responseId)
     return;
-  const payload = object13(source.providerPayload);
+  const payload = object15(source.providerPayload);
   if (payload?.type !== "openaiResponsesHistory" || payload.dt !== true || !Array.isArray(payload.items))
     return;
   return {
@@ -42695,9 +45168,7 @@ function piChainResponse(message) {
 }
 function piExpandChainedRequest(payload, chained, anchor, prepared, pass) {
   if (!anchor)
-    return {
-      refusal: "no completed managed response is recorded for this continuation"
-    };
+    return { refusal: PI_CHAIN_NO_COMPLETED_RESPONSE };
   if (anchor.supersededBy !== undefined && (anchor.supersededBy !== pass.current || !pass.resend))
     return {
       refusal: "the last managed request has no completed response"
@@ -42730,17 +45201,17 @@ function piExpandChainedRequest(payload, chained, anchor, prepared, pass) {
 }
 
 // src/pi-dispatch-cursor.ts
-import { createHash as createHash17 } from "node:crypto";
+import { createHash as createHash19 } from "node:crypto";
 var MAX_BYTES = 32 * 1024 * 1024;
 var MAX_ENTRIES = 1e5;
-function object14(value) {
+function object16(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 function piCursorConversation(payload) {
-  const body = object14(payload);
+  const body = object16(payload);
   if (body?.messages !== undefined || body?.input !== undefined || body?.contents !== undefined || body?.request !== undefined)
     return;
-  const state = object14(body?.conversationState);
+  const state = object16(body?.conversationState);
   if (!state || !Array.isArray(state.rootPromptMessagesJson) || !Array.isArray(state.turns))
     return;
   let bytes = 0;
@@ -42760,7 +45231,7 @@ function piCursorConversation(payload) {
     }
     if (Array.isArray(value))
       return value.map((entry) => decode(entry, depth + 1));
-    const record = object14(value);
+    const record = object16(value);
     if (record)
       return Object.fromEntries(Object.entries(record).map(([key, child]) => [
         key,
@@ -42771,7 +45242,7 @@ function piCursorConversation(payload) {
   try {
     const decoded = decode(state);
     for (const root of decoded.rootPromptMessagesJson) {
-      const record = object14(root);
+      const record = object16(root);
       if (typeof record?.blobId === "string")
         rootIds.push(record.blobId);
       else if (record && typeof record.role === "string")
@@ -42780,19 +45251,19 @@ function piCursorConversation(payload) {
         return;
     }
     for (const value of decoded.turns.slice(0, 8)) {
-      const turn = object14(value);
-      const agent = object14(object14(turn?.turn)?.value) ?? turn;
-      const user = object14(agent?.userMessage);
+      const turn = object16(value);
+      const agent = object16(object16(turn?.turn)?.value) ?? turn;
+      const user = object16(agent?.userMessage);
       if (typeof user?.text === "string")
         messages.push({ role: "user", content: user.text });
     }
-    const action = object14(object14(body?.action)?.action);
+    const action = object16(object16(body?.action)?.action);
     if (!action || !["userMessageAction", "resumeAction"].includes(String(action.case)))
       return;
     let active = decode(body?.action);
     let activeText;
     if (action.case === "userMessageAction") {
-      const user = object14(object14(action.value)?.userMessage);
+      const user = object16(object16(action.value)?.userMessage);
       if (!user || typeof user.text !== "string")
         return;
       messages.push({ role: "user", content: user.text });
@@ -42801,7 +45272,7 @@ function piCursorConversation(payload) {
       active = decode({
         action: {
           case: action.case,
-          value: { ...object14(action.value), userMessage: content }
+          value: { ...object16(action.value), userMessage: content }
         }
       });
     }
@@ -42819,7 +45290,7 @@ function piCursorConversation(payload) {
     return;
   }
 }
-function piCursorManagedRoots(messages, signature, cwd) {
+function piCursorManagedRoots(messages, signature, cwd, ompHostVersion) {
   if (!signature)
     return [];
   const roots = new Set;
@@ -42829,10 +45300,10 @@ function piCursorManagedRoots(messages, signature, cwd) {
 Today: ${day}; current working directory: '${cwd.replace(/\\/gu, "/")}'. Do not repeat this information in your reply.
 </system-reminder>`;
   for (const value of messages.slice(0, 8)) {
-    const source = object14(value);
+    const source = object16(value);
     if (!source || !["user", "developer"].includes(String(source.role)))
       continue;
-    const message = piOmpUserHistory(source);
+    const message = piOmpUserHistory(source, ompHostVersion);
     const raw = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
     if (!Array.isArray(raw))
       continue;
@@ -42857,7 +45328,7 @@ Today: ${day}; current working directory: '${cwd.replace(/\\/gu, "/")}'. Do not 
     const hash = (content) => {
       const json = JSON.stringify({ role: "user", content });
       if (json.length <= MAX_BYTES)
-        roots.add(createHash17("sha256").update(json).digest("hex"));
+        roots.add(createHash19("sha256").update(json).digest("hex"));
     };
     hash(parts);
     if (reminder) {
@@ -42875,6 +45346,10 @@ ${message.content}`.trim() }
 }
 
 // src/pi-dispatch-diagnostic.ts
+import { createHash as createHash20 } from "node:crypto";
+function fingerprints(entries) {
+  return entries.map(([text, phase]) => `${text.length}/${phase ?? "none"}/${createHash20("sha256").update(text, "utf8").digest("hex").slice(0, 8)}`).join(",") || "none";
+}
 function logPiDispatchMismatch(payload, prepared, mismatch, log = log2) {
   try {
     const foreign = /foreign rule=([1-4]) reason=(prepared-row|not-text-user|tool-pair|session-content|unreadable-branch|ambiguous-rewrite|search-limit|limit) count=(\d+) chars=(\d+)(?: gapPrepared=(\d+) gapWire=(\d+) gapChars=(\d+))?/u.exec(mismatch);
@@ -42890,9 +45365,29 @@ function logPiDispatchMismatch(payload, prepared, mismatch, log = log2) {
       firstInjectorRow,
       firstInjectorKind,
       expected: [e0, e1, e2],
-      actual: [a0, a1, a2]
+      actual: [a0, a1, a2],
+      assistantText,
+      leading
     } = piDispatchMismatchDiagnostic(payload, prepared, mismatch);
-    log(`[magic-context][pi] ERROR dispatch structure refused: row=${row} firstInjectorRow=${firstInjectorRow} firstInjectorKind=${firstInjectorKind} foreignRule=${rule} foreignReason=${reason} foreignCount=${count} foreignChars=${chars} foreignGapPrepared=${gapPrepared} foreignGapWire=${gapWire} foreignGapChars=${gapChars} kinds[text=1,image=2,call=4,result=8,thinking=16,other=32] expectedPrevious role=${e0.role} parts=${e0.parts} kinds=${e0.kinds} chars=${e0.chars} injector=${e0.injector}; expectedCurrent role=${e1.role} parts=${e1.parts} kinds=${e1.kinds} chars=${e1.chars} injector=${e1.injector}; expectedNext role=${e2.role} parts=${e2.parts} kinds=${e2.kinds} chars=${e2.chars} injector=${e2.injector}; actualPrevious role=${a0.role} parts=${a0.parts} kinds=${a0.kinds} chars=${a0.chars} injector=${a0.injector}; actualCurrent role=${a1.role} parts=${a1.parts} kinds=${a1.kinds} chars=${a1.chars} injector=${a1.injector}; actualNext role=${a2.role} parts=${a2.parts} kinds=${a2.kinds} chars=${a2.chars} injector=${a2.injector}`);
+    const comparisonLabel = /(?:^| )comparison=(role|call count|result count|call id|result id|name|count|timestamp|content|assistant text|images|image count|alignment|exception)(?:[; ]|$)/u.exec(mismatch)?.[1] ?? "unknown";
+    const comparison = comparisonLabel === "role" ? "role" : comparisonLabel === "call count" ? "call count" : comparisonLabel === "result count" ? "result count" : comparisonLabel === "call id" ? "call id" : comparisonLabel === "result id" ? "result id" : comparisonLabel === "name" ? "name" : comparisonLabel === "count" ? "count" : comparisonLabel === "timestamp" ? "timestamp" : comparisonLabel === "content" ? "content" : comparisonLabel === "assistant text" ? "assistant text" : comparisonLabel === "images" ? "images" : comparisonLabel === "image count" ? "image count" : comparisonLabel === "alignment" ? "alignment" : comparisonLabel === "exception" ? "exception" : "unknown";
+    log(`[magic-context][pi] ERROR dispatch structure refused: row=${row} firstInjectorRow=${firstInjectorRow} firstInjectorKind=${firstInjectorKind} foreignRule=${rule} foreignReason=${reason} foreignCount=${count} foreignChars=${chars} foreignGapPrepared=${gapPrepared} foreignGapWire=${gapWire} foreignGapChars=${gapChars} kinds[text=1,image=2,call=4,result=8,thinking=16,other=32] expectedPrevious role=${e0.role} parts=${e0.parts} kinds=${e0.kinds} chars=${e0.chars} injector=${e0.injector}; expectedCurrent role=${e1.role} parts=${e1.parts} kinds=${e1.kinds} chars=${e1.chars} injector=${e1.injector}; expectedNext role=${e2.role} parts=${e2.parts} kinds=${e2.kinds} chars=${e2.chars} injector=${e2.injector}; actualPrevious role=${a0.role} parts=${a0.parts} kinds=${a0.kinds} chars=${a0.chars} injector=${a0.injector}; actualCurrent role=${a1.role} parts=${a1.parts} kinds=${a1.kinds} chars=${a1.chars} injector=${a1.injector}; actualNext role=${a2.role} parts=${a2.parts} kinds=${a2.kinds} chars=${a2.chars} injector=${a2.injector}; comparison=${comparison}`);
+    if (assistantText) {
+      const expected = assistantText.expected.map((pair) => JSON.parse(pair));
+      const actual = assistantText.actual.map((pair) => JSON.parse(pair));
+      const alternates = assistantText.alternates?.map((form) => form.map((pair) => JSON.parse(pair))) ?? [];
+      let first = 0;
+      while (first < expected.length && first < actual.length && (assistantText.expected[first] === assistantText.actual[first] || assistantText.alternates?.some((form) => form[first] === assistantText.actual[first])))
+        first++;
+      const e = expected[first];
+      const a = actual[first];
+      const difference = !e || !a ? "count" : e[0] === a[0] || alternates.some((form) => form[first]?.[0] === a[0]) ? "phase" : e[1] === a[1] || alternates.some((form) => form[first]?.[1] === a[1]) ? "text" : "text+phase";
+      log(`[magic-context][pi] ERROR dispatch assistant text comparison: row=${row} firstEntry=${first} difference=${difference} expectedCount=${expected.length} actualCount=${actual.length} expectedEntries[utf16/phase/sha256-8]=${fingerprints(expected)} actualEntries[utf16/phase/sha256-8]=${fingerprints(actual)} alternateExpectedEntries[utf16/phase/sha256-8]=${fingerprints(alternates[0] ?? [])} secondAlternateExpectedEntries[utf16/phase/sha256-8]=${fingerprints(alternates[1] ?? [])}`);
+    }
+    if (leading) {
+      const [w0, w1, w2] = leading.wireRoles;
+      log(`[magic-context][pi] ERROR dispatch leading rows: row=${row} leadingInstructions=${leading.instructions} leadingSessionRows=${leading.sessionRows} leadingAligned=${leading.aligned} actualPrevious wireRole=${w0} actualCurrent wireRole=${w1} actualNext wireRole=${w2}`);
+    }
   } catch {}
 }
 
@@ -43355,21 +45850,37 @@ function createPiLkgCoordinator(db, scheduleCapture = (capture) => setImmediate(
     }
     return state;
   };
-  const recoveryFor = (snapshot) => {
+  const recoveryFor = (snapshot, onStage) => {
     const state = stateFor(snapshot.sessionId);
     const prefix = state.recoveryPrefix;
     if (!prefix) {
+      onStage?.("savedRequestLoad");
       const slot = getSlot(snapshot.sessionId);
-      return lkgRecoveryFenceUnclean(snapshot.sessionId) || slot && lkgFenceRequiresRebuild(snapshot.sessionId, state.acceptedInputs ? slot : loadPersistedLkgSlot(db, snapshot.sessionId) ?? slot, !!state.acceptedInputs) ? { rebuildReason: "lkg_restart_rebuild" } : {};
+      onStage?.("identityCheck");
+      if (lkgRecoveryFenceUnclean(snapshot.sessionId))
+        return { rebuildReason: "lkg_restart_rebuild" };
+      if (!slot)
+        return {};
+      let durableSlot = slot;
+      if (!state.acceptedInputs) {
+        onStage?.("savedRequestLoad");
+        durableSlot = loadPersistedLkgSlot(db, snapshot.sessionId) ?? slot;
+        onStage?.("identityCheck");
+      }
+      return lkgFenceRequiresRebuild(snapshot.sessionId, durableSlot, !!state.acceptedInputs) ? { rebuildReason: "lkg_restart_rebuild" } : {};
     }
+    onStage?.("savedRequestLoad");
     const durableSlot = loadPersistedLkgSlot(db, snapshot.sessionId) ?? getSlot(snapshot.sessionId);
+    onStage?.("identityCheck");
     if (snapshot.preparationFailure || !durableSlot || !ownsLkgDirtyFence(snapshot.sessionId, prefix.fenceRevision) || prefix.modelKey !== snapshot.modelKey || prefix.providerKey !== snapshot.providerKey || JSON.stringify(prefix.systemEntries) !== JSON.stringify(snapshot.systemEntries) || exactReusablePrefix(snapshot.inputs, prefix.inputs) !== prefix.inputs.length)
       return { rebuildReason: "lkg_recovery_input_rebuild" };
     return { prefix };
   };
-  const recoveryEntryIds = (snapshot) => {
+  const recoveryEntryIds = (snapshot, onStage) => {
     const anchor = snapshot.replayAnchorInputIndex;
+    onStage?.("savedRequestLoad");
     const slot = getSlot(snapshot.sessionId);
+    onStage?.("identityCheck");
     if (snapshot.preparationFailure || anchor === null || !slot?.piOutputEntryIds)
       throw new PiLkgUncapturable("lkg_output_mapping_unavailable", "Cannot retain recovered output ownership");
     const surviving = new Set(snapshot.inputs.map((input) => input.id));
@@ -43514,8 +46025,9 @@ function createPiLkgCoordinator(db, scheduleCapture = (capture) => setImmediate(
       previousMessages: JSON.parse(request.jsonPrefix)
     };
   };
-  const replay = (snapshot, parentOf) => {
+  const replay = (snapshot, parentOf, onStage) => {
     if (snapshot.replayFailure) {
+      onStage?.("identityCheck");
       if (snapshot.replayFailure === "lkg_invalidated_reshape") {
         dropSlot(snapshot.sessionId, snapshot.replayFailure);
         stateFor(snapshot.sessionId).acceptedInputs = null;
@@ -43523,9 +46035,12 @@ function createPiLkgCoordinator(db, scheduleCapture = (capture) => setImmediate(
       return { ok: false, reason: snapshot.replayFailure };
     }
     if (snapshot.replayAnchorInputIndex === null || snapshot.pristineTail === null) {
+      onStage?.("identityCheck");
       return { ok: false, reason: "lkg_miss" };
     }
+    onStage?.("savedRequestLoad");
     const slot = getSlot(snapshot.sessionId);
+    onStage?.("identityCheck");
     const start = slot?.inputIdSeq.indexOf(snapshot.inputs[0]?.id ?? "") ?? -1;
     if (slot && start > 0) {
       const ownership = slot.piOutputEntryIds;
@@ -43539,8 +46054,11 @@ function createPiLkgCoordinator(db, scheduleCapture = (capture) => setImmediate(
       if (surviving.some((input, index) => !lkgFieldsMatchDigest(input.fields, slot.inputContentDigests[start + index])))
         return { ok: false, reason: "lkg_content_mismatch" };
       const removed = new Set(slot.inputIdSeq.slice(0, start));
+      onStage?.("replayRebuild");
       const prefix = JSON.parse(slot.jsonPrefix);
+      onStage?.("identityCheck");
       const measuredPrefix = measuredPrefixFor(snapshot, slot, parentOf);
+      onStage?.("replayRebuild");
       return {
         ok: true,
         ...measuredPrefix ? { measuredPrefix } : {},
@@ -43566,10 +46084,13 @@ function createPiLkgCoordinator(db, scheduleCapture = (capture) => setImmediate(
       modelKey: snapshot.modelKey,
       providerKey: snapshot.providerKey,
       entry,
-      skipSeamValidation: true
+      skipSeamValidation: true,
+      ...onStage && { onStage }
     });
     if (!result.ok)
       stateFor(snapshot.sessionId).acceptedInputs = null;
+    else
+      onStage?.("identityCheck");
     const measuredPrefix = result.ok ? measuredPrefixFor(snapshot, slot, parentOf) : undefined;
     return result.ok && measuredPrefix ? { ...result, measuredPrefix } : result;
   };
@@ -43733,7 +46254,12 @@ function createPiLkgCoordinator(db, scheduleCapture = (capture) => setImmediate(
             throw new PiLkgUncapturable("lkg_slot_rejected", "LKG slot rejected the Pi snapshot");
           if (!saveLkgSlotToDb(db, plan.sessionId, slot, args.publishServedNumbers, {
             rebuild: args.releaseRecovery,
-            retainDirtyRevision: !args.releaseRecovery ? state.recoveryPrefix?.fenceRevision : undefined
+            retainDirtyRevision: !args.releaseRecovery ? state.recoveryPrefix?.fenceRevision : undefined,
+            onCommitted: () => {
+              args.onCommitted?.(slot);
+              args.assertCurrentPass?.();
+            },
+            isLoadDeadline: (error) => error instanceof PiContextDeadlineError
           })) {
             throw new Error("Pi LKG/served publication failed");
           }
@@ -43811,8 +46337,8 @@ function createPiLkgCoordinator(db, scheduleCapture = (capture) => setImmediate(
         systemEntries: args.messages.filter(isPiSystemEntry).map((message) => JSON.stringify(message))
       };
     },
-    replay(snapshot, parentOf) {
-      const result = replay(snapshot, parentOf);
+    replay(snapshot, parentOf, onStage) {
+      const result = replay(snapshot, parentOf, onStage);
       if (!result.ok)
         return result;
       const systems = result.messages.filter(isPiSystemEntry).map((message) => JSON.stringify(message));
@@ -44488,10 +47014,11 @@ function estimatePiOutgoingInputTokens(servedMessages, observed, servedMeasuredP
     refusalBasis: refusalGrade ? measured ? "provider-prefix" : "calibrated" : undefined
   };
 }
-function assertPiRawFallbackFits(servedMessages, contextLimit, log, cause, observed, servedMeasuredPrefix) {
+function assertPiRawFallbackFits(servedMessages, contextLimit, log, cause, observed, servedMeasuredPrefix, onRefusal) {
   const messages = piSentMessages(servedMessages, observed);
   const measuredPrefix = piSentMeasuredPrefix(servedMeasuredPrefix, observed);
   if (!contextLimit || !Number.isFinite(contextLimit) || !observed || !Number.isFinite(observed.systemTokens) || observed.systemTokens <= 0 || !Number.isFinite(observed.toolDefinitionTokens) || observed.toolDefinitionTokens < 0 || observed.envelopeBytes !== undefined && (!Number.isFinite(observed.envelopeBytes) || observed.envelopeBytes < 0)) {
+    onRefusal?.("request sizes are incomplete");
     log("raw_fallback_refused completeness=partial");
     throw piFallbackRefusal("fallback-metadata-incomplete", cause);
   }
@@ -44512,6 +47039,7 @@ function assertPiRawFallbackFits(servedMessages, contextLimit, log, cause, obser
   }
   const proxyTokens = baseInputTokens + Math.ceil(bytes / 4);
   if (serializationFailed || proxyTokens > contextLimit) {
+    onRefusal?.(serializationFailed ? "request could not be serialized" : "request exceeds the context window");
     log(`raw_fallback_over_context_limit proxy_bytes=${bytes} proxy_tokens=${proxyTokens} limit=${contextLimit} early_abort=true serialization_failed=${serializationFailed}`);
     throw piFallbackRefusal(serializationFailed ? "fallback-serialization-failed" : "fallback-over-context-limit", cause);
   }
@@ -44529,6 +47057,7 @@ function assertPiRawFallbackFits(servedMessages, contextLimit, log, cause, obser
   });
   const raw = tokenizePiMessages([...pricedMessages]);
   if (!hasTokenizerForFit()) {
+    onRefusal?.("exact tokenizer is unavailable");
     log("raw_fallback_refused completeness=partial tokenizer=unavailable");
     throw piFallbackRefusal("fallback-tokenizer-unavailable", cause);
   }
@@ -44538,14 +47067,17 @@ function assertPiRawFallbackFits(servedMessages, contextLimit, log, cause, obser
     prose: raw.conversation
   }, observed.calibration ?? calibrationForModelKey(observed.modelKey), true);
   if (!complete) {
+    onRefusal?.("some messages could not be counted");
     log("raw_fallback_refused completeness=partial messages=unpriceable");
     throw piFallbackRefusal("fallback-messages-incomplete", cause);
   }
   if (!Number.isFinite(tokens) || tokens <= 0) {
+    onRefusal?.("request token count is unusable");
     log(`raw_fallback_refused count=unusable tokens=${tokens}`);
     throw piFallbackRefusal("fallback-over-context-limit", cause);
   }
   if (tokens > contextLimit) {
+    onRefusal?.("request exceeds the context window");
     log(`raw_fallback_over_context_limit tokens=${Math.ceil(tokens)} limit=${contextLimit} proxy_bytes=${bytes} proxy_tokens=${proxyTokens}`);
     throw piFallbackRefusal("fallback-over-context-limit", cause);
   }
@@ -44756,6 +47288,8 @@ function registerPiGuardedContext(pi, handler, options = {}) {
     return counts;
   };
   const fenceEnabled = resolvePiHarnessKind() === "omp";
+  const ompVersion = fenceEnabled ? resolveOmpHostVersion() : undefined;
+  const beforeAssistantMessage = ompVersionBefore(ompVersion, [18, 4, 4]);
   const unsendableNonces = new Map;
   receiptMaps.add(unsendableNonces);
   const structureWarnings = new Map;
@@ -44770,7 +47304,7 @@ function registerPiGuardedContext(pi, handler, options = {}) {
   receiptMaps.add(foreignIndexes);
   const chains = new Map;
   receiptMaps.add(chains);
-  const refuse = (ctx, budget, reason, isCurrent, abort = true) => {
+  const refuse = (ctx, budget, reason, isCurrent, abort = true, missingCodexResponse = false) => {
     if (!isCurrent()) {
       log2(`[magic-context][pi] DISCARDED CONTEXT RESULT ${budget.diagnostic()}`, reason);
       return RETRY_MESSAGE;
@@ -44778,8 +47312,12 @@ function registerPiGuardedContext(pi, handler, options = {}) {
     budget.abandoned = true;
     budget.recovery = budget.recovery === "not attempted" ? "no managed result; refused" : budget.recovery;
     const identityConflict = findPiTagIdentityConflict2(reason);
-    const message = identityConflict ? `${identityConflict.message}. ${budget.diagnostic()}` : reason instanceof PiDegradedPassError ? `${reason.message} ${budget.diagnostic()}` : `${RETRY_MESSAGE} ${budget.diagnostic()} (${reason instanceof Error ? reason.message : String(reason)})`;
-    log2("[magic-context][pi] CONTEXT REFUSED", message);
+    const retryMessage = missingCodexResponse && ompVersion && beforeAssistantMessage ? `Magic Context could not safely prepare this turn because Oh My Pi ${ompVersion} does not support checking ChatGPT (Codex) WebSocket follow-ups. Run \`omp update\` or turn off WebSockets with \`omp config set providers.openaiWebsockets off\`. Sending your message again works for this turn.` : RETRY_MESSAGE;
+    const message = identityConflict ? `${identityConflict.message}. ${budget.diagnostic()}` : reason instanceof PiDegradedPassError ? `${reason.message} ${budget.diagnostic()}` : reason instanceof PiContextDeadlineError && budget.recovery === PI_LATE_LKG_RECOVERY ? `${RETRY_MESSAGE} ${budget.diagnostic()}` : `${retryMessage} ${budget.diagnostic()} (${reason instanceof Error ? reason.message : String(reason)})`;
+    if (retryMessage !== RETRY_MESSAGE)
+      log2(`[magic-context][pi] CONTEXT REFUSED ${retryMessage}`, message.slice(retryMessage.length + 1));
+    else
+      log2("[magic-context][pi] CONTEXT REFUSED", message);
     try {
       ctx.ui?.notify(message, "error");
     } catch (error) {
@@ -44900,6 +47438,7 @@ function registerPiGuardedContext(pi, handler, options = {}) {
       if (active.refused && active.pass === budget) {
         return piRefusedPayload(active.refusalMessage ?? RETRY_MESSAGE);
       }
+      let missingCodexResponse = false;
       let refusalOrigin;
       try {
         if (!active.pass)
@@ -44921,8 +47460,10 @@ function registerPiGuardedContext(pi, handler, options = {}) {
             current: active.pass,
             resend: active.chainDispatchFields !== undefined
           });
-          if ("refusal" in expanded)
+          if ("refusal" in expanded) {
+            missingCodexResponse = expanded.refusal === PI_CHAIN_NO_COMPLETED_RESPONSE && ctx.model?.api === "openai-codex-responses";
             throw new Error(`provider request does not match this pass's managed dispatch (chained continuation: ${expanded.refusal})`);
+          }
           checked = expanded.payload;
           chainInput = expanded.input;
         }
@@ -44991,7 +47532,7 @@ function registerPiGuardedContext(pi, handler, options = {}) {
         active.refused = true;
         budget.stage = refusalOrigin ? `provider dispatch (origin=${refusalOrigin}; context stage=${budget.stage})` : "provider dispatch";
         const reason = new Error(`${error instanceof Error ? error.message : String(error)}; ${piDispatchShape(payload, ctx.model?.api)}`);
-        active.refusalMessage = refuse(ctx, budget, reason, isCurrent, false);
+        active.refusalMessage = refuse(ctx, budget, reason, isCurrent, false, missingCodexResponse);
         return piRefusedPayload(active.refusalMessage);
       }
     });
@@ -45043,6 +47584,8 @@ function registerPiGuardedContext(pi, handler, options = {}) {
       beginServedRequest(servedSessionId);
     const { isOwned, isCurrent, assertOwner } = createPiContextOwnershipGuards(operations, key, active, budget, owner);
     budget.assertOwner = assertOwner;
+    if (typeof key === "string")
+      options.onPassStart?.(key, budget);
     try {
       budget.assertOutcome();
       let inputs;
@@ -45059,18 +47602,18 @@ function registerPiGuardedContext(pi, handler, options = {}) {
       }
       const result = await budget.waitMandatory(Promise.resolve(withSqliteTurnDeadline2(() => Math.max(0, budget.remainingOutcome() - PI_CONTEXT_BUDGET.completionReserveMs), () => withSqliteTransformPass2(() => handler(event, ctx, budget)))));
       if (result?.messages) {
-        const prepared = preparePiDispatch(result.messages, fenceEnabled ? ctx.model : undefined, fenceEnabled, ctx.cwd);
+        const prepared = preparePiDispatch(result.messages, fenceEnabled ? ctx.model : undefined, fenceEnabled, ctx.cwd, ompVersion);
         if (prepared.messages !== result.messages)
           result.messages = prepared.messages;
         active.managedSignature = piManagedSignature(result.messages);
         if (ctx.model?.api === "cursor-agent")
-          active.cursorRoots = piCursorManagedRoots(result.messages, active.managedSignature, ctx.cwd);
+          active.cursorRoots = piCursorManagedRoots(result.messages, active.managedSignature, ctx.cwd, ompVersion);
         active.preparedStructure = prepared.structure;
         if (active.foreignEvidence)
           piProtectPreparedRows(active.foreignEvidence, result.messages, prepared.structure);
         active.nativeDrops = prepared.nativeDrops;
         if (fenceEnabled && !budget.sideTurn && piChainCapableApi(ctx.model?.api))
-          active.preparedHistory = piPreparedHistory(result.messages, ctx.model);
+          active.preparedHistory = piPreparedHistory(result.messages, ctx.model, ompVersion);
         budget.completed = true;
         active.ready = true;
         if (inputs)
@@ -45247,7 +47790,7 @@ function createPiFallbackIndex() {
 }
 
 // src/pi-fit-reclaim.ts
-import { createHash as createHash18, randomUUID as randomUUID4 } from "node:crypto";
+import { createHash as createHash21, randomUUID as randomUUID4 } from "node:crypto";
 var pendingInput = new Set;
 var KEY3 = "piUpperEstimateReclaim";
 function piFitOverflowPossible(args) {
@@ -45283,7 +47826,7 @@ function piUpperReclaimCursor(args) {
     sessionId: args.sessionId,
     modelKey: args.modelKey,
     contextWindow: args.contextWindow ?? null,
-    head: head ? createHash18("sha256").update(JSON.stringify([
+    head: head ? createHash21("sha256").update(JSON.stringify([
       Buffer.from(head.cachedM0Bytes ?? []).toString("base64"),
       Buffer.from(head.cachedM1Bytes ?? []).toString("base64"),
       head.cachedM0MuralDataUrl ?? null
@@ -45370,7 +47913,7 @@ async function waitForPiHistorianInTurn(sessionId, remainingMs, wait) {
 }
 
 // src/pi-lkg-fit-envelope.ts
-import { createHash as createHash19 } from "node:crypto";
+import { createHash as createHash22 } from "node:crypto";
 function readPiLkgFitEnvelope(ctx, pi, modelKey, frozen, wireSchema) {
   try {
     if (!modelKey || typeof pi.getAllTools !== "function")
@@ -45432,7 +47975,7 @@ function readPiLkgFitEnvelope(ctx, pi, modelKey, frozen, wireSchema) {
       refusalToolDefinitionTokens,
       toolDefinitionsMeasured: refusalToolDefinitionTokens !== undefined,
       envelopeBytes: Buffer.byteLength(envelopeJson),
-      envelopeSignature: activeNames ? createHash19("sha256").update(envelopeJson).update(JSON.stringify(activeNames)).digest("hex") : undefined,
+      envelopeSignature: activeNames ? createHash22("sha256").update(envelopeJson).update(JSON.stringify(activeNames)).digest("hex") : undefined,
       calibration,
       ...piModelAcceptsImages(ctx.model) ? {} : { modelAcceptsImages: false }
     };
@@ -45442,21 +47985,21 @@ function readPiLkgFitEnvelope(ctx, pi, modelKey, frozen, wireSchema) {
 }
 
 // src/pi-message-identity.ts
-import { createHash as createHash22 } from "node:crypto";
+import { createHash as createHash25 } from "node:crypto";
 
 // src/pi-tool-identity.ts
-import { createHash as createHash21 } from "node:crypto";
+import { createHash as createHash24 } from "node:crypto";
 
 // src/served-array-ledger.ts
-import { createHash as createHash20 } from "node:crypto";
+import { createHash as createHash23 } from "node:crypto";
 import {
-  closeSync as closeSync2,
+  closeSync,
   fstatSync,
   ftruncateSync,
-  openSync as openSync2,
-  readFileSync as readFileSync11,
-  readSync as readSync2,
-  statSync as statSync6
+  openSync,
+  readFileSync as readFileSync10,
+  readSync,
+  statSync as statSync5
 } from "node:fs";
 import * as path13 from "node:path";
 
@@ -45547,7 +48090,7 @@ class PiServedTailUnavailable extends PiServedEnvelopeUnavailable {
 function readLedgerLines(filePath, sessionId) {
   let bytes;
   try {
-    bytes = readFileSync11(filePath);
+    bytes = readFileSync10(filePath);
   } catch (error) {
     if (error.code === "ENOENT")
       return { lines: [], torn: false };
@@ -45580,7 +48123,7 @@ function parseLedgerRow(line, filePath) {
 function repairZeroTail(filePath, allowTornIdentity = false) {
   let fd;
   try {
-    fd = openSync2(filePath, "r+");
+    fd = openSync(filePath, "r+");
   } catch (error) {
     if (error.code === "ENOENT")
       return;
@@ -45592,7 +48135,7 @@ function repairZeroTail(filePath, allowTornIdentity = false) {
     const chunk = Buffer.alloc(Math.min(size, 4096));
     while (end > 0) {
       const start = Math.max(0, end - chunk.length);
-      const count = readSync2(fd, chunk, 0, end - start, start);
+      const count = readSync(fd, chunk, 0, end - start, start);
       if (count !== end - start)
         throw new Error("Pi served ledger changed during tail repair");
       let index = count - 1;
@@ -45619,7 +48162,7 @@ function repairZeroTail(filePath, allowTornIdentity = false) {
       ftruncateSync(fd, end);
     }
   } finally {
-    closeSync2(fd);
+    closeSync(fd);
   }
 }
 
@@ -45633,7 +48176,7 @@ class PiServedIdentityError extends Error {
 }
 function identityFileStamp(filePath) {
   try {
-    const { dev, ino, size, mtimeMs } = statSync6(filePath);
+    const { dev, ino, size, mtimeMs } = statSync5(filePath);
     return { dev, ino, size, mtimeMs };
   } catch (error) {
     if (error.code !== "ENOENT")
@@ -45725,8 +48268,18 @@ function getPiLastServedArray(sessionId) {
   const previous = previousBySession.get(sessionId);
   return previous ? `[${previous.serializedMessages.join(",")}]` : undefined;
 }
+function getPiLastServedLeading(sessionId, count) {
+  const previous = previousBySession.get(sessionId);
+  if (!previous)
+    return null;
+  try {
+    return previous.serializedMessages.slice(0, count).map((message) => JSON.parse(message));
+  } catch {
+    return null;
+  }
+}
 function sha256(value) {
-  return createHash20("sha256").update(value).digest("hex");
+  return createHash23("sha256").update(value).digest("hex");
 }
 function safeSessionFileStem(sessionId) {
   const readable = sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96);
@@ -45935,17 +48488,17 @@ function capturePiServedArray(sessionId, messages, options = {}) {
 process.once("beforeExit", flushPiServedArrayLedger);
 
 // src/pi-tool-identity.ts
-function record6(value) {
+function record5(value) {
   return value !== null && typeof value === "object" ? value : undefined;
 }
 function contentParts(message) {
   return Array.isArray(message.content) ? message.content.flatMap((part) => {
-    const p = record6(part);
+    const p = record5(part);
     return p ? [p] : [];
   }) : [];
 }
 function piAssistantToolIdentity(message) {
-  const m = record6(message);
+  const m = record5(message);
   if (m?.role !== "assistant" || typeof m.timestamp !== "number" || !Number.isFinite(m.timestamp))
     return;
   const ids = contentParts(m).filter((p) => p.type === "toolCall").map((p) => p.id);
@@ -45974,7 +48527,7 @@ function piRenderedTagNumbers(messages) {
       if (part.type === "text")
         readText(part.text);
       else if (part.type === "toolCall") {
-        const args = record6(part.arguments);
+        const args = record5(part.arguments);
         const keys = args ? Object.keys(args) : [];
         const value = keys.length === 1 ? args?.dropped : undefined;
         const match = typeof value === "string" ? DROPPED_INPUT_VALUE.exec(value) : null;
@@ -46061,7 +48614,7 @@ function readPiServedCachedArray(sessionId) {
   const memory = getPiLastServedArray(sessionId);
   const slot = memory === undefined ? getSlot(sessionId) : undefined;
   const jsonPrefix = memory ?? slot?.jsonPrefix;
-  if (jsonPrefix === undefined || createHash21("sha256").update(jsonPrefix).digest("hex") !== getPiLastServedDigest(sessionId))
+  if (jsonPrefix === undefined || createHash24("sha256").update(jsonPrefix).digest("hex") !== getPiLastServedDigest(sessionId))
     return;
   let parsed;
   try {
@@ -46072,7 +48625,7 @@ function readPiServedCachedArray(sessionId) {
   if (!Array.isArray(parsed))
     return;
   const messages = parsed.flatMap((m) => {
-    const r = record6(m);
+    const r = record5(m);
     return r ? [r] : [];
   });
   return { jsonPrefix, messages };
@@ -46085,7 +48638,7 @@ function piMessageEntryFingerprint(message) {
   const m = message;
   if (typeof m.role !== "string")
     return null;
-  const contentHash = createHash22("sha256").update(stableStringify(m.content)).digest("hex");
+  const contentHash = createHash25("sha256").update(stableStringify(m.content)).digest("hex");
   return JSON.stringify([
     typeof m.responseId === "string" ? m.responseId : null,
     typeof m.timestamp === "number" || typeof m.timestamp === "string" ? m.timestamp : null,
@@ -46152,16 +48705,21 @@ function piCachedMessageSurvivor(sessionId, fingerprint, ordinal, rows, view) {
 function piRecoveryFitCalibration(calibration) {
   return calibration.seeded ? calibration : { toolsRatio: UNKNOWN_FIT_RATIO, proseRatio: UNKNOWN_FIT_RATIO };
 }
-function piRecoveryToolImageTokens(messages) {
-  return piToolResultImageTokens(messages, (part) => estimateTokens(JSON.stringify(part)));
+function piRecoveryToolImageTokens(messages, observeImage) {
+  return piToolResultImageTokens(messages, true, observeImage);
 }
-function piToolImageCostTokens(messages) {
-  return piToolResultImageTokens(messages, () => PI_IMAGE_TOKENS);
+function piToolImageCostTokens(messages, observeImage) {
+  return piToolResultImageTokens(messages, false, observeImage);
 }
-function piToolResultImageTokens(messages, priceImage) {
+var RECOVERY_TOKENS_PER_BASE64_CHARACTER = 0.7;
+function piRecoveryImageCredit(dataLength) {
+  return Math.round((dataLength + 50) * RECOVERY_TOKENS_PER_BASE64_CHARACTER);
+}
+function piToolResultImageTokens(messages, recovery, observeImage) {
   const counts = new Map;
   const seen = new Set;
-  for (const value of messages) {
+  for (let messageIndex = 0;messageIndex < messages.length; messageIndex++) {
+    const value = messages[messageIndex];
     const message = value;
     if (message?.role !== "toolResult" || !message.toolCallId || !Array.isArray(message.content))
       continue;
@@ -46170,20 +48728,33 @@ function piToolResultImageTokens(messages, priceImage) {
       continue;
     }
     seen.add(message.toolCallId);
-    for (const part of message.content) {
-      if (part?.type === "image")
-        counts.set(message.toolCallId, (counts.get(message.toolCallId) ?? 0) + priceImage(part));
+    for (let partIndex = 0;partIndex < message.content.length; partIndex++) {
+      const part = message.content[partIndex];
+      if (part?.type !== "image")
+        continue;
+      const bytes = (recovery || observeImage) && typeof part.data === "string" ? part.data.length : 0;
+      const tokens = recovery ? piRecoveryImageCredit(bytes) : PI_IMAGE_TOKENS;
+      counts.set(message.toolCallId, (counts.get(message.toolCallId) ?? 0) + tokens);
+      observeImage?.(messageIndex, partIndex, message.toolCallId, tokens, bytes);
     }
   }
   return counts;
 }
-function estimatePiOverflowRecoveryInputTokens(servedMessages, envelope, options = {}) {
+function countPiOverflowRecoveryInput(servedMessages, envelope, options = {}) {
+  return measurePiOverflowRecoveryInput(servedMessages, envelope, {
+    fitEnvelope: options.fitEnvelope ?? true,
+    includeReclaim: false
+  });
+}
+function measurePiOverflowRecoveryInput(servedMessages, envelope, options) {
   if (!envelope || !estimatePiOutgoingInputTokens([], envelope).trusted)
     return;
   const messages = piMessagesWithWireImages(servedMessages, {
     modelAcceptsImages: envelope.modelAcceptsImages !== false
   });
-  const raw = tokenizePiMessages([...messages]);
+  let imageParts = 0;
+  let reclaimToolDelta = 0;
+  let reclaimProseDelta = 0;
   for (const value of messages) {
     if (!value || typeof value !== "object")
       return;
@@ -46208,30 +48779,58 @@ function estimatePiOverflowRecoveryInputTokens(servedMessages, envelope, options
       if (part.type === "image") {
         if (typeof part.data !== "string")
           return;
-        const delta = estimateTokens(JSON.stringify(part)) - PI_IMAGE_TOKENS;
-        if (message.role === "toolResult")
-          raw.toolCall += delta;
-        else
-          raw.conversation += delta;
+        imageParts++;
+        if (options.includeReclaim) {
+          const delta = piRecoveryImageCredit(part.data.length) - PI_IMAGE_TOKENS;
+          if (message.role === "toolResult")
+            reclaimToolDelta += delta;
+          else
+            reclaimProseDelta += delta;
+        }
       } else if (!["text", "thinking", "redacted_thinking", "toolCall"].includes(part.type ?? ""))
         return;
     }
   }
-  return providerMass({
+  const raw = tokenizePiMessages([...messages]);
+  const calibration = envelope.calibration ?? calibrationForModelKey(envelope.modelKey);
+  const mass = {
     system: envelope.systemTokens,
     tools: envelope.toolDefinitionTokens + raw.toolCall,
     prose: raw.conversation
-  }, envelope.calibration ?? calibrationForModelKey(envelope.modelKey), options.fitEnvelope ?? true);
+  };
+  const tokens = providerMass(mass, calibration, options.fitEnvelope);
+  return {
+    tokens,
+    imageParts,
+    reclaimInputTokens: options.includeReclaim ? providerMass({
+      ...mass,
+      tools: mass.tools + reclaimToolDelta,
+      prose: mass.prose + reclaimProseDelta
+    }, calibration, options.fitEnvelope) : tokens
+  };
+}
+function estimatePiOverflowReclaimInputTokens(servedMessages, envelope, options) {
+  return measurePiOverflowRecoveryInput(servedMessages, envelope, {
+    fitEnvelope: options?.fitEnvelope ?? true,
+    includeReclaim: true
+  })?.reclaimInputTokens;
 }
 function resolvePiOverflowRecoveryUsage(args) {
   if (!args.pricedPass || !args.providerOverflow || args.usage.inputTokens > 0)
     return args.usage;
-  return resolveUnknownUsageFromWireEstimate({
+  const measured = measurePiOverflowRecoveryInput(args.messages, args.envelope, {
+    fitEnvelope: true,
+    includeReclaim: true
+  });
+  if (!measured)
+    return args.usage;
+  const reclaimUsage = resolveUnknownUsageFromWireEstimate({
     usage: args.usage,
     pricedPass: args.pricedPass,
-    wireEstimateTokens: estimatePiOverflowRecoveryInputTokens(args.messages, args.envelope),
+    wireEstimateTokens: measured.reclaimInputTokens,
     windowTokens: args.usableHardLimit
   });
+  return { ...reclaimUsage, fitInputTokens: measured.tokens };
 }
 
 // src/pi-pressure.ts
@@ -46905,7 +49504,7 @@ function injectSyntheticTodowriteForPi(args) {
 
 // src/pi-tool-wire-schema.ts
 import { isAbsolute as isAbsolute2 } from "node:path";
-import { pathToFileURL as pathToFileURL2 } from "node:url";
+import { pathToFileURL } from "node:url";
 var resolver;
 function loadPiToolWireSchema() {
   if (resolver)
@@ -46916,7 +49515,7 @@ function loadPiToolWireSchema() {
       if (!base || !base.startsWith("file:") && !isAbsolute2(base))
         continue;
       try {
-        const path = import.meta.resolve(specifier, base.startsWith("file:") ? base : pathToFileURL2(base).href);
+        const path = import.meta.resolve(specifier, base.startsWith("file:") ? base : pathToFileURL(base).href);
         const host = await import(path);
         if (typeof host.toolWireSchema === "function")
           return host.toolWireSchema;
@@ -46981,15 +49580,19 @@ function handlePiProviderFailure(args) {
   const hostOnly = !overflow.isOverflow && args.hostOverflowCheck?.(args.message) === true;
   if (!overflow.isOverflow && !hostOnly)
     return { kind: "none" };
+  const reportedLimit = overflowLimitToStore(overflow, () => provider && model ? args.resolveCurrentUsableWindow?.(provider, model) : undefined);
   armPiProviderOverflowRecovery({
     db: args.db,
     sessionId: args.sessionId,
     modelKey: provider && model ? `${provider}/${model}` : undefined,
-    reportedLimit: overflow.reportedLimit,
+    reportedLimit,
     reportedLimitProvenance: overflow.reportedLimitProvenance,
     reportedInputTokens: overflow.reportedInputTokens,
     report: args.report
   });
+  if (!isProviderRateLimit(message.errorMessage) && !getOrCreateSessionMeta(args.db, args.sessionId).isSubagent && !holdOverflowResendHint(args.sessionId)) {
+    args.notifyOverflow?.(PROVIDER_OVERFLOW_NOTICE);
+  }
   return {
     kind: "overflow",
     source: hostOnly ? "host" : "magic-context",
@@ -47025,6 +49628,14 @@ function stripThinkingParts(message) {
   });
   assistant.content = strippedContent;
   return before - strippedContent.length;
+}
+function stripPiThinkingUnrecorded(messages, provider, model) {
+  if (!isPrefixBoundThinkingModel(provider, model))
+    return 0;
+  let removed = 0;
+  for (const message of messages)
+    removed += stripThinkingParts(message);
+  return removed;
 }
 
 class PiThinkingBindingRecoveryRefusal extends EmergencyFailClosedError {
@@ -47263,8 +49874,8 @@ function piBudgetCutoff(args) {
         let inlineText = "";
         let opaque = false;
         const typedGone = id !== undefined && args.alreadyGone?.(id) === true;
-        const hasTypedReasoning = !typedGone && thinkingParts(entry.message).length > 0;
-        for (const part of typedGone ? [] : thinkingParts(entry.message).filter(isLiveThinking)) {
+        const hasTypedReasoning = !typedGone && thinkingParts2(entry.message).length > 0;
+        for (const part of typedGone ? [] : thinkingParts2(entry.message).filter(isLiveThinking)) {
           if (part.redacted)
             opaque = true;
           else
@@ -47290,7 +49901,7 @@ function piBudgetCutoff(args) {
 function isAssistantWithContent(raw) {
   return !!raw && typeof raw === "object" && raw.role === "assistant" && Array.isArray(raw.content);
 }
-function thinkingParts(msg) {
+function thinkingParts2(msg) {
   return msg.content.filter((part) => !!part && typeof part === "object" && part.type === "thinking");
 }
 function isLiveThinking(part) {
@@ -47321,7 +49932,7 @@ function piPrefixBoundReasoningCutoff(args) {
     if (!isAssistantWithContent(raw))
       continue;
     const inline = hasInlineThinkingMarkup(raw);
-    const live = thinkingParts(raw).filter(isLiveThinking);
+    const live = thinkingParts2(raw).filter(isLiveThinking);
     if (live.length === 0 && !inline)
       continue;
     const id = args.piMessageStableId(raw, i);
@@ -48050,10 +50661,21 @@ function clearPiSystemPromptSession(sessionId) {
 function createPiTranscript(source, sessionId, entryIds, options = {}) {
   const working = source.slice();
   const dirtyMessages = new Set;
+  const rewrittenNativeItems = new Set;
   const removals = new Map;
   toolRemovals.set(working, removals);
   if (options.authorizeToolRemoval)
     toolRemovalAuthorization.set(working, options.authorizeToolRemoval);
+  if (options.probeToolRemoval)
+    toolRemovalProbe.set(working, options.probeToolRemoval);
+  const keptRealArgumentCalls = new Set;
+  const keptRealArgumentBytes = new Map;
+  if (options.keptCallKeepsRealArguments || options.trackFlushedToolArguments)
+    keptCallArguments.set(working, {
+      keep: options.keptCallKeepsRealArguments,
+      calls: keptRealArgumentCalls,
+      bytes: keptRealArgumentBytes
+    });
   if (options.imageTokens)
     imageTokenCost.set(working, options.imageTokens);
   const emptyRemovedMessages = new Set;
@@ -48099,7 +50721,8 @@ function createPiTranscript(source, sessionId, entryIds, options = {}) {
       committed = true;
       for (const index of dirtyMessages) {
         rewriteNativeAssistantTexts(working[index], source[index], sessionId, {
-          unsignedEdits: harness === "omp"
+          unsignedEdits: harness === "omp",
+          rewritten: rewrittenNativeItems
         });
       }
       for (const [index, parts] of removals) {
@@ -48141,6 +50764,18 @@ function createPiTranscript(source, sessionId, entryIds, options = {}) {
     },
     getToolInputChanges() {
       return toolInputChanges;
+    },
+    getRewrittenNativeItems() {
+      return rewrittenNativeItems;
+    },
+    getKeptRealArgumentCalls() {
+      return keptRealArgumentCalls;
+    },
+    getKeptRealArgumentBytes() {
+      let total = 0;
+      for (const bytes of keptRealArgumentBytes.values())
+        total += bytes;
+      return total;
     }
   };
 }
@@ -48494,8 +51129,25 @@ function createPiAssistantPart(working, messageIndex, partIndex, markDirty) {
         return false;
       return toolRemovalAuthorization.get(working)?.(part.id) ?? true;
     },
+    wouldRemove() {
+      const message = working[messageIndex];
+      const part = message.content[partIndex];
+      if (part?.type !== "toolCall" || !canRemoveNativeToolCall(message, part.id))
+        return false;
+      const ask = toolRemovalProbe.get(working) ?? toolRemovalAuthorization.get(working);
+      return ask?.(part.id) ?? true;
+    },
     remove() {
       return markToolRemoval(working, messageIndex, partIndex);
+    },
+    keepsRealArgumentsWhenKept(force) {
+      const kept = keptCallArguments.get(working);
+      if (id === undefined || !kept || !force && kept.keep?.(id) !== true)
+        return false;
+      kept.calls.add(id);
+      const part = working[messageIndex].content[partIndex];
+      kept.bytes.set(id, keptCallArgumentBytes(part?.type === "toolCall" ? part.arguments : undefined));
+      return true;
     },
     replaceWithSentinel(sentinelText) {
       const current = working[messageIndex].content;
@@ -48630,6 +51282,8 @@ function extractStableId(msg, index, entryIds) {
 }
 var toolRemovals = new WeakMap;
 var toolRemovalAuthorization = new WeakMap;
+var keptCallArguments = new WeakMap;
+var toolRemovalProbe = new WeakMap;
 var imageTokenCost = new WeakMap;
 function markToolRemoval(working, messageIndex, partIndex) {
   const removals = toolRemovals.get(working);
@@ -48694,6 +51348,39 @@ function logPiLkgRecovery(sessionId, message) {
   lkgRecoveryLogObserverForTests?.(message);
   sessionLog2(sessionId, message);
 }
+function logPiRecoveryEntry(sessionId, attempt, error) {
+  try {
+    let failure = "degraded_pass";
+    if (attempt === "held_identity")
+      failure = "held_identity_repair";
+    else if (error instanceof PiServedIdentityError)
+      failure = "served_identity";
+    else if (isFailClosedBlockingError(error) || error instanceof EmergencyFailClosedError)
+      failure = "fail_closed";
+    else {
+      const seen = new Set;
+      let cause = error;
+      while (cause && typeof cause === "object" && !seen.has(cause)) {
+        seen.add(cause);
+        if (cause instanceof SqliteAcquisitionBusyError2) {
+          failure = `storage_busy site=${cause.stage}`;
+          break;
+        }
+        if (isTransientPiStorageError(cause))
+          failure = "storage_busy";
+        cause = cause.cause;
+      }
+    }
+    const line = `recovery entered: attempt=${attempt} failure=${failure}`;
+    if (sessionId)
+      logPiLkgRecovery(sessionId, line);
+    else
+      log2(`[magic-context][pi] ${line}`);
+  } catch {}
+}
+function piRecoveryTiming(sessionId, attempt) {
+  return createSyncStageSummary(`recovery stages: attempt=${attempt}`, (line) => logPiLkgRecovery(sessionId, line));
+}
 var PI_STABLE_ID_SCHEME = 1;
 var lastEmergencyNotificationAtMs = new Map;
 var EMERGENCY_NOTIFICATION_COOLDOWN_MS = 60000;
@@ -48702,6 +51389,32 @@ var commitSeenLastPass = new Map;
 var historyRefreshSessions = new Set;
 var systemPromptRefreshSessions = new Set;
 var pendingMaterializationSessions = new Set;
+var pendingFlushedToolTags = new Map;
+function notePiFlushedToolTags(sessionId, tagNumbers) {
+  if (!activeContextHandlerSessions.has(sessionId))
+    trackSessionForProject("", sessionId);
+  let tags = pendingFlushedToolTags.get(sessionId);
+  if (!tags) {
+    tags = new Set;
+    pendingFlushedToolTags.set(sessionId, tags);
+  }
+  for (const tagNumber of tagNumbers)
+    tags.add(tagNumber);
+}
+function forgetPiFlushedToolTags(sessionId, tags, tagNumbers) {
+  for (const tagNumber of tagNumbers)
+    tags.delete(tagNumber);
+  if (tags.size === 0)
+    pendingFlushedToolTags.delete(sessionId);
+}
+function piUndecidedFlushTags(db, sessionId) {
+  const tags = pendingFlushedToolTags.get(sessionId);
+  if (!tags)
+    return;
+  const undecided = new Set(getTagsByNumbers2(db, sessionId, [...tags]).filter((tag) => tag.status === "dropped" && tag.dropMode === "full").map((tag) => tag.tagNumber));
+  forgetPiFlushedToolTags(sessionId, tags, [...tags].filter((tag) => !undecided.has(tag)));
+  return tags.size > 0 ? tags : undefined;
+}
 var deferredHistoryRefreshSessions = new Set;
 var deferredMaterializationSessions = new Set;
 var lastServedSystemHashBySession = new Map;
@@ -48904,6 +51617,52 @@ function resolvePiContextModelKey(ctx) {
     return;
   return `${model.provider}/${model.id}`;
 }
+var refusalOwners = new BoundedSessionMap(1000);
+function readPiRefusalMessage(message, values) {
+  if (message === null || typeof message !== "object") {
+    values.push(message);
+    return;
+  }
+  const record = message;
+  values.push(record.role);
+  if (record.role === "toolResult")
+    values.push(record.toolCallId, record.toolName, record.isError);
+  else if (record.role !== "user" && record.role !== "assistant")
+    pushRefusalFields(record, values, "content");
+  const content = record.content;
+  if (!Array.isArray(content)) {
+    values.push(content);
+    return;
+  }
+  for (const part of content) {
+    if (part === null || typeof part !== "object") {
+      values.push(part);
+      continue;
+    }
+    const block = part;
+    switch (block.type) {
+      case "text":
+        values.push("text", block.text);
+        break;
+      case "thinking":
+        values.push("thinking", block.thinking, block.thinkingSignature, block.redacted);
+        break;
+      case "toolCall":
+        values.push("toolCall", block.id, block.name, block.arguments);
+        break;
+      case "image":
+        values.push("image", block.mimeType, block.data);
+        break;
+      default:
+        pushRefusalFields(block, values);
+    }
+  }
+}
+function countFrozenPiRequest(json, envelope) {
+  return () => estimatePiOverflowReclaimInputTokens(JSON.parse(json), envelope, {
+    fitEnvelope: false
+  });
+}
 function readPiSessionMessageById(ctx, messageId, ordinalOffset = 0) {
   return readPiSessionMessages(ctx, ordinalOffset).find((message) => message.id === messageId) ?? null;
 }
@@ -48945,6 +51704,9 @@ function signalPiSystemPromptRefresh(sessionId) {
 }
 function signalPiPendingMaterialization(sessionId, origin = "user_flush") {
   requestPendingMaterialization(pendingMaterializationSessions, sessionId, origin);
+}
+function notePiFlushedChange(sessionId) {
+  noteFlushedChange(pendingMaterializationSessions, sessionId);
 }
 function clearPiM0Cache(db, sessionId, reason) {
   clearM0M1PiCache(db, sessionId, reason);
@@ -50460,8 +53222,10 @@ function loadPiHistorianStateSnapshot(db, sessionId) {
     historianFailureCount: typeof row?.historian_failure_count === "number" && row.historian_failure_count >= 0 ? row.historian_failure_count : 0
   };
 }
-function registerPiContextHandler(pi, baseOptions) {
+function registerPiContextHandler(pi, baseOptions, cloneInheritance) {
+  const refusalCounts = new ProviderRefusalCounts;
   const tagger = createTagger();
+  const cloneSessionsByPass = new WeakMap;
   const lkgCoordinator = createPiLkgCoordinator(baseOptions.db, undefined, ({ sessionId, elapsedMs, reusedPrefix }) => logTransformElapsed2(sessionId, "lkgCapture", elapsedMs, `reusedPrefix=${reusedPrefix}`));
   const schedulerCache = new WeakMap;
   const DEFAULT_SCHEDULER_CONFIG = {
@@ -50492,6 +53256,7 @@ function registerPiContextHandler(pi, baseOptions) {
     const sessionId = resolveSessionId2(ctx);
     if (!sessionId)
       return;
+    refusalCounts.forget(sessionId);
     let entries = [];
     let offset = 0;
     scheduleClearAndReindex(baseOptions.db, sessionId, {
@@ -50527,9 +53292,22 @@ function registerPiContextHandler(pi, baseOptions) {
     variantChangeLogObserverForTests?.(message);
     sessionLog2(sessionId, message);
   });
+  pi.on("session_compact", (_event, ctx) => {
+    const sessionId = resolveSessionId2(ctx);
+    if (sessionId)
+      refusalCounts.forget(sessionId);
+  });
+  pi.on("agent_end", (_event, ctx) => {
+    const sessionId = ctx?.sessionManager ? resolveSessionId2(ctx) : undefined;
+    if (sessionId)
+      refusalCounts.endRun(sessionId);
+  });
   const runHandler = async (event, ctx, budget) => {
     budget.assertOutcome();
     const passSessionId = ctx.sessionManager ? resolveSessionId2(ctx) : undefined;
+    if (passSessionId && budget.sideTurn)
+      refusalCounts.markOutcomeAmbiguous(passSessionId);
+    const refusalPass = passSessionId && !budget.sideTurn && !baseOptions.compactionOff ? refusalCounts.begin(passSessionId, Date.now()) : undefined;
     const generation = Symbol();
     if (passSessionId && !budget.sideTurn)
       contextPassGeneration.set(passSessionId, generation);
@@ -50615,11 +53393,18 @@ function registerPiContextHandler(pi, baseOptions) {
         if (hydration)
           await guardAwait(hydration);
       }
+      const cloneSession = cloneSessionsByPass.get(budget);
+      const pendingClone = cloneInheritance && cloneSession?.sessionId === sessionId && preparePiCloneSession(ctx, cloneInheritance, cloneSession, assertCurrentPass);
+      const clone = pendingClone instanceof Promise ? await guardAwait(pendingClone) : pendingClone;
       const deliveryModelKey = resolvePiContextModelKey(ctx);
-      if (!budget.sideTurn && deliveryModelKey) {
+      const beginSystemPromptRequest = () => {
+        if (budget.sideTurn || !deliveryModelKey)
+          return;
         const parentId = ctx.sessionManager.getLeafId?.();
         beginPiSystemPromptRequest(options.db, sessionId, deliveryModelKey, parentId === null || typeof parentId === "string" ? { parentId, readBranch: () => ctx.sessionManager.getBranch() } : undefined);
-      }
+      };
+      if (!clone)
+        beginSystemPromptRequest();
       const schedulerConfig = options.scheduler ?? DEFAULT_SCHEDULER_CONFIG;
       const scheduler = schedulerFor(options);
       lkgCompactionOff = options.compactionOff === true;
@@ -50627,8 +53412,10 @@ function registerPiContextHandler(pi, baseOptions) {
       budget.stage = "branch projection";
       const tEntryBranch = performance.now();
       const branchEntries = readPiBranchEntriesForContext(ctx, sessionId);
+      if (refusalPass && sessionId === passSessionId)
+        refusalPass.observeHistory(snapshotRefusalHistory(event.messages, readPiRefusalMessage));
       assertCurrentPass();
-      if (!budget.sideTurn)
+      if (!clone && !budget.sideTurn)
         repairPiHistoryBoundary(options.db, sessionId, ctx, branchEntries);
       const piLiveUsageIsRawBranchEstimate = isPiLiveUsageRawBranchEstimate(branchEntries);
       recordPiLiveUsageClassification(sessionId, piLiveUsageIsRawBranchEstimate);
@@ -50655,7 +53442,7 @@ function registerPiContextHandler(pi, baseOptions) {
       const unregisterRaw = setRawMessageProvider2(sessionId, rawMessageProvider);
       rawMessageProviderUnregistersBySession.set(sessionId, unregisterRaw);
       const indexOrdinalsPlaceable = () => !isPiOrdinalAlignmentUnanchored(ordinalAlignment());
-      if (indexOrdinalsPlaceable())
+      if (!clone && indexOrdinalsPlaceable())
         scheduleReconciliation(options.db, sessionId, readRawSessionMessages2);
       const alignedEntryIds = branchEntries === null ? null : getPiBranchEntryLookup(branchEntries).alignedEntryIds;
       const resolvedEntryIds = resolvePiEventEntryIds(ctx, event.messages, sessionId, branchEntries);
@@ -50683,8 +53470,36 @@ function registerPiContextHandler(pi, baseOptions) {
       let checkedReplay = false;
       budget.stage = "writer admission";
       assertCurrentPass();
-      const sessionMetaForUsage = await guardAwait(withAsyncPrivilegedWriter2(options.db, () => {
+      let publishClone;
+      let inheritedInAdmission = false;
+      let publishSpawnedIdentity;
+      let admissionBusy;
+      let admissionCommitted = false;
+      const waitForAdmission = clone && cloneInheritance && cloneSession ? async (admission) => {
+        try {
+          return await guardAwait(admission.then((meta) => {
+            admissionCommitted = true;
+            inheritedInAdmission = publishClone?.() ?? false;
+            return meta;
+          }, (error) => {
+            if (isTransientSqliteError2(error))
+              admissionBusy = error;
+            throw error;
+          }));
+        } catch (error) {
+          if (admissionBusy && !admissionCommitted && !budget.isCancelled(error) && !(error instanceof PiContextSupersededError)) {
+            withoutSqliteTransformPass2(() => recordPiCloneAdmissionBusy(clone, cloneInheritance, cloneSession, admissionBusy));
+          }
+          throw error;
+        }
+      } : guardAwait;
+      const sessionMetaForUsage = await waitForAdmission(withAsyncPrivilegedWriter2(options.db, () => {
         assertCurrentPass();
+        if (clone && cloneInheritance && cloneSession && isCurrentPiCloneSession(cloneSession)) {
+          publishClone = writePiCloneInAdmission(clone, ctx, cloneInheritance, cloneSession);
+          recordPiSpawnedSession(options.db, sessionId, ctx, true);
+        }
+        publishSpawnedIdentity = writePendingPiSpawnedSession(options.db, sessionId);
         return getOrCreateSessionMeta(options.db, sessionId);
       }, {
         signal,
@@ -50692,6 +53507,7 @@ function registerPiContextHandler(pi, baseOptions) {
         assertCurrentPass,
         jitter: true,
         beforeRetry: (error) => {
+          admissionBusy = error;
           assertCurrentPass();
           if (!lkgCompactionOff)
             assertPiTagSnapshotReady(options.db, sessionId);
@@ -50708,19 +53524,42 @@ function registerPiContextHandler(pi, baseOptions) {
             })?.usableHard;
           if (lkgCompactionOff || recovery.rebuildReason || lkgEmergencyRecoveryArmed || isProviderOverflowFailClosedProven(sessionId))
             return;
-          const replay = lkgCoordinator.replay(snapshot, (id) => ctx.sessionManager.getEntry?.(id)?.parentId);
-          if (!replay.ok)
-            return;
+          logPiRecoveryEntry(sessionId, "writer_retry", error);
+          const timing = piRecoveryTiming(sessionId, "writer_retry");
           try {
-            assertPiRawFallbackFits(replay.messages, rawFallbackLimit, (line) => logPiLkgRecovery(sessionId, line), error, readPiLkgFitEnvelope(ctx, pi, lkgModelKey, sessionDecisionCalibration(options.db, sessionId), toolWireSchema), replay.measuredPrefix);
-          } catch {
-            return;
+            const replay = lkgCoordinator.replay(snapshot, (id) => ctx.sessionManager.getEntry?.(id)?.parentId, timing.start);
+            if (!replay.ok)
+              return;
+            try {
+              timing.start("envelopeRead");
+              const envelope = readPiLkgFitEnvelope(ctx, pi, lkgModelKey, sessionDecisionCalibration(options.db, sessionId), toolWireSchema);
+              timing.start("fitCheck");
+              assertPiRawFallbackFits(replay.messages, rawFallbackLimit, (line) => logPiLkgRecovery(sessionId, line), error, envelope, replay.measuredPrefix);
+            } catch {
+              return;
+            }
+            timing.end();
+            logPiLkgRecovery(sessionId, `TRANSIENT STORAGE FAILURE ${piStorageErrorReason(error)}: LKG replay served ${replay.messages.length} messages instead of raw ${rawMessageCount}`);
+            throw new PiLkgAdmissionReplay(replay.messages);
+          } finally {
+            timing.finish();
           }
-          logPiLkgRecovery(sessionId, `TRANSIENT STORAGE FAILURE ${piStorageErrorReason(error)}: LKG replay served ${replay.messages.length} messages instead of raw ${rawMessageCount}`);
-          throw new PiLkgAdmissionReplay(replay.messages);
         }
       }));
+      publishSpawnedIdentity?.();
       assertCurrentPass();
+      if (clone) {
+        if (inheritedInAdmission && !options.compactionOff) {
+          const hydration = ensurePiTagSnapshotReady(options.db, sessionId, budget, "pass");
+          if (hydration)
+            await guardAwait(hydration);
+        }
+        beginSystemPromptRequest();
+        if (!budget.sideTurn)
+          repairPiHistoryBoundary(options.db, sessionId, ctx, branchEntries);
+        if (indexOrdinalsPlaceable())
+          scheduleReconciliation(options.db, sessionId, readRawSessionMessages2);
+      }
       const historyHead = sessionMetaForUsage.isSubagent ? undefined : options.injection;
       updateSessionProjectTracking(sessionId, projectIdentity, options.db, projectDirectory, ctx.hasUI ? (text) => ctx.ui.notify(text, "warning") : undefined);
       const lkgInputIdByRef = new Map;
@@ -50747,6 +53586,7 @@ function registerPiContextHandler(pi, baseOptions) {
         }) : undefined;
       })() : undefined;
       const requestToolsChange = requestToolsRelease?.change ?? null;
+      const liftedReasoning = snapshotLiftedNativeItems(event.messages);
       const bindingStripOrder = resolvePiBindingStripOrder({
         db: options.db,
         sessionId,
@@ -50822,6 +53662,7 @@ function registerPiContextHandler(pi, baseOptions) {
       }
       const previousModelKey = liveModelBySession.get(sessionId);
       const currentModelKey = resolvePiContextModelKey(ctx);
+      const refusedInputTokens = options.compactionOff || sessionId !== passSessionId ? undefined : refusalPass?.take(currentModelKey);
       if (options.cacheTtlConfig !== undefined)
         sessionMetaForUsage.cacheTtl = resolveSessionCacheTtl(options.db, sessionId, options.cacheTtlConfig, currentModelKey, options.cacheTtlConfigured).value;
       const modelChanged = previousModelKey !== undefined && currentModelKey !== undefined && piModelRefToCanonical(previousModelKey) !== piModelRefToCanonical(currentModelKey);
@@ -50965,6 +53806,9 @@ function registerPiContextHandler(pi, baseOptions) {
         provenInputTokens: provenInputTokens || undefined
       });
       usageContextLimit = windowGeometry?.usableSoft;
+      if (!isSaneLimit(piUsage?.contextWindow)) {
+        logRejectedModelLimit(`${ctx.model?.provider ?? "unknown"}/${ctx.model?.id ?? "unknown"}`, "reported contextWindow", piUsage?.contextWindow, usageContextLimit);
+      }
       const effectiveExecuteThresholdPercentage = resolveExecuteThreshold(schedulerConfig.executeThresholdPercentage, modelKey, 65, {
         tokensConfig: schedulerConfig.executeThresholdTokens,
         contextLimit: usageContextLimit,
@@ -51134,13 +53978,19 @@ function registerPiContextHandler(pi, baseOptions) {
         }
         maintainExecuteFloorMark(options.db, sessionId, promptId, usagePercentage < effectiveExecuteThresholdPercentage);
       }
-      const ctxReduceCallable = piCtxReduceCallable(pi, options.compactionOff === true, { db: options.db, sessionId });
+      const ctxReduceCallable = piCtxReduceCallable(pi, options.compactionOff === true, {
+        db: options.db,
+        sessionId
+      });
       const servedCtxReduceCallable = options.compactionOff || budget.sideTurn ? ctxReduceCallable : readServedPiCtxReduceCallable(options.db, sessionId);
       if (!ctxReduceCallable && !budget.sideTurn)
         clearPiChannel1State(sessionId);
       const pipelineArgs = {
+        savedChange: { raised: false, epoch: 0 },
+        sideTurn: budget.sideTurn,
         ctxReduceCallable,
         servedCtxReduceCallable,
+        ...refusedInputTokens === undefined ? {} : { refusedInputTokens },
         providerOverflowRecovery: emergencyRecoveryArmed && historianStateForPass.emergencyRecoveryOrigin === "provider_overflow",
         dropBranchEntries: branchEntries ?? undefined,
         recoveryPrefix: recovery.prefix,
@@ -51195,6 +54045,7 @@ function registerPiContextHandler(pi, baseOptions) {
           prefixBound: isPrefixBoundThinkingModel(ctx.model?.provider, ctx.model?.id),
           usagePercentage,
           executeThresholdPercentage: effectiveExecuteThresholdPercentage,
+          hasProviderSizeRefusal: refusedInputTokens !== undefined,
           forceBandPressure: !options.compactionOff && piForceBandPressure({
             forceMaterialization: forceMaterialization || isEmergency,
             percentage: usagePercentage,
@@ -51225,6 +54076,8 @@ function registerPiContextHandler(pi, baseOptions) {
         isSubagent: sessionMeta.isSubagent,
         compactionOff: options.compactionOff === true,
         injectionPassSnapshot: piM0M1PassSnapshot,
+        readLastServedLeading: (count) => getPiLastServedLeading(sessionId, count),
+        modelChangedOntoPrefixBound: modelChanged && isPrefixBoundThinkingModel(ctx.model?.provider, ctx.model?.id),
         readLastServedMessages: () => {
           const serialized = getPiLastServedArray(sessionId);
           try {
@@ -51234,24 +54087,37 @@ function registerPiContextHandler(pi, baseOptions) {
           }
         },
         tryReplayHeldIdentityRebuild: () => {
-          const replay = lkgCoordinator.replay(snapshot, (id) => ctx.sessionManager.getEntry?.(id)?.parentId);
-          if (!replay.ok) {
-            sessionLog2(sessionId, `Pi held identity rebuild: prior prefix unavailable (${replay.reason}); applying the declared rebuild`);
-            return;
-          }
+          logPiRecoveryEntry(sessionId, "held_identity");
+          const timing = piRecoveryTiming(sessionId, "held_identity");
           try {
-            assertPiRawFallbackFits(replay.messages, rawFallbackLimit, (line) => logPiLkgRecovery(sessionId, line), undefined, readPiLkgFitEnvelope(ctx, pi, lkgModelKey, sessionDecisionCalibration(options.db, sessionId), toolWireSchema), replay.measuredPrefix);
-          } catch (error) {
-            sessionLog2(sessionId, `Pi held identity rebuild: prior prefix cannot fit (${String(error)}); applying the declared rebuild`);
-            return;
+            const replay = lkgCoordinator.replay(snapshot, (id) => ctx.sessionManager.getEntry?.(id)?.parentId, timing.start);
+            if (!replay.ok) {
+              timing.end();
+              sessionLog2(sessionId, `Pi held identity rebuild: prior prefix unavailable (${replay.reason}); applying the declared rebuild`);
+              return;
+            }
+            try {
+              timing.start("envelopeRead");
+              const envelope = readPiLkgFitEnvelope(ctx, pi, lkgModelKey, sessionDecisionCalibration(options.db, sessionId), toolWireSchema);
+              timing.start("fitCheck");
+              assertPiRawFallbackFits(replay.messages, rawFallbackLimit, (line) => logPiLkgRecovery(sessionId, line), undefined, envelope, replay.measuredPrefix);
+            } catch (error) {
+              timing.end();
+              sessionLog2(sessionId, `Pi held identity rebuild: prior prefix cannot fit (${String(error)}); applying the declared rebuild`);
+              return;
+            }
+            timing.end();
+            logPiLkgRecovery(sessionId, "Pi held identity rebuild: replaying the served prefix and retaining the pending repair");
+            throw new PiLkgAdmissionReplay(replay.messages, "held tag-identity rebuild: replaying the served prefix", "held_identity_repair");
+          } finally {
+            timing.finish();
           }
-          logPiLkgRecovery(sessionId, "Pi held identity rebuild: replaying the served prefix and retaining the pending repair");
-          throw new PiLkgAdmissionReplay(replay.messages, "held tag-identity rebuild: replaying the served prefix", "held_identity_repair");
         }
       };
       if (!options.compactionOff)
         assertPiTagSnapshotReady(options.db, sessionId);
       let historianEvaluatedThisPass = false;
+      const reportDrainSkip = pipelineArgs.providerOverflowRecovery ? reportProviderRecoveryDrainSkip(sessionId) : undefined;
       const historian = sessionMeta.isSubagent ? undefined : options.historian;
       const scheduleHistorian = (result) => {
         if (historianEvaluatedThisPass)
@@ -51267,12 +54133,8 @@ function registerPiContextHandler(pi, baseOptions) {
           try {
             budget.assert();
             maybeFireHistorian({
-              startGuard: () => {
-                if (!budget.completed)
-                  budget.assertOwner();
-                if (budget.abandoned || budget.remainingWork() === 0)
-                  throw new PiContextDeadlineError(budget.diagnostic());
-              },
+              startGuard: budget.assert,
+              startBefore: budget.startedAt + PI_CONTEXT_BUDGET.workMs,
               pi,
               ctx,
               sessionId,
@@ -51291,6 +54153,8 @@ function registerPiContextHandler(pi, baseOptions) {
                 inputTokens: usageInputTokens
               },
               minimumPercentage: usagePercentage,
+              providerRecovery: pipelineArgs.providerOverflowRecovery,
+              reportDrainSkip,
               liveIsRawBranchEstimate: piLiveUsageIsRawBranchEstimate,
               historianStateSnapshot: historianStateForPass,
               publishedHistoryRide: isCacheBusting,
@@ -51320,7 +54184,10 @@ function registerPiContextHandler(pi, baseOptions) {
           elapsedMs: fitPredictionMs + (performance.now() - fitCopyStart),
           extra: inputForFitReclaim ? "snapshot" : "no-snapshot"
         });
+      logTransformTiming(sessionId, "pipelineArgPrep", tRunPipeline);
+      const tPipelineExecute = performance.now();
       let result = await budget.waitMandatory(runPipeline(pipelineArgs));
+      logTransformTiming(sessionId, "pipelineExecute", tPipelineExecute);
       thinkingFitInputObserverForTests?.({
         sessionId,
         held: pipelineArgs.signedThinkingHold === true,
@@ -51529,7 +54396,16 @@ function registerPiContextHandler(pi, baseOptions) {
       }
       const publishFinalRequestAccounting = () => {
         const tChannelAccounting = performance.now();
+        const workExpired = Symbol();
+        const assertAccountingWork = () => {
+          if (budget.remainingWork() === 0)
+            throw workExpired;
+        };
+        let accountingStarted = false;
+        let accountingExpired = false;
         try {
+          assertAccountingWork();
+          accountingStarted = true;
           const sessionMetaForCh1 = sessionMeta;
           if (ctxReduceCallable) {
             const { tags, protectedTagNumbers, pendingDropTagNumbers } = result.channelBaselineSnapshot;
@@ -51537,7 +54413,9 @@ function registerPiContextHandler(pi, baseOptions) {
             const hygieneCalibration = sessionDecisionCalibration(options.db, sessionId);
             const hygieneUnitsVersion = transitionSessionHygieneUnits(options.db, sessionId, result.bustedThisPass, hygieneCalibration);
             const previousBaseline = getPiChannel1Baseline(sessionId);
+            const rebuildBaseline = previousBaseline?.rebuildAfterAccountingFailure === true;
             const baseline = refreshPiTailHygieneBaseline({
+              assertWork: assertAccountingWork,
               messages: outputMessages,
               providerApi: ctx.model?.api,
               tags,
@@ -51549,10 +54427,12 @@ function registerPiContextHandler(pi, baseOptions) {
               protectedToolTags: protectedToolTagNumbers(result.channelBaselineSnapshot.activeTags, options.protectedTools),
               syntheticLeadingCount: result.syntheticLeadingCount,
               cacheBusting: result.bustedThisPass,
+              rebuildBaseline,
               previous: previousBaseline,
               calibration: hygieneUnitsVersion >= HYGIENE_PROVIDER_UNITS_VERSION ? hygieneCalibration : undefined,
               hygieneUnitsVersion
             });
+            assertAccountingWork();
             const effective = effectivePiTailHygiene(baseline);
             if (baseline.lastPrefixMismatch) {
               sessionLog2(sessionId, formatTailHygienePrefixMismatch(baseline.lastPrefixMismatch, baseline.baselineGeneration));
@@ -51580,8 +54460,8 @@ function registerPiContextHandler(pi, baseOptions) {
                   db: options.db,
                   sessionId,
                   baseline: channelState,
-                  rebuilding: result.bustedThisPass,
-                  previous: previousBaseline
+                  rebuilding: result.bustedThisPass || rebuildBaseline,
+                  previous: rebuildBaseline ? undefined : previousBaseline
                 });
               } catch (error) {
                 sessionLog2(sessionId, `pi channel2 U-collapse reset failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -51609,10 +54489,15 @@ function registerPiContextHandler(pi, baseOptions) {
           if (stale) {
             stale.evaluable = false;
             stale.generationInvalidated = true;
+            stale.rebuildAfterAccountingFailure = true;
           }
-          sessionLog2(sessionId, `channel1 baseline / channel2 trigger failed: ${err instanceof Error ? err.message : String(err)}`);
+          accountingExpired = err === workExpired;
+          sessionLog2(sessionId, accountingExpired ? `channelNudgeAccounting ${accountingStarted ? "abandoned" : "skipped"}: work budget exhausted elapsed=${Math.round(budget.elapsed())}ms` : `channel1 baseline / channel2 trigger failed: ${err instanceof Error ? err.message : String(err)}`);
         }
-        logTransformTiming(sessionId, "channelNudgeAccounting", tChannelAccounting);
+        if (!accountingExpired)
+          logTransformTiming(sessionId, "channelNudgeAccounting", tChannelAccounting);
+        if (budget.remainingWork() === 0)
+          return;
         const tWorkMetrics = performance.now();
         budget.stage = "bookkeeping";
         try {
@@ -51648,7 +54533,7 @@ function registerPiContextHandler(pi, baseOptions) {
       sessionLog2(sessionId, `transform completed in ${transformElapsedMs.toFixed(1)}ms (${outputMessages.length} messages, ${result.targetCount} targets, watermark: ${result.reasoningWatermark})`);
       runPiDebugAssertion(assertTailHygieneLastWriter);
       const fitSelectionStart = hasPiTransformTimingObserver() ? performance.now() : undefined;
-      const checkOutgoingFit = !options.compactionOff && (getHarness2() === "pi" ? nativeFitPossible || result.bustedThisPass || result.materialized || isCacheBusting || schedulerDecision === "execute" : result.executedWorkThisPass || isCacheBusting || schedulerDecision === "execute");
+      const checkOutgoingFit = !options.compactionOff && ((getHarness2() === "pi" ? nativeFitPossible || result.bustedThisPass || result.materialized || isCacheBusting || schedulerDecision === "execute" : result.executedWorkThisPass || isCacheBusting || schedulerDecision === "execute") || keptCallArgumentsMayHaveGrown(sessionId, result.keptRealArgumentBytes ?? 0));
       if (fitSelectionStart !== undefined)
         recordPiTransformTiming({
           sessionId,
@@ -51723,7 +54608,7 @@ function registerPiContextHandler(pi, baseOptions) {
             envelope,
             usableHardLimit: outgoingFitLimit
           });
-          if (recoverUnknownUsage && (!(recoveryUsage.inputTokens > 0) || !((emergencyCeilingTokens ?? 0) > 0) || !Number.isFinite(outgoingFitLimit) || !((outgoingFitLimit ?? 0) > 0)))
+          if (recoverUnknownUsage && (!((recoveryUsage.fitInputTokens ?? pipelineArgs.contextUsage.inputTokens) > 0) || !((emergencyCeilingTokens ?? 0) > 0) || !Number.isFinite(outgoingFitLimit) || !((outgoingFitLimit ?? 0) > 0)))
             throw contextRefusalError("Provider overflow recovery has unknown-usage: a complete outgoing request estimate and context limit are required before retrying");
           const currentUpperCursor = () => piUpperReclaimCursor({
             sessionId,
@@ -51763,6 +54648,7 @@ function registerPiContextHandler(pi, baseOptions) {
                     db: options.db,
                     historian,
                     startGuard: budget.assert,
+                    startBefore: budget.startedAt + PI_CONTEXT_BUDGET.workMs,
                     isFirstContextPassForSession: false,
                     activeTags: result.activeTags,
                     eligiblePendingDropTagIds: result.eligiblePendingDropTagIds,
@@ -51776,6 +54662,8 @@ function registerPiContextHandler(pi, baseOptions) {
                       inputTokens: usageInputTokens
                     },
                     minimumPercentage: 95,
+                    providerRecovery: pipelineArgs.providerOverflowRecovery,
+                    reportDrainSkip,
                     publishedHistoryRide: false,
                     signedThinkingHeld: result.strictThinkingKept,
                     historianStateSnapshot: loadPiHistorianStateSnapshot(options.db, sessionId)
@@ -51844,11 +54732,11 @@ function registerPiContextHandler(pi, baseOptions) {
       const recoveryWindow = windowGeometry?.usableHard;
       const recoveryLatch = !options.compactionOff && isEmergency && emergencyRecoveryArmed && typeof recoveryWindow === "number" && recoveryWindow > 0 ? getOverflowState(options.db, sessionId) : undefined;
       if (recoveryLatch?.needsEmergencyRecovery === true && recoveryLatch.emergencyRecoveryOrigin !== null && typeof recoveryWindow === "number") {
-        const served = estimatePiOverflowRecoveryInputTokens(outputMessages, readPiLkgFitEnvelope(ctx, pi, resolvePiContextModelKey(ctx), sessionDecisionCalibration(options.db, sessionId), toolWireSchema), { fitEnvelope: false });
+        const served = countPiOverflowRecoveryInput(outputMessages, readPiLkgFitEnvelope(ctx, pi, resolvePiContextModelKey(ctx), sessionDecisionCalibration(options.db, sessionId), toolWireSchema), { fitEnvelope: false });
         const historyRemains = inFlightHistorian.has(sessionId);
         const limit = recoveryAdmissionLimitTokens(recoveryWindow, historyRemains);
-        if (served !== undefined && served > limit) {
-          sessionLog2(sessionId, historyRemains ? `transform: recovery request still over the window: about ${served} tokens against the 95% line ${limit} of ${recoveryWindow}; not sending it, recovery stays armed for the next turn` : `transform: recovery request still over the window: about ${served} tokens against the whole window ${limit}, with no older history left to summarize; not sending it`);
+        if (served !== undefined && served.tokens > limit) {
+          sessionLog2(sessionId, historyRemains ? `transform: recovery request still over the window: about ${served.tokens} tokens against the 95% line ${limit} of ${recoveryWindow}; imageParts=${served.imageParts}; not sending it, recovery stays armed for the next turn` : `transform: recovery request still over the window: about ${served.tokens} tokens against the whole window ${limit}, with no older history left to summarize; imageParts=${served.imageParts}; not sending it`);
           throw contextRefusalError(recoveryRefusalNotice(historyRemains));
         }
         if (served === undefined) {
@@ -51858,13 +54746,19 @@ function registerPiContextHandler(pi, baseOptions) {
           }
         } else {
           clearEmergencyRecovery(options.db, sessionId);
-          sessionLog2(sessionId, `transform: recovery request admitted: about ${served} tokens, within ${limit} of ${recoveryWindow}; ${recoveryLatch.emergencyRecoveryOrigin} recovery ends`);
+          sessionLog2(sessionId, `transform: recovery request admitted: about ${served.tokens} tokens, within ${limit} of ${recoveryWindow}; ${recoveryLatch.emergencyRecoveryOrigin} recovery ends`);
         }
       }
+      const liftedStrip = stripEmptiedLiftedSpans(outputMessages, liftedReasoning, result.rewrittenNativeItems);
+      if (liftedStrip.items > 0 || liftedStrip.skipped > 0)
+        sessionLog2(sessionId, `lifted reasoning spans removed from stored items: items=${liftedStrip.items} spans=${liftedStrip.spans} skipped=${liftedStrip.skipped}`);
+      if (budget.sideTurn && result.unservedRewrite)
+        stripPiThinkingUnrecorded(outputMessages, lkgProviderKey ?? undefined, ctx.model?.id);
       publishFinalRequestAccounting();
       if (!budget.sideTurn && (result.strictThinkingKept && !result.signedPrefixRewritten || result.heldHeadReleasedForSystemChange === true) && !result.materialized)
         recordPiHeldSystemHead(sessionId, (ownsHistory) => deferPiDeliveredSystemRefresh(sessionId, ownsHistory));
       let serializedOutput;
+      let refusalEnvelope;
       let numbersCommitted = false;
       budget.stage = "LKG/served publication";
       budget.assertOutcome();
@@ -51875,9 +54769,18 @@ function registerPiContextHandler(pi, baseOptions) {
       if (!budget.sideTurn && !lkgCompactionOff && lkgPassSnapshot && (rawMessageCount > 0 || result.servedTagNumbers?.size)) {
         let hostEnvelopeSignature;
         try {
-          hostEnvelopeSignature = readPiLkgFitEnvelope(ctx, pi, resolvePiContextModelKey(ctx), sessionDecisionCalibration(baseOptions.db, sessionId), toolWireSchema)?.envelopeSignature;
+          const envelopeModel = resolvePiContextModelKey(ctx);
+          const calibration = sessionDecisionCalibration(baseOptions.db, sessionId);
+          const envelope = readPiLkgFitEnvelope(ctx, pi, envelopeModel, calibration, toolWireSchema);
+          hostEnvelopeSignature = envelope?.envelopeSignature;
+          if (refusalPass && envelopeModel === currentModelKey && envelope?.refusalToolDefinitionTokens !== undefined)
+            refusalEnvelope = {
+              ...envelope,
+              toolDefinitionTokens: envelope.refusalToolDefinitionTokens
+            };
         } catch {}
         budget.assertOutcome();
+        let committedSlot;
         try {
           readPiCommittedServedNumbers(options.db, sessionId);
           serializedOutput = lkgCoordinator.captureAppliedPass({
@@ -51886,6 +54789,9 @@ function registerPiContextHandler(pi, baseOptions) {
               ...result.servedTagNumbers ?? []
             ]),
             assertCurrentPass: budget.assertOutcome,
+            onCommitted: (slot) => {
+              committedSlot = slot;
+            },
             hostEnvelopeSignature,
             snapshot: lkgPassSnapshot,
             outputMessages,
@@ -51897,8 +54803,13 @@ function registerPiContextHandler(pi, baseOptions) {
         } catch (error) {
           if (error instanceof LkgRecoveryFenceError)
             throw new PiServedIdentityError(error);
+          const savedTooLate = error instanceof PiContextDeadlineError && budget.remainingOutcome() === 0 ? committedSlot : undefined;
+          if (savedTooLate) {
+            budget.recovery = PI_LATE_LKG_RECOVERY;
+            sessionLog2(sessionId, `LKG/served publication: ${PI_LATE_LKG_RECOVERY}; elapsed=${Math.round(budget.elapsed())}ms`);
+          }
           try {
-            invalidateCleanLkgRecoveryFence(sessionId, () => loadPersistedLkgSlot(options.db, sessionId));
+            invalidateCleanLkgRecoveryFence(sessionId, () => savedTooLate ?? loadPersistedLkgSlot(options.db, sessionId));
           } catch (fenceError) {
             throw new PiServedIdentityError(fenceError);
           }
@@ -51957,6 +54868,24 @@ function registerPiContextHandler(pi, baseOptions) {
       afterCapture(sessionId, "served system hash record", recordServedSystemHash);
       if (!budget.sideTurn && !options.compactionOff)
         afterCapture(sessionId, "ctx_reduce served record", () => recordServedPiCtxReduceCallable(options.db, sessionId, ctxReduceCallable));
+      const savedChangeServed = pipelineArgs.savedChange;
+      const headRaiseServed = takeHeadWriteRaise(sessionId);
+      const foreignRaiseUnsettled = savedChangeServed?.state !== undefined && !budget.sideTurn && passSawForeignRaise(sessionId);
+      if (savedChangeServed?.state && foreignRaiseUnsettled)
+        savedChangeServed.epoch = savedChangeServed.state.rewriteEpoch;
+      else if (savedChangeServed && headRaiseServed !== undefined) {
+        savedChangeServed.headRaised = true;
+        savedChangeServed.epoch = Math.max(savedChangeServed.epoch, headRaiseServed);
+      }
+      if (!budget.sideTurn && !options.compactionOff && savedChangeServed?.state?.readable === true && (result.prefixBustPermitted === true || savedChangeServed.headRaised === true && !savedChangeServed.state.owed) && !(recovery.prefix && !result.recoveryNormalized))
+        afterCapture(sessionId, "served saved-change record", () => recordServedRewriteEpoch(options.db, sessionId, savedChangeServed.epoch));
+      if (!budget.sideTurn)
+        noteServedRecoveryForOverflowHint(sessionId, pipelineArgs.providerOverflowRecovery ? "after-recovery" : undefined);
+      rememberReturnedKeptCallArguments(sessionId, result.keptRealArgumentBytes ?? 0);
+      if (refusalPass && sessionId === passSessionId && currentModelKey && serializedOutput && refusalEnvelope) {
+        refusalPass.freeze(currentModelKey, countFrozenPiRequest(serializedOutput.json, refusalEnvelope));
+        refusalOwners.set(sessionId, refusalCounts);
+      }
       return { messages: outputMessages };
     } catch (err) {
       if (budget.isCancelled(err))
@@ -51972,6 +54901,8 @@ function registerPiContextHandler(pi, baseOptions) {
       }
       budget.assertOutcome();
       budget.stage = "recovery";
+      if (!(err instanceof PiLkgAdmissionReplay))
+        logPiRecoveryEntry(sessionIdForError, "failed_pass", err);
       if (err instanceof PiServedIdentityError) {
         if (sessionIdForError)
           clearPiLkgSessionState(sessionIdForError);
@@ -52012,17 +54943,38 @@ function registerPiContextHandler(pi, baseOptions) {
       const replayOrRefuse = transientStorageFailure || degradedPass;
       const failureLabel = transientStorageFailure ? "TRANSIENT STORAGE FAILURE" : "DEGRADED PASS";
       if (replayOrRefuse && sessionIdForError && lkgPassSnapshot && !lkgCompactionOff && !lkgEmergencyRecoveryArmed) {
+        budget.recovery = "started; saved request not rebuilt";
+        const timing = piRecoveryTiming(sessionIdForError, "failed_pass");
         try {
-          const replay = lkgCoordinator.recoveryFor(lkgPassSnapshot).rebuildReason ? {
+          const replay = lkgCoordinator.recoveryFor(lkgPassSnapshot, timing.start).rebuildReason ? {
             ok: false,
             reason: lkgPassSnapshot.replayFailure ?? "lkg_recovery_unproven"
-          } : lkgCoordinator.replay(lkgPassSnapshot, (id) => ctx.sessionManager.getEntry?.(id)?.parentId);
+          } : lkgCoordinator.replay(lkgPassSnapshot, (id) => ctx.sessionManager.getEntry?.(id)?.parentId, timing.start);
+          timing.end();
           if (replay.ok) {
+            budget.recovery = "saved request rebuilt; not sent";
+            timing.start("reasoningPrefixCheck");
             const reasoningPrefixes = recoveryReasoningPrefixes(replay.messages, "content");
-            const entryIds = lkgCoordinator.recoveryEntryIds(lkgPassSnapshot);
+            const entryIds = lkgCoordinator.recoveryEntryIds(lkgPassSnapshot, timing.start);
+            timing.start("transcriptBuild");
             const recoverySessionId = sessionIdForError;
+            const flushedToolTags = isPiAnthropicMessagesRoute(ctx.model?.provider, ctx.model?.api) ? undefined : pendingFlushedToolTags.get(recoverySessionId);
+            let recoveryRemovals;
+            const recoveryRemovalRecorded = (callId) => {
+              if (recoveryRemovals === undefined) {
+                try {
+                  recoveryRemovals = getNativeReplayState(lkgOptions.db, recoverySessionId).toolInputs;
+                } catch (error) {
+                  if (!isNativeReplayContentError(error))
+                    throw error;
+                  recoveryRemovals = null;
+                }
+              }
+              return recoveryRemovals?.get(callId) === NATIVE_TOOL_REMOVAL_MARKER;
+            };
             const recoveryTranscript = createPiTranscript(replay.messages, sessionIdForError, entryIds.map((id) => id ?? undefined), {
               preserveReasoningToolArcs: ctx.model?.api !== "openai-codex-responses" && ctx.model?.api !== "openai-responses",
+              keptCallKeepsRealArguments: keptCallsKeepMarkerFor(ctx.model?.provider) ? undefined : recoveryRemovalRecorded,
               authorizeToolRemoval: (callId) => authorizePiToolRemoval({
                 db: lkgOptions.db,
                 sessionId: recoverySessionId,
@@ -52031,25 +54983,39 @@ function registerPiContextHandler(pi, baseOptions) {
                 canApply: false
               })
             });
+            timing.start("tagSnapshotCheck");
             assertPiTagSnapshotReady(lkgOptions.db, sessionIdForError);
+            timing.start("tagSnapshotSync");
             const drops = projectPiReplayDrops(recoveryTranscript, getPiPassTagSnapshotView(lkgOptions.db, sessionIdForError));
+            timing.start("storedDropApplication");
             const changed = applyFlushedStatuses(sessionIdForError, lkgOptions.db, buildPersistedDropTargets(recoveryTranscript, drops, {
               allowReasoningPrefixRewrite: true
-            }), drops);
+            }), drops, flushedToolTags);
             const working = recoveryTranscript.getWorkingMessages();
             recoveryTranscript.commit();
             const idsByOutput = new Map(working.map((message, index) => [message, entryIds[index]]));
             recoveryTranscript.finalizeToolRemovals();
+            timing.start("reasoningPrefixCheck");
             if (JSON.stringify(recoveryReasoningPrefixes(replay.messages, "content")) !== JSON.stringify(reasoningPrefixes))
-              throw new DegradedPassRefusalError("lkg-reasoning-prefix-changed", { cause: err });
+              throw new DegradedPassRefusalError("lkg-reasoning-prefix-changed", {
+                cause: err
+              });
+            timing.start("replayRebuild");
             const recoveryIds = replay.messages.map((message) => idsByOutput.get(message) ?? null);
+            timing.start("envelopeRead");
+            const envelope = readPiLkgFitEnvelope(ctx, pi, resolvePiContextModelKey(ctx), sessionDecisionCalibration(baseOptions.db, sessionIdForError), toolWireSchema);
+            timing.start("fitCheck");
             assertPiRawFallbackFits(replay.messages, rawFallbackLimit, (line) => {
               if (sessionIdForError)
                 logPiLkgRecovery(sessionIdForError, line);
-            }, err, readPiLkgFitEnvelope(ctx, pi, resolvePiContextModelKey(ctx), sessionDecisionCalibration(baseOptions.db, sessionIdForError), toolWireSchema), changed ? undefined : replay.measuredPrefix);
+            }, err, envelope, changed ? undefined : replay.measuredPrefix, (reason) => {
+              budget.recovery = `saved request did not pass the fit check: ${reason}`;
+            });
+            timing.end();
             const reason = piStorageErrorReason(err);
             logPiLkgRecovery(sessionIdForError, `${failureLabel} ${reason}: LKG replay served ${replay.messages.length} messages instead of raw ${rawMessageCount}`);
             budget.assertOutcome();
+            timing.start("recoveryPublication");
             lkgCoordinator.noteRecovery(lkgPassSnapshot, replay.messages, recoveryIds);
             if (!budget.sideTurn)
               captureServedEvidence(sessionIdForError, replay.messages, {
@@ -52064,6 +55030,7 @@ function registerPiContextHandler(pi, baseOptions) {
           }
           logPiLkgRecovery(sessionIdForError, `${failureLabel} ${piStorageErrorReason(err)}: LKG unavailable (${replay.reason}); refusing unreduced ${rawMessageCount}-message input`);
         } catch (replayError) {
+          timing.end();
           if (replayError instanceof PiTagHydrationError)
             throw replayError;
           budget.assertOutcome();
@@ -52072,6 +55039,8 @@ function registerPiContextHandler(pi, baseOptions) {
           if (replayError instanceof PiStorageBusyError)
             throw replayError;
           logPiLkgRecovery(sessionIdForError, `${failureLabel} ${piStorageErrorReason(err)}: LKG replay unavailable (${replayError instanceof Error ? replayError.message : String(replayError)}); refusing unreduced ${rawMessageCount}-message input`);
+        } finally {
+          timing.finish();
         }
       } else if (replayOrRefuse && sessionIdForError) {
         const refusal = lkgCompactionOff ? "compaction_off" : lkgEmergencyRecoveryArmed ? "lkg_emergency_armed" : lkgPassSnapshot?.preparationFailure ?? "lkg_miss";
@@ -52096,6 +55065,9 @@ function registerPiContextHandler(pi, baseOptions) {
   };
   const contextHandler = (...args) => withTransformTimingSummary(async () => await runHandler(...args) ?? undefined);
   registerPiGuardedContext(pi, contextHandler, {
+    onPassStart: cloneInheritance && ((sessionId, budget) => {
+      cloneSessionsByPass.set(budget, beginPiCloneSession(sessionId));
+    }),
     compactionOff: (ctx) => (baseOptions.resolveForProject?.(ctx.cwd) ?? baseOptions).compactionOff === true,
     onRefusal: (ctx, budget, message, isCurrent) => {
       const sessionId = resolveSessionId2(ctx);
@@ -52120,13 +55092,15 @@ function registerPiContextHandler(pi, baseOptions) {
     return result;
   };
   log2("[magic-context][pi] registered context handler (tagging + drops + nudges)");
-  return { runContextPass };
+  refusalCounts.runContextPass = runContextPass;
+  return refusalCounts;
 }
 var inFlightHistorian = new Map;
 var inFlightHistorianProgress = new Map;
-var historianAbortControllers = new Map;
+var historianRunControls = new Map;
+var historianStartYieldForTests;
 function abortInFlightHistorians(sessionId) {
-  historianAbortControllers.get(sessionId)?.abort();
+  historianRunControls.get(sessionId)?.controller.abort();
 }
 async function awaitInFlightHistorians(sessionId) {
   const runs = sessionId ? [inFlightHistorian.get(sessionId)].filter((run) => run !== undefined) : [...inFlightHistorian.values()];
@@ -52254,6 +55228,8 @@ function sendPiIgnoredNotification(ctx, message) {
 }
 function spawnPiHistorianRun(args) {
   const {
+    startGuard,
+    startBefore,
     pi,
     ctx,
     sessionId,
@@ -52264,18 +55240,24 @@ function spawnPiHistorianRun(args) {
     boundarySnapshot,
     refreshBoundarySnapshot,
     currentContextLimit,
-    fallbackModelId
+    fallbackModelId,
+    providerRecovery,
+    recoveryTriggerReason,
+    reportDrainSkip
   } = args;
-  args.startGuard?.();
+  startGuard?.();
   const holderId = crypto3.randomUUID();
   const controller = new AbortController;
-  historianAbortControllers.set(sessionId, controller);
+  const runControl = { controller, pendingStart: true };
+  historianRunControls.set(sessionId, runControl);
   const progress = { startedAt: Date.now() };
   const runPromise = inPiHistorianRootContext(sessionId, () => (async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await (historianStartYieldForTests?.() ?? new Promise((resolve) => setTimeout(resolve, 0)));
     if (controller.signal.aborted)
       return;
-    args.startGuard?.();
+    if (startBefore !== undefined && performance.now() >= startBefore)
+      return;
+    runControl.pendingStart = false;
     const lease = acquireCompartmentLease(db, sessionId, holderId);
     if (!lease) {
       sessionLog2(sessionId, "historian skipped: compartment lease held by another process");
@@ -52316,10 +55298,11 @@ function spawnPiHistorianRun(args) {
           const slash = model.indexOf("/");
           if (slash < 1)
             return;
-          const window = ctx.modelRegistry?.find(model.slice(0, slash), model.slice(slash + 1))?.contextWindow;
-          return isSaneLimit(window) ? window : undefined;
+          return ctx.modelRegistry?.find(model.slice(0, slash), model.slice(slash + 1))?.contextWindow;
         },
         boundarySnapshot: runBoundary,
+        providerRecovery,
+        reportDrainSkip,
         refreshBoundarySnapshot,
         currentContextLimit,
         historianTimeoutMs: historian.timeoutMs,
@@ -52330,7 +55313,7 @@ function spawnPiHistorianRun(args) {
         thinkingLevel: historian.thinkingLevel,
         memoryEnabled: historian.memoryEnabled,
         memoryInjectionBudgetTokens: historian.memoryInjectionBudgetTokens,
-        recoveryTriggerReason: args.recoveryTriggerReason,
+        recoveryTriggerReason,
         allowHomeProject: historian.allowHomeProject,
         autoPromote: historian.autoPromote,
         userMemoriesEnabled: historian.userMemoriesEnabled,
@@ -52379,8 +55362,8 @@ function spawnPiHistorianRun(args) {
       inFlightHistorian.delete(sessionId);
       if (inFlightHistorianProgress.get(sessionId) === progress)
         inFlightHistorianProgress.delete(sessionId);
-      if (historianAbortControllers.get(sessionId) === controller)
-        historianAbortControllers.delete(sessionId);
+      if (historianRunControls.get(sessionId) === runControl)
+        historianRunControls.delete(sessionId);
       unregister();
       if (isContextHandlerSessionActive(sessionId)) {
         historian.onStatusChange?.(ctx, sessionId);
@@ -52473,6 +55456,9 @@ function maybeFireHistorian(args) {
         }))
       }) || undefined
     });
+    if (!isSaneLimit(piUsage?.contextWindow)) {
+      logRejectedModelLimit(`${ctx.model?.provider ?? "unknown"}/${ctx.model?.id ?? "unknown"}`, "reported contextWindow", piUsage?.contextWindow, usageContextLimit);
+    }
     if (args.pressureSnapshot) {
       usage = args.pressureSnapshot;
       usageSource = "request snapshot";
@@ -52530,7 +55516,9 @@ function maybeFireHistorian(args) {
     sessionId,
     contextLimit: boundaryContextLimit,
     executeThresholdPercentage: triggerInputs.executeThresholdPercentage,
-    usagePercentage: usage.percentage
+    usagePercentage: usage.percentage,
+    recoveryUsagePercentage: args.providerRecovery ? usage.percentage : undefined,
+    reportSkip: args.reportDrainSkip
   })) {
     if (sessionMeta.compartmentInProgress) {
       updateSessionMeta(db, sessionId, { compartmentInProgress: false });
@@ -52581,6 +55569,7 @@ function maybeFireHistorian(args) {
       triggered = true;
       spawnPiHistorianRun({
         startGuard: args.startGuard,
+        startBefore: args.startBefore,
         pi: args.pi,
         ctx,
         sessionId,
@@ -52589,6 +55578,8 @@ function maybeFireHistorian(args) {
         provider,
         unregister,
         boundarySnapshot: snapshot,
+        providerRecovery: args.providerRecovery,
+        reportDrainSkip: args.reportDrainSkip,
         recoveryTriggerReason: "history_retirement",
         refreshBoundarySnapshot: resolveRunnablePiBoundarySnapshot,
         currentContextLimit: boundaryContextLimit,
@@ -52612,6 +55603,7 @@ Historian previously failed ${failureCount} time(s), so Magic Context is retryin
         };
         spawnPiHistorianRun({
           startGuard: args.startGuard,
+          startBefore: args.startBefore,
           pi: args.pi,
           ctx,
           sessionId,
@@ -52620,6 +55612,8 @@ Historian previously failed ${failureCount} time(s), so Magic Context is retryin
           provider,
           unregister,
           boundarySnapshot: prepareRecoveryBoundary,
+          providerRecovery: args.providerRecovery,
+          reportDrainSkip: args.reportDrainSkip,
           recoveryTriggerReason: "startup_recovery",
           refreshBoundarySnapshot: resolveRunnablePiBoundarySnapshot,
           currentContextLimit: boundaryContextLimit,
@@ -52638,7 +55632,7 @@ Historian previously failed ${failureCount} time(s), so Magic Context is retryin
         firstRender: false,
         emergency: usage.percentage >= historianForceMaterializationPercentage
       }
-    }, args.eligiblePendingDropTagIds, args.primaryExecute === true);
+    }, args.eligiblePendingDropTagIds, args.primaryExecute === true, args.providerRecovery ? usage.percentage : undefined, args.reportDrainSkip);
     if (!trigger.shouldFire) {
       sessionLog2(sessionId, `historian trigger eval: shouldFire=false (no trigger condition met)`);
       try {
@@ -52659,6 +55653,7 @@ Historian previously failed ${failureCount} time(s), so Magic Context is retryin
     sessionLog2(sessionId, `historian trigger fired (reason=${trigger.reason ?? "unknown"}) usage=${usage.percentage.toFixed(1)}% — spawning subagent`);
     spawnPiHistorianRun({
       startGuard: args.startGuard,
+      startBefore: args.startBefore,
       pi: args.pi,
       ctx,
       sessionId,
@@ -52670,6 +55665,8 @@ Historian previously failed ${failureCount} time(s), so Magic Context is retryin
         resolvedBoundarySnapshot: boundarySnapshot ?? trigger.boundarySnapshot ?? resolveRunnablePiBoundarySnapshot(),
         triggerBoundarySnapshot: trigger.boundarySnapshot
       }),
+      providerRecovery: args.providerRecovery,
+      reportDrainSkip: args.reportDrainSkip,
       refreshBoundarySnapshot: resolveRunnablePiBoundarySnapshot,
       currentContextLimit: boundaryContextLimit,
       fallbackModelId: modelKey
@@ -52881,7 +55878,7 @@ function resolvePiSignedThinkingHold(args) {
     messages: args.messages,
     usagePercentage: args.usagePercentage,
     executeThresholdPercentage: args.executeThresholdPercentage,
-    forceBandPressure: args.forceBandPressure,
+    forceBandPressure: args.forceBandPressure || args.hasProviderSizeRefusal,
     estimateTextTokens: (text) => {
       proseRatio ??= sessionDecisionCalibration(args.db, args.sessionId).proseRatio;
       return estimateTokens(text) * proseRatio;
@@ -52898,6 +55895,48 @@ async function runPipeline(args) {
   args.assertCurrentPass?.();
   if (args.compactionOff)
     return runCompactionOffPipeline(args);
+  let passEnvelope;
+  let passNativeInputs;
+  let passNativeUnreadable = false;
+  try {
+    passNativeInputs = getNativeReplayState(args.db, args.sessionId, (doc) => {
+      passEnvelope = doc;
+    }).toolInputs;
+  } catch (error) {
+    if (!isNativeReplayContentError(error))
+      throw error;
+    passNativeUnreadable = true;
+  }
+  const savedChange = args.savedChange;
+  if (savedChange && savedChange.state === undefined) {
+    const servedNumbers = passEnvelope?.piServedTagNumbers;
+    const readable = passEnvelope !== undefined && !passNativeUnreadable && (servedNumbers === undefined || Array.isArray(servedNumbers) && servedNumbers.every((n) => Number.isSafeInteger(n) && n > 0));
+    savedChange.state = readable && passEnvelope ? unservedRewriteFromDocument(passEnvelope) : UNREADABLE_UNSERVED_REWRITE;
+    savedChange.epoch = savedChange.state.rewriteEpoch;
+    takeHeadWriteRaise(args.sessionId);
+    if (savedChange.state.readable && !args.sideTurn)
+      beginPassRewriteEpoch(args.sessionId, savedChange.state.rewriteEpoch);
+    savedChange.raised = !savedChange.state.readable || savedChange.state.owed;
+    savedChange.heldBack = hasLiveFlushedChange(pendingMaterializationSessions, args.sessionId);
+  }
+  const unservedRewrite = savedChange?.state?.owed === true && savedChange.heldBack !== true && isPrefixBoundThinkingModel(args.resolvedProviderID, args.resolvedModelID);
+  if (unservedRewrite && savedChange?.state)
+    sessionLog2(args.sessionId, `saved change not yet served: ${args.sideTurn ? "side turn strips its own request" : "rebuilding"} (rewriteEpoch=${savedChange.state.rewriteEpoch} servedEpoch=${savedChange.state.servedEpoch})`);
+  const raiseForPermission = () => {
+    if (!savedChange || savedChange.raised)
+      return;
+    let raised = null;
+    try {
+      raised = raiseRewriteEpoch(args.db, args.sessionId, true);
+    } catch (error) {
+      if (isPrefixBoundThinkingModel(args.resolvedProviderID, args.resolvedModelID))
+        throw error;
+      sessionLog2(args.sessionId, `saved-change counter: raise not written on a model that is not prefix-bound; going on (${error instanceof Error ? error.message : String(error)})`);
+    }
+    savedChange.raised = true;
+    if (raised !== null)
+      savedChange.epoch = raised;
+  };
   const dropBranchEntries = args.dropBranchEntries;
   const dropBranchIds = dropBranchEntries ? piDropBranchIds(dropBranchEntries) : null;
   trackPiDropLeaf(args.db, args.sessionId, dropBranchIds ? [...dropBranchIds].at(-1) ?? null : null);
@@ -52928,6 +55967,7 @@ async function runPipeline(args) {
   let activeThinkingTurn = hasActiveAnthropicThinkingTurn(args.messages, args.resolvedProviderID, args.resolvedModelID);
   const signedTurnOnPrefixBoundModel = args.reasoningClearing?.prefixBound === true && (activeThinkingTurn || activeAnthropicTurnStart(args.messages, true) === undefined && args.messages.some((message) => message.role === "assistant" && Array.isArray(message.content) && message.content.some((part) => part?.type === "thinking" || part?.type === "redacted_thinking")));
   let protectedSignedPrefix = signedTurnOnPrefixBoundModel && args.signedThinkingHold === true;
+  const flushedChangeUnderHold = protectedSignedPrefix && hasLiveFlushedChange(pendingMaterializationSessions, args.sessionId);
   let rewritingSignedPrefix = false;
   let isCacheBustingPass = args.recoveryRebuildReason === "lkg_recovery_input_rebuild" || (!!args.recoveryRebuildReason || args.forceSignedRebuildForFit === true) && hasUnfrozenPiThinking({
     messages: args.messages,
@@ -52937,7 +55977,8 @@ async function runPipeline(args) {
     model: args.resolvedModelID
   });
   let workingForRewrite;
-  const stripForPrefixRewrite = (permitRewrite = true) => {
+  const passStrippedEntryIds = new Set;
+  const stripForPrefixRewrite = (permitRewrite = true, mustPersist = false) => {
     isCacheBustingPass ||= permitRewrite;
     const messages = workingForRewrite ?? args.messages;
     const result = applyPiProactiveThinkingStrip({
@@ -52950,18 +55991,74 @@ async function runPipeline(args) {
       cacheBustingPass: isCacheBustingPass,
       stripActiveTurn: true,
       persistOnly: true,
-      requirePersistence: !!args.recoveryRebuildReason || !!args.requestToolsChange
+      requirePersistence: mustPersist || !!args.recoveryRebuildReason || !!args.requestToolsChange || unservedRewrite && !args.sideTurn || flushedChangeUnderHold && !args.sideTurn
     });
     if (activeThinkingTurn && isCacheBustingPass && !result)
       throw new Error("Cannot persist signed thinking omission before prefix rewrite");
+    for (const id of result?.entryIds ?? [])
+      passStrippedEntryIds.add(id);
     rewritingSignedPrefix = true;
     activeThinkingTurn = false;
     protectedSignedPrefix = false;
+    return result;
   };
   if (args.recoveryRebuildReason || args.forceSignedRebuildForFit && signedTurnOnPrefixBoundModel)
     stripForPrefixRewrite(isCacheBustingPass);
   if (args.requestToolsChange && !rewritingSignedPrefix)
     stripForPrefixRewrite();
+  if (unservedRewrite && !args.sideTurn && !rewritingSignedPrefix)
+    stripForPrefixRewrite();
+  if (flushedChangeUnderHold && !args.sideTurn && !rewritingSignedPrefix) {
+    sessionLog2(args.sessionId, "flushed drops under a signed-thinking hold: stripping signed thinking");
+    stripForPrefixRewrite();
+  }
+  const modelSwitchRelease = args.modelChangedOntoPrefixBound === true && !args.sideTurn && !rewritingSignedPrefix && args.messages.some(hasThinkingPart);
+  if (modelSwitchRelease) {
+    sessionLog2(args.sessionId, "model switched onto a prefix-bound model: stripping signed thinking");
+    stripForPrefixRewrite();
+  }
+  let sentHeadRelease = false;
+  let sideTurnSentHeadChanged = false;
+  const checkSentHeadAgainstServed = (injected) => {
+    if (!injected.injected || rewritingSignedPrefix)
+      return;
+    if (!isPrefixBoundThinkingModel(args.resolvedProviderID, args.resolvedModelID))
+      return;
+    if (!args.messages.some(hasThinkingPart))
+      return;
+    const end = injected.syntheticLeadingCount;
+    if (end < 2)
+      return;
+    const served = args.readLastServedLeading?.(end);
+    if (!served)
+      return;
+    const sent = headPairOf(args.messages.slice(end - 2, end));
+    if (sent && servedPrefixMatches({
+      messages: served.slice(end - 2, end),
+      m0Text: sent.m0Text,
+      m1Text: sent.m1Text,
+      muralDataUrl: sent.muralDataUrl
+    }))
+      return;
+    if (isCacheBustingPass && !protectedSignedPrefix && sent) {
+      const stored = getOrCreateSessionMeta(args.db, args.sessionId);
+      if (servedPrefixMatches({
+        messages: args.messages.slice(end - 2, end),
+        m0Text: stored.cachedM0Bytes?.toString(),
+        m1Text: stored.cachedM1Bytes?.toString(),
+        muralDataUrl: stored.cachedM0MuralDataUrl
+      }))
+        return;
+    }
+    if (args.sideTurn) {
+      sideTurnSentHeadChanged = true;
+      return;
+    }
+    sessionLog2(args.sessionId, "history head sent differs from the served head behind kept signed thinking: stripping signed thinking");
+    stripForPrefixRewrite(true, true);
+    raiseForPermission();
+    sentHeadRelease = true;
+  };
   const stripUnheldSignedTurnOnBust = () => {
     if (isCacheBustingPass && signedTurnOnPrefixBoundModel && !protectedSignedPrefix && !rewritingSignedPrefix)
       stripForPrefixRewrite();
@@ -53052,7 +56149,8 @@ async function runPipeline(args) {
       lastResponseTime: hardMeta.lastResponseTime
     };
   })() : undefined;
-  const emergencyDropEligible = piForceBandPressure({
+  const measuredSizeRefusal = args.refusedInputTokens !== undefined;
+  const emergencyDropEligible = measuredSizeRefusal || piForceBandPressure({
     forceMaterialization: args.forceMaterialization,
     percentage: args.contextUsage.percentage,
     forceMaterializationPercentage
@@ -53146,6 +56244,12 @@ async function runPipeline(args) {
     const mismatch = foldDueDecision.mismatch ? ` mismatch=${JSON.stringify(foldDueDecision.mismatch)}` : "";
     sessionLog2(args.sessionId, `pi m[0] HARD fold decision: reason=${preFoldInjectionResult?.m0Reason ?? foldDueDecision.reason ?? "soft_refresh"}${mismatch} executed=${foldExecutedThisPass} bustsServedPrefix=${foldBustsServedPrefixThisPass}`);
   }
+  const headRaise = peekHeadWriteRaise(args.sessionId);
+  if (savedChange && headRaise !== undefined) {
+    savedChange.raised = true;
+    savedChange.headRaised = true;
+    savedChange.epoch = Math.max(savedChange.epoch, headRaise);
+  }
   let heldHeadReleasedForSystemChange = false;
   if (effectiveSystemChangedThisPass && protectedSignedPrefix) {
     sessionLog2(args.sessionId, "system prompt changed under a held signed turn: releasing signed thinking");
@@ -53172,10 +56276,9 @@ async function runPipeline(args) {
     logTransformTiming(args.sessionId, "injectTemporalMarkers", tTemporal);
   }
   let nativeRemovalInputs;
+  const flushedToolTags = isPiAnthropicMessagesRoute(args.resolvedProviderID, args.providerApi) ? undefined : piUndecidedFlushTags(args.db, args.sessionId);
   let probingExecuteRemoval = false;
-  try {
-    nativeRemovalInputs = getNativeReplayState(args.db, args.sessionId).toolInputs;
-  } catch {}
+  nativeRemovalInputs = passNativeInputs;
   const removalBatch = (edit) => withPiToolRemovalBatch({ db: args.db, sessionId: args.sessionId, saved: nativeRemovalInputs }, edit);
   const applyToolRemovalGroup = (edit) => {
     const savedRemovalInputs = nativeRemovalInputs;
@@ -53200,7 +56303,21 @@ async function runPipeline(args) {
   };
   const transcript = createPiTranscript(args.messages, args.sessionId, args.messages.map(stableIdResolver), {
     preserveReasoningToolArcs: args.reasoningClearing?.preserveReasoningToolArcs,
+    trackFlushedToolArguments: flushedToolTags !== undefined,
+    keptCallKeepsRealArguments: keptCallsKeepMarkerFor(args.resolvedProviderID) ? undefined : (callId) => hasRecordedPiToolRemoval({
+      db: args.db,
+      sessionId: args.sessionId,
+      callId,
+      saved: nativeRemovalInputs
+    }),
     authorizeToolRemoval: (callId) => authorizePiToolRemoval({
+      db: args.db,
+      sessionId: args.sessionId,
+      callId,
+      saved: nativeRemovalInputs,
+      canApply: isCacheBustingPass || probingExecuteRemoval
+    }),
+    probeToolRemoval: (callId) => probePiToolRemoval({
       db: args.db,
       sessionId: args.sessionId,
       callId,
@@ -53251,27 +56368,37 @@ async function runPipeline(args) {
     executeReclaim: false,
     subagentExecute: args.sessionMeta.isSubagent && args.schedulerDecision === "execute",
     hardFold: foldBustsServedPrefixThisPass || systemPrefixChangedThisPass || requestToolListChanged || firstRenderBust || isCacheBustingPass,
-    force: (args.forceMaterialization === true || emergencyDropEligible) && (args.contextUsage.percentage >= 95 || getEmergencyInputSample(args.db, args.sessionId) === 0),
+    force: measuredSizeRefusal || (args.forceMaterialization === true || emergencyDropEligible) && (args.contextUsage.percentage >= 95 || getEmergencyInputSample(args.db, args.sessionId) === 0),
     explicitFlush: !protectedSignedPrefix && (args.userFlushOrigin === true || hasExplicitRefreshRequest(pendingMaterializationSessions, args.sessionId)),
-    publishedHistory: !prefixPreflightContended && publishedM1RefreshedThisPass
+    publishedHistory: !prefixPreflightContended && publishedM1RefreshedThisPass,
+    unservedRewrite: unservedRewrite && !args.sideTurn
   };
   const ridePermissionGate = {
     signedThinkingHold: protectedSignedPrefix,
     firstRender: firstRenderBust,
+    unservedRewrite: unservedRewrite && !args.sideTurn,
     emergency: emergencyDropEligible
   };
   let prefixMutationAllowed = prefixMutationPermitted(ridePermissionGate);
   isCacheBustingPass = reclaimRidePermitted(rideSignals, ridePermissionGate);
   let publishedWorkDrainAllowed = isCacheBustingPass;
-  const noteServedPermission = () => noteServedPassPermission(args.sessionId, {
-    permitted: isCacheBustingPass,
-    rides: reclaimRideLabel(rideSignals),
-    signedThinkingHold: protectedSignedPrefix,
-    firstRender: firstRenderBust,
-    hostCheckpointHead: false,
-    emergency: emergencyDropEligible,
-    schedulerDecision: args.schedulerDecision
-  });
+  const noteServedPermission = () => {
+    noteServedPassPermission(args.sessionId, {
+      permitted: isCacheBustingPass,
+      rides: reclaimRideLabel(rideSignals),
+      signedThinkingHold: protectedSignedPrefix,
+      firstRender: firstRenderBust,
+      hostCheckpointHead: false,
+      emergency: emergencyDropEligible,
+      schedulerDecision: args.schedulerDecision
+    });
+    if (isCacheBustingPass)
+      raiseForPermission();
+    if (isCacheBustingPass && !args.sideTurn && !rewritingSignedPrefix && isPrefixBoundThinkingModel(args.resolvedProviderID, args.resolvedModelID) && passSawForeignRaise(args.sessionId)) {
+      sessionLog2(args.sessionId, "saved-change counter raised by another writer during this pass: stripping signed thinking");
+      stripForPrefixRewrite(true, true);
+    }
+  };
   noteServedPermission();
   stripUnheldSignedTurnOnBust();
   const usesTokenProtection = args.protectedTokenTierOverrides !== undefined || args.protectedTokens !== undefined;
@@ -53283,13 +56410,14 @@ async function runPipeline(args) {
     onRejectedProjectOverride: (warning) => sessionLog2(args.sessionId, warning)
   });
   let protectionFloorResolution = resolveProtectionFloor();
-  let shouldRunHeuristics = args.heuristics !== undefined && isCacheBustingPass && (rideSignals.publishedHistory || systemPrefixChangedThisPass || requestToolListChanged || rideSignals.explicitFlush || args.forceMaterialization === true || hasPendingMaterializeSignal || deferredMaterializeEligible || foldBustsServedPrefixThisPass || firstRenderBust || args.recoveryRebuildReason !== undefined && isCacheBustingPass || rideSignals.subagentExecute || args.schedulerDecision === "execute" && !alreadyRanHeuristicsThisTurn);
+  let shouldRunHeuristics = args.heuristics !== undefined && isCacheBustingPass && (rideSignals.publishedHistory || systemPrefixChangedThisPass || requestToolListChanged || rideSignals.explicitFlush || args.forceMaterialization === true || measuredSizeRefusal || hasPendingMaterializeSignal || deferredMaterializeEligible || foldBustsServedPrefixThisPass || firstRenderBust || args.recoveryRebuildReason !== undefined && isCacheBustingPass || rideSignals.subagentExecute || args.schedulerDecision === "execute" && !alreadyRanHeuristicsThisTurn);
   let unavoidableCarriedIdentityRebuild = false;
   if (protectedSignedPrefix && readPiIdentityRebuilds(args.db, args.sessionId).length > 0) {
     args.tryReplayHeldIdentityRebuild?.();
     stripForPrefixRewrite();
     unavoidableCarriedIdentityRebuild = true;
     prefixMutationAllowed = true;
+    raiseForPermission();
     args.tagger.cleanup(args.sessionId);
     args.tagger.initFromDb(args.sessionId, args.db);
   }
@@ -53608,7 +56736,7 @@ async function runPipeline(args) {
           probingExecuteRemoval = true;
           args.db.transaction(() => removalBatch((flush) => {
             for (const [number, target] of targets) {
-              if (target.prepareDrop?.() !== false)
+              if ((target.prepareRemoval ?? target.prepareDrop)?.() !== false)
                 allowed.add(number);
             }
             flush();
@@ -53637,6 +56765,8 @@ async function runPipeline(args) {
   if (reconcilePiDropBranches(args.db, args.sessionId, dropBranchIds, isCacheBustingPass && !protectedSignedPrefix)) {
     args.tagger.cleanup(args.sessionId);
     args.tagger.initFromDb(args.sessionId, args.db);
+    if (flushedToolTags)
+      piUndecidedFlushTags(args.db, args.sessionId);
     nativeRemovalInputs = getNativeReplayState(args.db, args.sessionId).toolInputs;
     recordFirstApplicationWireEdit(true);
   }
@@ -53654,17 +56784,30 @@ async function runPipeline(args) {
   const deferredMaterialize = canConsumeDeferredLate && deferredMaterializationWasPending;
   const deferredHistoryRefresh = canConsumeDeferredLate && deferredHistoryRefreshWasPending;
   const shouldApplyPendingOps = publishedWorkDrainAllowed;
-  const emergencyPlannerMayRun = shouldRunHeuristics && args.heuristics !== undefined && args.forceMaterialization === true && args.emergencyCeilingTokens !== undefined && args.emergencyCeilingTokens > 0;
+  const emergencyPlannerMayRun = shouldRunHeuristics && args.heuristics !== undefined && (args.forceMaterialization === true || measuredSizeRefusal) && args.emergencyCeilingTokens !== undefined && args.emergencyCeilingTokens > 0;
   const tagsNewerThanReading = emergencyPlannerMayRun ? tagsSinceReading(transcript.messages, newTargets) : undefined;
   const queuedDropTags = new Set(pendingOps.map((op) => op.tagId));
-  const emergencyToolImageTokens = () => {
+  const measureEmergencyToolImages = (trackReplacements) => {
+    const start = performance.now();
+    const positions = [];
+    let images = 0;
+    let bytes = 0;
     const sent = piMessagesWithWireImages(workingMessages, {
       modelAcceptsImages: args.modelAcceptsImages !== false,
       strippedMessage: imageStrippedMessage
     });
-    return args.providerOverflowRecovery === true ? piRecoveryToolImageTokens(sent) : piToolImageCostTokens(sent);
+    const priceImages = args.providerOverflowRecovery === true ? piRecoveryToolImageTokens : piToolImageCostTokens;
+    const tokens = priceImages(sent, (messageIndex, partIndex, callId, tokens, size) => {
+      images++;
+      bytes += size;
+      if (trackReplacements)
+        positions.push({ messageIndex, partIndex, callId, tokens });
+    });
+    sessionLog2(args.sessionId, `heuristic cleanup stage: stage=imageAccounting elapsed=${(performance.now() - start).toFixed(1)}ms images=${images} bytes=${bytes}`);
+    return { tokens, positions };
   };
-  const emergencyServedBeforeDrain = emergencyPlannerMayRun && shouldApplyPendingOps && queuedDropTags.size > 0 ? snapshotPiEmergencyServedMass(getPiActiveTagSnapshotView(args.db, args.sessionId).filter((tag) => queuedDropTags.has(tag.tagNumber) && !tagsNewerThanReading?.has(tag.tagNumber)), newTargets, emergencyToolImageTokens()) : undefined;
+  const imagesBeforeDrain = emergencyPlannerMayRun && shouldApplyPendingOps && queuedDropTags.size > 0 ? measureEmergencyToolImages(true) : undefined;
+  const emergencyServedBeforeDrain = imagesBeforeDrain ? snapshotPiEmergencyServedMass(getPiActiveTagSnapshotView(args.db, args.sessionId).filter((tag) => queuedDropTags.has(tag.tagNumber) && !tagsNewerThanReading?.has(tag.tagNumber)), newTargets, imagesBeforeDrain.tokens) : undefined;
   mutationGateObserverForTests?.({
     foldDue: foldDueDecision.value,
     foldExecuted: foldExecutedThisPass,
@@ -53718,18 +56861,69 @@ async function runPipeline(args) {
   logTransformTiming(args.sessionId, "getDroppedTagsByNumbers", tGetTags, `targets=${targetTagNumbers.length} fetched=${flushedDroppedTags.length}`);
   const tFlushed = performance.now();
   runPersistedReplayStage("flushed-status-failure", undefined, () => {
-    const render = () => applyFlushedStatuses(args.sessionId, args.db, targets, flushedDroppedTags);
+    const render = (tags = flushedDroppedTags) => applyFlushedStatuses(args.sessionId, args.db, targets, tags, flushedToolTags);
     const savedRemovalInputs = nativeRemovalInputs;
+    const candidates = flushedToolTags ? flushedDroppedTags.filter((tag) => tag.type === "tool" && tag.dropMode === "full" && flushedToolTags.has(tag.tagNumber) && targets.get(tag.tagNumber)?.canDrop?.() === true) : [];
+    const decideFlush = savedRemovalInputs !== undefined && candidates.length > 0;
     const needsRemovalPreparation = savedRemovalInputs !== undefined && flushedDroppedTags.some((tag) => tag.type === "tool" && tag.dropMode === "full" && savedRemovalInputs.get(tag.messageId) !== NATIVE_TOOL_REMOVAL_MARKER);
-    if (!isCacheBustingPass || !needsRemovalPreparation)
+    if (!isCacheBustingPass || !needsRemovalPreparation && !decideFlush)
       return render();
     try {
       nativeRemovalInputs = savedRemovalInputs && new Map(savedRemovalInputs);
-      return args.db.transaction(() => removalBatch((flush) => {
-        prepareFlushedToolRemovals(targets, flushedDroppedTags);
-        flush();
-        return render();
-      })).immediate();
+      const decided = [];
+      const changed = args.db.transaction(() => {
+        let tags = flushedDroppedTags;
+        let current = candidates;
+        if (decideFlush) {
+          try {
+            nativeRemovalInputs = getNativeReplayState(args.db, args.sessionId).toolInputs;
+          } catch (error) {
+            if (!isNativeReplayContentError(error))
+              throw error;
+            nativeRemovalInputs = undefined;
+          }
+          const ids = candidates.map((tag) => tag.tagNumber);
+          const reread = new Map(getTagsByNumbers2(args.db, args.sessionId, ids).map((tag) => [
+            tag.tagNumber,
+            tag
+          ]));
+          const candidateIds = new Set(ids);
+          tags = flushedDroppedTags.flatMap((tag) => {
+            if (!candidateIds.has(tag.tagNumber))
+              return [tag];
+            const now = reread.get(tag.tagNumber);
+            if (now?.status !== "dropped" || now.dropMode !== "full")
+              decided.push(tag.tagNumber);
+            return now?.status === "dropped" ? [now] : [];
+          });
+          current = tags.filter((tag) => candidateIds.has(tag.tagNumber) && tag.dropMode === "full");
+        }
+        return removalBatch((flush) => {
+          prepareFlushedToolRemovals(targets, tags);
+          flush();
+          if (decideFlush && nativeRemovalInputs) {
+            const obsoleteInputs = [];
+            for (const tag of current) {
+              if (!hasRecordedPiToolRemoval({
+                db: args.db,
+                sessionId: args.sessionId,
+                callId: tag.messageId,
+                saved: nativeRemovalInputs
+              })) {
+                updateTagDropMode2(args.db, args.sessionId, tag.tagNumber, "skeleton_real");
+                if (nativeRemovalInputs.delete(tag.messageId))
+                  obsoleteInputs.push(tag.messageId);
+              }
+              decided.push(tag.tagNumber);
+            }
+            removeNativeToolInputs(args.db, args.sessionId, obsoleteInputs);
+          }
+          return render(tags);
+        });
+      }).immediate();
+      if (flushedToolTags)
+        forgetPiFlushedToolTags(args.sessionId, flushedToolTags, decided);
+      return changed;
     } catch (error) {
       nativeRemovalInputs = savedRemovalInputs;
       if (error instanceof PiToolRemovalBatchError)
@@ -53809,23 +57003,42 @@ async function runPipeline(args) {
         clearEmergencyDropSample(args.db, args.sessionId);
       }
       routineCleanupApplied = (emergencyDropEligible ? args.contextUsage.percentage >= 95 || getEmergencyInputSample(args.db, args.sessionId) === 0 : args.sessionMeta.isSubagent || !routinePressureAlreadyApplied) || hasPendingMaterializeSignal || rideSignals.explicitFlush || deferredMaterialize || independentMutationBeforeHeuristics;
+      let toolImageTokens;
+      if (emergencyPlannerMayRun) {
+        if (imagesBeforeDrain) {
+          const { tokens, positions } = imagesBeforeDrain;
+          for (const image of positions) {
+            const message = workingMessages[image.messageIndex];
+            if (message?.role === "toolResult" && message.content[image.partIndex]?.type === "image")
+              continue;
+            const remaining = (tokens.get(image.callId) ?? 0) - image.tokens;
+            if (remaining > 0)
+              tokens.set(image.callId, remaining);
+            else
+              tokens.delete(image.callId);
+          }
+          toolImageTokens = tokens;
+        } else {
+          toolImageTokens = measureEmergencyToolImages(false).tokens;
+        }
+      }
       heuristicsResult = applyToolRemovalGroup(() => applyPiHeuristicCleanup(args.sessionId, args.db, newTargets, args.messages, {
         protectedTags: args.protectedTags,
-        prepareToolRemovalMeasurements: transcript.prepareToolRemovalMeasurements,
         protectedToolTags,
         protectedCutoff: usesTokenProtection ? protectionWindowForPass.cutoff : undefined,
         routine: routineCleanupApplied,
         staleReduceStripEnabled: true,
         onStaleReduceEdit: recordStaleReduceEdit,
-        emergency: args.forceMaterialization === true && args.emergencyCeilingTokens !== undefined && args.emergencyCeilingTokens > 0 ? {
+        emergency: (args.forceMaterialization === true || measuredSizeRefusal) && args.emergencyCeilingTokens !== undefined && args.emergencyCeilingTokens > 0 ? {
           currentTotalInputTokens: args.contextUsage.inputTokens,
           ceilingTokens: args.emergencyCeilingTokens,
           usagePercentage: args.contextUsage.percentage,
           passAlreadyPriced: independentMutationBeforeHeuristics,
-          toolImageTokens: emergencyToolImageTokens(),
+          toolImageTokens,
           fitCalibration: providerOverflow ? piRecoveryFitCalibration(recoveryCalibration) : undefined,
           servedBeforePass: emergencyServedBeforeDrain,
-          sinceReading: tagsNewerThanReading
+          sinceReading: tagsNewerThanReading,
+          ...args.refusedInputTokens === undefined ? {} : { refusedInputTokens: args.refusedInputTokens }
         } : undefined,
         caveman: args.isSubagent ? undefined : args.heuristics?.caveman
       }, activeTags, stableIdResolver));
@@ -54123,7 +57336,8 @@ async function runPipeline(args) {
       sessionId: args.sessionId,
       messages: args.messages,
       changes: transcript.getToolInputChanges(),
-      canApply: isCacheBustingPass
+      canApply: isCacheBustingPass,
+      keptRealArgumentCalls: transcript.getKeptRealArgumentCalls()
     }, nativeInputs);
     const nativeReasoningApplied = args.reasoningClearing ? applyNativeReasoningReplayPi({
       db: args.db,
@@ -54187,6 +57401,7 @@ async function runPipeline(args) {
         m0ModelKeyPrev: preFoldInjectionResult.m0ModelKeyPrev ?? null,
         m0ModelKeyNew: preFoldInjectionResult.m0ModelKeyNew ?? null
       } : wireInjectionResult;
+      checkSentHeadAgainstServed(wireInjectionResult);
       for (const message of args.messages) {
         if (!message || typeof message !== "object")
           continue;
@@ -54412,7 +57627,7 @@ async function runPipeline(args) {
     }
   }
   const materializeReason = identityRebuild ? PI_TAG_IDENTITY_REPAIR_REASON : injectionResult?.m0Reason ?? null;
-  const bustedThisPass = !!args.recoveryRebuildReason || recoveryNormalized || identityRebuild || firstRenderBust || pendingOpsDidMutate || heuristicOrReasoningDidMutate || autoReclaimDidMutateThisPass || materialized || historyWasConsumedThisPass;
+  const bustedThisPass = unservedRewrite && !args.sideTurn || sentHeadRelease || modelSwitchRelease || !!args.recoveryRebuildReason || recoveryNormalized || identityRebuild || firstRenderBust || pendingOpsDidMutate || heuristicOrReasoningDidMutate || autoReclaimDidMutateThisPass || materialized || historyWasConsumedThisPass;
   const calibrationBustReason = identityRebuild ? PI_TAG_IDENTITY_REPAIR_REASON : materialized || firstRenderBust ? "fold" : args.forceMaterialization ? "force" : pendingOpsDidMutate ? "flush" : historyWasConsumedThisPass ? "refresh" : args.schedulerDecision === "execute" ? "execute" : "unknown";
   const activeCalibration = sessionDecisionCalibration(args.db, args.sessionId, {
     bustPermitted: bustedThisPass,
@@ -54452,10 +57667,13 @@ async function runPipeline(args) {
   }
   if (bustedThisPass)
     clearExecuteReclaimState(args.db, args.sessionId);
+  if (passStrippedEntryIds.size > 0)
+    stripPiThinkingOfIds(outputMessages, passStrippedEntryIds, (message) => message && typeof message === "object" ? postCommitStableIdByRef.get(message) : undefined);
   if (removedTurnIds.size > 0 && !removedTurnAtStart)
     stripPiThinkingOfIds(outputMessages, removedTurnIds, (message) => message && typeof message === "object" ? postCommitStableIdByRef.get(message) : undefined);
   return {
     messages: outputMessages,
+    rewrittenNativeItems: transcript.getRewrittenNativeItems(),
     recoveryNormalized,
     lkgFrozenReleaseReason: args.recoveryRebuildReason ?? (recoveryNormalized ? "recovery_tail_normalized" : undefined),
     prefixBustPermitted: isCacheBustingPass,
@@ -54487,7 +57705,9 @@ async function runPipeline(args) {
     activeTags,
     channelBaselineSnapshot,
     postCommitEntryIdByRef,
-    lkgEntryIdByRef
+    lkgEntryIdByRef,
+    keptRealArgumentBytes: transcript.getKeptRealArgumentBytes(),
+    unservedRewrite: unservedRewrite || args.sideTurn === true && (flushedChangeUnderHold || sideTurnSentHeadChanged)
   };
 }
 var AUTO_SEARCH_NO_HINT_REASONS = new Set([
@@ -54713,6 +57933,12 @@ function clearPiCompactionOffInMemoryState(sessionId) {
   clearPiChannel1State(sessionId);
 }
 function clearContextHandlerSession(sessionId) {
+  const historian = historianRunControls.get(sessionId);
+  if (historian?.pendingStart)
+    historian.controller.abort();
+  refusalOwners.get(sessionId)?.forget(sessionId);
+  refusalOwners.delete(sessionId);
+  noteServedRecoveryForOverflowHint(sessionId);
   dropServedRecord(sessionId, "session_cleared");
   cancelPiTagSnapshotSession(sessionId);
   lastServedSystemHashBySession.delete(sessionId);
@@ -54730,6 +57956,7 @@ function clearContextHandlerSession(sessionId) {
   historyRefreshSessions.delete(sessionId);
   clearPendingMaterialization(pendingMaterializationSessions, sessionId);
   systemPromptRefreshSessions.delete(sessionId);
+  pendingFlushedToolTags.delete(sessionId);
   deferredHistoryRefreshSessions.delete(sessionId);
   deferredMaterializationSessions.delete(sessionId);
   firstContextPassSeenBySession.delete(sessionId);
@@ -54746,6 +57973,7 @@ function clearContextHandlerSession(sessionId) {
     taggersBySession.delete(sessionId);
   }
   piMessageTokenCacheBySession.delete(sessionId);
+  forgetReturnedKeptCallArguments(sessionId);
   piTagTextTokenCacheBySession.delete(sessionId);
   piTagToolTokenCacheBySession.delete(sessionId);
   piTextIdentitySourceCacheBySession.delete(sessionId);
@@ -54819,9 +58047,11 @@ No active Pi session is available.`,
         return;
       }
       const pendingBefore = getPendingOps(deps.db, sessionId).length;
-      const result = executeFlush(deps.db, sessionId);
+      const { message: result, dropped } = executeFlushCounted(deps.db, sessionId, isPiAnthropicMessagesRoute(ctx.model?.provider, ctx.model?.api) ? undefined : (tags) => notePiFlushedToolTags(sessionId, tags));
       signalPiHistoryRefresh(sessionId);
       signalPiPendingMaterialization(sessionId);
+      if (dropped > 0)
+        notePiFlushedChange(sessionId);
       signalPiSystemPromptRefresh(sessionId);
       const text = pendingBefore > 0 ? `## /ctx-flush
 
@@ -55267,7 +58497,15 @@ Recomp started. Rebuilding the compressed history from raw session history now; 
       });
       const cwd = ctx.cwd;
       const fallbackModelId = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
-      const snapshot = readPiSessionSnapshot(ctx, piRawOrdinalOffsetSource(currentDeps.db, sessionId));
+      const offsetSource = piRawOrdinalOffsetSource(currentDeps.db, sessionId);
+      const snapshot = readPiSessionSnapshot(ctx, offsetSource);
+      for (const { parts } of snapshot.rawMessages) {
+        for (const part of parts) {
+          if (isRecord(part) && part.type === "tool" && isRecord(part.state) && isRecord(part.state.input)) {
+            part.state.input = structuredClone(part.state.input);
+          }
+        }
+      }
       const provider = {
         readMessages: () => snapshot.rawMessages
       };
@@ -55304,6 +58542,7 @@ Recomp started. Rebuilding the compressed history from raw session history now; 
             sessionId,
             model: currentDeps.historianModel,
             historianChunkTokens: currentDeps.historianChunkTokens,
+            readRecompPublicationInput: (from, to) => signal.aborted ? [] : readPiSessionMessagePage(ctx, from - 1, to - from + 1, to, offsetSource),
             directory: cwd,
             historianTimeoutMs: currentDeps.historianTimeoutMs,
             memoryEnabled: currentDeps.memoryEnabled,
@@ -55706,6 +58945,9 @@ function isRecord6(value) {
 function isNumber(value) {
   return typeof value === "number" && !Number.isNaN(value);
 }
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
 function isString(value) {
   return typeof value === "string";
 }
@@ -55841,6 +59083,7 @@ function checkStatusViewSource(candidate) {
     compressionUsage: optional.read("compressionUsage", isNullableString) ?? null,
     executeThresholdClamped: optional.read("executeThresholdClamped", isBoolean),
     windowGeometry: optional.read("windowGeometry", isWindowGeometry),
+    checkpointInstructions: optional.read("checkpointInstructions", (value) => isRecord6(value) && isFiniteNumber(value.rows) && Number.isSafeInteger(value.rows) && value.rows > 0 && isFiniteNumber(value.tokens) && Number.isSafeInteger(value.tokens) && value.tokens > 0),
     tailHygiene: optional.read("tailHygiene", isTailHygiene),
     tagCountsAuthoritative: optional.read("tagCountsAuthoritative", isBoolean),
     compactionMarker: optional.read("compactionMarker", isCompactionMarker),
@@ -55952,6 +59195,9 @@ function formatTailHygiene(status) {
 }
 
 // ../plugin/src/shared/status-view.ts
+function checkpointInstructionStatusText(estimate) {
+  return `${estimate.rows.toLocaleString()} update ${estimate.rows === 1 ? "row" : "rows"} (about ${estimate.tokens.toLocaleString()} tokens) since the last checkpoint. /compact removes them.`;
+}
 var STATUS_CATEGORY_COLORS = {
   system: "#c084fc",
   docs: "#22d3ee",
@@ -56310,7 +59556,20 @@ function statusSections(source, now) {
       ]
     },
     { title: "Cache TTL", labelWidth: 14, rows: cacheRows(source, now) },
-    { title: "History Compression", labelWidth: 14, rows: historyRows(source, now) },
+    {
+      title: "History Compression",
+      labelWidth: 14,
+      rows: [
+        ...historyRows(source, now),
+        ...source.checkpointInstructions?.tokens ? [
+          {
+            label: "Instructions",
+            value: checkpointInstructionStatusText(source.checkpointInstructions),
+            tone: "muted"
+          }
+        ] : []
+      ]
+    },
     ...configSection,
     {
       title: "Memory",
@@ -57846,7 +61105,11 @@ async function resolveHostOverflowCheck() {
   try {
     module = await loadHostModule();
   } catch (error) {
-    log2(`[magic-context] host overflow check unavailable: ${HOST_PI_AI_MODULE} did not load (${error instanceof Error ? error.message : String(error)}); using Magic Context's overflow patterns only`);
+    if (resolvePiHarnessKind() === "pi") {
+      log2("[magic-context] host overflow check is not reachable from an extension on Pi; using Pi's overflow announcement instead");
+    } else {
+      log2(`[magic-context] host overflow check unavailable: ${HOST_PI_AI_MODULE} did not load (${error instanceof Error ? error.message : String(error)}); using Magic Context's overflow patterns only`);
+    }
     return;
   }
   const check = module?.isContextOverflow;
@@ -57894,34 +61157,6 @@ function schedulePiAssistantIndexOnMessageEnd(db, sessionId, endedMessage, sessi
       return null;
     return convertPiAssistantEntryById(branch, entryId, alignment.offset);
   });
-}
-
-// src/pi-agent-identity.ts
-var checkedSessions = new BoundedSessionMap(1000);
-function readAgentKind(ctx) {
-  try {
-    return ctx?.agent?.kind;
-  } catch {
-    return;
-  }
-}
-function recordPiSpawnedSession(db, sessionId, ctx) {
-  if (checkedSessions.has(sessionId))
-    return;
-  checkedSessions.set(sessionId, true);
-  if (readAgentKind(ctx) !== "sub")
-    return;
-  if (getOrCreateSessionMeta(db, sessionId).isSubagent)
-    return;
-  if (hasCompartments(db, sessionId)) {
-    sessionLog2(sessionId, "Oh My Pi spawned session (agent kind sub) has compartments from its source session: kept primary");
-    return;
-  }
-  updateSessionMeta(db, sessionId, { isSubagent: true });
-  sessionLog2(sessionId, "Oh My Pi spawned session (agent kind sub): recorded as a subagent");
-}
-function hasCompartments(db, sessionId) {
-  return db.prepare("SELECT 1 AS present FROM compartments WHERE session_id = ? LIMIT 1").get(sessionId) != null;
 }
 
 // ../plugin/src/plugin/boot-deadline.ts
@@ -58016,31 +61251,31 @@ function buildPiHistorianCommandOptions(historian, config) {
 // src/pi-native-config.ts
 import {
   copyFileSync,
-  existsSync as existsSync12,
+  existsSync as existsSync11,
   lstatSync,
   mkdirSync as mkdirSync3,
-  readFileSync as readFileSync12,
+  readFileSync as readFileSync11,
   readlinkSync,
   renameSync as renameSync2,
   rmSync as rmSync3,
-  statSync as statSync7,
+  statSync as statSync6,
   symlinkSync
 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { dirname as dirname5, isAbsolute as isAbsolute3, join as join16 } from "node:path";
+import { dirname as dirname4, isAbsolute as isAbsolute3, join as join12 } from "node:path";
 function homeDir() {
   if (process.platform === "win32") {
     return process.env.USERPROFILE || process.env.HOME || homedir3();
   }
   return process.env.HOME || homedir3();
 }
-var PI_NATIVE_PATH = join16(homeDir(), ".pi", "agent", "extension-configs", "magic-context", "magic-context.jsonc");
+var PI_NATIVE_PATH = join12(homeDir(), ".pi", "agent", "extension-configs", "magic-context", "magic-context.jsonc");
 function configHome() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return xdg && isAbsolute3(xdg) ? xdg : join16(homeDir(), ".config");
+  return xdg && isAbsolute3(xdg) ? xdg : join12(homeDir(), ".config");
 }
 function cortexKitPath() {
-  return join16(configHome(), "cortexkit", "magic-context.jsonc");
+  return join12(configHome(), "cortexkit", "magic-context.jsonc");
 }
 function isSymlink(path) {
   try {
@@ -58058,14 +61293,14 @@ function pointsAt(path, target) {
 }
 function sameContent(a, b) {
   try {
-    return readFileSync12(a).equals(readFileSync12(b));
+    return readFileSync11(a).equals(readFileSync11(b));
   } catch {
     return false;
   }
 }
 function mtimeMs(path) {
   try {
-    return statSync7(path).mtimeMs;
+    return statSync6(path).mtimeMs;
   } catch {
     return 0;
   }
@@ -58082,17 +61317,17 @@ function moveFile(from, to) {
 }
 function backupPathFor(path) {
   const base = `${path}.pre-symlink`;
-  return existsSync12(base) ? `${base}.${Date.now()}` : base;
+  return existsSync11(base) ? `${base}.${Date.now()}` : base;
 }
 function ensureLink() {
   const target = cortexKitPath();
-  mkdirSync3(dirname5(PI_NATIVE_PATH), { recursive: true });
+  mkdirSync3(dirname4(PI_NATIVE_PATH), { recursive: true });
   if (isSymlink(target)) {
     if (pointsAt(target, PI_NATIVE_PATH))
       return;
     rmSync3(target);
-  } else if (existsSync12(target)) {
-    if (!existsSync12(PI_NATIVE_PATH)) {
+  } else if (existsSync11(target)) {
+    if (!existsSync11(PI_NATIVE_PATH)) {
       moveFile(target, PI_NATIVE_PATH);
     } else if (sameContent(target, PI_NATIVE_PATH)) {
       rmSync3(target);
@@ -58104,9 +61339,9 @@ function ensureLink() {
       rmSync3(target);
     }
   }
-  if (!existsSync12(PI_NATIVE_PATH))
+  if (!existsSync11(PI_NATIVE_PATH))
     return;
-  mkdirSync3(dirname5(target), { recursive: true });
+  mkdirSync3(dirname4(target), { recursive: true });
   symlinkSync(PI_NATIVE_PATH, target);
 }
 function ensurePiNativeConfigLink() {
@@ -58296,64 +61531,6 @@ function registerStreamTagPrefixStrip(pi, isActive) {
   });
 }
 
-// src/strip-tag-prefix.ts
-function stripTagPrefixFromAssistantMessage(message) {
-  if (message.role !== "assistant")
-    return false;
-  if (!Array.isArray(message.content))
-    return false;
-  let mutated = false;
-  for (const part of message.content) {
-    if (part === null || typeof part !== "object" || part.type !== "text") {
-      continue;
-    }
-    const textPart = part;
-    if (typeof textPart.text !== "string")
-      continue;
-    const stripped = stripPersistedAssistantText(textPart.text, message.provider === "anthropic");
-    if (stripped !== textPart.text) {
-      textPart.text = stripped;
-      mutated = true;
-    }
-  }
-  return mutated;
-}
-function strippedAssistantContent(content, provider = "anthropic") {
-  if (!Array.isArray(content))
-    return;
-  let copy;
-  for (let index = 0;index < content.length; index++) {
-    const part = content[index];
-    if (part === null || typeof part !== "object" || part.type !== "text") {
-      continue;
-    }
-    if (typeof part.text !== "string" || !part.text.includes("§"))
-      continue;
-    const stripped = stripPersistedAssistantText(part.text, provider === "anthropic");
-    if (stripped === part.text)
-      continue;
-    copy ??= content.slice();
-    copy[index] = { ...part, text: stripped };
-  }
-  return copy;
-}
-function registerOmpAssistantMessageStrip(pi, isActive) {
-  const api = pi;
-  api.on("assistant_message", (event) => {
-    try {
-      if (!isActive())
-        return;
-      const message = event?.message;
-      if (message?.role !== "assistant")
-        return;
-      const content = strippedAssistantContent(message.content, message.provider ?? "unknown");
-      return content === undefined ? undefined : { content };
-    } catch {
-      return;
-    }
-  });
-}
-
 // src/subagent-host-tools.ts
 function registerPiSubagentHostTools(pi, harness) {
   if (harness !== "omp")
@@ -58405,9 +61582,9 @@ var PI_STARTUP_MAINTENANCE_SCHEDULED = Symbol.for("magic-context.pi.startup-main
 function getPiChildInitContext() {
   const globals = globalThis;
   const existing = globals[PI_CHILD_INIT_CONTEXT];
-  if (existing instanceof AsyncLocalStorage2)
+  if (existing instanceof AsyncLocalStorage3)
     return existing;
-  const context = new AsyncLocalStorage2;
+  const context = new AsyncLocalStorage3;
   globals[PI_CHILD_INIT_CONTEXT] = context;
   return context;
 }
@@ -58494,68 +61671,6 @@ function persistPiMessageEndModelMeta(args) {
     ...currentMeta.cacheTtl === cacheTtl ? {} : { cacheTtl },
     lastObservedModelKey: modelKey
   });
-}
-function getCompatiblePiTodoCapture(todos) {
-  if (!Array.isArray(todos))
-    return null;
-  if (!todos.every(hasPiTodowriteEnumValues))
-    return null;
-  const normalized = normalizeTodoStateJson(todos);
-  if (normalized === null)
-    return null;
-  const parsed = parseTodos(todos);
-  if (parsed === null)
-    return null;
-  return { normalized, todos: parsed };
-}
-function hasPiTodowriteEnumValues(todo) {
-  if (todo === null || typeof todo !== "object")
-    return false;
-  const { status, priority } = todo;
-  return TODO_STATUSES.includes(status) && (priority === undefined || TODO_PRIORITIES.includes(priority));
-}
-function applyCompatiblePiTodoCapture(args) {
-  noteTodoWrite(args.sessionId);
-  rememberTodowriteToolCallTodos(args.toolCallId, args.capture.todos);
-  if (args.todowriteEnabled) {
-    setTodoSnapshot(args.sessionId, args.capture.todos);
-    args.todoOverlay?.update(args.sessionId);
-  }
-  if (args.persist) {
-    updateSessionMeta(args.db, args.sessionId, {
-      lastTodoState: args.capture.normalized
-    });
-  }
-}
-function capturePiTodowriteArgsIfCompatible(args) {
-  const capture = getCompatiblePiTodoCapture(args.todos);
-  if (capture === null)
-    return false;
-  applyCompatiblePiTodoCapture({ ...args, capture });
-  return true;
-}
-function capturePiTodowriteMessageIfCompatible(args) {
-  const msg = args.message;
-  if (msg?.role !== "assistant" || !Array.isArray(msg.content)) {
-    return false;
-  }
-  for (const block of msg.content) {
-    if (!block || typeof block !== "object")
-      continue;
-    const b = block;
-    if (b.type !== "toolCall")
-      continue;
-    if (typeof b.name !== "string")
-      continue;
-    if (b.name !== "todowrite")
-      continue;
-    const capture = getCompatiblePiTodoCapture(b.arguments?.todos);
-    if (capture === null)
-      continue;
-    applyCompatiblePiTodoCapture({ ...args, capture });
-    return true;
-  }
-  return false;
 }
 function observePiToolCallStart(args) {
   try {
@@ -58667,7 +61782,7 @@ function ensureConfigLocationsMigrated(dir) {
   });
 }
 function logPiConfigLoad(args) {
-  const key = resolve3(args.dir);
+  const key = resolve2(args.dir);
   if (args.dedupe && loggedPiConfigDirs.has(key))
     return;
   if (args.dedupe) {
@@ -59012,11 +62127,14 @@ async function src_default(pi) {
     warn(`Magic Context storage is at ${storageDir}, outside the folder Engram backs up (~/.local/share/cortexkit/magic-context). It is not included in CortexKit backups.`);
     flushLogger2();
   }
-  const dbPath = join17(storageDir, "context.db");
+  const dbPath = join13(storageDir, "context.db");
   let openFailureCause = null;
   const openStorage = async () => {
     try {
-      return await openDatabaseAsync2({ nativeTurnDeadlines: true });
+      const database = await openDatabaseAsync2({ nativeTurnDeadlines: true });
+      if (database)
+        recordHostSqliteRuntime(database, PI_HARNESS_KIND);
+      return database;
     } catch (error) {
       openFailureCause = error instanceof Error ? error.message : String(error);
       return null;
@@ -59026,7 +62144,7 @@ async function src_default(pi) {
   const bootResult = await bootPiRuntimeWithDeadline({
     deadlineMs: PI_BOOT_DEADLINE_MS,
     openStorage,
-    startRuntime: (db) => startPiMagicContextRuntime(pi, db, dbPath),
+    startRuntime: (db) => startPiMagicContextRuntime(pi, db, dbPath, bootConfig.config.allow_home_project),
     unavailableReason,
     deadlineReason: {
       kind: "storage_failure",
@@ -59056,7 +62174,7 @@ async function src_default(pi) {
   if (bootResult.status !== "ready")
     return;
 }
-async function startPiMagicContextRuntime(pi, database, dbPath) {
+async function startPiMagicContextRuntime(pi, database, dbPath, allowHomeProject) {
   const db = database;
   if (claimPiStartupMaintenance()) {
     scheduleAfterBootQuiet(() => {
@@ -59083,7 +62201,7 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
             }
             const offset = afterSessionId === null ? 0 : sessions.findIndex((session) => session.sessionId === afterSessionId) + 1;
             return sessions.slice(offset, offset + limit);
-          });
+          }, { allowHomeProject });
           const api = await loadDefaultPiSessionApi();
           const paths = new Map;
           for (const session of await api.listSessions()) {
@@ -59439,12 +62557,14 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
     promptSurfaceRuntime
   });
   info(compactionOff ? todowriteEnabled ? "registered tools: ctx_search, ctx_memory, ctx_note, ctx_expand, todowrite; registered /todos (ctx_reduce unavailable in compaction-off mode)" : "registered tools: ctx_search, ctx_memory, ctx_note, ctx_expand (ctx_reduce unavailable in compaction-off mode; todowrite disabled)" : todowriteEnabled ? "registered tools: ctx_search, ctx_memory, ctx_note, ctx_expand, todowrite, ctx_reduce; registered /todos" : "registered tools: ctx_search, ctx_memory, ctx_note, ctx_expand, ctx_reduce (todowrite disabled)");
-  registerPiCloneSessionTransitions(pi.on.bind(pi), {
+  const cloneInheritance = {
     db,
     signalPendingMarker: signalPiDeferredCompactionMarkerDrain,
     onInherited: (sessionId) => prewarmPiTagSnapshot(db, sessionId, "pass")
-  });
+  };
+  registerPiCloneSessionTransitions(pi.on.bind(pi), cloneInheritance);
   pi.on("session_start", async (event, ctx) => {
+    const cloneSession = beginPiCloneSessionStart(event, ctx);
     bindStaleBuildNotice(ctx, import.meta.url);
     ensurePiNativeConfigLink();
     projectDepsByDir.delete(ctx.cwd);
@@ -59462,26 +62582,28 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
     if (ctx.hasUI && current.hasDeprecatedProtectedTags && claimProtectedTagsDeprecationNoticeOnce()) {
       ctx.ui.notify(formatProtectedTagsDeprecationNotice(), "warning");
     }
-    await handlePiCloneSessionStart(event, ctx, {
-      db,
-      signalPendingMarker: signalPiDeferredCompactionMarkerDrain,
-      onInherited: (sessionId) => prewarmPiTagSnapshot(db, sessionId, "pass")
-    });
     const sessionId = resolveSessionId(ctx);
+    await handlePiCloneSessionStart(event, ctx, cloneInheritance, cloneSession);
     if (sessionId)
-      recordPiSpawnedSession(db, sessionId, ctx);
+      recordPiSpawnedSession(db, sessionId, ctx, cloneSession?.sessionId === sessionId && piCloneIsOwed(cloneSession));
     if (!piMarkerRehydrationLogged && pendingPiMarkerSessions.length > 0 && sessionId) {
       log2(formatPiMarkerRehydrationLine(pendingPiMarkerSessions, sessionId));
       piMarkerRehydrationLogged = true;
     }
     const model = ctx.model;
     if (sessionId && model?.provider && model.id) {
-      seedSessionCacheTtlIfUnsynced({
-        db,
-        sessionId,
-        configured: current.config.cache_ttl,
-        modelKey: canonicalPiModelKey(model.provider, model.id)
-      });
+      try {
+        seedSessionCacheTtlIfUnsynced({
+          db,
+          sessionId,
+          configured: current.config.cache_ttl,
+          modelKey: canonicalPiModelKey(model.provider, model.id)
+        });
+      } catch (error) {
+        if (!isTransientSqliteError2(error))
+          throw error;
+        sessionLog2(sessionId, "session_start: cache TTL seed skipped (storage busy)");
+      }
     }
     if (sessionId)
       prewarmPiTagSnapshot(db, sessionId, "pass");
@@ -59508,7 +62630,8 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
     readLastTodoState
   });
   info(todowriteOverlayEnabled ? "registered todowrite overlay" : "registered todowrite overlay: DISABLED (todowrite.enabled=false or todowrite.overlay=false)");
-  const { runContextPass } = registerPiContextHandler(pi, bootProjectDeps.contextOptions);
+  const refusalCounts = registerPiContextHandler(pi, bootProjectDeps.contextOptions, cloneInheritance);
+  const runContextPass = refusalCounts.runContextPass;
   const unregisterPiRegistry = registerPiRegistry({
     dbPath,
     projectDir,
@@ -59742,6 +62865,7 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
     info(bootProjectDeps.dreamerEnabled ? "registered dreamer: DISABLED (no dreamer config)" : "registered dreamer: DISABLED (dreamer.disable=true or no dreamer config)");
   }
   pi.on("before_agent_start", async (event, ctx) => {
+    const cloneSession = beginPiCloneSessionForContext(ctx);
     await preloadTokenizer();
     try {
       if (ctx.hasUI && shouldShowAnnouncement()) {
@@ -59788,7 +62912,10 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
         }
       }
       if (sessionId) {
-        recordPiSpawnedSession(db, sessionId, ctx);
+        const inheritance = cloneSession?.sessionId === sessionId && retryPiCloneBeforeAgentStart(ctx, cloneInheritance, cloneSession);
+        if (inheritance)
+          await inheritance;
+        recordPiSpawnedSession(db, sessionId, ctx, cloneSession?.sessionId === sessionId && piCloneIsOwed(cloneSession));
         trackSessionForProject(currentProject.projectIdentity, sessionId);
         try {
           const smForDrain = sm;
@@ -59943,7 +63070,14 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
       log2(`tool_result hook failed (continuing): ${err instanceof Error ? err.message : String(err)}`);
     }
   });
-  pi.on("session_before_compact", async (event, ctx) => handlePiSessionBeforeCompact({ db, compactionOff, ctx, event }));
+  pi.on("session_before_compact", async (event, ctx) => {
+    if (event.reason === "manual") {
+      const sessionId = resolveSessionId(ctx);
+      if (sessionId)
+        refusalCounts.forget(sessionId);
+    }
+    return handlePiSessionBeforeCompact({ db, compactionOff, ctx, event });
+  });
   if (PI_HARNESS_KIND !== "omp") {
     registerStreamTagPrefixStrip(pi, () => !compactionOff);
   } else {
@@ -60041,14 +63175,33 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
       if (typeof sessionId !== "string" || sessionId.length === 0)
         return;
       const failed = event.message;
+      const refusedPass = typeof failed?.timestamp === "number" ? refusalCounts.latest(sessionId, failed.timestamp) : undefined;
+      if (refusedPass && failed?.role === "assistant" && typeof failed.stopReason === "string" && failed.stopReason !== "error" && failed.stopReason !== "aborted")
+        refusalCounts.forget(sessionId);
       const hostOverflowCheck = !compactionOff && failed?.role === "assistant" && typeof failed.errorMessage === "string" && failed.errorMessage.length > 0 ? await loadPiHostOverflowCheck() : undefined;
       const recovery = handlePiProviderFailure({
         db,
         sessionId,
         message: event.message,
         compactionOff,
-        hostOverflowCheck
+        hostOverflowCheck,
+        resolveCurrentUsableWindow: (provider, model) => {
+          const selected = ctx.model;
+          if (selected?.provider !== provider || selected.id !== model)
+            return;
+          return resolvePiPressureContextLimit({
+            db,
+            sessionId,
+            model: selected,
+            piContextWindow: ctx.getContextUsage?.()?.contextWindow ?? selected.contextWindow,
+            piContextWindowSource: "catalog"
+          });
+        },
+        notifyOverflow: ctx.hasUI ? (text) => sendPiIgnoredNotification(ctx, text) : undefined
       });
+      if (refusedPass && !compactionOff && failed?.role === "assistant" && failed.stopReason === "error" && typeof failed.provider === "string" && typeof failed.model === "string" && isProviderSizeRefusal(failed.errorMessage)) {
+        refusalCounts.refusal(sessionId, `${failed.provider}/${failed.model}`, refusedPass);
+      }
       if (recovery.kind === "overflow") {
         log2(`[magic-context][${sessionId}] overflow detected: source=${recovery.source} reportedLimit=${recovery.reportedLimit ?? "?"} provenance=${recovery.reportedLimitProvenance ?? "?"} pattern=${recovery.matchedPattern ?? "?"}`);
       }
@@ -60064,6 +63217,8 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
     stopStatusDialogRefresh();
     const SHUTDOWN_DRAIN_MS = 5000;
     const sessionId = resolveSessionId(ctx);
+    if (sessionId)
+      clearPiCloneSession(sessionId);
     try {
       for (const identity of seenDreamerProjectIdentities) {
         unregisterPiDreamerProject({
@@ -60099,6 +63254,7 @@ async function startPiMagicContextRuntime(pi, database, dbPath) {
       const sm = ctx.sessionManager;
       const sessionId = typeof sm?.getSessionId === "function" ? sm.getSessionId() : undefined;
       if (typeof sessionId === "string" && sessionId.length > 0) {
+        clearPiSpawnedSessionCheck(sessionId);
         clearPiSystemPromptSession(sessionId);
         promptSurfaceGuidanceEpochs.clear(sessionId);
         clearContextHandlerSession(sessionId);
@@ -60155,8 +63311,6 @@ function formatPiModelForLog(entry) {
 export {
   __test,
   canonicalPiModelKey,
-  capturePiTodowriteArgsIfCompatible,
-  capturePiTodowriteMessageIfCompatible,
   claimProtectedTagsDeprecationNoticeOnce,
   src_default as default,
   executePublishedToolCall,

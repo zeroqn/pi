@@ -1,11 +1,10 @@
 import"./index-0h2mkab2.js";
 import {
   log2
-} from "./index-tm11k42a.js";
-import"./index-dnp1jjar.js";
+} from "./index-8a1v6dpg.js";
 import {
   inRootAsyncContext2
-} from "./index-jv46qfsq.js";
+} from "./index-g4gysp81.js";
 
 // ../plugin/src/features/magic-context/memory/embedding-worker-process.ts
 import { Worker } from "node:worker_threads";
