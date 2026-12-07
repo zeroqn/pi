@@ -64,7 +64,7 @@ jobs:
         id: version
         run: |
           set -eu
-          version="$(sed -n 's/^version = "(.*)"/\\1/p' Cargo.toml | head -1)"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           [ -n "$version" ] || { echo "no workspace version in tui/Cargo.toml" >&2; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -72,7 +72,7 @@ jobs:
         id: manifest
         run: |
           set -eu
-          version="$(sed -n 's/^      version = "(.*)";$/\\1/p' nix/manifest-tui.nix 2>/dev/null | head -1 || true)"
+          version="$(sed -n 's/^      version = "\(.*\)";$/\1/p' nix/manifest-tui.nix 2>/dev/null | head -1 || true)"
           echo "version=${version:-}" >> "$GITHUB_OUTPUT"
 
       - name: Decide what to publish

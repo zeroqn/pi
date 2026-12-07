@@ -1,7 +1,7 @@
 name: aot-release
 
-# Watches pi's releases, builds, gates, and publishes: the AOT pi host, the Rust client, and the Bun the host
-# was compiled with. Nothing here follows Bun on its own schedule.
+# Watches pi's releases, builds, gates, and publishes: the AOT pi host, and the Bun the host was compiled
+# with. Nothing here follows Bun on its own schedule.
 #
 # What it watches
 #  - pi releases (github.com/earendil-works/pi). A new version publishes a release tagged `pi-v<version>`,
