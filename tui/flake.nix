@@ -8,7 +8,7 @@
   # and no overlay). A working checkout is a one-line override, and no machine-specific path is baked in:
   #   nix build .#pi --override-input pi-src path:/workspace/pi/pi
   inputs.pi-src = {
-    url = "github:earendil-works/pi/25190b72c195ce6502103ecba55064eade1f188b";
+    url = "github:earendil-works/pi/867444aa64f64a5dd69efe74a620530fa5fd37ea";
     flake = false;
   };
 
@@ -67,7 +67,7 @@
 
       # The hash `nix/pi-local.nix` needs for the extensions' Bun dependency tree: `bun.lock` has no importer
       # in nixpkgs, so it is one fixed output. `nix build .#pi` reports the hash while this is a fake one.
-      bunDepsHash = "sha256-5lakeIP7+rHWr2Bb3zCF/FjaGgMy5dg0kbMowB+hbQA=";
+      bunDepsHash = "sha256-16x4fWXKvZWHSs+s25RgKov7mp6SpO6AGWpTDXz/qGU=";
 
       # The AOT host this flake compiles: pi from the `pi-src` input, this tree's extensions compiled in by
       # `nix/aot-host.sh --plugins`. A working pi checkout is a one-line override:
