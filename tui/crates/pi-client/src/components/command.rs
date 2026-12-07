@@ -217,9 +217,11 @@ struct Match {
 /// recall). If each had to tell the palette, one would forget sooner or later,
 /// and `Enter` would run a command the box no longer shows.
 pub struct CommandPalette {
-    /// `Esc` closes the list but leaves this alone, so the palette stays shut
-    /// until the text changes.
-    synced_version: Option<u64>,
+    /// The text and the caret the list was last built for, the two things the name under it is read from.
+    synced_at: Option<(u64, usize)>,
+    /// The version the list was shut for by `Esc` or a completion. It stays shut while the text is that
+    /// version, however the caret moves: only text the user changes brings the list back.
+    dismissed: Option<u64>,
     selected: usize,
     scroll_offset: usize,
     filtered: Vec<Match>,
@@ -233,7 +235,8 @@ impl CommandPalette {
     pub fn new(custom_commands: Arc<[CustomCommand]>) -> Self {
         let nucleo = Self::build_nucleo(&custom_commands);
         Self {
-            synced_version: None,
+            synced_at: None,
+            dismissed: None,
             selected: 0,
             scroll_offset: 0,
             filtered: Vec::new(),
@@ -251,7 +254,7 @@ impl CommandPalette {
         self.custom = custom;
         // The filter is rebuilt from the text on the next key: a list built before this call knows
         // neither the new names nor their arguments.
-        self.synced_version = None;
+        self.synced_at = None;
         self.selected = 0;
         self.scroll_offset = 0;
         self.filtered.clear();
@@ -301,7 +304,7 @@ impl CommandPalette {
                 CommandAction::Consumed
             }
             KeyCode::Esc => {
-                self.close();
+                self.settle(input);
                 CommandAction::Consumed
             }
             KeyCode::Enter => {
@@ -343,23 +346,27 @@ impl CommandPalette {
         self.completion(input)
     }
 
-    /// The box with the command word swapped for the row under the cursor, and the caret after the name.
+    /// The box with the command word under the caret swapped for the row under the cursor, and the caret
+    /// after the name.
     ///
-    /// Only the word moves, and indentation in front of it stays, because a box with anything behind the
-    /// word has no list to complete from. A name that reads arguments takes the space that starts them, so
-    /// the caret lands where the arguments begin.
+    /// Only the word on the caret's line moves, and indentation in front of it stays. A name that reads
+    /// arguments takes the space that starts them, so the caret lands where the arguments begin. Text
+    /// behind the caret stays behind it, on the line and after it, the way pi's editor moves the rest of
+    /// the line behind a completed name.
     fn completion(&self, input: &TextBuffer) -> Option<Completion> {
         let item = self.filtered.get(self.selected)?;
         let value = input.value();
-        let start = value.len() - value.trim_start().len();
+        let at = input.cursor_byte();
+        let (line_start, before) = line_before_caret(input);
+        let word_start = line_start + before.len() - before.trim_start().len();
 
         let mut name = self.item_name(item);
         if self.current_bang {
             name.push('!');
         }
         let space = if self.item_has_args(item) { " " } else { "" };
-        let text = format!("{}{name}{space}", &value[..start]);
-        let caret = start + name.len() + space.len();
+        let text = format!("{}{name}{space}{}", &value[..word_start], &value[at..]);
+        let caret = word_start + name.len() + space.len();
         Some(Completion { text, caret })
     }
 
@@ -369,7 +376,7 @@ impl CommandPalette {
     /// and the next Enter would run a row instead of sending what the box shows.
     pub fn settle(&mut self, input: &TextBuffer) {
         self.close();
-        self.synced_version = Some(input.version());
+        self.dismissed = Some(input.version());
     }
 
     /// The command line the host accepts for a name this palette completed into the box.
@@ -396,16 +403,27 @@ impl CommandPalette {
         !self.filtered.is_empty()
     }
 
-    /// The box keeps one buffer for life and its version only climbs, so a
-    /// version we have seen means text we already matched.
+    /// The box keeps one buffer for life and its version only climbs, so a version we have seen means
+    /// text we already matched. The caret moves without a version, though, and the name menu reads what
+    /// is in front of it, so a caret we have seen is worth as much as the text — except where `Esc` (or a
+    /// completion) asked for the list to stay shut: that hold is on the text alone.
     fn follow(&mut self, input: &TextBuffer) {
-        let version = Some(input.version());
-        if self.synced_version != version {
-            self.synced_version = version;
-            self.sync(input.value());
+        if self.dismissed == Some(input.version()) {
+            self.close();
+            return;
+        }
+        let at = Some((input.version(), input.cursor_byte()));
+        if self.synced_at != at {
+            self.synced_at = at;
+            self.sync(line_before_caret(input).1);
         }
     }
 
+    /// The text the name menu reads: the caret's line up to the caret.
+    ///
+    /// pi's own provider reads `currentLine.slice(0, cursorCol)` rather than the buffer, so a draft with
+    /// the caret at its head opens the menu on `/` the way an empty box does, and text behind the caret
+    /// is never part of the word being typed.
     fn sync(&mut self, input: &str) {
         // Read untrimmed at its end: the space a completion writes behind the name is what ends the
         // list, and [`sent_text`] would erase it.
@@ -413,8 +431,8 @@ impl CommandPalette {
             self.close();
             return;
         };
-        // The list is the command *name* menu, and a space after the word starts its arguments: a name the
-        // box already has behind a separator is finished, so `/skill:name now` and the `/skill:name ` a
+        // The list is the command *name* menu, and a space after the word starts its arguments: a word the
+        // caret already has a space behind is finished, so `/skill:name now` and the `/skill:name ` a
         // completion wrote leave the menu shut. pi's own provider answers the same way — behind a space it
         // offers argument completions only, and none of these commands has any. A submitted line carries
         // the arguments, and [`Self::command_line`] is what reads them.
@@ -728,6 +746,14 @@ impl CommandPalette {
     }
 }
 
+/// The caret's line: where it starts in the value, and its text up to the caret. That text is what a
+/// command name is typed into.
+fn line_before_caret(input: &TextBuffer) -> (usize, &str) {
+    let at = input.cursor_byte();
+    let start = input.line_range(input.line_of(at)).start;
+    (start, &input.value()[start..at])
+}
+
 fn highlighted_spans<'a>(
     text: &str,
     indices: &[u32],
@@ -781,6 +807,13 @@ mod tests {
         let mut p = CommandPalette::new(custom);
         p.sync(input);
         p
+    }
+
+    /// The box `{text}` was typed into: the caret after the last character, where typing leaves it.
+    fn typed(text: &str) -> TextBuffer {
+        let mut buffer = TextBuffer::new(text.into());
+        buffer.move_end();
+        buffer
     }
 
     fn sample_custom() -> Arc<[CustomCommand]> {
@@ -925,7 +958,7 @@ mod tests {
     #[test]
     fn enter_on_a_custom_command_that_reads_arguments_completes_it() {
         let mut palette = synced_with_custom("/project:review", sample_custom());
-        let mut buffer = TextBuffer::new("/project:review".into());
+        let mut buffer = typed("/project:review");
         assert_eq!(
             palette.item_name(&palette.filtered[0]),
             "/project:review",
@@ -941,6 +974,7 @@ mod tests {
         }
 
         buffer.set_value("/project:review ");
+        buffer.move_end();
         palette.settle(&buffer);
         assert!(!palette.is_active(&buffer), "a completion is the list's last word");
     }
@@ -951,10 +985,67 @@ mod tests {
     #[test_case("  /proj" => "  /project:review " ; "indentation_stays")]
     fn tab_completes_the_word_and_keeps_its_indentation(input: &str) -> String {
         let mut palette = synced_with_custom(input, sample_custom());
-        let buffer = TextBuffer::new(input.into());
+        let buffer = typed(input);
         match palette.handle_key(key(KeyCode::Tab), &buffer) {
             CommandAction::Complete(done) => done.text,
             _ => panic!("Tab completes the row under the cursor"),
+        }
+    }
+
+    /// The menu reads the caret's line up to the caret, not the box: a draft with text already in it opens
+    /// the list on `/` typed at its head, exactly as pi's provider reads `slice(0, cursorCol)`.
+    #[test]
+    fn a_slash_at_the_head_of_a_draft_opens_the_menu() {
+        let mut palette = CommandPalette::new(Arc::from([]));
+        let mut buffer = TextBuffer::new("/hello world".into());
+        buffer.set_cursor(0, 1);
+
+        assert!(
+            palette.is_active(&buffer),
+            "the word in front of the caret is the only one the menu reads"
+        );
+        assert_eq!(
+            palette.filtered.len(),
+            CommandPalette::items(&[]).count(),
+            "a bare `/` lists every command, whatever the box holds behind it"
+        );
+    }
+
+    /// The caret moves without a version, so the list has to be re-read on the caret too: `/he` opens the
+    /// menu, and moving in front of the word — or back behind it — is read as the word it is in front of
+    /// the caret.
+    #[test]
+    fn moving_the_caret_re_reads_the_word() {
+        let mut palette = CommandPalette::new(Arc::from([]));
+        let mut buffer = typed("/he");
+        assert!(palette.is_active(&buffer));
+        let filtered = palette.filtered.len();
+
+        buffer.move_home();
+        assert!(
+            !palette.is_active(&buffer),
+            "nothing is in front of a caret at the head"
+        );
+
+        buffer.move_end();
+        assert!(palette.is_active(&buffer));
+        assert_eq!(palette.filtered.len(), filtered);
+    }
+
+    /// The text behind the caret stays behind the name: the row replaces the word the caret is in, and
+    /// what follows keeps its place, as pi's editor keeps `afterCursor` when it applies a completion.
+    #[test]
+    fn a_completion_keeps_the_text_behind_the_caret() {
+        let mut palette = CommandPalette::new(sample_custom());
+        let mut buffer = TextBuffer::new("/proj hello world".into());
+        buffer.set_cursor(0, "/proj".len());
+
+        match palette.handle_key(key(KeyCode::Tab), &buffer) {
+            CommandAction::Complete(done) => {
+                assert_eq!(done.text, "/project:review  hello world");
+                assert_eq!(done.caret, "/project:review ".len());
+            }
+            _ => panic!("Tab completes the word the caret is behind"),
         }
     }
 
@@ -984,7 +1075,7 @@ mod tests {
     #[test]
     fn enter_runs_a_command_that_reads_no_arguments() {
         let mut palette = synced_with_custom("/user:fix", sample_custom());
-        let buffer = TextBuffer::new("/user:fix".into());
+        let buffer = typed("/user:fix");
         assert_eq!(palette.item_name(&palette.filtered[0]), "/user:fix");
         match palette.handle_key(key(KeyCode::Enter), &buffer) {
             CommandAction::Execute(cmd) => assert_eq!(cmd.name, "/user:fix"),
@@ -997,7 +1088,7 @@ mod tests {
     #[test]
     fn enter_still_runs_a_builtin_that_takes_arguments() {
         let mut palette = synced("/compact");
-        let buffer = TextBuffer::new("/compact".into());
+        let buffer = typed("/compact");
         assert_eq!(palette.item_name(&palette.filtered[0]), "/compact");
         match palette.handle_key(key(KeyCode::Enter), &buffer) {
             CommandAction::Execute(cmd) => assert_eq!(cmd.name, "/compact"),
@@ -1075,22 +1166,33 @@ mod tests {
         assert_eq!(synced(input).is_open(), active);
     }
 
+    /// `Esc` holds the list shut for the text it dismissed, and the caret moving inside that text does
+    /// not bring it back; anything the user types does.
     #[test]
     fn reads_follow_the_buffer_and_esc_holds_until_it_changes() {
         let mut p = CommandPalette::new(Arc::from([]));
-        let mut input = TextBuffer::new("/he".into());
+        let mut input = typed("/hel");
         assert!(p.is_active(&input));
 
         p.handle_key(key(KeyCode::Esc), &input);
         assert!(!p.is_active(&input));
 
+        input.set_cursor(0, "/he".len());
+        assert!(
+            !p.is_active(&input),
+            "the caret moved, the text did not: Esc still holds"
+        );
+
         input.set_value("/hel");
+        input.move_end();
         assert!(p.is_active(&input));
 
         input.set_value("hello");
+        input.move_end();
         assert!(!p.is_active(&input));
 
         input.set_value("/help ");
+        input.move_end();
         assert!(!p.is_active(&input), "a space ends the name menu");
     }
 

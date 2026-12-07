@@ -446,18 +446,27 @@ impl InputBox {
     /// another prompt even when it reads the same, so the marks of the old one go
     /// (see [`TextBuffer::swap_prompt`]) and the history recall ends: browsing
     /// on from here would put the old draft back over the new text.
+    ///
+    /// The caret lands at the end, where pi's `setText` puts it: text the client
+    /// lands whole is text the user would have just typed, so `/` at the head of
+    /// it opens the command list rather than being read as a caret in front of a
+    /// word the palette has no trigger for.
     pub fn set_input(&mut self, s: &str) {
         self.history_index = None;
         self.buffer.set_value(s);
+        self.buffer.move_end();
     }
 
     /// [`Self::set_input`] for text made from what the input holds: a
-    /// completed command, what `$EDITOR` changed.
+    /// completed command, what `$EDITOR` changed, an extension's
+    /// `set_editor_text`. The caret lands at the end here too, and
+    /// [`Self::rewrite_input_at`] is what a completion uses instead.
     pub fn rewrite_input(&mut self, s: &str) {
         self.buffer.swap_prompt(Prompt {
             text: s.to_owned(),
             ..Prompt::default()
         });
+        self.buffer.move_end();
     }
 
     /// [`Self::rewrite_input`] with the caret put back, at byte {caret} of

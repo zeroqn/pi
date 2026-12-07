@@ -408,10 +408,10 @@ impl App {
         self.restore_input(text);
     }
 
-    /// Puts back a draft from disk, or the prompt a fork branched from.
+    /// Puts back a draft from disk, or the prompt a fork branched from. Where the caret lands is
+    /// [`InputBox::set_input`]'s to decide: at the end of the text, where pi's `setText` puts it.
     fn restore_input(&mut self, text: &str) {
         self.input_box.set_input(text);
-        self.input_box.buffer.move_to_end();
     }
 
     /// `/resume` and `Ctrl-P`: one row per session, newest first — the files this client wrote, and pi's

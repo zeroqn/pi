@@ -1589,6 +1589,60 @@ mod tests {
         );
     }
 
+    /// A draft the client lands whole takes the caret at its end, where pi's `setText` puts it: a command
+    /// restored from a draft opens the list without anyone moving the caret to its head first.
+    #[tokio::test]
+    async fn a_restored_command_draft_opens_the_menu() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.set_commands(Arc::from([CustomCommand::host_command(
+            "skill:deep-research",
+            "Multi-agent deep research",
+        )]));
+
+        app.fill_composer("/skill:deep");
+
+        assert_eq!(input_value(&app), "/skill:deep");
+        assert!(
+            app.command_palette.is_active(&app.input_box.buffer),
+            "the restored draft is a word just typed, so the list reads it"
+        );
+    }
+
+    /// The menu reads the caret, not the box: a draft with text already in it opens the list on `/` typed
+    /// at its head, so a skill is picked without throwing the draft away first.
+    #[tokio::test]
+    async fn a_slash_at_the_head_of_a_draft_opens_the_menu() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.set_commands(Arc::from([CustomCommand::host_command(
+            "skill:deep-research",
+            "Multi-agent deep research",
+        )]));
+
+        for ch in "research the diff".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+
+        assert_eq!(input_value(&app), "/research the diff", "the draft stays where it was");
+        assert!(
+            app.command_palette.is_active(&app.input_box.buffer),
+            "the word in front of the caret is the one the list reads"
+        );
+
+        for ch in "deep".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(
+            input_value(&app),
+            "/user:skill:deep-research research the diff",
+            "the row takes the word, and the draft behind it stays"
+        );
+    }
+
     /// What the menu must not do: come back on the prompt typed behind a completed name. `Tab` wrote
     /// `/user:skill:deep-research `, the space ends the name menu, and the text after it is the user's.
     #[tokio::test]

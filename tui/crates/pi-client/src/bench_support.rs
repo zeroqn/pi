@@ -68,8 +68,8 @@ pub fn input_value(app: &App) -> &str {
     app.input_box.buffer.value()
 }
 
-/// Lands the text the way history recall does, with the cursor parked at
-/// the start.
+/// Lands a whole prompt the way a restored draft does, with the caret at its
+/// end.
 pub fn set_input(app: &mut App, text: &str) {
     app.input_box.set_input(text);
 }
