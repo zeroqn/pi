@@ -305,6 +305,15 @@ impl App {
             );
             self.command_palette
                 .view(frame, layout.input_area, &self.input_box.buffer);
+            // Above the box rather than in its slot, the same amendment the
+            // palette's list carries: a list drawn over the text being typed
+            // hides the token it is completing.
+            self.mention_popup.view(
+                frame,
+                layout.input_area,
+                &self.input_box.buffer,
+                &self.state.session.cwd,
+            );
             return (caret, None);
         }
         (None, None)

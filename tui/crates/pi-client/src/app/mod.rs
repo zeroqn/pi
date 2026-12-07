@@ -37,6 +37,7 @@ use crate::components::file_picker::{FilePickerModal, FilePickerModalAction};
 use crate::components::help_modal::HelpModal;
 use crate::components::input::{InputAction, InputBox, Placeholder, Submission};
 use crate::components::keybindings::key;
+use crate::components::mention::{MentionAction, MentionPopup};
 use crate::components::model_picker::{ModelPicker, ModelPickerAction, PickerMemory};
 use crate::components::extension_widgets::ExtensionWidgets;
 use crate::components::choice_prompt::{ChoiceAction, ChoicePrompt};
@@ -274,6 +275,9 @@ pub struct App {
     pub(super) deleted_tasks: HashSet<String>,
     pub(crate) input_box: InputBox,
     pub(super) command_palette: CommandPalette,
+    /// The `@`-mention file list over the composer. Not an overlay: it answers keys while the composer has
+    /// them, draws above the box, and is never queued as a dialog the host is waiting on.
+    pub(super) mention_popup: MentionPopup,
     pub(super) theme_picker: ThemePicker,
     pub(super) model_picker: ModelPicker,
     pub(super) session_picker: SessionPicker,
@@ -372,6 +376,7 @@ impl App {
             deleted_tasks: HashSet::new(),
             input_box,
             command_palette: CommandPalette::new(custom_commands),
+            mention_popup: MentionPopup::new(),
             theme_picker: ThemePicker::new(),
             model_picker: ModelPicker::new(available_models).sharing(picker_memory),
             session_picker: SessionPicker::new(),
@@ -888,9 +893,16 @@ impl App {
             KeyboardOwner::Chat => {
                 // The command palette is the host's overlay over the chat
                 // input, so it is answered here with the rest of them rather
-                // than below the claims.
+                // than below the claims. The `@`-mention list is the composer's
+                // own and answers only what the palette passed on: its token
+                // starts with `@` and the palette's with `/`, so the two never
+                // want the same key.
                 match self.dispatch_command_palette(key) {
-                    PaletteKey::Passthrough => None,
+                    PaletteKey::Passthrough => match self.dispatch_mention(key) {
+                        PaletteKey::Passthrough => None,
+                        PaletteKey::Swallowed => Some(vec![]),
+                        PaletteKey::Handled(actions) => Some(actions),
+                    },
                     PaletteKey::Swallowed => Some(vec![]),
                     PaletteKey::Handled(actions) => Some(actions),
                 }
@@ -928,6 +940,30 @@ impl App {
                 PaletteKey::Handled(vec![])
             }
             CommandAction::Passthrough => PaletteKey::Passthrough,
+        }
+    }
+
+    /// The `@`-mention list, answered the way the command palette is: Ctrl keys and a composer without the
+    /// keyboard pass by, and an accepted row puts the box back without sending it. `Tab` belongs to the
+    /// read-only toggle everywhere else, which is why the list answers it only while it is on screen.
+    fn dispatch_mention(&mut self, key: KeyEvent) -> PaletteKey {
+        if !self.input_focused() || is_ctrl(&key) {
+            return PaletteKey::Passthrough;
+        }
+        // Caught up before the key is answered, as the palette catches up: this dispatcher runs before the
+        // frame that would read the box, so a `Tab` pressed the moment a token is typed would otherwise
+        // meet a list built for the token before it — and pass on to the input, which accepts nothing.
+        let buffer = &self.input_box.buffer;
+        self.mention_popup.follow(buffer, &self.state.session.cwd);
+        match self.mention_popup.handle_key(key, buffer) {
+            MentionAction::Consumed => PaletteKey::Swallowed,
+            MentionAction::Complete(done) => {
+                if done.text != self.input_box.buffer.value() {
+                    self.input_box.rewrite_input_at(&done.text, done.caret);
+                }
+                PaletteKey::Handled(vec![])
+            }
+            MentionAction::Passthrough => PaletteKey::Passthrough,
         }
     }
 
@@ -1440,6 +1476,7 @@ impl App {
 
             | Dirty::from(self.input_box.poll_decor())
             | self.tick_file_picker()
+            | self.mention_popup.tick()
             | Dirty::any(self.chats.iter_mut().map(Chat::tick))
     }
 

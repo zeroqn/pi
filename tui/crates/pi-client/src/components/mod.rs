@@ -11,6 +11,7 @@ pub(crate) mod help_modal;
 pub mod input;
 pub mod keybindings;
 pub(crate) mod list_picker;
+pub(crate) mod mention;
 pub mod messages;
 pub(crate) mod modal;
 pub(crate) mod model_picker;

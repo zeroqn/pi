@@ -161,6 +161,8 @@ pub enum KeybindContext {
     ModelPicker,
     QueueFocus,
     CommandPalette,
+    /// The `@`-mention list over the composer.
+    Completion,
     Search,
     FilePicker,
 }
@@ -178,6 +180,7 @@ impl KeybindContext {
             Self::ModelPicker => "Model Picker",
             Self::QueueFocus => "Queue",
             Self::CommandPalette => "Commands",
+            Self::Completion => "File completion",
             Self::Search => "Search",
             Self::FilePicker => "File Picker",
         }
@@ -192,6 +195,9 @@ impl KeybindContext {
             | Self::CommandPalette
             | Self::Search
             | Self::FilePicker => Some(Self::Picker),
+            // The mention list is the composer's own, not a picker: it draws over the transcript and the
+            // box keeps the keys it does not take.
+            Self::Completion => Some(Self::Editing),
             _ => None,
         }
     }
@@ -434,6 +440,18 @@ pub const KEYBINDS: &[Keybind] = &[
     ),
     single("Enter", "Remove item", Ctx::QueueFocus),
     single("Tab", "Complete command", Ctx::CommandPalette),
+    single("@", "Complete a file mention", Ctx::Completion),
+    kb(
+        KeyLabel::Multi(&["Tab", "Enter"]),
+        "Accept the selected file",
+        Ctx::Completion,
+    ),
+    kb(
+        KeyLabel::Alt("↑", "↓"),
+        "Move the selection",
+        Ctx::Completion,
+    ),
+    single("Esc", "Close the list, keep the mention", Ctx::Completion),
     single(
         "!/@/#/$",
         "Set tier (strong/medium/weak/compaction)",

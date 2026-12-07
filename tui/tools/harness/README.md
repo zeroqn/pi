@@ -63,6 +63,16 @@ python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi
 python3 smoke_config_reload.py --binary ../target/debug/rpi --agent-dir ~/.pi --watch poll
 ```
 
+`mention_probe.py` proves the `@`-mention list over a live `pi --mode rpc`: `@` alone lists the directory,
+a prefix narrows the rows, `Enter` inserts the path as a mention, the `Enter` after that sends, and `Esc`
+shuts the list and keeps the token. It reads the screen through `vt100.Screen` rather than stripped
+ANSI — the client repaints only what changed, so the bytes after a keystroke name no row — and it resolves
+`--binary` to an absolute path, because the pty child changes into the fixture directory before `exec`.
+
+```sh
+./mention_probe.py --binary ../target/release/rpi
+```
+
 `omission_probe.py` is not a measurement either: it proves an attempt pi omits leaves the client's
 transcript alone. pi drops an attempt from its projection with a `context_edit` whose replacement is
 null — a retryable stream failure does it, and so does the recovery a length stop triggers — while the

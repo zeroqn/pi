@@ -15,7 +15,7 @@ this package builds the client and AOT-compiles a stock pi behind it (`nix devel
 |---|---|
 | `crates/pi-rpc` | the wire: the event inventory (hand-written, from pi 1.5.0's types), validation, JSONL framing. `cargo test` here is the drift detector. |
 | `crates/pi-client` | the client, `rpi`: maki's carried widget layer renders the transcript and the furniture (`pi-markdown`, `pi-highlight`), the driver holds the host's state, and the composer sits above the session footer (cwd, tokens, context budget, cost, model). It draws its chrome before the host answers, mirrors pi's transcript into its own store, and spawns or replays the host. |
-| `tools/harness/` | the measurement harness (Pi-Bolt's `bench/` subset), `record_corpus.py` (records the RPC corpus), `echo_probe.py` (echo latency from outside the client), `smoke_host.py` (end-to-end against a real host), `smoke_questionnaire.py` (a cell's `ask_user_question` dialogs, answered through the client). |
+| `tools/harness/` | the measurement harness (Pi-Bolt's `bench/` subset), `record_corpus.py` (records the RPC corpus), `echo_probe.py` (echo latency from outside the client), `smoke_host.py` (end-to-end against a real host), `smoke_questionnaire.py` (a cell's `ask_user_question` dialogs, answered through the client), `mention_probe.py` (the `@`-mention list over a live host, read through `vt100.Screen`). |
 | `nix/onnxruntime-shim/` | the `libonnxrtabi24.so.1` ABI shim Magic Context's native embeddings are loaded through, built against this flake's `onnxruntime` (ported from `shell/onnxruntime-shim/`); `nix/onnxruntime-check.sh` is its gate. |
 
 Layout for a machine where `pi` is the client: `bin/pi` (wrapper), `bin/rpi` (the client),
