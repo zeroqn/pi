@@ -107,6 +107,37 @@ describe("the footer line", () => {
 		await pi.emit("session_shutdown", { reason: "quit" }, ctx);
 	});
 
+	it("publishes the row again when a session replaces another, which is what a resume is", async () => {
+		// What a resumed tab drew (measured on the AOT host, 2026-12-07): pi clears every status when it
+		// replaces a session, and the composition root republishes only what each extension paints in its
+		// own `session_start`. rlm painted at the turn boundary instead, so the row was gone — and the
+		// dedupe still held the wiped line, so the turn boundary could not bring it back either.
+		const statuses: Array<[string, string]> = [];
+		const first = fakeCtx(statuses, "/tmp/rlm-status-first.jsonl");
+		record("/tmp/rlm-status-first.jsonl", true);
+		const pi = fakePi();
+		createRlm(pi, null);
+		await pi.emit("session_start", { reason: "startup" }, first);
+		await pi.emit("before_agent_start", { systemPrompt: "" }, first);
+		expect(statuses.at(-1)).toEqual(["rlm", "rlm: code-mode (monty)"]);
+
+		await pi.emit("session_shutdown", { reason: "resume" }, first);
+		// The host's switch is what empties the row; this list is what the UI held.
+		statuses.length = 0;
+
+		const second = fakeCtx(statuses, "/tmp/rlm-status-second.jsonl");
+		record("/tmp/rlm-status-second.jsonl", true);
+		await pi.emit("session_start", { reason: "resume" }, second);
+		expect(statuses).toEqual([["rlm", "rlm: code-mode (monty)"]]);
+
+		// The line names the new session's record, not the one the tab left: a kernel it could not
+		// mount has to say so at the next boundary.
+		record("/tmp/rlm-status-second.jsonl", false, ["monty has gone"]);
+		await pi.emit("before_agent_start", { systemPrompt: "" }, second);
+		expect(statuses.at(-1)).toEqual(["rlm", "rlm: kernel unavailable"]);
+		await pi.emit("session_shutdown", { reason: "quit" }, second);
+	});
+
 	it("surfaces the tree's tokens from the same function rlm.tree_cost answers with", async () => {
 		const statuses: Array<[string, string]> = [];
 		const ctx = fakeCtx(statuses, "/tmp/rlm-status-cost.jsonl");

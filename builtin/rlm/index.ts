@@ -462,6 +462,18 @@ export function createRlm(pi: any, childContext: ChildKernelContext | null) {
 		} catch {
 			/* diagnostics must never fail a session */
 		}
+		// This session's row, published at its start rather than at the first turn. pi clears every
+		// status when it replaces a session (the client does the same when it asks for one), and
+		// nothing repaints before a turn — so a resumed tab drew no `rlm:` line at all, and the
+		// turn-boundary paint could not bring it back either, because the dedupe below still held the
+		// line the host had just wiped.
+		//
+		// The record is already there: `host-bridge` composes in its own `session_start`, which the
+		// manifest orders before this entry, and the transcript measures it — `rlm-tools` lands after
+		// the composition's `host-bridge` row. The heartbeat is still the turn boundary's to arm: a
+		// session that has just started has nothing in flight, and its first turn arms it.
+		lastStatusLine = "";
+		renderStatus(ctx);
 	});
 
 	pi.on("tool_execution_start", async () => {
