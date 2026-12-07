@@ -87,7 +87,10 @@ def main():
 			# 5. the extension's own follow-ups: a notice, a status line, a widget.
 			ok = wait_for(tty, "corpus done", 20, 0)
 			checks.append(("extension notice rendered", ok, ""))
-			ok = wait_for(tty, "corpus: diagnosing", 10, 0)
+			# pi's footer joins the status *texts*, sorted by key, and never draws the key
+			# (`modes/interactive/components/footer.ts`); this client's status bar packs them the
+			# same way, so the needle is the text the extension set, not "corpus: diagnosing".
+			ok = wait_for(tty, "diagnosing", 10, 0)
 			checks.append(("status line rendered", ok, ""))
 			ok = wait_for(tty, "widget line one", 10, 0)
 			checks.append(("widget rows rendered", ok, ""))
