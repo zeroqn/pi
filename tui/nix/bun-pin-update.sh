@@ -125,7 +125,10 @@ while IFS=$'\t' read -r system asset _url _hash etag _modified; do
 		gh release view "$PIN_TAG" --repo "$PIN_REPO" >/dev/null 2>&1 ||
 			gh release create "$PIN_TAG" --repo "$PIN_REPO" --title "Bun pins" \
 				--notes "The Bun archives that nix/bun-pin.nix names. Each asset is named after its own bytes, so an upload never replaces one an older pin points at. Written by bun-pin-update.sh --publish."
-		gh release upload "$PIN_TAG" "$body#$name" --repo "$PIN_REPO" --clobber
+		# Copied to its asset name first: `gh release upload FILE#NAME` was measured on 2026-12-08 to upload
+		# the raw basename, which would leave the pin naming an asset that does not exist.
+		cp "$body" "$tmp/$name"
+		gh release upload "$PIN_TAG" "$tmp/$name" --repo "$PIN_REPO" --clobber
 		url="https://github.com/$PIN_REPO/releases/download/$PIN_TAG/$name"
 		echo "==> published $name" >&2
 	elif [ "$STAGE" = 1 ]; then

@@ -91,7 +91,10 @@ name="bun-aot-$stamp-$PLATFORM-${hex:0:8}-$asset"
 gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 ||
 	gh release create "$TAG" --repo "$REPO" --title "Bun pins" \
 		--notes "The Bun archives that nix/bun-pin.nix names. Each asset is named after its own bytes, so an upload never replaces one an older pin points at. Written by bun-pin-durable.sh."
-gh release upload "$TAG" "$body#$name" --repo "$REPO" --clobber
+# The file is copied to its asset name first: `gh release upload FILE#NAME` was measured on 2026-12-08 to
+# upload the raw basename instead, which left the pin's rewritten URL naming an asset that did not exist.
+cp "$body" "$tmp/$name"
+gh release upload "$TAG" "$tmp/$name" --repo "$REPO" --clobber
 staged="https://github.com/$REPO/releases/download/$TAG/$name"
 echo "==> $PLATFORM staged as $staged"
 
