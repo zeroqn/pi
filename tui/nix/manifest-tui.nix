@@ -11,5 +11,14 @@
 #     };
 #   }
 #
-# Empty until the first client release; `nix build .#rpi-prebuilt` then says so.
-{ }
+# Written from the `records` artefact of the run that published `tui-v0.1.0` (run 48035548037) and the page
+# it read: the tarball it names is the one the release carries.
+{
+  x86_64-linux = {
+    piTui = {
+      version = "0.1.0";
+      url = "https://github.com/zeroqn/pi/releases/download/tui-v0.1.0/pi-tui-0.1.0-x86_64-linux.tar.gz";
+      hash = "sha256-rV8cB7Yz8psXMOKwa1hurdS5l3KD6/lEDaOX2idCI4s=";
+    };
+  };
+}
