@@ -9,6 +9,7 @@ use crate::appearance;
 use crate::styled::SpanColor;
 use arc_swap::ArcSwap;
 use pi_highlight::SegmentColor;
+use pi_providers::ThinkingConfig;
 use pi_storage::StateDir;
 use ratatui::style::{Color, Modifier, Style};
 use serde::Deserialize;
@@ -679,6 +680,10 @@ pub struct Theme {
     pub mode_build: Color,
     pub mode_read_only: Color,
     pub mode_bash: Color,
+    /// The composer frame's colour on each rung of pi's thinking ladder, in
+    /// [`ThinkingConfig::LADDER`]'s order: off, minimal, low, medium, high, xhigh, max. The frame is the
+    /// composer's own signal, as pi's editor border is, so a glance says what the next call reasons with.
+    pub thinking_ramp: [Color; 7],
     pub status_notice: Style,
     pub status_retry_error: Style,
     pub status_retry_info: Style,
@@ -958,6 +963,12 @@ impl Theme {
         }
     }
 
+    /// The composer frame's colour for a level. `Adaptive` has no rung on pi's ladder, so it shows the
+    /// off colour until a level names itself.
+    pub fn thinking_border(&self, level: ThinkingConfig) -> Color {
+        self.thinking_ramp[level.ladder_index().unwrap_or(0)]
+    }
+
     pub(crate) fn from_toml(toml_str: &str) -> Result<Self, String> {
         let full_table: toml::Table = toml::from_str(toml_str).map_err(|e| e.to_string())?;
 
@@ -1038,6 +1049,30 @@ impl Theme {
             &["markup.bold", "variable.parameter"],
             Modifier::BOLD,
         );
+
+        // The composer frame's rungs. A theme names a rung in `[palette]` when it wants a colour of its
+        // own (`thinking_max = "#ff5555"`); the rest come from the palette names every bundled theme
+        // carries, so the ramp runs grey → slate → teal → violet → pink → red → orange without a table in
+        // 34 theme files. A theme with fewer hues than rungs repeats one, which is the most its palette
+        // can say; naming a rung is how its author says more.
+        let thinking_rung = |key: &str, seeds: &[&str]| -> Color {
+            if let Some(c) = palette.get(key) {
+                return *c;
+            }
+            seeds
+                .iter()
+                .find_map(|seed| palette.get(*seed).copied())
+                .unwrap_or_else(|| color("foreground"))
+        };
+        let thinking_border = [
+            thinking_rung("thinking_off", &["comment", "foreground"]),
+            thinking_rung("thinking_minimal", &["comment_lighter", "blue", "purple"]),
+            thinking_rung("thinking_low", &["cyan", "blue", "purple"]),
+            thinking_rung("thinking_medium", &["purple", "blue", "pink"]),
+            thinking_rung("thinking_high", &["pink", "purple", "red"]),
+            thinking_rung("thinking_xhigh", &["red", "pink", "orange"]),
+            thinking_rung("thinking_max", &["orange", "red", "yellow"]),
+        ];
 
         // The pickers and plugins paint their own carets with `cursor`, so a
         // theme that leaves it unset still gets a visible one.
@@ -1161,6 +1196,7 @@ impl Theme {
             mode_build: derived_color("mode_build", &["keyword.storage.type", "keyword"]),
             mode_read_only: derived_color("mode_read_only", &["keyword", "keyword.storage.type"]),
             mode_bash: derived_color("mode_bash", &["function.builtin", "function"]),
+            thinking_ramp: thinking_border,
             status_notice: style("status_notice"),
             status_retry_error: style("status_retry_error"),
             status_retry_info: style("status_retry_info"),
@@ -1228,6 +1264,7 @@ fn brighten_toward(style: Style, from: Color, to: Color, t: f32) -> Style {
 mod tests {
     use super::*;
     use pi_highlight::UiStyle;
+    use pi_providers::Effort;
     use tempfile::TempDir;
     use test_case::test_case;
 
@@ -1285,6 +1322,12 @@ mod tests {
         let t = dracula();
         assert_eq!(t.mode_build, Color::Rgb(0x8b, 0xe9, 0xfd));
         assert_eq!(t.mode_read_only, Color::Rgb(0xff, 0x79, 0xc6));
+        // The frame's ramp off dracula's own palette names. It carries no `blue`, so minimal and medium
+        // share purple; the rest step grey → teal → pink → red → orange.
+        assert_eq!(t.thinking_ramp[0], Color::Rgb(0x62, 0x72, 0xa4));
+        assert_eq!(t.thinking_ramp[1], Color::Rgb(0xbd, 0x93, 0xf9));
+        assert_eq!(t.thinking_ramp[2], Color::Rgb(0x8b, 0xe9, 0xfd));
+        assert_eq!(t.thinking_ramp[6], Color::Rgb(0xff, 0xb8, 0x6c));
         assert_eq!(t.heading.fg, Some(Color::Rgb(0x8b, 0xe9, 0xfd)));
         assert!(t.heading.add_modifier.contains(Modifier::BOLD));
         assert_eq!(t.inline_code.fg, Some(Color::Rgb(0x50, 0xfa, 0x7b)));
@@ -1303,6 +1346,13 @@ mod tests {
             t.syntax.settings.background,
             Some(SegmentColor::Default.to_syntect())
         );
+        // The one theme with no hues to name: the frame's ramp is the palette's own ANSI names.
+        assert_eq!(
+            t.thinking_border(ThinkingConfig::Off),
+            Color::DarkGray,
+            "light-gray is ANSI 8"
+        );
+        assert_eq!(t.thinking_border(ThinkingConfig::Effort(Effort::Max)), Color::LightRed);
     }
 
     #[test]
@@ -1556,6 +1606,39 @@ background = "#282a36"
         assert!(theme.heading.add_modifier.contains(Modifier::BOLD));
         assert_eq!(theme.inline_code.fg, Some(Color::Rgb(0x50, 0xfa, 0x7b)));
         assert_eq!(theme.code_gutter.fg, Some(Color::Rgb(0xff, 0xb8, 0x6c)));
+    }
+
+    /// A theme may name any rung of the frame's ramp itself; the rungs it leaves out are derived from
+    /// the palette names it carries.
+    #[test]
+    fn a_theme_names_a_rung_of_the_frame_ramp() {
+        let toml = r##"
+[palette]
+foreground   = "#f8f8f2"
+background   = "#282a36"
+comment      = "#556677"
+red          = "#ff5555"
+thinking_max = "#112233"
+"##;
+        let theme = Theme::from_toml(toml).unwrap();
+        assert_eq!(theme.thinking_ramp[0], Color::Rgb(0x55, 0x66, 0x77));
+        assert_eq!(theme.thinking_ramp[5], Color::Rgb(0xff, 0x55, 0x55));
+        assert_eq!(
+            theme.thinking_ramp[6],
+            Color::Rgb(0x11, 0x22, 0x33),
+            "a named rung beats the seed it would have taken"
+        );
+    }
+
+    /// The frame asks the theme for a rung by level: every rung of pi's ladder has one, and the client's
+    /// `Adaptive` — no rung on pi's wire — shows off.
+    #[test]
+    fn the_frame_colour_follows_the_ladder() {
+        let t = dracula();
+        for (rung, level) in ThinkingConfig::LADDER.into_iter().enumerate() {
+            assert_eq!(t.thinking_border(level), t.thinking_ramp[rung], "{level} shows rung {rung}");
+        }
+        assert_eq!(t.thinking_border(ThinkingConfig::Adaptive), t.thinking_ramp[0]);
     }
 
     #[test]

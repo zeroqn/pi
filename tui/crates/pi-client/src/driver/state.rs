@@ -61,7 +61,13 @@ pub struct HostSession {
     pub session_file: Option<PathBuf>,
     pub name: Option<String>,
     pub model: Option<Model>,
+    /// The level pi says the next call reasons with: what `get_state` reported, and every
+    /// `thinking_level_change` entry and `thinking_level_changed` event since.
     pub thinking: ThinkingConfig,
+    /// Bumped whenever [`Self::thinking`] changes. A tab keeps its own copy of the level (the frame,
+    /// the footer and the session file read it), and this is what tells that copy it is behind — the
+    /// same fact [`Self::transcript`] keeps for the conversation.
+    pub thinking_rev: u64,
     pub streaming: bool,
     pub compacting: bool,
     pub message_count: u64,
@@ -83,7 +89,7 @@ impl HostSession {
             self.model = Some(model);
         }
         if let Some(level) = data.get("thinkingLevel").and_then(Value::as_str) {
-            self.thinking = ThinkingConfig::parse(level, ThinkingConfig::Off).unwrap_or_default();
+            self.set_thinking(ThinkingConfig::parse(level, ThinkingConfig::Off).unwrap_or_default());
         }
         self.streaming = data.get("isStreaming").and_then(Value::as_bool).unwrap_or(false);
         self.compacting = data.get("isCompacting").and_then(Value::as_bool).unwrap_or(false);
@@ -105,6 +111,15 @@ impl HostSession {
             .get("pendingMessageCount")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+    }
+
+    /// pi's level, from any of the three places that report it. A repeat is not a change: a tab that
+    /// just set the level has pi's own answer arrive for the same value, and a mirror must not undo it.
+    fn set_thinking(&mut self, level: ThinkingConfig) {
+        if self.thinking != level {
+            self.thinking = level;
+            self.thinking_rev += 1;
+        }
     }
 
     /// `get_messages`'s `data`. Replaces the transcript: the host is the only authority on it.
@@ -203,8 +218,9 @@ impl HostSession {
                     }
                     Some("thinking_level_change") => {
                         if let Some(level) = entry.get("thinkingLevel").and_then(Value::as_str) {
-                            self.thinking =
-                                ThinkingConfig::parse(level, ThinkingConfig::Off).unwrap_or_default();
+                            self.set_thinking(
+                                ThinkingConfig::parse(level, ThinkingConfig::Off).unwrap_or_default(),
+                            );
                         }
                         false
                     }
@@ -238,7 +254,7 @@ impl HostSession {
             }
             Some("thinking_level_changed") => {
                 if let Some(level) = value.get("level").and_then(Value::as_str) {
-                    self.thinking = ThinkingConfig::parse(level, ThinkingConfig::Off).unwrap_or_default();
+                    self.set_thinking(ThinkingConfig::parse(level, ThinkingConfig::Off).unwrap_or_default());
                 }
                 false
             }
@@ -555,9 +571,32 @@ mod tests {
         assert_eq!(session.session_id, "01a226bd");
         assert_eq!(session.session_file.as_deref(), Some(std::path::Path::new("/tmp/s.jsonl")));
         assert_eq!(session.thinking, ThinkingConfig::Effort(pi_providers::Effort::High));
+        assert_eq!(session.thinking_rev, 1, "the level is one change for a mirroring tab");
         assert_eq!(session.message_count, 2);
         assert!(!session.streaming);
         assert_eq!(session.model.as_ref().map(Model::spec).as_deref(), Some("deepseek/deepseek-flash"));
+    }
+
+    /// The level is pi's, and a mirror is told about it once per change: a `get_state` that repeats the
+    /// level, and a second entry or event saying the same thing, are not changes.
+    #[test]
+    fn every_path_that_reports_the_level_bumps_one_revision() {
+        let mut session = HostSession::default();
+        session.apply_state(&live_state());
+        session.apply_state(&live_state());
+        assert_eq!(session.thinking_rev, 1, "a repeated answer is not a change");
+
+        session.observe(&json!({"type":"thinking_level_changed","level":"max"}));
+        assert_eq!(session.thinking, ThinkingConfig::Effort(pi_providers::Effort::Max));
+        assert_eq!(session.thinking_rev, 2, "the live event is the change");
+
+        session.observe(&json!({"type":"entry_appended","entry":{"type":"thinking_level_change",
+            "thinkingLevel":"low"}}));
+        assert_eq!(session.thinking, ThinkingConfig::Effort(pi_providers::Effort::Low));
+        assert_eq!(session.thinking_rev, 3, "and so is the session entry");
+
+        session.observe(&json!({"type":"thinking_level_changed","level":"low"}));
+        assert_eq!(session.thinking_rev, 3, "the same level again is not");
     }
 
     #[test]

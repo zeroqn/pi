@@ -125,6 +125,21 @@ impl SessionState {
         self.model = model.clone();
     }
 
+    /// pi's level onto the tab. pi owns the level — `get_state.thinkingLevel`, `thinking_level_change`
+    /// entries and `thinking_level_changed` all land on the host's copy — so the tab's copy is corrected
+    /// from it whenever the host reports a new one, and the session file repeats what pi answered.
+    ///
+    /// A model that cannot reason keeps the intent it had: pi's answer for it is always `off`, and the
+    /// wish in `pending_thinking` is the client's own to hold for the next model that can honour it.
+    /// Returns whether the tab changed, which is a repaint: the frame wears the level's colour.
+    pub fn adopt_host_thinking(&mut self, level: ThinkingConfig) -> bool {
+        if !self.model.supports_thinking() || self.thinking == level {
+            return false;
+        }
+        self.set_thinking(level);
+        true
+    }
+
     /// `/thinking` and `shift+tab`: the level the next model call runs with. The gate is
     /// [`update_model`](Self::update_model)'s, so a model that cannot reason silences the level and keeps
     /// the wish in `pending_thinking` rather than throwing it away.
@@ -247,6 +262,41 @@ mod tests {
 
         state.update_model(&test_model());
         assert_eq!(state.thinking, high, "{THINKING_NOT_RESTORED}");
+    }
+
+    /// pi's level is what the tab shows, in every path that reports one: the frame, the footer and the
+    /// session file then agree with the host that runs the next call.
+    #[test]
+    fn a_host_level_replaces_the_tabs_copy() {
+        let mut state = resumed(AppSession::new("test-model", "/tmp"), &test_model());
+        state.thinking = ThinkingConfig::Off;
+
+        assert!(
+            state.adopt_host_thinking(ThinkingConfig::Effort(Effort::High)),
+            "the tab changed, so the frame is owed a repaint"
+        );
+        assert_eq!(state.thinking, ThinkingConfig::Effort(Effort::High));
+        assert_eq!(state.thinking_intent(), ThinkingConfig::Effort(Effort::High));
+
+        assert!(
+            !state.adopt_host_thinking(ThinkingConfig::Effort(Effort::High)),
+            "the same level again is not a change"
+        );
+    }
+
+    /// A model that cannot reason is always `off` on pi's own answer, so adopting it would throw away
+    /// the wish the user made — which is the one thing that restores the level on the next model.
+    #[test]
+    fn a_host_level_leaves_the_wish_of_a_silent_model_alone() {
+        let mut silent = test_model();
+        silent.reasoning = false;
+        let mut state = resumed(AppSession::new("test-model", "/tmp"), &silent);
+        state.thinking = ThinkingConfig::Off;
+        state.pending_thinking = Some(ThinkingConfig::Effort(Effort::High));
+
+        assert!(!state.adopt_host_thinking(ThinkingConfig::Off));
+        assert_eq!(state.thinking, ThinkingConfig::Off);
+        assert_eq!(state.thinking_intent(), ThinkingConfig::Effort(Effort::High));
     }
 
     /// Resume no longer re-derives the model, so the stored toggle meets whatever the caller resolved with.

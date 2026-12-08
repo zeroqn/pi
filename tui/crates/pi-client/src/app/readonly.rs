@@ -76,13 +76,22 @@ impl App {
         }
     }
 
-    /// Dim while the agent in front works, so a running task's tab reads
-    /// busy like a streaming main chat.
+    /// The composer frame's style: dim while the agent in front works, so a
+    /// running task's tab reads busy like a streaming main chat.
+    ///
+    /// Idle, the frame carries what the box is set to be — the colour of a shell
+    /// line, of the read-only switch, or else the thinking level the next call
+    /// reasons with. The level is the frame's own signal, as pi's editor border is;
+    /// the badge in the bar keeps naming the mode, which the frame no longer colours.
     pub(super) fn separator_style(&self) -> Style {
         if self.active_chat_working() {
             theme::current().input_border
+        } else if self.is_bash_input() {
+            Style::new().fg(theme::current().mode_bash)
+        } else if self.read_only() {
+            Style::new().fg(theme::current().mode_read_only)
         } else {
-            Style::new().fg(self.effective_mode_color())
+            Style::new().fg(theme::current().thinking_border(self.state.thinking))
         }
     }
 }

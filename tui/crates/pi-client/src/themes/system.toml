@@ -90,6 +90,17 @@ mode_build = "cyan"
 mode_plan  = "magenta"
 mode_bash  = "green"
 
+# The composer frame, one colour per rung of pi's thinking ladder: off, minimal,
+# low, medium, high, xhigh, max. ANSI has no hues to spare, so the ramp steps
+# through the bright half of the palette.
+thinking_off     = "light-gray"
+thinking_minimal = "blue"
+thinking_low     = "cyan"
+thinking_medium  = "magenta"
+thinking_high    = "light-magenta"
+thinking_xhigh   = "red"
+thinking_max     = "light-red"
+
 [ui]
 user                = { fg = "cyan" }
 assistant           = { fg = "foreground" }

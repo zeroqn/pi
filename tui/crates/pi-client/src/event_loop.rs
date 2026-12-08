@@ -422,6 +422,9 @@ struct SessionRuntime {
     /// conversation and the tab's session is its mirror, so this is the one thing that says whether the
     /// mirror is behind.
     transcript_seen: u64,
+    /// The host's thinking-level revision this tab has already taken. pi owns the level, and this is what
+    /// says whether the tab's copy is behind it — the fact `transcript_seen` keeps for the conversation.
+    thinking_seen: u64,
     /// The tab's title has been offered to the host once. The two stores should agree on what a session is
     /// called, and the client's title is the one the picker draws.
     title_pushed: bool,
@@ -517,6 +520,7 @@ impl SpawnCtx {
             // Nothing has been mirrored into this tab yet, and the host's own counter starts at zero, so a
             // new runtime takes the host's transcript on its first frame.
             transcript_seen: 0,
+        thinking_seen: 0,
             tree_editor_text: None,
             tree_move_in_flight: false,
             tree_move_notice: None,
@@ -1008,6 +1012,15 @@ impl<'t> EventLoop<'t> {
                 if host.transcript != rt.transcript_seen {
                     rt.transcript_seen = host.transcript;
                     rt.app.mirror_host_transcript(&host.messages);
+                }
+                // The level is pi's for the same reason, and corrected here for the same reason: a
+                // connect, a switch and every change pi reports land on the host's copy. The frame wears
+                // it, so a change is a repaint.
+                if host.thinking_rev != rt.thinking_seen {
+                    rt.thinking_seen = host.thinking_rev;
+                    if rt.app.state.adopt_host_thinking(host.thinking) {
+                        dirty = Dirty::YES;
+                    }
                 }
                 if rt.app.take_owed_repaint() {
                     dirty = Dirty::YES;
@@ -1530,6 +1543,8 @@ impl<'t> EventLoop<'t> {
         rt.app.state.host_session = Some(path.to_string_lossy().into_owned());
         rt.host_file_seen = Some(path);
         rt.transcript_seen = host.transcript;
+        rt.thinking_seen = host.thinking_rev;
+        rt.app.state.adopt_host_thinking(host.thinking);
         rt.app.adopt_host_history(&host.messages);
     }
 

@@ -1999,6 +1999,56 @@ mod tests {
         );
     }
 
+    /// The composer frame carries the level the next call reasons with, which is pi's own editor-border
+    /// signal: off is the frame's grey rung, and a raised level paints its own. A shell line and the
+    /// read-only switch keep the mode's colour, and a running turn dims the frame whatever the level is.
+    #[tokio::test]
+    async fn the_composer_frame_names_the_thinking_level() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        thinking_model(&mut app);
+        let theme = crate::theme::current();
+
+        assert_eq!(
+            app.separator_style().fg,
+            Some(theme.thinking_border(ThinkingConfig::Off)),
+            "off is the frame's own grey"
+        );
+
+        app.state.set_thinking(ThinkingConfig::Effort(Effort::Max));
+        assert_eq!(
+            app.separator_style().fg,
+            Some(theme.thinking_border(ThinkingConfig::Effort(Effort::Max))),
+            "the frame follows the level the host will run"
+        );
+
+        app.status_bar
+            .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, Some("read-only"));
+        assert_eq!(
+            app.separator_style().fg,
+            Some(theme.mode_read_only),
+            "the read-only switch outranks the level"
+        );
+        app.status_bar
+            .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, None);
+
+        for ch in "!ls".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(
+            app.separator_style().fg,
+            Some(theme.mode_bash),
+            "a shell line keeps its own colour"
+        );
+
+        app.status = Status::Streaming;
+        assert_eq!(
+            app.separator_style(),
+            theme.input_border,
+            "a running turn dims the frame, level or no level"
+        );
+    }
+
     /// `<alt+up>` is pi's dequeue and reaches the queue, not the input box: an `Up` would recall the sent
     /// text from history and leave the original pending, so an edit would go out beside it rather than
     /// replace it.

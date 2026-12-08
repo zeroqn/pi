@@ -139,6 +139,13 @@ impl ThinkingConfig {
         }
     }
 
+    /// The rung this setting sits on [`Self::LADDER`], or `None` for `Adaptive`, which is the client's own
+    /// word rather than a rung pi's wire carries: a caller ordering something by the ladder (the composer
+    /// frame's colour) gets no rung to place it on.
+    pub fn ladder_index(self) -> Option<usize> {
+        Self::LADDER.iter().position(|&level| level == self)
+    }
+
     /// The word the footer shows, `None` when thinking is off.
     pub fn status_label(self) -> Option<String> {
         match self {
@@ -202,5 +209,14 @@ mod tests {
     fn the_ladder_is_pis_order() {
         let names: Vec<String> = ThinkingConfig::LADDER.iter().map(ToString::to_string).collect();
         assert_eq!(names, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+    }
+
+    /// Every rung knows where it sits, and the one word that is not a rung does not.
+    #[test]
+    fn a_rung_knows_its_index_on_the_ladder() {
+        for (index, level) in ThinkingConfig::LADDER.into_iter().enumerate() {
+            assert_eq!(level.ladder_index(), Some(index), "{level} sits on rung {index}");
+        }
+        assert_eq!(ThinkingConfig::Adaptive.ladder_index(), None);
     }
 }

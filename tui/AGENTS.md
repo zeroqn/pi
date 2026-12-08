@@ -12,7 +12,8 @@ fact is the bug this tree keeps producing — the screen ends where a stale copy
 | fact | authority | copy |
 |---|---|---|
 | which turns exist, in order, and what the model continues from | pi's session file | the tab's `StoredSession` |
-| the input draft, the queue, thinking intent, per-model cost rows, subagent tabs | the client's log (`SessionMeta`) | none |
+| the thinking level the next call reasons with | pi (`get_state`'s `thinkingLevel`, a `thinking_level_change` entry, or a `thinking_level_changed` event) | the tab's `state.thinking`, and `SessionMeta.thinking` in the client's log |
+| the input draft, the queue, per-model cost rows, subagent tabs | the client's log (`SessionMeta`) | none |
 | the session's name | the client, pushed with `set_session_name` | pi's `session_info` entry |
 
 **The decider writes.** A copy may read, may be wrong, and loses every disagreement. A change that makes
@@ -48,6 +49,20 @@ answer at idle, which is the same debt as a transcript taken while busy.
 Keep both properties in any change here: **append** for the live case, so the log stays a log, and
 **replace** for everything else, so a stale copy cannot survive a frame. Both are covered by the test
 `a_host_transcript_extends_the_mirror_and_replaces_a_diverged_one`.
+
+## The level mirror
+
+The thinking level is pi's and is mirrored the same way, one row further down `checkpoint_all`:
+`HostSession::thinking_rev` (bumped by `apply_state`, by a `thinking_level_change` entry, and by a
+`thinking_level_changed` event, and only when the level really changed) against `SessionRuntime::thinking_seen`.
+`SessionState::adopt_host_thinking` (`crates/pi-client/src/app/session_state.rs`) takes it, and a change
+owes a repaint because the composer frame wears the level's colour. One deliberate silence: a model that
+does not reason is always `off` on pi's answer, so the tab keeps the wish in `pending_thinking` instead —
+that wish is the client's, and it is what restores the level on the next reasoning model.
+
+Never seed the tab's copy from the client's own log alone: a session resumed onto a host that runs `high`
+shows `off` for as long as its stored intent is the only source (measured 2026-12-08 — pi reported
+`thinkingLevel: high` for `deepseek/deepseek-flash` while the tab and the composer frame said `off`).
 
 ## Known violations of the rule
 
