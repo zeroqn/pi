@@ -35,6 +35,9 @@ from harness import MODEL_ARGS, Tty, fake_model, pi_env, pi_home, workdir  # noq
 from vt100 import Screen  # noqa: E402
 
 COLS, ROWS = 120, 40
+# What the status row says once the host has answered the handshake: `fake/fake-model` from the probe's own
+# `--model`. A row reading `none/no-model` is a client that has not connected.
+MODEL_NAME = "fake/fake-model"
 # Where the client's own stderr goes: its driver logs the connect failure there, and a probe that fails needs
 # it (the transcript notice says what went wrong in prose; the log says what the process did).
 STDERR_LOG: Path | None = None
@@ -83,6 +86,16 @@ def wait_for(live, needle, timeout):
 	while time.time() < deadline:
 		live.pump(0.05)
 		if live.find(needle) is not None:
+			return True
+	return False
+
+
+def wait_for_any(live, needles, timeout):
+	"""Until any one of `needles` is on the screen."""
+	deadline = time.time() + timeout
+	while time.time() < deadline:
+		live.pump(0.05)
+		if any(live.find(needle) is not None for needle in needles):
 			return True
 	return False
 
@@ -179,7 +192,10 @@ def main():
 			# two-core runner with a cold cache that can be several minutes: run 48016428036 spent 4 m 01 s here
 			# and still showed the host's own `[BUILD]` row, so the bound is a cold-start budget, not a liveness
 			# bound.
-			if not wait_for(live, "Ask pi to", 420):
+			# Ready means the host answered `get_state`, which the status row shows as a real model — not that one
+			# particular placeholder is on screen. The placeholder cycles ("Ask pi to refactor a module…", "…create a
+			# helm chart…") and a run on 2026-12-08 sat here for 4 m 01 s with `fake/fake-model` already in the row.
+			if not wait_for_any(live, ["Ask pi to", MODEL_NAME], 420):
 				print("the client painted nothing in 420 s; the screen said:")
 				for line in live.screen.lines():
 					if line.strip():

@@ -24,6 +24,8 @@ from vt100 import Screen  # noqa: E402
 
 COLS, ROWS = 120, 40
 READY = "Ask pi to"
+# The status row after the handshake: the alternative to a placeholder that cycles.
+MODEL_NAME = "fake/fake-model"
 BRAILLE = "\u2800\u2801\u2802\u2803\u2804\u2805\u2806\u2807\u2808\u2809\u280a\u280b\u280c\u280d\u280e\u280f"
 
 ANSI = re.compile(rb"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[=>78]")
@@ -105,10 +107,10 @@ def main():
             # on a cold runner whose AOT host reconstructs itself it can take a minute or more — measured
             # 2026-12-08: Gate 2's whole needle wait ran out on a screen that had never shown a turn.
             deadline = time.time() + a.startup
-            while time.time() < deadline and READY not in screen.text():
+            while time.time() < deadline and READY not in screen.text() and MODEL_NAME not in screen.text():
                 tty.pump(0.05)
                 sync()
-            if READY not in screen.text():
+            if READY not in screen.text() and MODEL_NAME not in screen.text():
                 print(f"FAILED: the client never became ready within {a.startup:g} s")
                 for line in rows()[-12:]:
                     print("   ", line)
