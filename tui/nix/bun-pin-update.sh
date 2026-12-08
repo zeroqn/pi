@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Moves nix/bun-pin.nix to the current Bun canary, or reports whether it moved.
 #
-# Usage: bun-pin-update.sh [--check] [--stage] [--platform SYSTEM]
-#   --check             do not write: exit 0 when the pin matches the bytes upstream serves, 10 when not
-#   --stage             write the pin to a copy in the Nix store (`file://`) instead of upstream's URL, so a
-#                       run that re-pins and then builds cannot be raced by the canary moving under it
+# Usage: bun-pin-update.sh [--check] [--stage | --publish] [--platform SYSTEM]
+#   --check             do not write: exit 0 when the pin matches the bytes its URL serves, 10 when not
+#   --stage             write the pin to a copy in the Nix store (`file://`) instead of a URL, so a build
+#                       cannot be raced by bytes that move under it (CI's local dry run)
+#   --publish           upload the archive as an asset of the pin release and point the pin at it. This is
+#                       the bump a release needs: the URL then names bytes that stay downloadable, and no
+#                       workflow ever re-pins (default repo: $BUN_PIN_REPO, else zeroqn/pi)
 #   --platform SYSTEM   which archive to check (default: this machine's)
+#
+# Environment: BUN_PIN_REPO (owner/repo), BUN_PIN_TAG (default `bun-pin`), GH (gh binary).
 #
 # Why a hash and not an HTTP validator: Bun's `canary` assets are replaced without their `etag` changing.
 # Measured 2026-11-23: the etag stayed `0x8DF4944D676335D` while the archive's sha256 moved from
@@ -21,12 +26,16 @@ ROOT="${PI_TUI_SRC:-$PWD}"
 PIN="$ROOT/nix/bun-pin.nix"
 CHECK=0
 STAGE=0
+PUBLISH=0
 PLATFORM=""
+PIN_REPO="${BUN_PIN_REPO:-zeroqn/pi}"
+PIN_TAG="${BUN_PIN_TAG:-bun-pin}"
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--check) CHECK=1 ;;
 	--stage) STAGE=1 ;;
+	--publish) PUBLISH=1 ;;
 	--platform) PLATFORM="$2"; shift ;;
 	-h | --help) sed -n '2,18p' "$0"; exit 0 ;;
 	*) echo "bun-pin-update: unknown option $1" >&2; exit 2 ;;
@@ -99,17 +108,30 @@ if [ "$CHECK" = 1 ]; then
 fi
 
 : >"$tmp/out.tsv"
-while IFS=$'\t' read -r system asset _url hash etag modified; do
+while IFS=$'\t' read -r system asset _url _hash etag _modified; do
 	body="$tmp/$asset"
 	curl -fsSL -o "$body" "$upstream/$asset" || die "cannot download $asset"
-	hash="$(hash_of "$body")"
 	modified="$(modified_of "$asset")"
 	[ -n "$modified" ] || modified="$(date -u '+%a, %d %b %Y %H:%M:%S GMT')"
+	hash="$(hash_of "$body")"
 	url="$upstream/$asset"
-	if [ "$STAGE" = 1 ]; then
+	if [ "$PUBLISH" = 1 ]; then
+		command -v gh >/dev/null 2>&1 || die "--publish needs gh (gh release upload)"
+		# The name carries the bytes: two bumps on one day are two assets, so `--clobber` can never replace
+		# an archive that an older pin still names.
+		hex="$(nix hash file --type sha256 --base16 "$body")"
+		stamp="$(date -u +%Y%m%d)"
+		name="bun-aot-$stamp-$system-${hex:0:8}-$asset"
+		gh release view "$PIN_TAG" --repo "$PIN_REPO" >/dev/null 2>&1 ||
+			gh release create "$PIN_TAG" --repo "$PIN_REPO" --title "Bun pins" \
+				--notes "The Bun archives that nix/bun-pin.nix names. Each asset is named after its own bytes, so an upload never replaces one an older pin points at. Written by bun-pin-update.sh --publish."
+		gh release upload "$PIN_TAG" "$body#$name" --repo "$PIN_REPO" --clobber
+		url="https://github.com/$PIN_REPO/releases/download/$PIN_TAG/$name"
+		echo "==> published $name" >&2
+	elif [ "$STAGE" = 1 ]; then
 		command -v nix >/dev/null 2>&1 || die "--stage needs nix (nix store add-file)"
 		# The bytes just hashed, at a path that cannot change: the build copies them from the store instead of
-		# asking upstream for a URL whose contents upstream replaces without notice.
+		# asking a URL whose contents upstream replaces without notice.
 		url="file://$(nix store add-file "$body")"
 	fi
 	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$system" "$asset" "$url" "$hash" "$etag" "$modified" >>"$tmp/out.tsv"

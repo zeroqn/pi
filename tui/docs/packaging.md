@@ -88,50 +88,53 @@ something to load it, and a host released for any other platform carries neither
 `nix/onnxruntime-check.sh` is the gate: it builds vectors from the plugin's own transformers chunk on the
 shell's Bun and, with `--host`, inside the host's own process with the outer environment stripped.
 
-### What watches upstream, and what may publish
+### What publishes, and what decides it
 
-`.github/workflows/aot-release.yml` runs on a daily schedule and on dispatch. It watches **pi's releases
-only**:
+A release is a **push to a release branch**, and the workflow writes nothing back to the repository:
 
-| Upstream event | Behaviour |
-|---|---|
-| a new pi release | published as `pi-v<version>`, with the AOT host and the Bun archive that host was compiled with |
-| a leg that failed | only the platforms that passed publish; `nix/manifest.nix` names only those |
-| nothing new | the run reports where the Bun pin stands and stops |
-| Bun's canary moves | nothing on its own schedule: Bun moves when a pi release is built, and travels inside that release |
+| branch | workflow | publishes |
+|---|---|---|
+| `release/aot` | `aot-release.yml` | `pi-v<version>`, where the version is the pi revision `tui/flake.lock` pins |
+| `release/tui` | `tui-release.yml` | `tui-v<version>`, from `tui/Cargo.toml` |
 
-That is deliberate. Upstream's `canary` assets are replaced daily and their old URLs stop working, so a pin
-that named oven-sh's tag would rot between releases. Each release therefore re-pins, downloads the archive
-it verifies by hash, and uploads it as `bun-aot-<pin version>-<platform>.zip`. **The build follows the pin**:
-`nix/runtime.nix` compiles the archive `nix/bun-pin.nix` names and reads nothing else, so the canary a run
-compiles is the canary it ships. A pin written from a release names that release's own asset, so the same
-`nix build .#bun-aot` resolves after upstream's tag has moved; a pin written from upstream names upstream's
-URL, which is what CI and a developer need *before* a release exists. Releases are kept, because they are the
-pi versions we follow and because they hold our own copy of the engine.
+A `workflow_dispatch` on either is the report path: it builds, gates and attests, and uploads nothing unless
+`publish` is checked. A tag that already carries assets is not rebuilt: the run builds, gates, and says it did
+not publish, so a second push can never replace bytes a downstream lock names.
 
-The pin is a generated file: `nix/bun-pin.nix` records each archive's URL and content hash, plus upstream's
-`etag`/`last-modified` as what upstream claims. `nix/runtime.nix` is hand-written and reads it.
+**The repository decides, the workflow only builds.** The pi version is the locked `pi-src` revision, the Bun
+is `nix/bun-pin.nix`, the tag follows from the version, and no step of either workflow re-pins anything. That
+is the fix for a month of releases that could fail for reasons outside the commit: a workflow that re-pins
+races upstream's `canary` (its assets are replaced several times a day — three hashes on 2026-12-08 alone),
+and a bot commit on `main` records numbers nobody read.
 
-**A run re-pins to a copy, not to a URL.** `bun-pin-update.sh --stage` downloads the canary, hashes it and
-files it in the Nix store, writing `url = "file:///nix/store/…"`; CI's build job runs that before anything
-else. Upstream replaces the `canary` assets without notice, so a pin written from their URL and fetched again
-minutes later can name bytes the URL no longer serves — measured 2026-12-08: the re-pin hashed
-`sha256-Sq54mcQh…`, the build's own fetch got `sha256-zFAMp3ot…`, and Gate 2 failed on a fixed-output hash
-mismatch. The store copy cannot move, and the pin a release publishes names the release's own asset instead.
+**The pin a release builds from names bytes that stay downloadable.** `bun-pin-update.sh --publish` downloads
+upstream's canary, hashes it, uploads it as an asset of the `bun-pin` release and points the pin at that asset:
+
+```sh
+nix/bun-pin-update.sh --check      # exit 0 current, 10 moved; plain bash, no `nix develop`
+nix/bun-pin-update.sh --publish    # upload the archive, and point the pin at it (needs `gh`)
+nix/bun-pin-update.sh              # local dry run: the pin names upstream's URL, true for seconds
+nix/bun-pin-update.sh --stage      # local dry run: the pin names a store copy, true for this machine only
+```
+
+The asset's name carries the first eight hex digits of its sha256, so a later upload never replaces an archive
+an older pin points at. `bun-pin-tools.py claim` still records what upstream claims (asset, hash, etag) for
+the `bun-pin/v1` attestation.
+
+**The records are the dev's.** After the page exists, the publish job's run summary carries the two files the
+release makes — `nix/manifest.nix` (and `nix/manifest-tui.nix` for the client), and `nix/bun-pin.nix` from
+`bun-pin-tools.py from-entries` — and the same text is uploaded as the `records` artefact. The dev reads the
+page, hashes the assets, commits them (`bun-pin-tools.py verified gh-<tag> <pi version>` fills the pin's
+`verified` line) and that is what `.#pi-prebuilt` and `#rpi-prebuilt` then resolve.
 
 **The hash is the pin, never the etag.** Measured 2026-11-23: Bun replaced a `canary` asset without changing
 its etag, so a check that trusted the etag passed a stale pin straight into a build, which then failed with
-`hash mismatch in fixed-output derivation`. `bun-pin-update.sh --check` therefore downloads this platform's
-archive (about 78 MB) and hashes it. That also means `--check` needs no dev shell, which matters because the
-shell itself builds `bun-aot` and cannot start while the pin is stale:
+`hash mismatch in fixed-output derivation`. `bun-pin-update.sh --check` therefore downloads the pin's own URL
+(about 78 MB) and hashes it. That also means `--check` needs no dev shell, which matters because the shell
+itself builds `bun-aot` and cannot start while the pin is stale.
 
-```sh
-nix/bun-pin-update.sh --check    # exit 0 current, 10 moved; plain bash, no `nix develop`
-nix/bun-pin-update.sh            # rewrite the pin from what upstream serves now
-bun-pin-tools.py from-entries …  # the pin a release publishes: its own archives, URL and hashes
-```
-
-If `nix develop` fails with a hash mismatch, the canary moved: run `nix/bun-pin-update.sh` and retry.
+If `nix develop` fails with a hash mismatch, the pin's URL moved: run `nix/bun-pin-update.sh` (local) or
+`--publish` (a release) and retry.
 
 ### Nothing publishes unless every gate passes
 

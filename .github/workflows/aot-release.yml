@@ -1,63 +1,47 @@
 name: aot-release
 
-# Watches pi's releases, builds, gates, and publishes: the AOT pi host, and the Bun the host was compiled
-# with. Nothing here follows Bun on its own schedule.
+# Releases the AOT pi host on a push to `release/aot`: the workflow turns that commit into bytes, gates,
+# attestations and a release page, and writes nothing back to the repository.
 #
-# What it watches
-#  - pi releases (github.com/earendil-works/pi). A new version publishes a release tagged `pi-v<version>`,
-#    carrying, per platform: `pi-aot` (the AOT host and its assets) and `bun-aot` (the canary archive that
-#    host was compiled with). Releases are kept: they are the versions we follow, and our own copy of Bun is
-#    what keeps them installable. The Rust client is not here: it has its own stream, `tui-release.yml`, with
-#    its own version, because it changes far more often than pi does.
+# Why a branch and not a schedule: a release has to be reproducible from a commit. The repository decides
+# the pi version (the `pi-src` revision `tui/flake.lock` pins), the Bun (`tui/nix/bun-pin.nix`) and the tag
+# (`pi-v<version>`); this workflow only reads them. No banch of it re-pins, and none of it commits — the
+# pin and `nix/manifest.nix` are the dev's, written from the page after the run reports every hash
+# (artefact `records`, and the same text in the run summary).
 #
-# Platform: `x86_64-linux`. An `aarch64-linux` leg (`ubuntu-24.04-arm`) was added and removed again
-# (2026-11-26): it failed while nothing downstream used it, since `nix/manifest.nix` has never carried an
-# arm64 entry. Darwin is not built either: its leg was never able to start (a `macos-14` job that reported
-# `cancelled` one second after it was created, with no steps and no runner). `aarch64-darwin` stays described
-# but unreleased, so a Darwin downstream gets no prebuilt and no wrong binary. `flake.nix` keeps both aarch64
-# systems for a developer's own `nix develop`; only the release builds are x86_64-linux.
+# A `bun-pin` bump is a local act: `tui/nix/bun-pin-update.sh --publish` downloads upstream's canary, hashes
+# it, uploads it as an asset of the `bun-pin` release and points `nix/bun-pin.nix` at that asset. The URL
+# then names bytes that stay downloadable, which is what lets this workflow build from the pin days later —
+# upstream's `canary` assets are replaced several times a day (measured 2026-12-08: three hashes in one
+# morning), so a pin naming that URL is only true for seconds.
 #
-# Why Bun is copied rather than pointed at: upstream's `canary` assets are replaced daily and the old URLs
-# stop working, so a pin that names oven-sh's tag rots. Each release re-pins, downloads the archive it
-# verifies by hash, and uploads it; `nix/runtime.nix` prefers that release asset once the manifest carries it.
+# `workflow_dispatch` is the report path: it builds and gates without uploading unless `publish` is checked.
 #
-# The host carries this repository's fifteen compiled-in extensions (`builtin/`, listed in `nix/aot-plugins.txt`);
-# the tarball ships nothing beside them but the executable and its assets, because `packages/` is what the
-# machine installs and pi's discovery loads.
+# What must pass before anything uploads: `nix/aot-smoke.sh` (the executable reports its version and answers
+# `get_state`), `tools/harness/smoke_host.py` (the client drives one turn), and
+# `tools/harness/smoke_questionnaire.py` (a cell asks, and the client draws pi's window over the channel
+# `nix/pi-channel.patch` adds). The host carries that patch — ADR 0012 — and the release notes say so.
 #
-# What must pass before anything publishes: `nix/aot-smoke.sh` (the executable reports the version of its
-# manifest, and answers `get_state` over `--mode rpc`), `tools/harness/smoke_host.py` (the client spawns
-# that host, a fake model answers, the answer is painted) and `tools/harness/smoke_questionnaire.py` (a cell
-# asks its questions and the client draws pi's window over the channel `nix/pi-channel.patch` adds). A failing
-# gate fails the run and leaves the pin, the manifest and the release page untouched.
+# Attestation: the artifacts this workflow builds get a GitHub build-provenance attestation, and the pin
+# file gets a custom-predicate attestation recording which upstream Bun bytes the release was compiled with.
 #
-# `--aot` cannot cross-compile ("--aot can't cross-compile. It only builds for the platform it runs on"),
-# so every platform builds on its own runner, and the manifest is written only after all of them passed.
-#
-# Attestation: the artifacts this workflow builds get a GitHub build-provenance attestation, and the pin file
-# gets a custom-predicate attestation recording which upstream Bun bytes the release was compiled with.
-#
-# The publish job pushes with GITHUB_TOKEN, so Settings -> Actions -> General -> Workflow permissions must be
-# "Read and write"; a ruleset on main must list the GitHub Actions app as a bypass actor.
+# `--aot` cannot cross-compile, so every platform builds on its own runner. Only x86_64-linux ships today.
 
 on:
+  push:
+    branches: ["release/aot"]
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'release tag to publish; empty derives one from what moved'
-        required: false
       pi_ref:
-        description: 'pi tag or commit to build; empty takes the latest pi release'
+        description: 'pi tag or commit to build; empty takes the revision tui/flake.lock pins'
         required: false
       publish:
-        description: 'publish, or build and report only'
+        description: 'upload to the release page (a push to release/aot always does)'
         type: boolean
         default: false
-  schedule:
-    # Daily: notice a new pi release. Bun is re-pinned by that release's build, not here.
-    - cron: "0 6 * * 1"
 
 concurrency:
+  # One release at a time per ref. A branch push is the release act, so a newer one waits.
   group: aot-release-${{ github.ref }}
   cancel-in-progress: false
 
@@ -75,108 +59,72 @@ jobs:
       run:
         working-directory: tui
     outputs:
-      build: ${{ steps.decide.outputs.build }}
       publish: ${{ steps.decide.outputs.publish }}
       tag: ${{ steps.decide.outputs.tag }}
-      kind: ${{ steps.decide.outputs.kind }}
       pi-ref: ${{ steps.pi.outputs.ref }}
       pi-version: ${{ steps.pi.outputs.version }}
-      bun-moved: ${{ steps.bun.outputs.moved }}
-      bun-version: ${{ steps.bun.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Latest pi release
+      - name: The pi revision this commit pins
         id: pi
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.pi_ref }}
         run: |
           set -eu
-          ref="${{ inputs.pi_ref }}"
+          ref="$INPUT_REF"
           if [ -z "$ref" ]; then
-            ref="$(gh api repos/earendil-works/pi/releases/latest --jq .tag_name)"
+            # The flake locks one revision of pi; a release is what that revision is, not what upstream
+            # happens to serve today.
+            ref="$(jq -r '.nodes["pi-src"].locked.rev' flake.lock)"
           fi
+          [ -n "$ref" ] && [ "$ref" != null ] || { echo "no pi-src revision in tui/flake.lock" >&2; exit 1; }
           version="$(gh api "repos/earendil-works/pi/contents/packages/coding-agent/package.json?ref=$ref" \
             --jq .content | base64 -d | jq -r .version)"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: What the manifest already describes
-        id: manifest
-        run: |
-          set -eu
-          version="$(sed -n 's/^      version = "\(.*\)";$/\1/p' nix/manifest.nix 2>/dev/null | head -1 || true)"
-          echo "version=${version:-}" >> "$GITHUB_OUTPUT"
-
-      - name: Where the Bun pin stands
-        id: bun
-        # A report, not a trigger: Bun is adopted by a release build, never on its own schedule. Plain bash,
-        # because `nix develop` builds bun-aot and cannot start while the pin is stale; `--check` downloads
-        # this platform's archive and hashes it, since upstream replaces canary assets without changing an etag.
-        run: |
-          set -eu
-          set +e
-          ./nix/bun-pin-update.sh --check
-          status=$?
-          set -e
-          case "$status" in
-          0) moved=false ;;
-          10) moved=true ;;
-          *) exit "$status" ;;
-          esac
-          echo "moved=$moved" >> "$GITHUB_OUTPUT"
-          echo "version=$(sed -n 's/^  version = "\(.*\)";$/\1/p' nix/bun-pin.nix)" >> "$GITHUB_OUTPUT"
-
-      - name: Decide what to build and what to publish
+      - name: What this commit publishes, and whether it already did
         id: decide
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          INPUT_TAG: ${{ inputs.tag }}
           INPUT_PUBLISH: ${{ inputs.publish }}
-          PI_VERSION: ${{ steps.pi.outputs.version }}
-          PI_REF: ${{ steps.pi.outputs.ref }}
-          MANIFEST_VERSION: ${{ steps.manifest.outputs.version }}
-          BUN_MOVED: ${{ steps.bun.outputs.moved }}
+          VERSION: ${{ steps.pi.outputs.version }}
         run: |
           set -eu
-          # Three outcomes: a scheduled run builds and publishes only when pi moved; a dispatch always builds
-          # (so the gates can be exercised without publishing), and publishes when `publish` is set.
-          build=false
+          tag="pi-v$VERSION"
           publish=false
-          kind=none
-          tag=""
-          if [ "$EVENT" = workflow_dispatch ]; then
-            build=true
-            kind=dispatch
-            publish="$INPUT_PUBLISH"
-            tag="$INPUT_TAG"
-            # A tag is only needed to publish; a dispatch that will not publish has no release name at all.
-            if [ -z "$tag" ] && [ "$publish" = true ]; then tag="pi-v$PI_VERSION"; fi
-          elif [ "$PI_VERSION" != "$MANIFEST_VERSION" ]; then
-            # A new pi release. Bun is re-pinned by this release's build, and travels with it.
-            build=true
-            publish=true
-            kind=pi
-            tag="pi-v$PI_VERSION"
+          if [ "$EVENT" = push ] || [ "$INPUT_PUBLISH" = true ]; then publish=true; fi
+          bun_version="$(sed -n 's/^  version = "\(.*\)";$/\1/p' nix/bun-pin.nix)"
+          [ -n "$bun_version" ] || { echo "no version in nix/bun-pin.nix" >&2; exit 1; }
+          # A tag that already carries assets is a release already: uploading again would replace bytes a
+          # downstream lock names. The run still builds and gates, and says it did not publish.
+          assets=0
+          if gh release view "$tag" --json assets --jq '.assets | length' >"$RUNNER_TEMP/assets" 2>/dev/null; then
+            assets="$(cat "$RUNNER_TEMP/assets")"
+          fi
+          if [ "$assets" != 0 ]; then
+            publish=false
+            echo "note: $tag already carries $assets asset(s); this run builds and gates only" >> "$GITHUB_STEP_SUMMARY"
           fi
           {
-            echo "build=$build"
             echo "publish=$publish"
-            echo "kind=$kind"
             echo "tag=$tag"
+            echo "bun-version=$bun_version"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "### aot-release watch"
-            echo "- latest pi: $PI_VERSION at $PI_REF"
-            echo "- manifest describes: ${MANIFEST_VERSION:-<empty>}"
-            echo "- Bun canary moved since the pin: $BUN_MOVED"
-            echo "- decision: build=$build publish=$publish kind=$kind tag=${tag:-<none>}"
+            echo "### aot-release"
+            echo "- commit: ${GITHUB_SHA}"
+            echo "- pi: $VERSION at ${{ steps.pi.outputs.ref }}"
+            echo "- Bun: $bun_version (nix/bun-pin.nix)"
+            echo "- tag: $tag"
+            echo "- publish: $publish"
           } >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: watch
-    # A dispatch builds even when it will not publish, so the gates can be run without creating a release.
-    if: needs.watch.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -206,16 +154,9 @@ jobs:
           git -C "$RUNNER_TEMP/pi" fetch -q --depth 1 origin "$PI_REF"
           git -C "$RUNNER_TEMP/pi" checkout -q FETCH_HEAD
 
-      - name: Move the pin to what upstream serves, at a path that cannot move
-        # Before `nix develop`, and in plain bash for the same reason as the watch step. `--stage` writes the
-        # pin to a copy of the archive in the Nix store: upstream's `canary` assets are replaced without
-        # notice, and a re-pin followed by a build that fetches the URL again can find different bytes than
-        # the pin's hash — measured 2026-12-08 (sha256-Sq54mcQh at the re-pin, sha256-zFAMp3ot at the fetch,
-        # which failed Gate 2). The pin file this writes is committed only by the publish job, and only with
-        # a release that passed the gates; publish rewrites it to this release's own asset.
-        run: ./nix/bun-pin-update.sh --stage
-
       - name: Build the AOT host and this platform's manifest entry
+        # The pin is the one this commit carries: no step here moves it, so the bytes shipped are the bytes
+        # a lock names.
         env:
           RELEASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.watch.outputs.tag }}
           MANIFEST_OUT: ${{ runner.temp }}/manifest-entry.nix
@@ -247,7 +188,6 @@ jobs:
         # pi's own window over the channel `nix/pi-channel.patch` adds, and the cell resumes with the answers.
         # A host built from a tree the patch did not apply walks one `select`/`input` dialog per question and
         # fails here — before anything is attested, so a release that never publishes leaves no signature.
-        # Two to four minutes; it is also the only gate that reads a dialog through a screen.
         run: |
           set -eu
           nix develop --command python3 tools/harness/smoke_questionnaire.py \
@@ -261,19 +201,6 @@ jobs:
             ${{ runner.temp }}/release/*.tar.gz
             ${{ runner.temp }}/release/host/pi
 
-      - name: Record what the pin claims about upstream Bun
-        run: |
-          set -eu
-          python3 nix/bun-pin-tools.py claim > "$RUNNER_TEMP/bun-claim.json"
-          head -5 "$RUNNER_TEMP/bun-claim.json"
-
-      - name: Attest the pin claim
-        uses: actions/attest@v2
-        with:
-          subject-path: tui/nix/bun-pin.nix
-          predicate-type: https://github.com/zeroqn/pi/attestation/bun-pin/v1
-          predicate-path: ${{ runner.temp }}/bun-claim.json
-
       - uses: actions/upload-artifact@v4
         with:
           name: artifacts-${{ matrix.platform }}
@@ -284,9 +211,7 @@ jobs:
 
   publish:
     needs: [watch, build]
-    # Runs even when one platform's leg failed, because a platform that passed is installable on its own and
-    # the manifest names only the platforms that passed. `cancelled()` still stops it when the run itself was
-    # cancelled, and a run that published no platform at all fails below instead of creating an empty release.
+    # A platform that passed is installable on its own; the release names only the platforms that passed.
     if: ${{ !cancelled() && needs.watch.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     defaults:
@@ -294,9 +219,6 @@ jobs:
         working-directory: tui
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
-          token: ${{ github.token }}
 
       - uses: cachix/install-nix-action@v31
         with:
@@ -322,7 +244,7 @@ jobs:
       - name: The Bun beside each host is the Bun it was compiled with
         # Both halves are local: the archive each leg uploaded and the hash that leg's build wrote into its
         # own manifest entry. A release that shipped a canary other than the one the host was compiled with
-        # — the failure measured on 2026-12-07 — stops here, before the release page exists.
+        # stops here, before the release page exists. The version the notes print comes from the same entry.
         id: bunmatch
         env:
           PLATFORMS: ${{ steps.platforms.outputs.found }}
@@ -379,19 +301,11 @@ jobs:
           find "$RUNNER_TEMP/artifacts" \( -name '*.tar.gz' -o -name '*.zip' \) -print0 |
             xargs -0 gh release upload "$TAG" --clobber
 
-      - name: Pin the Bun the release carries, and mark it verified
+      - name: The records this release's numbers make
+        # Nothing here is committed: the dev writes both files from this run and a page that has been read.
+        # The entries are the build's own, and the pin is written the way the release writes it.
         env:
-          TAG: ${{ needs.watch.outputs.tag }}
-          PI_VERSION: ${{ needs.watch.outputs.pi-version }}
-        run: |
-          set -eu
-          # From the manifest entries, not from upstream: the pin must name the archives this release
-          # uploads, so it stays true after oven-sh's canary tag moves. The build job's own re-pin is
-          # scratch state, gone with its runner.
-          python3 nix/bun-pin-tools.py from-entries "$RUNNER_TEMP/artifacts"/*/manifest-entry.nix
-          python3 nix/bun-pin-tools.py verified "gh-$TAG" "$PI_VERSION"
-
-      - name: Write nix/manifest.nix from the per-platform entries
+          BUN_VERSION: ${{ steps.bunmatch.outputs.version }}
         run: |
           set -eu
           {
@@ -399,33 +313,25 @@ jobs:
             find "$RUNNER_TEMP/artifacts" -name 'manifest-entry.nix' | sort |
               while read -r entry; do cat "$entry"; done
             echo "}"
-          } > nix/manifest.nix
-
-      - name: Commit the pin and the manifest
-        env:
-          PI_VERSION: ${{ needs.watch.outputs.pi-version }}
-        run: |
-          set -eu
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add nix/bun-pin.nix nix/manifest.nix
-          if git diff --cached --quiet; then
-            echo "nothing to commit"
-          else
-            git commit -m "chore(tui): pi $PI_VERSION built with Bun $(sed -n 's/^  version = "\(.*\)";$/\1/p' nix/bun-pin.nix)"
-            git push
-          fi
-
-      - name: Summary
-        env:
-          TAG: ${{ needs.watch.outputs.tag }}
-          KIND: ${{ needs.watch.outputs.kind }}
-          PI_VERSION: ${{ needs.watch.outputs.pi-version }}
-        run: |
-          set -eu
+          } > "$RUNNER_TEMP/manifest.nix"
+          python3 nix/bun-pin-tools.py from-entries --out "$RUNNER_TEMP/bun-pin.nix" \
+            "$RUNNER_TEMP"/artifacts/*/manifest-entry.nix
           {
-            echo "### published $TAG ($KIND, pi $PI_VERSION)"
+            echo "### the two records this release makes"
+            echo
+            echo "nix/manifest.nix:"
             echo '```nix'
-            cat nix/manifest.nix
+            cat "$RUNNER_TEMP/manifest.nix"
+            echo '```'
+            echo "nix/bun-pin.nix (run \`bun-pin-tools.py verified gh-${{ needs.watch.outputs.tag }} ${{ needs.watch.outputs.pi-version }}\` after committing it):"
+            echo '```nix'
+            cat "$RUNNER_TEMP/bun-pin.nix"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: records
+          path: |
+            ${{ runner.temp }}/manifest.nix
+            ${{ runner.temp }}/bun-pin.nix

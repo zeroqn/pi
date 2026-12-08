@@ -3,7 +3,9 @@
 
     bun-pin-tools.py claim                       # JSON: the pin as a claim about upstream Bun
     bun-pin-tools.py asset <system>              # "<url> <hash>" for one platform, for staging the archive
-    bun-pin-tools.py from-entries <file>...      # write the pin from the manifest entries a release built
+    bun-pin-tools.py from-entries [--out PATH] <file>...
+                                                 # write the pin from the manifest entries a release built
+                                                 # (--out writes elsewhere: CI emits it, the dev commits it)
     bun-pin-tools.py verified <run> <version>    # mark the pin as accepted by a run and a pi version
 
 `from-entries` is what the publish job runs: the pin becomes exactly the Bun archives that release carries,
@@ -121,7 +123,12 @@ def from_entries(paths):
 
 def main(argv):
     if argv[1:2] == ["from-entries"] and len(argv) > 2:
-        from_entries(argv[2:])
+        global PIN
+        args = argv[2:]
+        if args[0] == "--out" and len(args) > 2:
+            PIN = args[1]
+            args = args[2:]
+        from_entries(args)
         return 0
     if argv[1:2] == ["asset"] and len(argv) == 3:
         archives = claim(read())["archives"]

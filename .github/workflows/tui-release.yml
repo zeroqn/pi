@@ -1,44 +1,36 @@
 name: tui-release
 
-# The Rust client's own release stream. It is under active development, so it is versioned and published
-# separately from pi and Bun: a pi release never waits for a half-finished client, and the client does not
-# need a pi release to ship a fix.
+# Releases the Rust client on a push to `release/tui`. Like the agent stream, this workflow writes nothing
+# back to the repository: the version in `tui/Cargo.toml` decides `tui-v<version>`, and `nix/manifest-tui.nix`
+# is the dev's, written from the run's `records` artefact after the page has been read.
 #
-# Tag: `tui-v<version>`, where `<version>` is the workspace version in `tui/Cargo.toml`. Publishing is
-# version-driven: bump that version to release, the way pi's own releases work.
+# The two streams stay separate on purpose: the client changes far more often than pi, so a commit to
+# `release/tui` never builds a host and a `release/aot` push never builds a client. Both build
+# `x86_64-linux` alone (`aarch64-linux` was removed 2026-11-26: it failed on `ubuntu-24.04-arm` and no arm64
+# artifact exists); `flake.nix` still evaluates on both aarch64 systems for a developer's own `nix develop`.
 #
-# It runs on dispatch only, and builds `x86_64-linux` and runs the client's tests; it publishes when
-# `publish` is set, deriving `tui-v<version>` from `tui/Cargo.toml` unless a tag is given. Nothing is built on
-# a push: the client changes too often for that to be useful at this stage. The `aarch64-linux` leg was
-# removed on 2026-11-26 with the agent stream's: it failed on `ubuntu-24.04-arm`, and no arm64 release exists.
+# `workflow_dispatch` is the report path: it builds and tests without publishing unless `publish` is checked.
 #
-# What a release carries, per platform: `pi-tui-<version>-<platform>.tar.gz` - `rpi` and the `pi` wrapper
-# beside it - plus a build-provenance attestation (`gh attestation verify <asset> --repo <owner>/<repo>`).
+# What a release carries: `pi-tui-<version>-<platform>.tar.gz` - `rpi` and the `pi` wrapper beside it - plus a
+# build-provenance attestation (`gh attestation verify <asset> --repo <owner>/<repo>`).
 #
-# The publish job pushes with GITHUB_TOKEN, so Settings -> Actions -> General -> Workflow permissions must be
-# "Read and write"; a ruleset on main must list the GitHub Actions app as a bypass actor.
+# The publish job needs `contents: write` only to create the release and upload assets; it makes no commits.
 
 on:
-  # Deliberately dispatch-only for now: the client is under heavy development, so a push under `tui/` must
-  # not build it on every commit. Re-enable the push trigger when the pace settles, or when a CI gate on the
-  # client is wanted:
-  #
-  #   push:
-  #     branches: [main]
-  #     paths: ["tui/Cargo.toml", "tui/crates/**", "tui/bin/**", "tui/nix/tui-release.sh"]
+  push:
+    branches: ["release/tui"]
   workflow_dispatch:
     inputs:
       tag:
         description: 'release tag; empty derives tui-v<version>'
         required: false
       publish:
-        description: 'publish, or build and test only'
+        description: 'upload to the release page (a push to release/tui always does)'
         type: boolean
         default: false
 
 concurrency:
-  # One client build at a time per ref. A dispatch is a deliberate act, so a newer run waits rather than
-  # killing the older one.
+  # One client build at a time per ref. A branch push is the release act, so a newer one waits.
   group: tui-release-${{ github.ref }}
   cancel-in-progress: false
 
@@ -75,18 +67,31 @@ jobs:
           version="$(sed -n 's/^      version = "\(.*\)";$/\1/p' nix/manifest-tui.nix 2>/dev/null | head -1 || true)"
           echo "version=${version:-}" >> "$GITHUB_OUTPUT"
 
-      - name: Decide what to publish
+      - name: What this commit publishes, and whether it already did
         id: decide
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
           INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_TAG: ${{ inputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           MANIFEST_VERSION: ${{ steps.manifest.outputs.version }}
         run: |
           set -eu
-          publish="$INPUT_PUBLISH"
           tag="$INPUT_TAG"
           if [ -z "$tag" ]; then tag="tui-v$VERSION"; fi
+          publish=false
+          if [ "$EVENT" = push ] || [ "$INPUT_PUBLISH" = true ]; then publish=true; fi
+          # A tag that already carries assets is a release already: a second push would replace bytes a
+          # downstream lock names. The run still builds and tests, and says it did not publish.
+          assets=0
+          if gh release view "$tag" --json assets --jq '.assets | length' >"$RUNNER_TEMP/assets" 2>/dev/null; then
+            assets="$(cat "$RUNNER_TEMP/assets")"
+          fi
+          if [ "$assets" != 0 ]; then
+            publish=false
+            echo "note: $tag already carries $assets asset(s); this run builds and tests only" >> "$GITHUB_STEP_SUMMARY"
+          fi
           {
             echo "publish=$publish"
             echo "tag=$tag"
@@ -94,12 +99,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           {
             echo "### tui-release"
+            echo "- commit: ${{ github.sha }}"
             echo "- version in Cargo.toml: $VERSION"
             echo "- manifest-tui describes: ${MANIFEST_VERSION:-<empty>}"
-            if [ "$publish" = true ] && [ "$VERSION" = "$MANIFEST_VERSION" ]; then
-              echo "- note: this tag would republish the version already described"
-            fi
-            echo "- decision: publish=$publish tag=$tag"
+            echo "- tag: $tag"
+            echo "- publish: $publish"
           } >> "$GITHUB_STEP_SUMMARY"
 
   build:
@@ -125,7 +129,7 @@ jobs:
       - name: The client's own tests
         run: nix develop --command cargo test --workspace --locked
 
-      - name: Build the tarball, and this platform's manifest entry
+      - name: Build the tarball and this platform's manifest entry
         env:
           RELEASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.watch.outputs.tag }}
           MANIFEST_OUT: ${{ runner.temp }}/manifest-entry.nix
@@ -155,9 +159,6 @@ jobs:
         working-directory: tui
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
-          token: ${{ github.token }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -199,7 +200,8 @@ jobs:
           find "$RUNNER_TEMP/artifacts" -name '*.tar.gz' -print0 |
             xargs -0 gh release upload "$TAG" --clobber
 
-      - name: Write nix/manifest-tui.nix from the per-platform entries
+      - name: The record this release's numbers make
+        # Nothing here is committed: the dev writes nix/manifest-tui.nix from this run.
         run: |
           set -eu
           {
@@ -207,31 +209,17 @@ jobs:
             find "$RUNNER_TEMP/artifacts" -name 'manifest-entry.nix' | sort |
               while read -r entry; do cat "$entry"; done
             echo "}"
-          } > nix/manifest-tui.nix
-
-      - name: Commit the client manifest
-        run: |
-          set -eu
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add nix/manifest-tui.nix
-          if git diff --cached --quiet; then
-            echo "nothing to commit"
-          else
-            git commit -m "chore(tui): client ${{ needs.watch.outputs.version }}"
-            git push
-          fi
-
-      - name: Summary
-        env:
-          TAG: ${{ needs.watch.outputs.tag }}
-          VERSION: ${{ needs.watch.outputs.version }}
-          PLATFORMS: ${{ steps.platforms.outputs.found }}
-        run: |
-          set -eu
+          } > "$RUNNER_TEMP/manifest-tui.nix"
           {
-            echo "### published $TAG (client $VERSION, $PLATFORMS)"
+            echo "### the record this release makes"
+            echo
+            echo "nix/manifest-tui.nix:"
             echo '```nix'
-            cat nix/manifest-tui.nix
+            cat "$RUNNER_TEMP/manifest-tui.nix"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: records
+          path: ${{ runner.temp }}/manifest-tui.nix
