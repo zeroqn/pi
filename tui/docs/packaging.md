@@ -36,6 +36,12 @@ must neither wait for it nor drag a half-finished client into a pi version.
 | the agent | `pi-v<pi version>` | `pi-aot-<pi>-<platform>.tar.gz` (the host and its assets), `bun-aot-<pin>-<platform>.zip` (the engine it was compiled with) | `nix/manifest.nix` |
 | the client | `tui-v<client version>` | `pi-tui-<client>-<platform>.tar.gz` (`rpi` and the `pi` wrapper) | `nix/manifest-tui.nix` |
 
+The agent's host is pi's `v1.8.0` plus `nix/pi-channel.patch`, the one delta this repository takes on
+upstream (`../docs/adr/0012-we-carry-a-patch-on-upstream-pi-for-the-extension-ui-channel.md`). The patch
+adds the generic extension-UI request rpc mode lacks (`custom_request`), which the client's questionnaire
+window rides. A `pi-src` bump rebases that patch in the same change: the pin and the patch move together,
+or neither does.
+
 `tui-release.yml` runs on **dispatch only** — the client is under heavy development, so nothing is built on
 a push. A dispatch builds `x86_64-linux` and runs the client's `cargo test`; it publishes
 `tui-v<version>` (from `tui/Cargo.toml`) when `publish` is checked. `aot-release.yml` publishes the agent
@@ -96,12 +102,14 @@ only**:
 
 That is deliberate. Upstream's `canary` assets are replaced daily and their old URLs stop working, so a pin
 that named oven-sh's tag would rot between releases. Each release therefore re-pins, downloads the archive
-it verifies by hash, and uploads it as `bun-aot-<pin version>-<platform>.zip`; `nix/runtime.nix` prefers that
-release asset once `nix/manifest.nix` carries it, and falls back to the upstream pin only before a release
-exists. Releases are kept, because they are the pi versions we follow and because they hold our own copy of
-the engine.
+it verifies by hash, and uploads it as `bun-aot-<pin version>-<platform>.zip`. **The build follows the pin**:
+`nix/runtime.nix` compiles the archive `nix/bun-pin.nix` names and reads nothing else, so the canary a run
+compiles is the canary it ships. A pin written from a release names that release's own asset, so the same
+`nix build .#bun-aot` resolves after upstream's tag has moved; a pin written from upstream names upstream's
+URL, which is what CI and a developer need *before* a release exists. Releases are kept, because they are the
+pi versions we follow and because they hold our own copy of the engine.
 
-The pin is a generated file: `nix/bun-pin.nix` records each archive's content hash, plus upstream's
+The pin is a generated file: `nix/bun-pin.nix` records each archive's URL and content hash, plus upstream's
 `etag`/`last-modified` as what upstream claims. `nix/runtime.nix` is hand-written and reads it.
 
 **The hash is the pin, never the etag.** Measured 2026-11-23: Bun replaced a `canary` asset without changing
@@ -113,18 +121,21 @@ shell itself builds `bun-aot` and cannot start while the pin is stale:
 ```sh
 nix/bun-pin-update.sh --check    # exit 0 current, 10 moved; plain bash, no `nix develop`
 nix/bun-pin-update.sh            # rewrite the pin from what upstream serves now
-bun-pin-tools.py from-entries …  # the pin a release publishes: its own archives, not upstream's
+bun-pin-tools.py from-entries …  # the pin a release publishes: its own archives, URL and hashes
 ```
 
 If `nix develop` fails with a hash mismatch, the canary moved: run `nix/bun-pin-update.sh` and retry.
 
-### Nothing publishes unless both gates pass
+### Nothing publishes unless every gate passes
 
 1. `nix/aot-smoke.sh` — the executable reports the version of the manifest beside it, answers `get_state`
    over `--mode rpc`, and the client starts under a pty.
 2. `tools/harness/smoke_host.py --host <aot pi>` — the client spawns that host, a fake model answers, and
    the answer is painted. Verified locally: `ok: 'Done' rendered from a live RPC host (3796 bytes, 39
    frames)`.
+3. `tools/harness/smoke_questionnaire.py --binary <rpi> --host <aot pi>` — a cell asks its questions and
+   the client draws pi's own window over the channel `nix/pi-channel.patch` adds, then answers it as one
+   result. A host without the channel walks one dialog per question and fails the check.
 
 A failing gate fails the run, and the pin, the manifest and the release page stay as they were. The manifest
 commit lands only after the platform passed its gates, because it is what downstream flakes lock.
@@ -182,7 +193,8 @@ swallowed: the binary prints `0.0.0` instead of failing. `package.json`, `theme/
 `export-html/`, `docs/`, `examples/`, the photon wasm and the native prebuilts therefore stay in the
 executable's own directory, and `aot-host` refuses to finish if `--version` disagrees with the sidecar it
 staged. `PI_PACKAGE_DIR` is pi's own escape hatch for moving that directory; a compiled-in version would
-need a pi patch, which is the one delta this package does not take.
+need a pi patch, and the one delta this package does take (`nix/pi-channel.patch`) touches rpc mode only,
+so the version stays a run-time read.
 
 Measured on pi 1.6.0, same tree, warm `pi --version`:
 
@@ -305,7 +317,7 @@ set and a `OnceLock`; the highlight bench measured 37-98 ms wall including proce
   falls back to the public endpoint and the key is rejected with 401.
 - The questionnaire, in pi's own window, through the client: `tools/harness/smoke_questionnaire.py` drives a
   cell's questions by keystrokes and reads the cell's own printed result, off the screen replayed through
-  `tools/harness/vt100.py` rather than scraped from the stream (25/25). The set arrives in one
+  `tools/harness/vt100.py` rather than scraped from the stream (26/26). The set arrives in one
   `custom_request` (kind `questionnaire`) — the generic channel added to pi's rpc mode — and the client draws
   the tab per question, the options, `n` notes, the Submit review and `Ctrl+]` collapse. A question does not
   move the transcript: a forty-row answer is on screen, the window appears, and the row the answer held keeps

@@ -45,20 +45,21 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# `system<TAB>asset<TAB>etag<TAB>lastModified<TAB>hash` for every archive the pin holds.
+# `system<TAB>asset<TAB>url<TAB>hash<TAB>etag<TAB>lastModified` for every archive the pin holds.
 python3 - "$PIN" >"$tmp/pin.tsv" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 for block in re.finditer(
     r"    (\S+) = \{\n"
     r'      asset = "(.+)";\n'
+    r'      url = "(.*)";\n'
     r'      hash = "(.+)";\n'
     r'      etag = "(.*)";\n'
     r'      lastModified = "(.*)";\n',
     text,
 ):
-    system, asset, hash, etag, modified = block.groups()
-    print("\t".join([system, asset, hash, etag, modified]))
+    system, asset, url, hash, etag, modified = block.groups()
+    print("\t".join([system, asset, url, hash, etag, modified]))
 PY
 [ -s "$tmp/pin.tsv" ] || die "no archives parsed from $PIN"
 upstream="$(sed -n 's/^  upstream = "\(.*\)";$/\1/p' "$PIN")"
@@ -79,28 +80,28 @@ modified_of() {
 }
 
 if [ "$CHECK" = 1 ]; then
-	pinned="$(awk -F'\t' -v p="$PLATFORM" '$1 == p { print $3 }' "$tmp/pin.tsv")"
-	asset="$(awk -F'\t' -v p="$PLATFORM" '$1 == p { print $2 }' "$tmp/pin.tsv")"
-	[ -n "$asset" ] || die "no archive for $PLATFORM in $PIN"
+	pinned="$(awk -F'\t' -v p="$PLATFORM" '$1 == p { print $4 }' "$tmp/pin.tsv")"
+	url="$(awk -F'\t' -v p="$PLATFORM" '$1 == p { print $3 }' "$tmp/pin.tsv")"
+	[ -n "$url" ] || die "no archive URL for $PLATFORM in $PIN"
 	body="$tmp/check.zip"
-	curl -fsSL -o "$body" "$upstream/$asset" || die "cannot download $asset"
+	curl -fsSL -o "$body" "$url" || die "cannot download $url"
 	actual="$(hash_of "$body")"
 	if [ "$actual" = "$pinned" ]; then
 		echo "==> $PLATFORM $asset matches the pin ($pinned)"
 		exit 0
 	fi
-	echo "==> $PLATFORM $asset moved: pin $pinned, upstream $actual"
+	echo "==> $PLATFORM $url moved: pin $pinned, the URL serves $actual"
 	exit 10
 fi
 
 : >"$tmp/out.tsv"
-while IFS=$'\t' read -r system asset etag _modified _hash; do
+while IFS=$'\t' read -r system asset _url hash etag modified; do
 	body="$tmp/$asset"
 	curl -fsSL -o "$body" "$upstream/$asset" || die "cannot download $asset"
 	hash="$(hash_of "$body")"
 	modified="$(modified_of "$asset")"
 	[ -n "$modified" ] || modified="$(date -u '+%a, %d %b %Y %H:%M:%S GMT')"
-	printf '%s\t%s\t%s\t%s\t%s\n' "$system" "$asset" "$etag" "$modified" "$hash" >>"$tmp/out.tsv"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$system" "$asset" "$upstream/$asset" "$hash" "$etag" "$modified" >>"$tmp/out.tsv"
 	rm -f "$body"
 	echo "==> $system $asset $hash"
 done <"$tmp/pin.tsv"
@@ -110,7 +111,7 @@ import email.utils, sys
 
 pin, tsv = sys.argv[1], sys.argv[2]
 rows = [line.rstrip("\n").split("\t") for line in open(tsv) if line.strip()]
-stamp = max(email.utils.parsedate_to_datetime(row[3]) for row in rows).strftime("%Y%m%d")
+stamp = max(email.utils.parsedate_to_datetime(row[5]) for row in rows).strftime("%Y%m%d")
 
 body = open(pin).read()
 head = body[: body.index("{")].rstrip() + "\n"
@@ -121,10 +122,11 @@ out = [
     "",
     "  archives = {",
 ]
-for system, asset, etag, modified, hash in sorted(rows):
+for system, asset, url, hash, etag, modified in sorted(rows):
     out += [
         "    %s = {" % system,
         '      asset = "%s";' % asset,
+        '      url = "%s";' % url,
         '      hash = "%s";' % hash,
         '      etag = "%s";' % etag,
         '      lastModified = "%s";' % modified,

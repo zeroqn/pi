@@ -121,13 +121,14 @@ tar -C "$STAGE/host-tar" -czf "$PI_TGZ" .
 # --- the Bun that compiled it -------------------------------------------------------------------------
 # Upstream's canary assets are replaced daily and their old URLs stop working, so the release carries a copy.
 BUN_VERSION="$(sed -n 's/^  version = "\(.*\)";$/\1/p' "$ROOT/nix/bun-pin.nix")"
-read -r BUN_ASSET BUN_HASH <<<"$(python3 "$ROOT/nix/bun-pin-tools.py" asset "$PLATFORM")"
-[ -n "$BUN_ASSET" ] || die "no Bun archive for $PLATFORM in nix/bun-pin.nix"
-BUN_UPSTREAM="$(sed -n 's/^  upstream = "\(.*\)";$/\1/p' "$ROOT/nix/bun-pin.nix")"
+# The pin's own URL, not upstream's tag: this is the archive the host was compiled with (runtime.nix builds
+# from the same file), and naming anything else here is what shipped a Bun the host never used.
+read -r BUN_URL BUN_HASH <<<"$(python3 "$ROOT/nix/bun-pin-tools.py" asset "$PLATFORM")"
+[ -n "$BUN_URL" ] || die "no Bun archive for $PLATFORM in nix/bun-pin.nix"
 BUN_ZIP="$STAGE/bun-aot-$BUN_VERSION-$PLATFORM.zip"
 if [ ! -f "$BUN_ZIP" ]; then
-	echo "==> staging Bun $BUN_VERSION ($BUN_ASSET)"
-	curl -fsSL -o "$BUN_ZIP" "$BUN_UPSTREAM/$BUN_ASSET" || die "cannot download $BUN_ASSET"
+	echo "==> staging Bun $BUN_VERSION ($BUN_URL)"
+	curl -fsSL -o "$BUN_ZIP" "$BUN_URL" || die "cannot download $BUN_URL"
 fi
 [ "$(hash_of "$BUN_ZIP")" = "$BUN_HASH" ] ||
 	die "the Bun archive staged does not match the pin: $(hash_of "$BUN_ZIP") vs $BUN_HASH"

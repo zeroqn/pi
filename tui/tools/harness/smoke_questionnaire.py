@@ -167,6 +167,11 @@ def main():
 			tty.send(b"BACKCELL\r")
 			if not wait_for(live, "Which storage engine?", 120):
 				check(checks, "the third cell's window", False, live)
+			# The window itself, not a walked dialog: pi's own overlay carries a tab strip and a typed-answer
+			# row, and a host without the generic channel answers with one `select` per question. This is the
+			# check a release gate needs to name, because it is the one the channel carries.
+			check(checks, "the whole set arrives as pi's window, not walked dialogs",
+			      wait_all(live, TYPED_ROW, UNANSWERED))
 			tty.send(b"\x1b[B")
 			time.sleep(0.2)
 			tty.send(b"\r")

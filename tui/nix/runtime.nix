@@ -1,38 +1,28 @@
-# The Bun the AOT host is compiled with: the canary archive.
+# The Bun the AOT host is compiled with: the archive `nix/bun-pin.nix` names.
 #
-# Two sources, one shape. When a release of ours carries the archive (`manifest.nix`'s `bunAot`), that URL is
-# used: it is ours, it does not move, and it is the bytes a released host was compiled with. Otherwise the
-# upstream canary URL from nix/bun-pin.nix is used, which is what CI and a developer need *before* a release
-# exists. Upstream's canary assets are replaced daily and their old URLs stop working, which is why a release
-# copies the archive beside the host instead of pointing at oven-sh's tag.
+# One source, because a release must compile the bytes it ships. The pin records each chain's URL as well as
+# its hash: before a release it is upstream's canary (re-pinned by `nix/bun-pin-update.sh`, which is what CI
+# runs first), and after one it is this repository's own copy, uploaded beside the host — the bytes that
+# release was compiled with. Upstream's canary assets are replaced daily and their old URLs stop working,
+# which is why a release copies the archive instead of pointing at oven-sh's tag, and why the pin a release
+# writes names our asset.
 #
-# The pin file is generated (`nix/bun-pin-update.sh`); this file is hand-written and does not change.
+# The pin file is generated (`nix/bun-pin-update.sh`, `bun-pin-tools.py from-entries`); this file is
+# hand-written and does not change.
 { lib, stdenv, fetchurl, unzip, autoPatchelfHook }:
 let
   pin = import ./bun-pin.nix;
-  manifest = import ./manifest.nix;
   target = stdenv.hostPlatform.system;
   archive =
     if builtins.hasAttr target pin.archives then
       pin.archives.${target}
     else
       throw "no pinned Bun canary for ${target}; add its archive to nix/bun-pin.nix";
-  released = (manifest.${target} or { }).bunAot or null;
-  source =
-    if released != null then
-      {
-        inherit (released) url;
-        hash = released.hash;
-        name = archive.asset;
-        version = released.version;
-      }
-    else
-      {
-        url = "${pin.upstream}/${archive.asset}";
-        inherit (archive) hash;
-        name = archive.asset;
-        version = pin.version;
-      };
+  source = {
+    inherit (archive) url hash;
+    name = archive.asset;
+    version = pin.version;
+  };
 in
 # One attrset, passed once: `stdenv.mkDerivation { … } // extra` yields a derivation whose path was already
 # computed from the braces, so the extras (the phases below) would be silently dropped.

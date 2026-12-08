@@ -55,14 +55,14 @@ use std::time::Duration;
 use arc_swap::ArcSwapOption;
 use pi_agent::command::CustomCommand;
 use pi_agent::{AgentEvent, Envelope};
-use pi_providers::{Model, ModelList};
+use pi_providers::{ImageSource, Model, ModelList};
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio_util::task::AbortOnDropHandle;
 use tracing::{debug, info, warn};
 
-use self::command::{Answer, Command, Outgoing};
+use self::command::{Answer, Command, Delivery, Outgoing};
 use self::host::{Frame, Host, HostConfig};
 use self::state::HostSession;
 use self::translate::Translator;
@@ -577,6 +577,11 @@ struct Pending {
     id: String,
     command: &'static str,
     reply: Option<oneshot::Sender<Answer>>,
+    /// A prompt the client queued and delivered as a `steer`: pi queues it while a turn runs and says so
+    /// with `queue_update`, but when the turn ends first it starts a run from it instead, and only the
+    /// response's `disposition` says which. Without this the row would sit in the panel waiting for an
+    /// acknowledgement that never comes, and every message behind it would wait with it.
+    steer: Option<(String, Vec<ImageSource>)>,
 }
 
 /// What woke the pump.
@@ -734,6 +739,14 @@ impl Pump {
 
     fn on_command(&mut self, outgoing: Outgoing) {
         let command = outgoing.command;
+        let steer = match &command {
+            Command::Prompt {
+                text,
+                images,
+                delivery: Delivery::Steer,
+            } => Some((text.clone(), images.clone())),
+            _ => None,
+        };
         // A `clear_queue` the client sends is a withdrawal, so the `queue_update` it makes the host emit
         // empties the translator's copy without reporting a consumption for the withdrawn texts.
         if matches!(command, Command::ClearQueue) {
@@ -750,6 +763,7 @@ impl Pump {
             id: id.clone(),
             command: name,
             reply: outgoing.reply,
+            steer,
         });
         self.host.send(command.encode(&id));
         self.sweep_pending();
@@ -785,6 +799,18 @@ impl Pump {
             return;
         };
         let pending = self.pending.remove(index);
+        // A steer pi started a run with is already in the conversation: the host never announced it in
+        // `queue_update`, so the response is the only place the client can learn the row was taken.
+        let started = value
+            .get("data")
+            .and_then(|data| data.get("disposition"))
+            .and_then(Value::as_str)
+            == Some("started");
+        if let Some((text, images)) = pending.steer
+            && started
+        {
+            self.emit([AgentEvent::QueueItemConsumed { text, images }]);
+        }
         if let Some(reply) = pending.reply {
             let answer = match value.get("success").and_then(Value::as_bool) {
                 Some(false) => Err(value
@@ -1170,6 +1196,72 @@ mod tests {
                 .is_some_and(|line| line.contains("\"get_messages\"")),
             "and that ask is the newest command: {written}"
         );
+    }
+
+    /// A prompt the client delivered as a `steer` can become a *turn* instead: pi queues a steer while a
+    /// turn runs and says so with `queue_update`, but when the turn ends first it starts a run from it and
+    /// announces nothing at all. Only the response's `disposition` says which happened, and a client that
+    /// ignores it leaves the row pending forever — with every message typed behind it waiting too (measured:
+    /// the questionnaire suite failed 6 of 20 runs this way, always with a queued prompt behind a taken one).
+    #[tokio::test]
+    async fn a_steer_that_became_a_turn_is_reported_as_taken() {
+        let started = steer_events("started").await;
+        assert!(
+            started.iter().any(
+                |event| matches!(event, AgentEvent::QueueItemConsumed { text, .. } if text == "CANCEL")
+            ),
+            "a started steer is a message the host took: {started:?}"
+        );
+        let queued = steer_events("queued").await;
+        assert!(
+            !queued
+                .iter()
+                .any(|event| matches!(event, AgentEvent::QueueItemConsumed { .. })),
+            "a queued steer waits for its own `queue_update`: {queued:?}"
+        );
+    }
+
+    /// One scripted host, one steered prompt: every event the tab saw.
+    async fn steer_events(disposition: &str) -> Vec<AgentEvent> {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let script = dir.path().join("host.sh");
+        std::fs::write(
+            &script,
+            concat!(
+                "#!/bin/sh\n",
+                "printf '%s\\n' '{\"type\":\"agent_start\"}'\n",
+                "while IFS= read -r line; do\n",
+                "  case \"$line\" in\n",
+                "    *'\"type\":\"prompt\"'*)\n",
+                "      id=$(printf '%s' \"$line\" | sed 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/')\n",
+                "      printf '{\"id\":\"%s\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true,\"data\":{\"disposition\":\"%s\"}}\\n' \"$id\" \"$1\"\n",
+                "      exit 0\n",
+                "      ;;\n",
+                "  esac\n",
+                "done\n",
+            ),
+        )
+        .expect("a script");
+        let config = HostConfig {
+            argv: vec![
+                "sh".to_string(),
+                script.to_string_lossy().to_string(),
+                disposition.to_string(),
+            ],
+            ..HostConfig::default()
+        };
+        let (mut driver, _info) = Driver::connect_within(config, models(), TEST_HANDSHAKE, None)
+            .await
+            .expect("a driver");
+        driver
+            .commands
+            .send(Outgoing::tell(Command::Prompt {
+                text: "CANCEL".to_string(),
+                images: Vec::new(),
+                delivery: Delivery::Steer,
+            }))
+            .expect("a prompt");
+        collect(&mut driver.agent_rx, Duration::from_secs(5)).await
     }
 
     #[tokio::test]

@@ -26,9 +26,10 @@ name: aot-release
 # machine installs and pi's discovery loads.
 #
 # What must pass before anything publishes: `nix/aot-smoke.sh` (the executable reports the version of its
-# manifest, and answers `get_state` over `--mode rpc`) and `tools/harness/smoke_host.py` (the client spawns
-# that host, a fake model answers, the answer is painted). A failing gate fails the run and leaves the pin,
-# the manifest and the release page untouched.
+# manifest, and answers `get_state` over `--mode rpc`), `tools/harness/smoke_host.py` (the client spawns
+# that host, a fake model answers, the answer is painted) and `tools/harness/smoke_questionnaire.py` (a cell
+# asks its questions and the client draws pi's window over the channel `nix/pi-channel.patch` adds). A failing
+# gate fails the run and leaves the pin, the manifest and the release page untouched.
 #
 # `--aot` cannot cross-compile ("--aot can't cross-compile. It only builds for the platform it runs on"),
 # so every platform builds on its own runner, and the manifest is written only after all of them passed.
@@ -237,6 +238,18 @@ jobs:
             --binary "$RUNNER_TEMP/rpi/bin/rpi" \
             --host "$RUNNER_TEMP/release/host"
 
+      - name: Gate 3 - the window pi's generic channel carries
+        # The one check that exercises `custom_request` at all: a cell asks its questions, this client draws
+        # pi's own window over the channel `nix/pi-channel.patch` adds, and the cell resumes with the answers.
+        # A host built from a tree the patch did not apply walks one `select`/`input` dialog per question and
+        # fails here — before anything is attested, so a release that never publishes leaves no signature.
+        # Two to four minutes; it is also the only gate that reads a dialog through a screen.
+        run: |
+          set -eu
+          nix develop --command python3 tools/harness/smoke_questionnaire.py \
+            --binary "$RUNNER_TEMP/rpi/bin/rpi" \
+            --host "$RUNNER_TEMP/release/host/pi"
+
       - name: Attest the artifacts this run built
         uses: actions/attest-build-provenance@v2
         with:
@@ -302,12 +315,40 @@ jobs:
           fi
           echo "found=$found" >> "$GITHUB_OUTPUT"
 
+      - name: The Bun beside each host is the Bun it was compiled with
+        # Both halves are local: the archive each leg uploaded and the hash that leg's build wrote into its
+        # own manifest entry. A release that shipped a canary other than the one the host was compiled with
+        # — the failure measured on 2026-12-07 — stops here, before the release page exists.
+        id: bunmatch
+        env:
+          PLATFORMS: ${{ steps.platforms.outputs.found }}
+        run: |
+          set -eu
+          version=""
+          for platform in $(echo "$PLATFORMS" | tr ',' ' '); do
+            dir="$RUNNER_TEMP/artifacts/artifacts-$platform"
+            entry="$dir/manifest-entry.nix"
+            zip="$(find "$dir" -name '*.zip' -print -quit)"
+            [ -n "$zip" ] || { echo "$platform published no Bun archive" >&2; exit 1; }
+            compiled="$(sed -n '/bunAot = {/,/^    };/p' "$entry" | sed -nE 's/^      hash = "(.*)";$/\1/p')"
+            from_entry="$(sed -n '/bunAot = {/,/^    };/p' "$entry" | sed -nE 's/^      version = "(.*)";$/\1/p')"
+            shipped="$(nix hash file --sri "$zip")"
+            if [ "$compiled" != "$shipped" ]; then
+              echo "$platform: the host was compiled with $compiled and this release ships $shipped" >&2
+              exit 1
+            fi
+            version="${from_entry:-$version}"
+            echo "$platform: $(basename "$zip") is $compiled"
+          done
+          [ -n "$version" ] || { echo "no Bun version in any entry" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Create the release and upload the assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.watch.outputs.tag }}
           PI_VERSION: ${{ needs.watch.outputs.pi-version }}
-          BUN_VERSION: ${{ needs.watch.outputs.bun-version }}
+          BUN_VERSION: ${{ steps.bunmatch.outputs.version }}
           REPO: ${{ github.repository }}
           PLATFORMS: ${{ steps.platforms.outputs.found }}
         run: |
@@ -317,6 +358,10 @@ jobs:
             echo "pi $PI_VERSION, compiled ahead of time with Bun $BUN_VERSION, and shipped with"
             echo "the Bun archive the host was built with, so this release stays"
             echo "installable after upstream's canary tag moves."
+            echo
+            echo "The host carries nix/pi-channel.patch (ADR 0012): pi's rpc mode has no generic"
+            echo "extension-UI request without it, and a client that lacks the channel walks one"
+            echo "dialog per question instead of drawing pi's own window."
             echo
             echo 'Each asset carries a build-provenance attestation:'
             echo

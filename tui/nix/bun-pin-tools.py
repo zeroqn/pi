@@ -2,12 +2,14 @@
 """What the release flow reads from, and writes to, nix/bun-pin.nix.
 
     bun-pin-tools.py claim                       # JSON: the pin as a claim about upstream Bun
-    bun-pin-tools.py asset <system>              # "<asset> <hash>" for one platform, for staging the archive
+    bun-pin-tools.py asset <system>              # "<url> <hash>" for one platform, for staging the archive
     bun-pin-tools.py from-entries <file>...      # write the pin from the manifest entries a release built
     bun-pin-tools.py verified <run> <version>    # mark the pin as accepted by a run and a pi version
 
 `from-entries` is what the publish job runs: the pin becomes exactly the Bun archives that release carries,
-not whatever upstream happens to serve at publish time. That is the point of copying Bun into the release.
+not whatever upstream happens to serve at publish time. That is the point of copying Bun into the release,
+and why every archive records a `url`: the pin names both the bytes and where they live, or a build that
+follows the pin (which is what `nix/runtime.nix` does) could not fetch them once upstream's tag moved.
 """
 
 import json
@@ -35,10 +37,11 @@ def claim(text):
         "version": re.search(r'  version = "(.+)";', text).group(1),
         "upstream": re.search(r'  upstream = "(.+)";', text).group(1),
         "archives": {
-            system: {"asset": asset, "hash": digest, "etag": etag}
-            for system, asset, digest, etag in re.findall(
+            system: {"asset": asset, "url": url, "hash": digest, "etag": etag}
+            for system, asset, url, digest, etag in re.findall(
                 r"    (\S+) = \{\n"
                 r'      asset = "(.+)";\n'
+                r'      url = "(.*)";\n'
                 r'      hash = "(.+)";\n'
                 # `(.*)`: a pin this checkout generated before any release has an empty etag, and an
             # unparseable pin fails every reader of it (`aot-release`, `runtime.nix`) rather than one.
@@ -72,7 +75,11 @@ def from_entries(paths):
                 body,
             )
             if block:
-                entries[system] = {"version": block.group(1), "hash": block.group(3)}
+                entries[system] = {
+                    "version": block.group(1),
+                    "url": block.group(2),
+                    "hash": block.group(3),
+                }
     if not entries:
         raise SystemExit("bun-pin-tools: no bunAot in %s" % ", ".join(paths))
 
@@ -81,9 +88,9 @@ def from_entries(paths):
         "# The Bun canary this flake pins. GENERATED; do not edit by hand.",
         "#",
         "# Written by `bun-pin-tools.py from-entries` from the manifest of a release: the hashes are the archives",
-        "# that release carries, so the pin names bytes that stay downloadable. `nix/runtime.nix` prefers the",
-        "# release asset and falls back to this pin's upstream URL, which is what CI needs before a release",
-        "# exists.",
+        "# that release carries, so the pin names bytes that stay downloadable. `nix/runtime.nix` builds from",
+        "# this file alone, so each archive records where it lives: this release's asset after a release, or",
+        "# `upstream` (written by nix/bun-pin-update.sh) before one exists.",
         "{",
         '  version = "%s";' % version,
         '  upstream = "https://github.com/oven-sh/bun/releases/download/canary";',
@@ -94,6 +101,7 @@ def from_entries(paths):
         lines += [
             "    %s = {" % system,
             '      asset = "%s";' % UPSTREAM_ASSETS.get(system, "bun-%s.zip" % system),
+            '      url = "%s";' % entry["url"],
             '      hash = "%s";' % entry["hash"],
             '      etag = "";',
             '      lastModified = "";',
@@ -121,10 +129,15 @@ def main(argv):
             print("bun-pin-tools: no archive for %s" % argv[2], file=sys.stderr)
             return 1
         entry = archives[argv[2]]
-        print("%s %s" % (entry["asset"], entry["hash"]))
+        print("%s %s" % (entry["url"], entry["hash"]))
         return 0
     if argv[1:2] == ["claim"]:
-        print(json.dumps(claim(read()), indent=1))
+        # The published claim is the upstream one (asset, hash, etag): where the pin fetches the bytes from
+        # is our own release layout, and it is not part of what an attestation says about upstream Bun.
+        claimed = claim(read())
+        archives = {system: {"asset": e["asset"], "hash": e["hash"], "etag": e["etag"]}
+                    for system, e in claimed["archives"].items()}
+        print(json.dumps({**claimed, "archives": archives}, indent=1))
         return 0
     if argv[1:2] == ["verified"] and len(argv) == 4:
         text = read()
