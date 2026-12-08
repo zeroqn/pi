@@ -19,5 +19,5 @@
   };
 
   # Filled by the release workflow: the run that compiled pi with this pin and passed the gate.
-  verified = { run = "unverified"; pi = ""; };
+  verified = { run = "gh-pi-v1.8.0"; pi = "1.8.0"; };
 }
