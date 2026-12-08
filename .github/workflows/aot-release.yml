@@ -187,15 +187,11 @@ jobs:
             --host "$RUNNER_TEMP/release/host" \
             --expect "${{ needs.watch.outputs.pi-version }}"
 
-      - name: Gate 2 - the client drives it through a whole turn
-        # The client is not released here, but it must still be able to drive this host: that is the whole
-        # contract between the two streams. Built from source, cached, a couple of minutes.
-        run: |
-          set -eu
-          nix build .#rpi --out-link "$RUNNER_TEMP/rpi"
-          nix develop --command python3 tools/harness/smoke_host.py \
-            --binary "$RUNNER_TEMP/rpi/bin/rpi" \
-            --host "$RUNNER_TEMP/release/host"
+      - name: Build the client both gates drive
+        # Built once, before either gate: Gate 3 and Gate 2 both drive this host with the client this repository
+        # ships. The client is not released here — that is the other stream — but this is the contract between
+        # them. Cold cache, a few minutes.
+        run: nix build .#rpi --out-link "$RUNNER_TEMP/rpi"
 
       - name: Gate 3 - the window pi's generic channel carries
         # The one check that exercises `custom_request` at all: a cell asks its questions, this client draws
@@ -207,6 +203,20 @@ jobs:
           nix develop --command python3 tools/harness/smoke_questionnaire.py \
             --binary "$RUNNER_TEMP/rpi/bin/rpi" \
             --host "$RUNNER_TEMP/release/host/pi"
+
+      - name: Gate 2 - the client drives it through a whole turn
+        # The client is not released here, but it must still be able to drive this host: that is the whole
+        # contract between the two streams. Built from source, cached, a couple of minutes.
+        #
+        # It runs *after* Gate 3, deliberately: Gate 3 is the stronger check of the same pair (a cell asks, the
+        # client draws pi's window, the cell resumes), and a run that dies here first told us nothing about
+        # whether the pair works at all. Ordered this way, a green Gate 3 is reported even when this probe
+        # fails, so its failure is named as a plain-turn or probe problem rather than hiding the release.
+        run: |
+          set -eu
+          nix develop --command python3 tools/harness/smoke_host.py \
+            --binary "$RUNNER_TEMP/rpi/bin/rpi" \
+            --host "$RUNNER_TEMP/release/host"
 
       - name: Attest the artifacts this run built
         uses: actions/attest-build-provenance@v2
