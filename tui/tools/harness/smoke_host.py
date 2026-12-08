@@ -63,7 +63,9 @@ def main():
         a.host = os.path.join(a.host, "pi")
     with fake_model(script="fake_model_corpus.py") as port, pi_home(port) as home, workdir() as cwd:
         host = f"{a.host} --mode rpc {' '.join(MODEL_ARGS)}"
-        env = pi_env(home, {"PI_TUI_HOST": host})
+        # The same insulation Gate 3 needs: the search daemon is not what a turn proves, and a runner without
+        # `zg` on PATH can stall the host's startup on it.
+        env = pi_env(home, {"PI_TUI_HOST": host, "ZVEC_GREP_PI_AUTOINDEX": "0"})
         # The client's own log, at `info`: its driver writes the connect failure there, which the transcript
         # notice only says in prose.
         env.setdefault("RUST_LOG", "info")

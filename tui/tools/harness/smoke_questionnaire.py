@@ -157,7 +157,11 @@ def main():
 	with fake_model(script="fake_model_questionnaire.py") as port, pi_home(port) as home, workdir() as cwd:
 		global STDERR_LOG
 		STDERR_LOG = Path(tempfile.mkdtemp(prefix="questionnaire-probe-")) / "client-stderr.log"
-		env = pi_env(home, {"PI_TUI_HOST": host})
+		# The search extension's daemon is not what these checks are about, and starting it is a source of
+	 # startup stalls on a runner without its CLI (`zg: daemon unreachable (Executable not found in
+	 # $PATH: "zg")` stalled Gate 3 for 4 m 01 s on 2026-12-08). Implicit indexing off keeps the gate about
+	 # the window the channel carries.
+		env = pi_env(home, {"PI_TUI_HOST": host, "ZVEC_GREP_PI_AUTOINDEX": "0"})
 		# The client's own log, at `info`: its driver writes the connect failure there.
 		env.setdefault("RUST_LOG", "info")
 		tty = Tty(
@@ -171,10 +175,20 @@ def main():
 		live = Live(tty)
 		checks = []
 		try:
-			# A host rebuilt a moment ago compiles its extensions on the first run (measured at 56 s), so the
-			# welcome screen is given room rather than the usual one minute.
-			if not wait_for(live, "Ask pi to", 240):
-				raise SystemExit("the client painted nothing: " + " ".join(live.text().split())[-300:])
+			# A host rebuilt a moment ago compiles its extensions on the first run (measured at 56 s), and on a
+			# two-core runner with a cold cache that can be several minutes: run 48016428036 spent 4 m 01 s here
+			# and still showed the host's own `[BUILD]` row, so the bound is a cold-start budget, not a liveness
+			# bound.
+			if not wait_for(live, "Ask pi to", 420):
+				print("the client painted nothing in 420 s; the screen said:")
+				for line in live.screen.lines():
+					if line.strip():
+						print("   ", line.rstrip())
+				if STDERR_LOG is not None and STDERR_LOG.exists():
+					print("   client stderr:")
+					for line in STDERR_LOG.read_text(errors="replace").splitlines()[-20:]:
+						print("   ", line)
+				raise SystemExit(1)
 
 			# 1. Two questions of the same kind, so an answer can be revised: answer both, walk back with `←`,
 			#    change the first, and the result carries the revision. This runs first because it is the one
