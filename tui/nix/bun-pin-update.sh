@@ -100,7 +100,7 @@ if [ "$CHECK" = 1 ]; then
 	curl -fsSL -o "$body" "$url" || die "cannot download $url"
 	actual="$(hash_of "$body")"
 	if [ "$actual" = "$pinned" ]; then
-		echo "==> $PLATFORM $asset matches the pin ($pinned)"
+		echo "==> $PLATFORM $url matches the pin ($pinned)"
 		exit 0
 	fi
 	echo "==> $PLATFORM $url moved: pin $pinned, the URL serves $actual"
