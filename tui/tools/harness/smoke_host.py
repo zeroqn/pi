@@ -69,7 +69,8 @@ def main():
         env.setdefault("RUST_LOG", "info")
         client_log = Path(tempfile.mkdtemp(prefix="smoke-host-")) / "client-stderr.log"
         tty = Tty(
-            [a.binary],
+            # Absolute: the child changes into its workdir before it execs, so a relative path is not found.
+            [os.path.abspath(a.binary)],
             env,
             str(cwd),
             cols=COLS,
@@ -109,6 +110,10 @@ def main():
                 print(f"FAILED: the client never became ready within {a.startup:g} s")
                 for line in rows()[-12:]:
                     print("   ", line)
+                if client_log.exists():
+                    print("   client stderr (last 12 lines):")
+                    for line in client_log.read_text(errors="replace").splitlines()[-12:]:
+                        print("   ", line)
                 sys.exit(1)
             # And nothing may be running: a prompt typed while a turn or its background work animates the
             # status row is queued, and a queue that waits on work that has already ended is how the first
