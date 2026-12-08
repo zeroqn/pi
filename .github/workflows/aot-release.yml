@@ -206,10 +206,14 @@ jobs:
           git -C "$RUNNER_TEMP/pi" fetch -q --depth 1 origin "$PI_REF"
           git -C "$RUNNER_TEMP/pi" checkout -q FETCH_HEAD
 
-      - name: Move the pin to what upstream serves
-        # Before `nix develop`, and in plain bash for the same reason as the watch step. The pin file this
-        # writes is committed only by the publish job, and only with a release that passed the gates.
-        run: ./nix/bun-pin-update.sh
+      - name: Move the pin to what upstream serves, at a path that cannot move
+        # Before `nix develop`, and in plain bash for the same reason as the watch step. `--stage` writes the
+        # pin to a copy of the archive in the Nix store: upstream's `canary` assets are replaced without
+        # notice, and a re-pin followed by a build that fetches the URL again can find different bytes than
+        # the pin's hash — measured 2026-12-08 (sha256-Sq54mcQh at the re-pin, sha256-zFAMp3ot at the fetch,
+        # which failed Gate 2). The pin file this writes is committed only by the publish job, and only with
+        # a release that passed the gates; publish rewrites it to this release's own asset.
+        run: ./nix/bun-pin-update.sh --stage
 
       - name: Build the AOT host and this platform's manifest entry
         env:

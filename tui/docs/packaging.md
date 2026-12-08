@@ -112,6 +112,13 @@ pi versions we follow and because they hold our own copy of the engine.
 The pin is a generated file: `nix/bun-pin.nix` records each archive's URL and content hash, plus upstream's
 `etag`/`last-modified` as what upstream claims. `nix/runtime.nix` is hand-written and reads it.
 
+**A run re-pins to a copy, not to a URL.** `bun-pin-update.sh --stage` downloads the canary, hashes it and
+files it in the Nix store, writing `url = "file:///nix/store/…"`; CI's build job runs that before anything
+else. Upstream replaces the `canary` assets without notice, so a pin written from their URL and fetched again
+minutes later can name bytes the URL no longer serves — measured 2026-12-08: the re-pin hashed
+`sha256-Sq54mcQh…`, the build's own fetch got `sha256-zFAMp3ot…`, and Gate 2 failed on a fixed-output hash
+mismatch. The store copy cannot move, and the pin a release publishes names the release's own asset instead.
+
 **The hash is the pin, never the etag.** Measured 2026-11-23: Bun replaced a `canary` asset without changing
 its etag, so a check that trusted the etag passed a stale pin straight into a build, which then failed with
 `hash mismatch in fixed-output derivation`. `bun-pin-update.sh --check` therefore downloads this platform's

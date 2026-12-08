@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Moves nix/bun-pin.nix to the current Bun canary, or reports whether it moved.
 #
-# Usage: bun-pin-update.sh [--check] [--platform SYSTEM]
+# Usage: bun-pin-update.sh [--check] [--stage] [--platform SYSTEM]
 #   --check             do not write: exit 0 when the pin matches the bytes upstream serves, 10 when not
+#   --stage             write the pin to a copy in the Nix store (`file://`) instead of upstream's URL, so a
+#                       run that re-pins and then builds cannot be raced by the canary moving under it
 #   --platform SYSTEM   which archive to check (default: this machine's)
 #
 # Why a hash and not an HTTP validator: Bun's `canary` assets are replaced without their `etag` changing.
@@ -18,11 +20,13 @@ set -euo pipefail
 ROOT="${PI_TUI_SRC:-$PWD}"
 PIN="$ROOT/nix/bun-pin.nix"
 CHECK=0
+STAGE=0
 PLATFORM=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--check) CHECK=1 ;;
+	--stage) STAGE=1 ;;
 	--platform) PLATFORM="$2"; shift ;;
 	-h | --help) sed -n '2,18p' "$0"; exit 0 ;;
 	*) echo "bun-pin-update: unknown option $1" >&2; exit 2 ;;
@@ -101,7 +105,14 @@ while IFS=$'\t' read -r system asset _url hash etag modified; do
 	hash="$(hash_of "$body")"
 	modified="$(modified_of "$asset")"
 	[ -n "$modified" ] || modified="$(date -u '+%a, %d %b %Y %H:%M:%S GMT')"
-	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$system" "$asset" "$upstream/$asset" "$hash" "$etag" "$modified" >>"$tmp/out.tsv"
+	url="$upstream/$asset"
+	if [ "$STAGE" = 1 ]; then
+		command -v nix >/dev/null 2>&1 || die "--stage needs nix (nix store add-file)"
+		# The bytes just hashed, at a path that cannot change: the build copies them from the store instead of
+		# asking upstream for a URL whose contents upstream replaces without notice.
+		url="file://$(nix store add-file "$body")"
+	fi
+	printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$system" "$asset" "$url" "$hash" "$etag" "$modified" >>"$tmp/out.tsv"
 	rm -f "$body"
 	echo "==> $system $asset $hash"
 done <"$tmp/pin.tsv"
