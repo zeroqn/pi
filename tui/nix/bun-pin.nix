@@ -12,9 +12,9 @@
     x86_64-linux = {
       asset = "bun-linux-x64.zip";
       url = "https://github.com/oven-sh/bun/releases/download/canary/bun-linux-x64.zip";
-      hash = "sha256-RpVVYFgZzGnCTw+oRHGwGWJGzUlnc/zNDH4xA1qNWK4=";
+      hash = "sha256-cqBHh49EFubMCRU1l8px8GqrO8vDSyLyZmHzjRp283c=";
       etag = "Mon, 07 Dec 2026 23:38:58 GMT";
-      lastModified = "Tue, 08 Dec 2026 02:29:28 GMT";
+      lastModified = "Tue, 08 Dec 2026 06:07:16 GMT";
     };
   };
 
