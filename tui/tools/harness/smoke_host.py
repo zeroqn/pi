@@ -19,6 +19,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from harness import MODEL_ARGS, Tty, fake_model, pi_env, pi_home, workdir  # noqa: E402
+from vt100 import Screen  # noqa: E402
+
+COLS, ROWS = 120, 40
+READY = "Ask pi to"
+BRAILLE = "\u2800\u2801\u2802\u2803\u2804\u2805\u2806\u2807\u2808\u2809\u280a\u280b\u280c\u280d\u280e\u280f"
 
 ANSI = re.compile(rb"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[=>78]")
 
@@ -37,7 +42,13 @@ def main():
     )
     ap.add_argument("--prompt", default="PLAIN: describe the render path")
     ap.add_argument("--needle", default="Done")
-    ap.add_argument("--timeout", type=float, default=60.0)
+    ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument(
+        "--idle",
+        type=float,
+        default=60.0,
+        help="seconds to wait for the status row to stop animating before the prompt is typed",
+    )
     ap.add_argument(
         "--startup",
         type=float,
@@ -51,47 +62,82 @@ def main():
         a.host = os.path.join(a.host, "pi")
     with fake_model(script="fake_model_corpus.py") as port, pi_home(port) as home, workdir() as cwd:
         host = f"{a.host} --mode rpc {' '.join(MODEL_ARGS)}"
-        tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=120, rows=40)
+        tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=COLS, rows=ROWS)
+        screen = Screen(COLS, ROWS)
+        fed = 0
+
+        def sync():
+            nonlocal fed
+            screen.feed(tty.buf[fed:])
+            fed = len(tty.buf)
+
+        def pump(seconds):
+            deadline = time.time() + seconds
+            while time.time() < deadline:
+                tty.pump(0.05)
+                sync()
+
+        def spinning():
+            return any(any(ch in line for ch in BRAILLE) and "[" in line for line in screen.lines())
+
+        def rows():
+            return [line.rstrip() for line in screen.lines() if line.strip()]
+
         try:
             # The client paints its chrome before the host answers `get_state`, and a prompt typed then waits
             # in the editor instead of running. The composer's placeholder is drawn only after that answer, and
             # on a cold runner whose AOT host reconstructs itself it can take a minute or more — measured
-            # 2026-12-08: Gate 2's whole 60 s needle ran out on a spinner-only screen, because the prompt had
-            # never been sent. `smoke_questionnaire.py` waits the same way, with its own longer bound.
-            ready = "Ask pi to"
+            # 2026-12-08: Gate 2's whole needle wait ran out on a screen that had never shown a turn.
             deadline = time.time() + a.startup
-            while time.time() < deadline and ready not in text_of(tty.buf):
+            while time.time() < deadline and READY not in screen.text():
                 tty.pump(0.05)
-            if ready not in text_of(tty.buf):
-                print(f"FAILED: the client never became ready within {a.startup:g} s; screen tail:")
-                print(text_of(tty.buf)[-600:])
+                sync()
+            if READY not in screen.text():
+                print(f"FAILED: the client never became ready within {a.startup:g} s")
+                for line in rows()[-12:]:
+                    print("   ", line)
                 sys.exit(1)
-            tty.pump(0.5)
-            tty.send(a.prompt.replace(" ", " ").encode() + b"\r")
-            deadline = time.time() + a.timeout
-            seen = False
+            # And nothing may be running: a prompt typed while a turn or its background work animates the
+            # status row is queued, and a queue that waits on work that has already ended is how the first
+            # run of this gate painted nothing.
+            quiet_since = None
+            deadline = time.time() + a.idle
             while time.time() < deadline:
-                tty.pump(0.05)
-                if a.needle.encode() in text_of(tty.buf).encode():
+                pump(0.1)
+                if spinning():
+                    quiet_since = None
+                elif quiet_since is None:
+                    quiet_since = time.time()
+                elif time.time() - quiet_since >= 0.8:
+                    break
+            tty.send(a.prompt.replace(" ", " ").encode() + b"\r")
+            seen = False
+            deadline = time.time() + a.timeout
+            while time.time() < deadline:
+                pump(0.05)
+                if a.needle in screen.text():
                     seen = True
                     break
+            # The screen as it stands *before* the quit keys: those clear it, and a failure needs to show what
+            # the user would have seen.
+            final = rows()
+            final_spinning = spinning()
+            final_holding = a.prompt in screen.text()
             tty.send(b"\x03\x04")  # clear (ctrl+c), then exit (ctrl+d): ticket 02 D6
-            end = time.time() + 1.0
-            while time.time() < end:
-                if not tty.pump(0.05):
-                    break
+            pump(1.0)
         finally:
             with contextlib.suppress(OSError):
                 os.close(tty.fd)
             with contextlib.suppress(ChildProcessError, OSError):
                 os.waitpid(tty.pid, os.WNOHANG)
-        screen = text_of(tty.buf)
         if not seen:
-            print("FAILED: the answer never appeared; screen tail:")
-            print(screen[-600:])
+            print(f"FAILED: {a.needle!r} never appeared within {a.timeout:g} s; the screen said:")
+            for line in final[-14:]:
+                print("   ", line)
+            print(f"   (spinner running: {final_spinning}; composer holding text: {final_holding})")
             sys.exit(1)
         print(f"ok: {a.needle!r} rendered from a live RPC host ({len(tty.buf)} bytes, {tty.buf.count(b'\x1b[?2026h')} frames)")
-        print("screen tail:", " ".join(screen.split())[-200:])
+        print("screen tail:", " ".join(screen.text().split())[-200:])
 
 
 if __name__ == "__main__":
