@@ -25,6 +25,7 @@ import contextlib
 import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -34,6 +35,9 @@ from harness import MODEL_ARGS, Tty, fake_model, pi_env, pi_home, workdir  # noq
 from vt100 import Screen  # noqa: E402
 
 COLS, ROWS = 120, 40
+# Where the client's own stderr goes: its driver logs the connect failure there, and a probe that fails needs
+# it (the transcript notice says what went wrong in prose; the log says what the process did).
+STDERR_LOG: Path | None = None
 # The transcript rows the window floats over: a long answer's markers, and the words on each of them.
 LONG_ANSWER = re.compile(r"LONG-ANSWER-\d+")
 BEHIND = "transcript was showing"
@@ -140,7 +144,7 @@ def wait_gone(live, needle, timeout):
 def check(checks, name, ok, live=None):
 	checks.append((name, ok))
 	if not ok:
-		raise SystemExit(report(checks, live.text() if live else ""))
+		raise SystemExit(report(checks, live))
 
 
 def main():
@@ -151,7 +155,19 @@ def main():
 	host = a.host if "--mode" in a.host else f"{a.host} --mode rpc"
 	host = f"{host} {' '.join(MODEL_ARGS)}"
 	with fake_model(script="fake_model_questionnaire.py") as port, pi_home(port) as home, workdir() as cwd:
-		tty = Tty([os.path.abspath(a.binary)], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=COLS, rows=ROWS)
+		global STDERR_LOG
+		STDERR_LOG = Path(tempfile.mkdtemp(prefix="questionnaire-probe-")) / "client-stderr.log"
+		env = pi_env(home, {"PI_TUI_HOST": host})
+		# The client's own log, at `info`: its driver writes the connect failure there.
+		env.setdefault("RUST_LOG", "info")
+		tty = Tty(
+			[os.path.abspath(a.binary)],
+			env,
+			str(cwd),
+			cols=COLS,
+			rows=ROWS,
+			stderr=str(STDERR_LOG),
+		)
 		live = Live(tty)
 		checks = []
 		try:
@@ -317,17 +333,28 @@ def main():
 			with contextlib.suppress(ChildProcessError, OSError):
 				os.waitpid(tty.pid, os.WNOHANG)
 
-	sys.exit(report(checks, " ".join(live.text().split())[-1200:]))
+	sys.exit(report(checks, live))
 
 
-def report(checks, tail):
+def report(checks, live=None):
 	failed = 0
 	for name, ok in checks:
 		print(f"{'ok  ' if ok else 'FAIL'} {name}")
 		if not ok:
 			failed += 1
-	if failed:
-		print("   screen:", " ".join(tail.split())[-600:])
+	if failed and live is not None:
+		# Every row, not a tail: the client's own failure is a transcript notice (`connect::failure_notice`,
+		# naming the host command and why it did not answer), and a 600-character tail of a forty-row grid cut
+		# it away in every run that needed it.
+		print("   screen:")
+		for line in live.screen.lines():
+			if line.strip():
+				print("   ", line.rstrip())
+	if failed and STDERR_LOG is not None and STDERR_LOG.exists():
+		# The client's own stderr: its driver logs the connect failure there, which the screen only says in prose.
+		print("   client stderr (last 12 lines):")
+		for line in STDERR_LOG.read_text(errors="replace").splitlines()[-12:]:
+			print("   ", line)
 	return 1 if failed else 0
 
 

@@ -13,6 +13,7 @@ import contextlib
 import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -62,7 +63,19 @@ def main():
         a.host = os.path.join(a.host, "pi")
     with fake_model(script="fake_model_corpus.py") as port, pi_home(port) as home, workdir() as cwd:
         host = f"{a.host} --mode rpc {' '.join(MODEL_ARGS)}"
-        tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=COLS, rows=ROWS)
+        env = pi_env(home, {"PI_TUI_HOST": host})
+        # The client's own log, at `info`: its driver writes the connect failure there, which the transcript
+        # notice only says in prose.
+        env.setdefault("RUST_LOG", "info")
+        client_log = Path(tempfile.mkdtemp(prefix="smoke-host-")) / "client-stderr.log"
+        tty = Tty(
+            [a.binary],
+            env,
+            str(cwd),
+            cols=COLS,
+            rows=ROWS,
+            stderr=str(client_log),
+        )
         screen = Screen(COLS, ROWS)
         fed = 0
 
@@ -135,6 +148,10 @@ def main():
             for line in final[-14:]:
                 print("   ", line)
             print(f"   (spinner running: {final_spinning}; composer holding text: {final_holding})")
+            if client_log.exists():
+                print("   client stderr (last 12 lines):")
+                for line in client_log.read_text(errors="replace").splitlines()[-12:]:
+                    print("   ", line)
             sys.exit(1)
         print(f"ok: {a.needle!r} rendered from a live RPC host ({len(tty.buf)} bytes, {tty.buf.count(b'\x1b[?2026h')} frames)")
         print("screen tail:", " ".join(screen.text().split())[-200:])
