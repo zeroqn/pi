@@ -74,42 +74,65 @@ case "$url" in
 	;;
 esac
 
+# The pin names something that can move (upstream's canary, or a store copy). Under this repository's rule the
+# pin always names a durable copy, so what it names is replaced by the newest release that carries this
+# platform's `bun-aot-*.zip`. A new canary is adopted by a human (`bun-pin-update.sh --publish`), never by a
+# workflow: the bytes upstream serves change several times a day, and a build must not depend on which minute
+# it runs in.
+command -v gh >/dev/null 2>&1 || die "needs gh (gh api) to find the released copy"
+adopt="$(gh api "repos/$REPO/releases" --paginate --jq '
+	[.[] | select(.draft == false)][]
+	| .assets[]
+	| select(.name | startswith("bun-aot-"))
+	| select(.name | contains("'"$PLATFORM"'"))
+	| .browser_download_url' | head -1)"
+
+if [ -z "$adopt" ]; then
+	# The first release ever: there is no copy of ours to adopt, so this once the pin's own URL must serve the
+	# bytes it names, and a moved canary is a clear failure rather than a build from other bytes.
+	tmp="$(mktemp -d)"
+	trap 'rm -rf "$tmp"' EXIT
+	body="$tmp/$asset"
+	echo "==> no released copy to adopt; downloading the pin's own URL $url"
+	curl -fsSL -o "$body" "$url" || die "cannot download $url"
+	actual="$(nix hash file --sri "$body")"
+	[ "$actual" = "$hash" ] ||
+		die "$PLATFORM: the pin names $hash and $url serves $actual — upstream replaced the archive since the bump; run nix/bun-pin-update.sh --publish and push again"
+	echo "==> $PLATFORM is the first copy; leaving the pin as it is"
+	exit 0
+fi
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 body="$tmp/$asset"
-echo "==> downloading $url"
-curl -fsSL -o "$body" "$url" || die "cannot download $url"
-actual="$(nix hash file --sri "$body")"
-if [ "$actual" != "$hash" ]; then
-	die "$PLATFORM: the pin names $hash and $url serves $actual — upstream replaced the archive since the bump; run nix/bun-pin-update.sh and push again"
-fi
+echo "==> adopting the released copy $adopt"
+curl -fsSL -o "$body" "$adopt" || die "cannot download $adopt"
+hash="$(nix hash file --sri "$body")"
+# `bun-aot-<version>-<platform>-<hex>-<asset>` or `bun-aot-<version>-<platform>-<asset>`: the version is the
+# second field of the asset's own name.
+version="$(basename "$adopt" | sed -nE 's/^bun-aot-(canary-[0-9]+)-.*/\1/p')"
 
-command -v gh >/dev/null 2>&1 || die "needs gh (gh release upload)"
-hex="$(nix hash file --type sha256 --base16 "$body")"
-stamp="$(date -u +%Y%m%d)"
-name="bun-aot-$stamp-$PLATFORM-${hex:0:8}-$asset"
-gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 ||
-	gh release create "$TAG" --repo "$REPO" --title "Bun pins" \
-		--notes "The Bun archives that nix/bun-pin.nix names. Each asset is named after its own bytes, so an upload never replaces one an older pin points at. Written by bun-pin-durable.sh."
-# The file is copied to its asset name first: `gh release upload FILE#NAME` was measured on 2026-12-08 to
-# upload the raw basename instead, which left the pin's rewritten URL naming an asset that did not exist.
-cp "$body" "$tmp/$name"
-gh release upload "$TAG" "$tmp/$name" --repo "$REPO" --clobber
-staged="https://github.com/$REPO/releases/download/$TAG/$name"
-echo "==> $PLATFORM staged as $staged"
-
-# The working tree only: CI commits nothing, and the run carries this file in `records` for the dev.
-python3 - "$PIN" "$PLATFORM" "$staged" <<'PY'
+python3 - "$PIN" "$PLATFORM" "$adopt" "$hash" "$version" <<'PY'
 import re, sys
-path, platform, staged = sys.argv[1:]
+path, platform, url, digest, version = sys.argv[1:]
 text = open(path).read()
+head = re.compile(r'^\(  version = "\)(.*)(";)$', re.M)
 block = re.compile(
     r'    %s = \{\n'
     r'      asset = "(.+)";\n'
-    r'      url = ".*";\n' % re.escape(platform)
+    r'      url = ".*";\n'
+    r'      hash = ".*";\n' % re.escape(platform)
 )
 if not block.search(text):
     raise SystemExit("bun-pin-durable: cannot rewrite %s in %s" % (platform, path))
-open(path, "w").write(block.sub(lambda m: '    %s = {\n      asset = "%s";\n      url = "%s";\n' % (platform, m.group(1), staged), text, count=1))
-print("==> %s now names %s (uncommitted)" % (path, staged), file=sys.stderr)
+if version:
+    text = head.sub(lambda m: m.group(1) + version + m.group(3), text, count=1)
+text = block.sub(
+    lambda m: '    %s = {\n      asset = "%s";\n      url = "%s";\n      hash = "%s";\n'
+    % (platform, m.group(1), url, digest),
+    text,
+    count=1,
+)
+open(path, "w").write(text)
+print("==> %s now names %s (%s, uncommitted)" % (path, url, version or "the pin's version"), file=sys.stderr)
 PY

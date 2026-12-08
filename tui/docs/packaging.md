@@ -107,24 +107,25 @@ is the fix for a month of releases that could fail for reasons outside the commi
 races upstream's `canary` (its assets are replaced several times a day — three hashes on 2026-12-08 alone),
 and a bot commit on `main` records numbers nobody read.
 
-**The hash is the decision, the URL is staging.** A dev bumps the hash with `bun-pin-update.sh`, and a
-workflow never changes it. The build job's first step, `bun-pin-durable.sh`, settles where the bytes live:
+**The pin always names a durable copy.** Adopting a new canary is a human act: `bun-pin-update.sh --publish`
+uploads it as an asset of this repository's `bun-pin` release, named after its own sha256 so a later upload
+can never replace an archive an older pin points at. The build job's first step, `bun-pin-durable.sh`, only
+settles *where* the bytes live:
 
 - the pin already names an asset of this repository's releases → nothing to do;
-- otherwise the archive is downloaded from the pin's URL, its hash **must** equal the pin's (upstream's canary
-  is replaced without notice, so a bump made minutes ago can already be stale — that fails here, naming both
-  hashes, rather than building from other bytes), it is uploaded as an asset of the `bun-pin` release, and the
-  pin's `url` is rewritten in the runner. The rewrite is never committed by CI; the run's `records` carries
-  the pin a dev commits.
+- the pin names something that moves (upstream's `canary`, a store copy) → that name is replaced with the
+  newest release that carries this platform's `bun-aot-*.zip`, which is downloaded and written back into the
+  pin **in the runner only**. A run therefore never fails because upstream replaced an archive between a bump
+  and the build; a new Bun reaches a release one step later than it was adopted;
+- neither exists, on the first release ever → the pin's own URL must serve the bytes its hash names.
 
-The asset's name carries the first eight hex digits of its sha256, so a later upload never replaces an archive
-an older pin points at. A dev who prefers to stage before releasing runs the same step locally:
+CI never commits the rewrite; the run's `records` carries the pin a dev commits.
 
 ```sh
 nix/bun-pin-update.sh --check         # exit 0 current, 10 moved; plain bash, no `nix develop`
 nix/bun-pin-update.sh                 # bump the hash from what upstream serves now
-nix/bun-pin-durable.sh --platform x86_64-linux   # what the build job runs: stage and rewrite the URL
-nix/bun-pin-update.sh --publish       # the same, from the bump script (needs `gh`)
+nix/bun-pin-durable.sh --platform x86_64-linux   # what the build job runs: adopt a released copy and rewrite
+nix/bun-pin-update.sh --publish       # adopt a new canary and upload it as a durable asset (needs `gh`)
 nix/bun-pin-update.sh --stage         # a local dry run: the pin names a store copy, true on this machine only
 ```
 
