@@ -137,12 +137,14 @@ stdenvNoCC.mkDerivation {
     cp -R ${piBuilt} "$PI_REPO"
     chmod -R u+w "$PI_REPO"
 
-    # What `aot-host.sh --plugins` stages: the `builtin/` entries the list names, each package's installed
-    # `node_modules` beside it, and a `packages/` directory (the script checks for one; nothing in the list
-    # lives under it).
+    # What `aot-host.sh --plugins` stages: the `builtin/` entries the list names, the root install tree (the
+    # script links it as the stage's own `node_modules`, and without it looks for a `package.json` to install
+    # from), each package's `node_modules` beside it, and a `packages/` directory (the script checks for one;
+    # nothing in the list lives under it).
     mkdir -p "$PI_TUI_EXTENSIONS/packages" "$PI_TUI_EXTENSIONS/builtin"
     cp -R ${extensionsSource}/builtin/. "$PI_TUI_EXTENSIONS/builtin/"
     chmod -R u+w "$PI_TUI_EXTENSIONS/builtin"
+    ln -s ${extensionDeps}/node_modules "$PI_TUI_EXTENSIONS/node_modules"
     for modules in ${extensionDeps}/builtin/*/node_modules; do
       package="$(basename "$(dirname "$modules")")"
       ln -s "$modules" "$PI_TUI_EXTENSIONS/builtin/$package/node_modules"

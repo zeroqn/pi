@@ -67,7 +67,9 @@
 
       # The hash `nix/pi-local.nix` needs for the extensions' Bun dependency tree: `bun.lock` has no importer
       # in nixpkgs, so it is one fixed output. `nix build .#pi` reports the hash while this is a fake one.
-      bunDepsHash = "sha256-16x4fWXKvZWHSs+s25RgKov7mp6SpO6AGWpTDXz/qGU=";
+      # Re-derive it whenever `bun.lock` moves: a fixed output is identified by the hash it declares, so a
+      # stale one quietly keeps handing the build the previous tree.
+      bunDepsHash = "sha256-IqxqU2NQEktTTChy5ro9fdStBO/QzvkQlLNpZKkuwOY=";
 
       # The AOT host this flake compiles: pi from the `pi-src` input, this tree's extensions compiled in by
       # `nix/aot-host.sh --plugins`. A working pi checkout is a one-line override:
