@@ -340,6 +340,7 @@ pub const KEYBINDS: &[Keybind] = &[
         Ctx::Editing,
     ),
     single("Tab", "Toggle read-only mode", Ctx::Editing),
+    single("Shift+Tab", "Cycle thinking level", Ctx::Editing),
     single("/command", "Open command palette", Ctx::Editing),
     kb(
         KeyLabel::MacAlt(key::DELETE_WORD.label, "⌥⌫"),

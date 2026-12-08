@@ -564,6 +564,7 @@ mod tests {
             pricing,
             input: Vec::new(),
             reasoning: true,
+            thinking_level_map: Default::default(),
         }
     }
 

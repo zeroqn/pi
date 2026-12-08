@@ -124,6 +124,13 @@ impl SessionState {
         self.session_mut().set_model(model.spec());
         self.model = model.clone();
     }
+
+    /// `/thinking` and `shift+tab`: the level the next model call runs with. The gate is
+    /// [`update_model`](Self::update_model)'s, so a model that cannot reason silences the level and keeps
+    /// the wish in `pending_thinking` rather than throwing it away.
+    pub fn set_thinking(&mut self, level: ThinkingConfig) {
+        (self.thinking, self.pending_thinking) = clamp(level, &self.model);
+    }
 }
 
 #[cfg(test)]

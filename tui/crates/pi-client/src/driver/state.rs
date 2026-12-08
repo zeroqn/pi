@@ -316,8 +316,9 @@ impl HostSession {
 /// One entry of the wire's model array as this crate's [`Model`].
 ///
 /// Every field is read by name because the wire's spelling is not the crate's: `contextWindow`,
-/// `maxTokens`, and a `cost` object whose keys are the price fields. Unknown keys (`baseUrl`,
-/// `thinkingLevelMap`, `compat`) are provider plumbing the client has no use for and is not given.
+/// `maxTokens`, a `cost` object whose keys are the price fields, and `thinkingLevelMap`, whose nulls are
+/// the levels this model has not. Unknown keys (`baseUrl`, `compat`) are provider plumbing the client has
+/// no use for and is not given.
 pub(crate) fn model_from_wire(value: &Value) -> Option<Model> {
     let text = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_string);
     let cost = value.get("cost");
@@ -358,6 +359,15 @@ pub(crate) fn model_from_wire(value: &Value) -> Option<Model> {
             })
             .unwrap_or_default(),
         reasoning: value.get("reasoning").and_then(Value::as_bool).unwrap_or(false),
+        thinking_level_map: value
+            .get("thinkingLevelMap")
+            .and_then(Value::as_object)
+            .map(|map| {
+                map.iter()
+                    .map(|(level, mapped)| (level.clone(), mapped.as_str().map(str::to_string)))
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -524,6 +534,18 @@ mod tests {
         assert!((model.pricing.input - 0.14).abs() < f64::EPSILON);
         assert!((model.pricing.cache_read - 0.028).abs() < f64::EPSILON);
         assert!(model.supports_images());
+        // The map's nulls are the levels the model has not; `high` is the one it names, and `xhigh`/`max`
+        // are absent, which pi reads as unsupported.
+        assert_eq!(
+            model.thinking_levels(),
+            [
+                ThinkingConfig::Off,
+                ThinkingConfig::Effort(pi_providers::Effort::Minimal),
+                ThinkingConfig::Effort(pi_providers::Effort::Low),
+                ThinkingConfig::Effort(pi_providers::Effort::Medium),
+                ThinkingConfig::Effort(pi_providers::Effort::High),
+            ]
+        );
     }
 
     #[test]

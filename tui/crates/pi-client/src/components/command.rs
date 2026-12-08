@@ -113,6 +113,12 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         bang: false,
     },
     BuiltinCommand {
+        name: "/thinking",
+        description: "Set the thinking level (Shift+Tab cycles)",
+        max_args: 1,
+        bang: false,
+    },
+    BuiltinCommand {
         name: "/mcp",
         description: "Configure MCP servers",
         max_args: 0,
@@ -930,6 +936,7 @@ mod tests {
     #[test_case("/CD ~/foo", "/cd", "~/foo"              ; "case_insensitive")]
     #[test_case("/compact ", "/compact", ""              ; "whitespace_only_args_are_empty")]
     #[test_case("/compact keep the failing test names", "/compact", "keep the failing test names" ; "multi_word_args")]
+    #[test_case("/thinking high", "/thinking", "high" ; "a_thinking_level")]
     #[test_case("/packupdate! ++lockfile demo", "/packupdate", "++lockfile demo" ; "a_bang_is_not_the_name_nor_the_args")]
     fn command_line_reads_the_arguments_a_builtin_takes(input: &str, name: &str, args: &str) {
         let palette = CommandPalette::new(Arc::from([]));

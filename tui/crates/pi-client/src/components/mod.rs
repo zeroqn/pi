@@ -24,6 +24,7 @@ pub(crate) mod streaming_content;
 pub(crate) mod text_prompt;
 pub(crate) mod theme_picker;
 pub(crate) mod thinking;
+pub(crate) mod thinking_picker;
 pub(crate) mod toast;
 pub(crate) mod tool_display;
 pub(crate) mod tree;
@@ -34,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pi_agent::{TaskEnd, ToolInput, ToolOutput};
-use pi_providers::{ImageSource, ModelTier};
+use pi_providers::{ImageSource, ModelTier, ThinkingConfig};
 use ratatui::Frame;
 use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::{Position, Rect};
@@ -348,6 +349,9 @@ pub enum Action {
     },
     /// `set_model`, by `provider/id`. The host applies it; the client moves its own tab in step.
     ChangeModel(String),
+    /// `set_thinking_level`: the level the next model call runs with. The tab keeps the same level as its
+    /// intent, which is what the footer and the session file read.
+    SetThinkingLevel(ThinkingConfig),
     /// The client's own role for a model in its picker. pi has no tiers, so this is client state.
     AssignTier(String, ModelTier),
     UnassignTier(String, ModelTier),
@@ -613,6 +617,7 @@ pub(crate) fn test_model() -> pi_providers::Model {
             pi_providers::model::InputModality::Image,
         ],
         reasoning: true,
+        thinking_level_map: Default::default(),
     }
 }
 

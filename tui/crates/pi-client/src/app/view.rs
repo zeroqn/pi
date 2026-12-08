@@ -110,6 +110,7 @@ impl App {
             | KeyboardOwner::TreePicker
             | KeyboardOwner::ForkPicker
             | KeyboardOwner::ThemePicker
+            | KeyboardOwner::ThinkingPicker
             | KeyboardOwner::ModelPicker
             | KeyboardOwner::SessionPicker => picker,
             KeyboardOwner::Alert | KeyboardOwner::Help | KeyboardOwner::Usage | KeyboardOwner::Queue => {
@@ -361,6 +362,12 @@ impl App {
             record(
                 KeyboardOwner::ThemePicker,
                 self.theme_picker.view(frame, full),
+            );
+        }
+        if self.thinking_picker.is_open() {
+            record(
+                KeyboardOwner::ThinkingPicker,
+                self.thinking_picker.view(frame, full),
             );
         }
         if self.model_picker.is_open() {

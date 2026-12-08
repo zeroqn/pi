@@ -276,6 +276,7 @@ mod tests {
             },
             input: Vec::new(),
             reasoning: false,
+            thinking_level_map: Default::default(),
         }
     }
 

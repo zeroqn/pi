@@ -61,6 +61,7 @@ fn bench_model() -> Model {
         pricing: ModelPricing::default(),
         input: vec![pi_providers::model::InputModality::Text],
         reasoning: false,
+        thinking_level_map: Default::default(),
     }
 }
 

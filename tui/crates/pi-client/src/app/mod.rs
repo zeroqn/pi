@@ -50,6 +50,7 @@ use crate::components::session_picker::{SessionPicker, SessionPickerAction, Sess
 use crate::components::status_bar::{Motion, StatusBar};
 use crate::components::text_prompt::{PromptAction, TextPrompt};
 use crate::components::theme_picker::{ThemePicker, ThemePickerAction};
+use crate::components::thinking_picker::{ThinkingPicker, ThinkingPickerAction};
 use crate::components::usage_modal::UsageModal;
 use crate::components::{
     Action, DisplayMessage, DisplayRole, ExitRequest, Overlay, RetryInfo, Status, is_ctrl,
@@ -101,6 +102,8 @@ pub(crate) const YOLO_HINT_MSG: &str =
     "Permission rules are pi's: answer its dialog, or run pi with its own flags";
 /// pi's wire carries one request flag, so a fast/priority tier is not a client setting any more.
 pub(crate) const FAST_HINT_MSG: &str = "pi has no fast mode on its wire";
+/// pi's own words for `shift+tab` on a model with one rung.
+pub(crate) const THINKING_UNSUPPORTED_MSG: &str = "Current model does not support thinking";
 const SHELL_CD_REFUSED_MSG: &str = "Only /cd can change the working directory";
 /// pi's own words for a pick that lands where the leaf already is.
 const ALREADY_HERE_MSG: &str = "Already at this point";
@@ -141,6 +144,7 @@ enum KeyboardOwner {
     TreePicker,
     ForkPicker,
     ThemePicker,
+    ThinkingPicker,
     ModelPicker,
     SessionPicker,
     /// Nothing above holds the keyboard: the chat input, or the transcript of
@@ -279,6 +283,7 @@ pub struct App {
     /// them, draws above the box, and is never queued as a dialog the host is waiting on.
     pub(super) mention_popup: MentionPopup,
     pub(super) theme_picker: ThemePicker,
+    pub(super) thinking_picker: ThinkingPicker,
     pub(super) model_picker: ModelPicker,
     pub(super) session_picker: SessionPicker,
     pub(super) fork_picker: ForkPicker,
@@ -378,6 +383,7 @@ impl App {
             command_palette: CommandPalette::new(custom_commands),
             mention_popup: MentionPopup::new(),
             theme_picker: ThemePicker::new(),
+            thinking_picker: ThinkingPicker::new(),
             model_picker: ModelPicker::new(available_models).sharing(picker_memory),
             session_picker: SessionPicker::new(),
             fork_picker: ForkPicker::new(),
@@ -861,6 +867,13 @@ impl App {
                 ThemePickerAction::Consumed => vec![],
                 ThemePickerAction::Closed => vec![],
             }),
+            KeyboardOwner::ThinkingPicker => Some(match self.thinking_picker.handle_key(key) {
+                ThinkingPickerAction::Select(level) => {
+                    self.thinking_picker.close();
+                    vec![Action::SetThinkingLevel(level)]
+                }
+                ThinkingPickerAction::Consumed | ThinkingPickerAction::Close => vec![],
+            }),
             KeyboardOwner::ModelPicker => Some(match self.model_picker.handle_key(key) {
                 ModelPickerAction::Consumed => vec![],
                 ModelPickerAction::Select(spec) => {
@@ -1148,6 +1161,13 @@ impl App {
             return vec![];
         }
 
+        // pi's `app.thinking.cycle`: a terminal sends `shift+tab` as `BackTab`, and it steps this
+        // model's level ladder without leaving the composer. It runs before the input box, which answers
+        // no `BackTab` at all, and `Tab` alone stays the read-only switch below.
+        if key.code == KeyCode::BackTab {
+            return self.cycle_thinking();
+        }
+
         // pi's `app.message.dequeue`: the queued messages go back to the composer. It runs before the
         // input box, whose `Up` on the first line would recall history and leave the queue in place.
         if key::DEQUEUE.matches(key) {
@@ -1382,6 +1402,7 @@ impl App {
             KeyboardOwner::TreePicker => &self.tree_selector,
             KeyboardOwner::ForkPicker => &self.fork_picker,
             KeyboardOwner::ThemePicker => &self.theme_picker,
+            KeyboardOwner::ThinkingPicker => &self.thinking_picker,
             KeyboardOwner::ModelPicker => &self.model_picker,
             KeyboardOwner::SessionPicker => &self.session_picker,
             KeyboardOwner::Queue | KeyboardOwner::Chat => return None,
@@ -1401,6 +1422,7 @@ impl App {
             KeyboardOwner::TreePicker => &mut self.tree_selector,
             KeyboardOwner::ForkPicker => &mut self.fork_picker,
             KeyboardOwner::ThemePicker => &mut self.theme_picker,
+            KeyboardOwner::ThinkingPicker => &mut self.thinking_picker,
             KeyboardOwner::ModelPicker => &mut self.model_picker,
             KeyboardOwner::SessionPicker => &mut self.session_picker,
             KeyboardOwner::Queue | KeyboardOwner::Chat => return None,
@@ -1581,6 +1603,7 @@ impl App {
             KeyboardOwner::TreePicker => {}
             KeyboardOwner::ForkPicker => self.fork_picker.handle_paste(text),
             KeyboardOwner::ThemePicker => self.theme_picker.handle_paste(text),
+            KeyboardOwner::ThinkingPicker => self.thinking_picker.handle_paste(text),
             KeyboardOwner::ModelPicker => self.model_picker.handle_paste(text),
             KeyboardOwner::SessionPicker => self.session_picker.handle_paste(text),
             KeyboardOwner::Chat => self.builtin_paste(text),
@@ -1600,8 +1623,118 @@ fn sync_search_highlight(modal: &SearchModal, chat: &mut Chat) {
 mod tests {
     use super::*;
     use crate::bench_support::{app, input_value};
+    use crate::components::command::ParsedCommand;
     use pi_agent::command::CustomCommand;
+    use pi_providers::{Effort, ThinkingConfig};
     use pi_storage::StateDir;
+
+    /// A model that reasons and names every rung, so a test can walk the whole ladder.
+    fn thinking_model(app: &mut App) {
+        app.state.model.reasoning = true;
+        app.state.model.thinking_level_map = ThinkingConfig::LADDER
+            .into_iter()
+            .filter_map(|level| match level {
+                ThinkingConfig::Off => Some(("off".to_string(), Some("off".to_string()))),
+                ThinkingConfig::Effort(effort) => {
+                    Some((effort.as_str().to_string(), Some(effort.as_str().to_string())))
+                }
+                ThinkingConfig::Adaptive => None,
+            })
+            .collect();
+    }
+
+    fn command(name: &str, args: &str) -> ParsedCommand {
+        ParsedCommand {
+            name: name.to_string(),
+            args: args.to_string(),
+        }
+    }
+
+    /// `/thinking <level>` is the client's line for pi's `set_thinking_level`: the tab carries the level
+    /// (the footer and the session file read it) and the action sends it to the host.
+    #[tokio::test]
+    async fn the_thinking_command_sets_the_level_the_model_has() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        thinking_model(&mut app);
+
+        let actions = app.execute_command(command("/thinking", "max"));
+
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [Action::SetThinkingLevel(ThinkingConfig::Effort(Effort::Max))]
+            ),
+            "the level has to reach the host, or the tab and the run disagree"
+        );
+    }
+
+    /// A level the model does not have is refused with the ones it does, before anything is sent: pi's own
+    /// command answers the same way, and a silent clamp would leave the footer saying `max` while the run
+    /// uses `high`.
+    #[tokio::test]
+    async fn a_level_the_model_lacks_is_refused_with_what_it_has() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        app.state.model.reasoning = true;
+
+        let actions = app.execute_command(command("/thinking", "max"));
+
+        assert!(actions.is_empty(), "nothing was asked of the host");
+        assert_eq!(app.state.thinking, ThinkingConfig::Off, "the level did not move");
+        let flash = app.status_bar.flash_text().unwrap_or_default();
+        assert!(
+            flash.contains("Available levels: off, minimal, low, medium, high."),
+            "the refusal names what the model has: {flash}"
+        );
+    }
+
+    /// A bare name is pi's selector, drawn from this model's ladder with the level it runs on marked.
+    #[tokio::test]
+    async fn a_bare_thinking_opens_the_level_window() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        thinking_model(&mut app);
+        app.state.thinking = ThinkingConfig::Effort(Effort::High);
+
+        let actions = app.execute_command(command("/thinking", ""));
+
+        assert!(actions.is_empty(), "opening a window asks the host nothing");
+        assert!(app.thinking_picker.is_open());
+    }
+
+    /// `shift+tab` is pi's `app.thinking.cycle`: it steps the ladder without leaving the composer, and a
+    /// model with one rung says so instead of cycling in place.
+    #[tokio::test]
+    async fn shift_tab_cycles_the_models_ladder() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        thinking_model(&mut app);
+        app.state.thinking = ThinkingConfig::Effort(Effort::High);
+
+        let actions = app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE));
+
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [Action::SetThinkingLevel(ThinkingConfig::Effort(Effort::XHigh))]
+            ),
+            "the next rung is the one after the level the tab runs on"
+        );
+    }
+
+    /// A model that cannot reason has one rung, so the chord says what pi says rather than sending a level
+    /// the host would clamp away.
+    #[tokio::test]
+    async fn shift_tab_on_a_model_without_thinking_says_so() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+
+        let actions = app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE));
+
+        assert!(actions.is_empty());
+        assert_eq!(app.status_bar.flash_text(), Some(THINKING_UNSUPPORTED_MSG));
+    }
 
     /// `Tab` applies the row and cancels the menu, the way pi's editor does: the composer keeps the
     /// completed line, and the palette leaves the next Enter to it.

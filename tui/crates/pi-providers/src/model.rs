@@ -4,9 +4,11 @@
 //! expose, `get_state` names the current one, and `set_model` takes a spec. Nothing here builds a
 //! request — pi owns the provider, the retries, the price table and the wire dialect.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use super::thinking::{ThinkingConfig, ThinkingSupport};
+use super::thinking::{Effort, ThinkingConfig, ThinkingSupport};
 
 /// A model as `get_available_models` reports it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,6 +36,11 @@ pub struct Model {
     /// Whether the model reasons, from the wire's `reasoning` flag.
     #[serde(default)]
     pub reasoning: bool,
+    /// `thinkingLevelMap` on the wire: the provider's own value for a level, and `null` for a level the
+    /// model does not have. A key that is missing means the provider's default, which is why this is a
+    /// map of options rather than a list of the levels.
+    #[serde(default)]
+    pub thinking_level_map: BTreeMap<String, Option<String>>,
 }
 
 impl Model {
@@ -49,6 +56,31 @@ impl Model {
 
     pub fn supports_thinking(&self) -> bool {
         self.reasoning
+    }
+
+    /// The levels this model honours, in pi's order: pi's own `getSupportedThinkingLevels`. `off` is a
+    /// level like any other, `xhigh` and `max` are listed only when the map names them (pi asks for them
+    /// explicitly), any other level is dropped only when the map nulls it, and a model that does not
+    /// reason has `off` alone.
+    pub fn thinking_levels(&self) -> Vec<ThinkingConfig> {
+        if !self.reasoning {
+            return vec![ThinkingConfig::Off];
+        }
+        ThinkingConfig::LADDER
+            .into_iter()
+            .filter(|level| {
+                // `Adaptive` is the client's own level, so it has no word in the map to read.
+                let Some(name) = level.wire_name() else {
+                    return false;
+                };
+                match self.thinking_level_map.get(name) {
+                    Some(None) => false,
+                    Some(Some(_)) => true,
+                    // pi keeps the middle rungs a map omits, and drops the two top ones.
+                    None => !matches!(level, ThinkingConfig::Effort(Effort::XHigh | Effort::Max)),
+                }
+            })
+            .collect()
     }
 
     /// The same answer as [`Self::supports_thinking`], in the vocabulary the thinking UI speaks.
@@ -186,5 +218,65 @@ impl ModelList {
 
     pub fn len(&self) -> usize {
         self.models.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(reasoning: bool, map: &[(&str, Option<&str>)]) -> Model {
+        Model {
+            provider: "p".into(),
+            id: "m".into(),
+            name: "M".into(),
+            api: None,
+            context_window: 0,
+            max_tokens: 0,
+            pricing: ModelPricing::default(),
+            input: Vec::new(),
+            reasoning,
+            thinking_level_map: map
+                .iter()
+                .map(|(level, mapped)| (level.to_string(), mapped.map(str::to_string)))
+                .collect(),
+        }
+    }
+
+    fn names(levels: &[ThinkingConfig]) -> Vec<String> {
+        levels.iter().map(ToString::to_string).collect()
+    }
+
+    /// pi's own rule (`getSupportedThinkingLevels`): a missing key keeps the middle rungs, the two top
+    /// rungs only exist when the map names them, and a null drops its rung.
+    #[test]
+    fn a_map_narrows_the_ladder_the_way_pi_narrows_it() {
+        assert_eq!(
+            names(&model(true, &[]).thinking_levels()),
+            ["off", "minimal", "low", "medium", "high"],
+            "no map: pi's five middle rungs, never xhigh or max"
+        );
+        assert_eq!(
+            names(&model(true, &[("xhigh", Some("xhigh")), ("max", Some("max"))]).thinking_levels()),
+            ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(
+            names(&model(true, &[("high", None), ("xhigh", None)]).thinking_levels()),
+            ["off", "minimal", "low", "medium"]
+        );
+        assert_eq!(
+            names(&model(true, &[("off", None)]).thinking_levels()),
+            ["minimal", "low", "medium", "high"],
+            "a level is dropped even off, exactly as pi drops it"
+        );
+    }
+
+    /// A model that does not reason has nowhere to go but off.
+    #[test]
+    fn a_model_that_does_not_reason_offers_off_alone() {
+        assert_eq!(
+            names(&model(false, &[("max", Some("max"))]).thinking_levels()),
+            ["off"]
+        );
     }
 }

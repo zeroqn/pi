@@ -1,12 +1,13 @@
 use std::env;
 use std::path::PathBuf;
 
+use pi_providers::ThinkingConfig;
 use pi_storage::input_history::InputHistory;
 use pi_storage::paths;
 
 use super::{
     App, EXIT_COMMAND, FAST_HINT_MSG, MCP_CONFIG_HINT_MSG, PROVIDER_LOGIN_HINT_MSG, QueuedMessage,
-    UNKNOWN_COMMAND_PREFIX, YOLO_HINT_MSG,
+    THINKING_UNSUPPORTED_MSG, UNKNOWN_COMMAND_PREFIX, YOLO_HINT_MSG,
 };
 use crate::components::command::ParsedCommand;
 use crate::components::command::BuiltinAction;
@@ -42,6 +43,8 @@ impl App {
                 self.theme_picker.open();
                 vec![]
             }
+            // pi's own `/thinking`: a bare name opens its level selector, an argument sets the level.
+            "/thinking" => self.cmd_thinking(&cmd.args),
             "/mcp" => {
                 self.flash(MCP_CONFIG_HINT_MSG.into());
                 vec![]
@@ -68,6 +71,66 @@ impl App {
                 self.execute_custom_command(name, &cmd.args)
             }
             _ => vec![],
+        }
+    }
+
+    /// `/thinking [level]`, decided against this model's own ladder: a level it does not honour is
+    /// reported with the ones it does, which is what pi's own command does before it sets anything.
+    fn cmd_thinking(&mut self, args: &str) -> Vec<Action> {
+        if args.is_empty() {
+            self.open_thinking_picker();
+            return vec![];
+        }
+        match ThinkingConfig::parse_level(args) {
+            Some(level) if self.state.model.thinking_levels().contains(&level) => {
+                vec![Action::SetThinkingLevel(level)]
+            }
+            // A word pi has no level for, and a level this model does not have, want the same answer:
+            // what can be picked instead.
+            _ => {
+                let levels: Vec<String> = self
+                    .state
+                    .model
+                    .thinking_levels()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect();
+                self.flash(format!(
+                    "Unknown thinking level \"{args}\". Available levels: {}.",
+                    levels.join(", ")
+                ));
+                vec![]
+            }
+        }
+    }
+
+    /// The level window, drawn from the model's ladder with the level the session runs on marked. Its rows
+    /// are the same list `Shift+Tab` cycles and `/thinking <level>` accepts.
+    fn open_thinking_picker(&mut self) {
+        self.thinking_picker
+            .open(&self.state.model.thinking_levels(), self.state.thinking);
+    }
+
+    /// pi's `app.thinking.cycle` (`shift+tab`): the next rung of this model's ladder, wrapping. A model
+    /// that cannot reason has one rung and nothing to cycle, which is pi's "current model does not support
+    /// thinking".
+    pub(super) fn cycle_thinking(&mut self) -> Vec<Action> {
+        let levels = self.state.model.thinking_levels();
+        match levels.len() {
+            0 => vec![],
+            1 => {
+                self.flash(THINKING_UNSUPPORTED_MSG.into());
+                vec![]
+            }
+            len => {
+                let current = levels
+                    .iter()
+                    .position(|level| *level == self.state.thinking)
+                    // A level the ladder does not hold (a stored `auto`) cycles from the top, which is pi's
+                    // own answer for a `currentIndex` of -1.
+                    .unwrap_or(len - 1);
+                vec![Action::SetThinkingLevel(levels[(current + 1) % len])]
+            }
         }
     }
 

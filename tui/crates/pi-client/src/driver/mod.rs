@@ -122,6 +122,7 @@ pub fn placeholder_model() -> Model {
         pricing: pi_providers::ModelPricing::default(),
         input: Vec::new(),
         reasoning: false,
+        thinking_level_map: Default::default(),
     }
 }
 

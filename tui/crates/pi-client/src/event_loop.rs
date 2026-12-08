@@ -1889,6 +1889,17 @@ impl<'t> EventLoop<'t> {
             // `/new`: the client has already blanked the tab; pi replaces its session object in step.
             Action::NewSession => self.send_command(idx, Command::NewSession),
             Action::ChangeModel(spec) => self.change_model(spec),
+            // The level is the tab's own intent, which the bar and the session file read, and pi's next
+            // model call runs with it. The host clamps to what the model honours; the window and the chord
+            // only offer levels it honours, so what is sent is what comes back.
+            Action::SetThinkingLevel(level) => {
+                let wire = level.wire_name().unwrap_or_default().to_string();
+                let app = &mut self.sessions[idx].app;
+                app.state.set_thinking(level);
+                let shown = app.state.thinking;
+                app.flash(format!("Thinking level: {shown}"));
+                self.send_command(idx, Command::SetThinkingLevel { level: wire });
+            }
             Action::AssignTier(spec, tier) => self.set_tier(&spec, Some(tier)),
             Action::UnassignTier(spec, _tier) => self.set_tier(&spec, None),
             // `/compact` is one RPC command on the host's own history.

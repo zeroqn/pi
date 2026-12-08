@@ -82,6 +82,38 @@ pub enum ThinkingConfig {
 }
 
 impl ThinkingConfig {
+    /// pi's whole ladder, in pi's own order (`MODEL_THINKING_LEVELS`): what the level picker starts from,
+    /// and the vocabulary `/thinking` takes. `Adaptive` is not a rung — pi's wire has no such level.
+    pub const LADDER: [Self; 7] = [
+        Self::Off,
+        Self::Effort(Effort::Minimal),
+        Self::Effort(Effort::Low),
+        Self::Effort(Effort::Medium),
+        Self::Effort(Effort::High),
+        Self::Effort(Effort::XHigh),
+        Self::Effort(Effort::Max),
+    ];
+
+    /// The word pi's wire has for this level, or `None` for the one it has no word for: `Adaptive` is the
+    /// client's own, and a request carrying it would name a level the host does not have.
+    pub fn wire_name(self) -> Option<&'static str> {
+        match self {
+            Self::Off => Some("off"),
+            Self::Effort(effort) => Some(effort.as_str()),
+            Self::Adaptive => None,
+        }
+    }
+
+    /// One rung by pi's own name, or `None` for a word pi has no level for. It takes no current value and
+    /// has no `auto`: `/thinking` names a level, and [`Self::parse`] stays the lenient reading used for a
+    /// stored setting.
+    pub fn parse_level(text: &str) -> Option<Self> {
+        let text = text.trim();
+        Self::LADDER
+            .into_iter()
+            .find(|level| level.wire_name().is_some_and(|name| name.eq_ignore_ascii_case(text)))
+    }
+
     pub fn is_enabled(self) -> bool {
         !matches!(self, Self::Off)
     }
@@ -141,5 +173,34 @@ impl std::fmt::Display for ThinkingConfig {
             Self::Adaptive => f.write_str("auto"),
             Self::Effort(effort) => write!(f, "{effort}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The command takes pi's own words, in any case, and nothing else: `auto` is not a level the wire
+    /// has, so it must not become one here either.
+    #[test]
+    fn only_pis_own_levels_parse() {
+        for level in ThinkingConfig::LADDER {
+            assert_eq!(
+                ThinkingConfig::parse_level(&level.to_string()).as_ref(),
+                Some(&level),
+                "{level} is a level pi sends"
+            );
+        }
+        assert_eq!(ThinkingConfig::parse_level(" HIGH "), Some(ThinkingConfig::Effort(Effort::High)));
+        for word in ["", "auto", "adaptive", "on", "toggle", "turbo"] {
+            assert_eq!(ThinkingConfig::parse_level(word), None, "{word:?} is not a level");
+        }
+    }
+
+    /// The ladder is pi's order, off first, which is the order the picker draws and the chord cycles.
+    #[test]
+    fn the_ladder_is_pis_order() {
+        let names: Vec<String> = ThinkingConfig::LADDER.iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
     }
 }

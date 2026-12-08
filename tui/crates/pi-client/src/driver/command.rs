@@ -59,6 +59,11 @@ pub(crate) enum Command {
     ClearQueue,
     /// `set_model` by `provider/id`.
     SetModel { provider: String, model_id: String },
+    /// `set_thinking_level`: the level the next model call runs with, in pi's own vocabulary.
+    ///
+    /// The tab moves its own copy of the level in step, because the bar and the session file read it; the
+    /// host clamps to what the model honours and answers `success` with no data.
+    SetThinkingLevel { level: String },
     /// `/compact`: the host rewrites its own history.
     Compact { instructions: Option<String> },
     /// The current session state: model, thinking level, streaming flags, file, name.
@@ -160,6 +165,7 @@ impl Command {
             Self::Abort => "abort",
             Self::ClearQueue => "clear_queue",
             Self::SetModel { .. } => "set_model",
+            Self::SetThinkingLevel { .. } => "set_thinking_level",
             Self::Compact { .. } => "compact",
             Self::GetState => "get_state",
             Self::GetAvailableModels => "get_available_models",
@@ -209,6 +215,9 @@ impl Command {
             Self::ClearQueue => json!({ "id": id, "type": "clear_queue" }),
             Self::SetModel { provider, model_id } => {
                 json!({ "id": id, "type": "set_model", "provider": provider, "modelId": model_id })
+            }
+            Self::SetThinkingLevel { level } => {
+                json!({ "id": id, "type": "set_thinking_level", "level": level })
             }
             Self::Compact { instructions } => match instructions {
                 Some(instructions) => {
@@ -439,6 +448,19 @@ mod tests {
         ] {
             assert!(command.expects_answer(), "{} expects a response", command.name());
         }
+    }
+
+    /// pi's own shape for the level the next call runs with: `off` or one of the six efforts, in the
+    /// wire's own spelling.
+    #[test]
+    fn a_thinking_level_is_the_wires_own_field() {
+        let command = Command::SetThinkingLevel { level: "xhigh".into() };
+        assert_eq!(command.name(), "set_thinking_level");
+        assert_eq!(
+            command.encode("r9"),
+            json!({ "id": "r9", "type": "set_thinking_level", "level": "xhigh" })
+        );
+        assert!(command.expects_answer(), "pi answers it with a response line");
     }
 
     #[test]
