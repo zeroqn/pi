@@ -11,7 +11,7 @@
   archives = {
     x86_64-linux = {
       asset = "bun-linux-x64.zip";
-      url = "https://github.com/zeroqn/pi/releases/download/bun-pin/bun-aot-20261208-x86_64-linux-46955560-bun-linux-x64.zip";
+      url = "https://github.com/zeroqn/pi/releases/download/pi-v1.8.0/bun-aot-canary-20261208-x86_64-linux.zip";
       hash = "sha256-RpVVYFgZzGnCTw+oRHGwGWJGzUlnc/zNDH4xA1qNWK4=";
       etag = "Mon, 07 Dec 2026 23:38:58 GMT";
       lastModified = "Tue, 08 Dec 2026 06:07:16 GMT";

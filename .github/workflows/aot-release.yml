@@ -223,6 +223,7 @@ jobs:
         with:
           subject-path: |
             ${{ runner.temp }}/release/*.tar.gz
+            ${{ runner.temp }}/release/*.zip
             ${{ runner.temp }}/release/host/pi
 
       - uses: actions/upload-artifact@v4
