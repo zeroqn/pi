@@ -896,9 +896,15 @@ impl Pump {
             });
         }
         if mid_turn || crashed || report.code == Some(0) || report.stream_end || report.killed {
-            events.push(AgentEvent::Notice {
-                text: report.summary(),
-            });
+            let mut text = report.summary();
+            // Naming the exit code is not a diagnosis. A host that died before it drew anything died before
+            // the handshake answered, so the child's own stderr is the only thing that says why — and a
+            // notice without it leaves a reader with a screen that says "exited with code 1" and no more.
+            if crashed && !mid_turn && !report.stderr_tail.is_empty() {
+                text.push('\n');
+                text.push_str(&report.stderr_tail);
+            }
+            events.push(AgentEvent::Notice { text });
         }
         // Requests in flight can never be answered: tell their callers rather than leaking a waiter.
         for pending in self.pending.drain(..) {
@@ -1078,6 +1084,38 @@ mod tests {
         assert!(
             events.iter().any(|event| matches!(event, AgentEvent::Notice { text } if text.contains("exit"))),
             "{events:?}"
+        );
+    }
+
+    /// A host that dies *before* the handshake drew nothing, so its stderr is the whole story: the notice must
+    /// carry it. Measured 2026-12-08 in CI, where a release host exited 1 on the runner and the client's screen
+    /// said only "the pi host exited with code 1" — with the reason sitting unread in the exit report.
+    #[tokio::test]
+    async fn a_host_that_dies_before_the_handshake_is_quoted() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let script = dir.path().join("host.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'cannot start: no such model' >&2\nexit 1\n",
+        )
+        .expect("a script");
+        let config = HostConfig {
+            argv: vec!["sh".to_string(), script.to_string_lossy().to_string()],
+            ..HostConfig::default()
+        };
+        let (mut driver, _info) =
+            Driver::connect_within(config, models(), TEST_HANDSHAKE, None).await.expect("a driver");
+        let events = collect(&mut driver.agent_rx, Duration::from_secs(5)).await;
+        let notice = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::Notice { text } if text.contains("with code 1") => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no notice naming the exit in {events:?}"));
+        assert!(
+            notice.contains("cannot start: no such model"),
+            "the child's stderr is quoted: {notice:?}"
         );
     }
 
