@@ -93,10 +93,10 @@
     },
     "builtin/pi-fff": {
       "name": "pi-fff-prebuilt",
-      "version": "0.11.1-nightly.3fb89d6",
+      "version": "0.11.1-nightly.36d45e9",
       "dependencies": {
-        "@ff-labs/fff-bun": "0.11.0",
-        "@ff-labs/fff-node": "0.11.0",
+        "@ff-labs/fff-bun": "0.11.1-nightly.eb58401",
+        "@ff-labs/fff-node": "0.11.1-nightly.eb58401",
       },
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
@@ -293,27 +293,27 @@
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 
-    "@ff-labs/fff-bin-android-arm64": ["@ff-labs/fff-bin-android-arm64@0.11.0", "", { "os": "android", "cpu": "arm64" }, "sha512-7CmURAtJg1xCETKE8d46CUpeql9tpdsdbyoNCrNRkH+t608jMy+mLQxmyw7cBDOI0ljg5BaffxGZfOS2E6kasA=="],
+    "@ff-labs/fff-bin-android-arm64": ["@ff-labs/fff-bin-android-arm64@0.11.1-nightly.eb58401", "", { "os": "android", "cpu": "arm64" }, "sha512-6snepV8AE/XrCpix4nCkKMuL/XYDqPRIKz4UiqlW5hIDWzgvPM0kVyGgYlHFsQIwxlx7sk4n8HAx8TbTR5Dplw=="],
 
-    "@ff-labs/fff-bin-darwin-arm64": ["@ff-labs/fff-bin-darwin-arm64@0.11.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-C2VLBldxqNhTMtp1/NXULdEWpqfUKugP9E8BOMUDPw5qZH/YGC0tZQmeOlQUYOSScFQOiXZLJGXJMp3Uk+FGxg=="],
+    "@ff-labs/fff-bin-darwin-arm64": ["@ff-labs/fff-bin-darwin-arm64@0.11.1-nightly.eb58401", "", { "os": "darwin", "cpu": "arm64" }, "sha512-ycsuy/f4qaAGRqIas9drrNTBR8yapQ4Gv0aG8xu/yQvG8e2w+UjOliO1l5xoh7/tcOLspRcoDgeruaAer8TuTA=="],
 
-    "@ff-labs/fff-bin-darwin-x64": ["@ff-labs/fff-bin-darwin-x64@0.11.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-DOnG46YoSOR8SxNVMMe+xhPS2JjFUigMS2r0M4oCGfHDaWVY2mnYK/g1YxrAeJS3cRGO5N8Aj4RP1zq5Z2f6jQ=="],
+    "@ff-labs/fff-bin-darwin-x64": ["@ff-labs/fff-bin-darwin-x64@0.11.1-nightly.eb58401", "", { "os": "darwin", "cpu": "x64" }, "sha512-86BOYEioV72WIosZKD70q5/NkZqaDld5hK2z3f02T0b1UOOQ6rUaK4YYDsZ9hhfiF8QpnaouRm4HOmpr3lbGdA=="],
 
-    "@ff-labs/fff-bin-linux-arm64-gnu": ["@ff-labs/fff-bin-linux-arm64-gnu@0.11.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-wOTyNzovqN1+Kg3kPqfKqZ2+A262Um4bHrEIeAwKU9R7YoyMXI9oo6DTbEl2ullF3G01FaBt/PPHOZYi1q8ubw=="],
+    "@ff-labs/fff-bin-linux-arm64-gnu": ["@ff-labs/fff-bin-linux-arm64-gnu@0.11.1-nightly.eb58401", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-x6jGL15m7aqpqpMrmAmVJdYeufp3PQC1Ihdvbu54GrMN0Em9bL3pS0684Fde+ZNeHNrt7E1mJ6athzHJYineAA=="],
 
-    "@ff-labs/fff-bin-linux-arm64-musl": ["@ff-labs/fff-bin-linux-arm64-musl@0.11.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-dtVOgT/mKN4VTqOh4i3AWjc3Kd9uDX9xz9YsiPs33lNXpEi/x68qynuaqb7JM7x/eD/nYrsJRsb5ivtH1D6nrQ=="],
+    "@ff-labs/fff-bin-linux-arm64-musl": ["@ff-labs/fff-bin-linux-arm64-musl@0.11.1-nightly.eb58401", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-/Nfir5n57qcVltWeb+dvl3+Uct9msq3+e4kq0K8gXojxUa0l6rocfSjEL5QrgVC4pMMgq/pLoNMNh/YZeXgk3g=="],
 
-    "@ff-labs/fff-bin-linux-x64-gnu": ["@ff-labs/fff-bin-linux-x64-gnu@0.11.0", "", { "os": "linux", "cpu": "x64" }, "sha512-MJ1AJz9c5kxdTiIhmlEwA+hw57vBDoa+VQSr4F+1inaEiFDtem7EnXE1P8Bdhf4okGM557mCXgRrvCt4kM5pSg=="],
+    "@ff-labs/fff-bin-linux-x64-gnu": ["@ff-labs/fff-bin-linux-x64-gnu@0.11.1-nightly.eb58401", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-dW+927lHn9BeVS1DzxJqVXmymtGqHYn4AAEwvKdofydtsTpcAJsu7XgiIlyrNfxKaQvlOA+FRLT88AZNCwhnjw=="],
 
-    "@ff-labs/fff-bin-linux-x64-musl": ["@ff-labs/fff-bin-linux-x64-musl@0.11.0", "", { "os": "linux", "cpu": "x64" }, "sha512-UjqEBtZphjH6MTK18kTlA+5ccUAu3PBATerAKh9otEWbLCwqpFV0ke8LON2+UavaO5+VhBUCk7Zi97AOQhn/9Q=="],
+    "@ff-labs/fff-bin-linux-x64-musl": ["@ff-labs/fff-bin-linux-x64-musl@0.11.1-nightly.eb58401", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-ZlNR6lHmS1RdRB5GYpw4o0GlL9wvg7PSa7Jj1jXQJ4FJ8DsanTrTc3YW8vziBi8wSLR4LtDrnwHlseWy2xYSHg=="],
 
-    "@ff-labs/fff-bin-win32-arm64": ["@ff-labs/fff-bin-win32-arm64@0.11.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-IF54PgYYi+AsCGseNG5kYpMqkwTmp/9bB8zvndp6tXZp4xLQ4G6x/NgHgM4vyK85Sv3FWr6Sf4OZQhP4mSSipA=="],
+    "@ff-labs/fff-bin-win32-arm64": ["@ff-labs/fff-bin-win32-arm64@0.11.1-nightly.eb58401", "", { "os": "win32", "cpu": "arm64" }, "sha512-09aoZ4vkzCMFKt9lcShkpHRWuCwSjERq91FRz5eRXmwmJZ+dCbe6z7ElJPupqUw9LcvW6gZVZljzlTfWDEwcgw=="],
 
-    "@ff-labs/fff-bin-win32-x64": ["@ff-labs/fff-bin-win32-x64@0.11.0", "", { "os": "win32", "cpu": "x64" }, "sha512-NFnFcueeRZ+QHvBg/k3KhduH20zFRCGqPHqjslk/3H0CHOMyP5AMTbscNwn5TZUhMutIRCfFzVI7mm+oU8jvCQ=="],
+    "@ff-labs/fff-bin-win32-x64": ["@ff-labs/fff-bin-win32-x64@0.11.1-nightly.eb58401", "", { "os": "win32", "cpu": "x64" }, "sha512-PLTNaQxA8SKCN5tXyo60nUcD47XWK8121irRi4ZmLaKhhiWhB6gDKb2gKNR8ErERw4Q8KrZh12vJa/wDEsuwew=="],
 
-    "@ff-labs/fff-bun": ["@ff-labs/fff-bun@0.11.0", "", { "optionalDependencies": { "@ff-labs/fff-bin-android-arm64": "0.11.0", "@ff-labs/fff-bin-darwin-arm64": "0.11.0", "@ff-labs/fff-bin-darwin-x64": "0.11.0", "@ff-labs/fff-bin-linux-arm64-gnu": "0.11.0", "@ff-labs/fff-bin-linux-arm64-musl": "0.11.0", "@ff-labs/fff-bin-linux-x64-gnu": "0.11.0", "@ff-labs/fff-bin-linux-x64-musl": "0.11.0", "@ff-labs/fff-bin-win32-arm64": "0.11.0", "@ff-labs/fff-bin-win32-x64": "0.11.0" }, "os": [ "!aix", "!sunos", "!freebsd", "!openbsd", ], "cpu": [ "x64", "arm64", ] }, "sha512-IWN7pKGcYYX/g0KxZkPp2fuLrLydbKstnFswb1RfRxr0lXaw7WBchefMKUFvpfbxCWOAi3sUXHIlbfDA/Vpo4Q=="],
+    "@ff-labs/fff-bun": ["@ff-labs/fff-bun@0.11.1-nightly.eb58401", "", { "optionalDependencies": { "@ff-labs/fff-bin-android-arm64": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-darwin-arm64": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-darwin-x64": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-linux-arm64-gnu": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-linux-arm64-musl": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-linux-x64-gnu": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-linux-x64-musl": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-win32-arm64": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-win32-x64": "0.11.1-nightly.eb58401" }, "os": [ "!aix", "!sunos", "!openbsd", ], "cpu": [ "x64", "arm64", ] }, "sha512-V+C/lxzdK21p+IMTpvS5UnDSR0wsJ9IePmIXruzQUZQuUf5qGkA35TR9ZcLOoPCz/TmLecMdRa/GlxxVYZRyFg=="],
 
-    "@ff-labs/fff-node": ["@ff-labs/fff-node@0.11.0", "", { "dependencies": { "ffi-rs": "^1.0.0" }, "optionalDependencies": { "@ff-labs/fff-bin-android-arm64": "0.11.0", "@ff-labs/fff-bin-darwin-arm64": "0.11.0", "@ff-labs/fff-bin-darwin-x64": "0.11.0", "@ff-labs/fff-bin-linux-arm64-gnu": "0.11.0", "@ff-labs/fff-bin-linux-arm64-musl": "0.11.0", "@ff-labs/fff-bin-linux-x64-gnu": "0.11.0", "@ff-labs/fff-bin-linux-x64-musl": "0.11.0", "@ff-labs/fff-bin-win32-arm64": "0.11.0", "@ff-labs/fff-bin-win32-x64": "0.11.0" }, "os": [ "!aix", "!sunos", "!freebsd", "!openbsd", ], "cpu": [ "x64", "arm64", ] }, "sha512-/7fX4kgy28pFZghxuXCAcIPQKb2+VqVirpFcDqMKgrFLTz56tVzHjOkFSdKGq7fa6wRb6eS5Dg9SaX1qyCcKxQ=="],
+    "@ff-labs/fff-node": ["@ff-labs/fff-node@0.11.1-nightly.eb58401", "", { "dependencies": { "ffi-rs": "^1.0.0" }, "optionalDependencies": { "@ff-labs/fff-bin-android-arm64": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-darwin-arm64": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-darwin-x64": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-linux-arm64-gnu": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-linux-arm64-musl": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-linux-x64-gnu": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-linux-x64-musl": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-win32-arm64": "0.11.1-nightly.eb58401", "@ff-labs/fff-bin-win32-x64": "0.11.1-nightly.eb58401" }, "os": [ "!aix", "!sunos", "!openbsd", ], "cpu": [ "x64", "arm64", ] }, "sha512-W5/zq71G0SrNO3afNcHfxgNp/iHJ/2NlpyclBsuvrpl6KnNNZACxBFULLr116GE37v35uPU4mvxugC3uTW5acQ=="],
 
     "@google/genai": ["@google/genai@2.21.0", "", { "dependencies": { "google-auth-library": "^10.3.0", "p-retry": "^4.6.2", "protobufjs": "^7.5.4", "ws": "^8.18.0" }, "peerDependencies": { "@modelcontextprotocol/sdk": "^1.25.2" }, "optionalPeers": ["@modelcontextprotocol/sdk"] }, "sha512-+PDtco2/Z0ONdzCGekCoCT+O1VJS9xJQNN4XzQpXG/t3El/SWWMkCWlFRO1KmivOHPa4Q0VjUYu1HBKCZ/v33Q=="],
 

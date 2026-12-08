@@ -79,7 +79,7 @@ jobs:
         if: steps.stale.outputs.stale == 'true'
         run: |
           set -euo pipefail
-          bun build vendor/fff/builtin/pi-fff/src/index.ts \
+          bun build vendor/fff/packages/pi-fff/src/index.ts \
             --target=node --format=esm \
             --outfile=builtin/pi-fff/index.js \
             --external '@ff-labs/fff-node' \
@@ -87,7 +87,7 @@ jobs:
             --external '@earendil-works/pi-coding-agent' \
             --external '@earendil-works/pi-tui' \
             --external '@sinclair/typebox'
-          cp vendor/fff/builtin/pi-fff/pi-fff.schema.json builtin/pi-fff/
+          cp vendor/fff/packages/pi-fff/pi-fff.schema.json builtin/pi-fff/
 
       # The artifact-level proof that this is the fork and not upstream: without the slot the prebuilt
       # would still build, still test, and silently offer no engine to a cell.
