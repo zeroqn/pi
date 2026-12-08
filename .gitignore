@@ -13,3 +13,7 @@ dist/
 .idea/
 .vscode/
 *.swp
+
+# nix build out-links
+result
+result-*
