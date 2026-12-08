@@ -28,7 +28,7 @@ sys.path.insert(0, str(HERE))
 from harness import MODEL_ARGS, fake_model, pi_env, pi_home, workdir  # noqa: E402
 
 TREE_COMMAND = "rpi-tree"
-EXTENSION = HERE.parent.parent.parent / "builtin" / "tree-nav"
+EXTENSION = HERE.parent.parent.parent / "builtins" / "tree-nav"
 
 
 class Wire:

@@ -8,19 +8,19 @@
 # `import("@oh-my-pi/pi-tui/...")` host fallbacks stop the bundler, and is updated by a rebuild of its own.
 # It stays in `packages/`, the directory that is loaded from disk, and is the only entry `pi.extensions` in
 # ../package.json names — so a host that runs pi's own discovery loads exactly it.
-advisor	builtin/advisor/index.ts
-ask-user-question	builtin/ask-user-question/index.ts
-btw	builtin/btw/index.ts
-code-mode	builtin/code-mode/index.ts
-fff-search	builtin/fff-search/index.ts
-host-bridge	builtin/host-bridge/index.ts
-mcp-lazy	builtin/mcp-lazy/index.ts
-pi-fff	builtin/pi-fff/index.js
-readonly-mode	builtin/readonly-mode/index.ts
-rlm	builtin/rlm/index.ts
-rsi	builtin/rsi/index.ts
-skill-bridge	builtin/skill-bridge/index.ts
-tool-bridge	builtin/tool-bridge/index.ts
-tree-nav	builtin/tree-nav/index.ts
-web-access	builtin/web-access/host.ts
-zvec-grep	builtin/zvec-grep/index.ts
+advisor	builtins/advisor/index.ts
+ask-user-question	builtins/ask-user-question/index.ts
+btw	builtins/btw/index.ts
+code-mode	builtins/code-mode/index.ts
+fff-search	builtins/fff-search/index.ts
+host-bridge	builtins/host-bridge/index.ts
+mcp-lazy	builtins/mcp-lazy/index.ts
+pi-fff	builtins/pi-fff/index.js
+readonly-mode	builtins/readonly-mode/index.ts
+rlm	builtins/rlm/index.ts
+rsi	builtins/rsi/index.ts
+skill-bridge	builtins/skill-bridge/index.ts
+tool-bridge	builtins/tool-bridge/index.ts
+tree-nav	builtins/tree-nav/index.ts
+web-access	builtins/web-access/host.ts
+zvec-grep	builtins/zvec-grep/index.ts

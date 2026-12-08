@@ -11,7 +11,7 @@
 #   PI_TUI_RUNTIME      the Bun with `--aot` (default: `bun` on PATH; the dev shell points it at nix/runtime.nix)
 #   PI_TUI_EXTENSIONS   the extensions root the list's paths are relative to (default: the checkout holding this script)
 #
-# The plugin list is the whole split: `builtin/` holds what this host compiles in, `packages/` holds what pi
+# The plugin list is the whole split: `builtins/` holds what this host compiles in, `packages/` holds what pi
 # loads from disk, and `package.json`'s `pi.extensions` names only the latter. So pi's own discovery is the
 # right behaviour — it finds `packages/magic-context` and nothing else — and no `-ne`/`-e` allowlist is needed.
 #

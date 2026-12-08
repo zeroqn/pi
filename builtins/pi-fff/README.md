@@ -37,11 +37,11 @@ Rebuild locally:
 ```bash
 git submodule update --init vendor/fff
 bun build vendor/fff/packages/pi-fff/src/index.ts --target=node --format=esm \
-  --outfile=builtin/pi-fff/index.js \
+  --outfile=builtins/pi-fff/index.js \
   --external '@ff-labs/fff-node' --external '@ff-labs/fff-bun' \
   --external '@earendil-works/pi-coding-agent' --external '@earendil-works/pi-tui' \
   --external '@sinclair/typebox'
-cp vendor/fff/packages/pi-fff/pi-fff.schema.json builtin/pi-fff/
+cp vendor/fff/packages/pi-fff/pi-fff.schema.json builtins/pi-fff/
 ```
 
 The native side is never bundled: `@ff-labs/fff-node`/`fff-bun` are `dependencies` here and `ffi-rs`

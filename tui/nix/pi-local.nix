@@ -99,7 +99,7 @@ let
     installPhase = ''
       runHook preInstall
       mkdir -p $out
-      for modules in node_modules builtin/*/node_modules packages/*/node_modules; do
+      for modules in node_modules builtins/*/node_modules packages/*/node_modules; do
         [ -d "$modules" ] || continue
         mkdir -p "$out/$(dirname "$modules")"
         cp -R "$modules" "$out/$modules"
@@ -137,17 +137,17 @@ stdenvNoCC.mkDerivation {
     cp -R ${piBuilt} "$PI_REPO"
     chmod -R u+w "$PI_REPO"
 
-    # What `aot-host.sh --plugins` stages: the `builtin/` entries the list names, the root install tree (the
+    # What `aot-host.sh --plugins` stages: the `builtins/` entries the list names, the root install tree (the
     # script links it as the stage's own `node_modules`, and without it looks for a `package.json` to install
     # from), each package's `node_modules` beside it, and a `packages/` directory (the script checks for one;
     # nothing in the list lives under it).
-    mkdir -p "$PI_TUI_EXTENSIONS/packages" "$PI_TUI_EXTENSIONS/builtin"
-    cp -R ${extensionsSource}/builtin/. "$PI_TUI_EXTENSIONS/builtin/"
-    chmod -R u+w "$PI_TUI_EXTENSIONS/builtin"
+    mkdir -p "$PI_TUI_EXTENSIONS/packages" "$PI_TUI_EXTENSIONS/builtins"
+    cp -R ${extensionsSource}/builtins/. "$PI_TUI_EXTENSIONS/builtins/"
+    chmod -R u+w "$PI_TUI_EXTENSIONS/builtins"
     ln -s ${extensionDeps}/node_modules "$PI_TUI_EXTENSIONS/node_modules"
-    for modules in ${extensionDeps}/builtin/*/node_modules; do
+    for modules in ${extensionDeps}/builtins/*/node_modules; do
       package="$(basename "$(dirname "$modules")")"
-      ln -s "$modules" "$PI_TUI_EXTENSIONS/builtin/$package/node_modules"
+      ln -s "$modules" "$PI_TUI_EXTENSIONS/builtins/$package/node_modules"
     done
 
     # The release layout: `pi` with the assets it reads beside itself. `aot-host.sh` checks the pair itself

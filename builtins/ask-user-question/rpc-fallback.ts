@@ -20,7 +20,7 @@
  * `ROW_INTENT_META.other.autoAppendOnMultiSelect`.
  *
  * What the walk does add, because the TUI's tabs cannot exist here — the port's own change, not upstream's
- * (the reference fallback walks forward only; `extensions/builtin/ask-user-question/README.md` lists it with
+ * (the reference fallback walks forward only; `extensions/builtins/ask-user-question/README.md` lists it with
  * the other port changes):
  *
  *  - **back**: every question after the first carries a `← Previous question` row (a multi-select `input` reads

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`/tree` driven the way a person drives it: Esc Esc, a row, pi's summary question, and the move.
 
-The picker is the client's; the move is pi's own `navigateTree` behind this repository's `builtin/tree-nav`.
+The picker is the client's; the move is pi's own `navigateTree` behind this repository's `builtins/tree-nav`.
 This script types two turns in, opens the picker with pi's double escape, filters and searches, picks the
 second turn twice — once with `No summary` and once with `Summarize` — and checks that the transcript
 behind the panel is the branch the leaf moved to. That last part is what a unit test cannot see: the
@@ -31,7 +31,7 @@ from harness import MODEL_ARGS, Tty, fake_model, pi_env, pi_home, workdir  # noq
 from vt100 import Screen  # noqa: E402
 
 COLS, ROWS = 120, 40
-EXTENSION = HERE.parent.parent.parent / "builtin" / "tree-nav"
+EXTENSION = HERE.parent.parent.parent / "builtins" / "tree-nav"
 TITLE = "Session Tree"
 QUESTION = "Summarize branch?"
 NO_SUMMARY = "No summary"

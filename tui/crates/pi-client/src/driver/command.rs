@@ -26,7 +26,7 @@ use tokio::sync::oneshot;
 /// What the host's answer to a command is: its `data` object, or the `error` string it sent instead.
 pub(crate) type Answer = Result<Value, String>;
 
-/// The extension command a tree navigation is sent to (this repository's `builtin/tree-nav`). It is a
+/// The extension command a tree navigation is sent to (this repository's `builtins/tree-nav`). It is a
 /// command rather than an RPC operation, so the two packages spell one name and no wire is extended.
 pub(crate) const TREE_COMMAND: &str = "rpi-tree";
 

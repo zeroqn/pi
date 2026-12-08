@@ -237,14 +237,14 @@ the same `--aot` pass compiles them to machine code:
 nix develop && aot-host --plugins            # nix/aot-host.sh --plugins
 ```
 
-This repository splits its extensions by how they load, and the directories say which. `builtin/` holds the
+This repository splits its extensions by how they load, and the directories say which. `builtins/` holds the
 sixteen the host compiles in; `packages/` holds what pi loads from disk, which is `magic-context` today (plus
 `onnxruntime-node`, a helper rather than an extension). `package.json`'s `pi.extensions` names `packages/`
 alone, so pi's own discovery already loads exactly the disk half — no `-ne`/`-e` allowlist, and no flags
 shipped beside the host.
 
 - **The list is `nix/aot-plugins.txt`**, one line per extension: `name<TAB>entry` relative to this checkout
-  (`builtin/<name>/index.ts`).
+  (`builtins/<name>/index.ts`).
 - **The entry is generated.** `aot-host.sh` writes `<pi>/packages/coding-agent/.aot-plugins/entry.ts` — pi's
   own `main()`, with each extension as `{ name, builtin: true, replaceable: true, factory }`, the factory
   `await import()`-ing its entry through a **literal** relative specifier. Under `--splitting` each plugin is
@@ -253,7 +253,7 @@ shipped beside the host.
 - **`builtin: true`** means `pi config` lists it and `-builtin:<name>` turns it off. **`replaceable: true`**
   means an installed copy of the same extension, loaded from disk, registers first and the compiled-in one steps
   aside — with both present, **both load** (measured: 16 disk copies cost 2,512 ms of interpreted jiti work on
-  top of the image). That duplication is what the directories prevent: nothing installs `builtin/`, because
+  top of the image). That duplication is what the directories prevent: nothing installs `builtins/`, because
   `pi.extensions` does not name it.
 - **`magic-context` is not in the list.** It is prebuilt from the vendored submodule and its bundle contains
   `import("@oh-my-pi/pi-tui/text/width")`-style host fallbacks, which stop the bundler at `Could not resolve`.
@@ -320,7 +320,7 @@ set and a `OnceLock`; the highlight bench measured 37-98 ms wall including proce
 - The AOT executable on its own: `pi -ne --mode rpc` answers `get_state`.
 - `aot-host --plugins`: 15 extensions compiled in (275 MB), `PI_TIMING=1` load 41 ms, `get_commands` answers
   with `/advisor`, `/btw`, `/rsi`, `/zg-*`, `/fff-*`, `/readonly`, `/ssh-grant`, and no load failures.
-- The split, on a host built from `builtin/`: with an agent directory whose discovery is `magic-context` alone
+- The split, on a host built from `builtins/`: with an agent directory whose discovery is `magic-context` alone
   (the shape `pi.extensions` now describes), magic-context loads from disk (157 ms import, 46 ms factory) and
   the fifteen run from the image — `TOTAL: 226ms` — and a live turn in the kernel answers (`42 ok`).
 - The release, end to end short of `nix build`: `aot-release.sh` (plugins on) produced

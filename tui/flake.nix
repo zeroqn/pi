@@ -49,7 +49,7 @@
 
       # The extensions repository this flake's `tui/` sits in — the parent of the flake's own source, which a
       # flake cannot reach through `self` (self is `tui/`). Everything a build does not read back is filtered
-      # out, `tui/` included: the host needs `builtin/` and the root `package.json`/`bun.lock`.
+      # out, `tui/` included: the host needs `builtins/` and the root `package.json`/`bun.lock`.
       extensionsSource = nixpkgs.lib.cleanSourceWith {
         src = ../.;
         filter =
@@ -69,7 +69,7 @@
       # in nixpkgs, so it is one fixed output. `nix build .#pi` reports the hash while this is a fake one.
       # Re-derive it whenever `bun.lock` moves: a fixed output is identified by the hash it declares, so a
       # stale one quietly keeps handing the build the previous tree.
-      bunDepsHash = "sha256-IqxqU2NQEktTTChy5ro9fdStBO/QzvkQlLNpZKkuwOY=";
+      bunDepsHash = "sha256-j42ae2QeS7uDh6Ivg3LRNNr09Jtmyr2ZTbRdeb7zWy8=";
 
       # The AOT host this flake compiles: pi from the `pi-src` input, this tree's extensions compiled in by
       # `nix/aot-host.sh --plugins`. A working pi checkout is a one-line override:
