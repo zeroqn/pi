@@ -56,12 +56,18 @@ def rows_of(path, kind="msg"):
 def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument("--binary", required=True)
+	# The host the client drives. A release is verified against the host that release ships, which is not
+	# whatever `pi` happens to be on this machine's PATH; every other probe takes one for the same reason.
+	ap.add_argument("--host", default=os.environ.get("PI_TUI_HOST") or "pi")
 	ap.add_argument("--script", default="fake_model_retry.py")
 	ap.add_argument("--marker", default=MARKER)
 	ap.add_argument("--patience", type=float, default=PATIENCE)
 	ap.add_argument("--expect", type=int, default=1, help="occurrences of the marker in a transcript")
 	ap.add_argument("--attempts", type=int, default=2, help="rows with the marker in pi's raw log")
+	ap.add_argument("--keep", action="store_true", help="keep pi's own session log, for a probe that has to be explained")
 	a = ap.parse_args()
+	host = a.host if "--mode" in a.host else f"{a.host} --mode rpc"
+	host = f"{host} {' '.join(MODEL_ARGS)}"
 	marker = a.marker
 	checks = []
 	scratch = Path(tempfile.mkdtemp(prefix="omission-probe-"))
@@ -70,7 +76,7 @@ def main():
 		with fake_model(script=a.script, pace_ms=15) as port, pi_home(port) as home, workdir() as cwd:
 			tty = Tty(
 				[a.binary],
-				pi_env(home, {"PI_TUI_HOST": "pi --mode rpc " + " ".join(MODEL_ARGS), "XDG_STATE_HOME": str(state)}),
+				pi_env(home, {"PI_TUI_HOST": host, "XDG_STATE_HOME": str(state)}),
 				str(cwd),
 				cols=COLS,
 				rows=ROWS,
@@ -108,6 +114,12 @@ def main():
 				checks.append((f"the screen shows the answer {a.expect} times", text.count(marker) == a.expect, text))
 
 				# pi's own log: both attempts, and the edit that omits one.
+				if a.keep:
+					kept = scratch / "sessions"
+					kept.mkdir(exist_ok=True)
+					for path in (home / "sessions").rglob("*.jsonl"):
+						(kept / path.name).write_text(path.read_text(errors="replace"))
+					print(f"kept: {kept}")
 				pi_rows = [
 					json.loads(line)
 					for path in (home / "sessions").rglob("*.jsonl")

@@ -44,9 +44,13 @@ def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument("--binary", required=True)
 	ap.add_argument("--advisor", default=str(ADVISOR))
+	# The host this probe drives: a release is verified against the host it ships, not against whatever
+	# `pi` is on this machine's PATH.
+	ap.add_argument("--host", default=os.environ.get("PI_TUI_HOST") or "pi")
 	a = ap.parse_args()
 	with fake_model(script="fake_model_corpus.py") as port, pi_home(port) as home, workdir() as cwd:
-		host = f"pi --mode rpc {' '.join(MODEL_ARGS)} -e {a.advisor}"
+		host = a.host if "--mode" in a.host else f"{a.host} --mode rpc"
+		host = f"{host} {' '.join(MODEL_ARGS)} -e {a.advisor}"
 		tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=120, rows=40)
 		# The grid the user sees, fed as the bytes arrive: the picker's selected row is a cell, not a
 		# byte, so the answer has to be read off rows rather than out of the stripped stream.

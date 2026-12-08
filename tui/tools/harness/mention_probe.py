@@ -63,10 +63,14 @@ def main():
 	ap = argparse.ArgumentParser()
 	ap.add_argument("--binary", required=True)
 	ap.add_argument("--timeout", type=float, default=30.0)
+	# The host this probe drives: a release is verified against the host it ships, not against whatever
+	# `pi` is on this machine's PATH.
+	ap.add_argument("--host", default=os.environ.get("PI_TUI_HOST") or "pi")
 	a = ap.parse_args()
 	checks = []
 	with fake_model() as port, pi_home(port) as home, workdir() as cwd:
-		env = pi_env(home, {"PI_TUI_HOST": f"pi --mode rpc {' '.join(MODEL_ARGS)}"})
+		host = a.host if "--mode" in a.host else f"{a.host} --mode rpc"
+		env = pi_env(home, {"PI_TUI_HOST": f"{host} {' '.join(MODEL_ARGS)}"})
 		# Absolute: the pty child changes into the fixture directory before `exec`, so a relative path
 		# from the caller's shell names a file that is not there, and the pty then echoes keys nobody reads.
 		tty = Tty([str(Path(a.binary).resolve())], env, str(cwd), cols=COLS, rows=ROWS)
