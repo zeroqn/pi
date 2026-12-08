@@ -66,6 +66,13 @@ def main():
 	ap.add_argument("--attempts", type=int, default=2, help="rows with the marker in pi's raw log")
 	ap.add_argument("--keep", action="store_true", help="keep pi's own session log, for a probe that has to be explained")
 	a = ap.parse_args()
+	# The two scenarios are a set: the length model logs its attempt once and never redraws the answer, so the
+	# retry scenario's expectations read as four failures against it. A run that names the length script and
+	# leaves all three flags alone gets the length scenario, with one line saying so; any flag set by hand is
+	# respected, because a caller measuring something else may want a different marker.
+	if Path(a.script).name == "fake_model_length.py" and (a.marker, a.expect, a.attempts) == (MARKER, 1, 2):
+		a.marker, a.expect, a.attempts = LENGTH_MARKER, 0, 1
+		print("length scenario: --marker MARKER-LENGTH --expect 0 --attempts 1 (pass them to override)")
 	host = a.host if "--mode" in a.host else f"{a.host} --mode rpc"
 	host = f"{host} {' '.join(MODEL_ARGS)}"
 	marker = a.marker

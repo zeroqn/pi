@@ -87,6 +87,11 @@ artefacts rather than the screen: the VT100 grid, pi's own session file, the cli
     --script fake_model_length.py --marker MARKER-LENGTH --expect 0 --attempts 1
 ```
 
+The three flags belong to the length scenario, and the probe now implies them when `--script
+fake_model_length.py` is named and none of them is set (it prints which scenario it took). Setting any of them
+by hand overrides that, because a caller may measure with a different marker. Without this, a bare `--script`
+ran the retry scenario's expectations against the length model and read as four failures (ticket 15).
+
 It fails on a client that mirrors pi's raw rows — which is what it was built to catch.
 
 ## Rules this harness exists to enforce
