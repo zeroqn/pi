@@ -195,6 +195,7 @@ def main():
 			# Ready means the host answered `get_state`, which the status row shows as a real model — not that one
 			# particular placeholder is on screen. The placeholder cycles ("Ask pi to refactor a module…", "…create a
 			# helm chart…") and a run on 2026-12-08 sat here for 4 m 01 s with `fake/fake-model` already in the row.
+			started = time.time()
 			if not wait_for_any(live, ["Ask pi to", MODEL_NAME], 420):
 				print("the client painted nothing in 420 s; the screen said:")
 				for line in live.screen.lines():
@@ -206,6 +207,7 @@ def main():
 						print("   ", line)
 				raise SystemExit(1)
 
+			ready_at = round(time.time() - started, 1)
 			# 1. Two questions of the same kind, so an answer can be revised: answer both, walk back with `←`,
 			#    change the first, and the result carries the revision. This runs first because it is the one
 			#    thing that must start on an idle client: a prompt typed while a turn runs is queued, and a
@@ -363,6 +365,7 @@ def main():
 			with contextlib.suppress(ChildProcessError, OSError):
 				os.waitpid(tty.pid, os.WNOHANG)
 
+	print(f"      (the client was ready {ready_at}s after the probe started)")
 	sys.exit(report(checks, live))
 
 
