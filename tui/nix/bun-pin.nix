@@ -5,16 +5,16 @@
 # file alone, so each archive records where it lives: this release's asset after a release, or `upstream`
 # (written by nix/bun-pin-update.sh) before one exists.
 {
-  version = "canary-20261207";
+  version = "canary-20261208";
   upstream = "https://github.com/oven-sh/bun/releases/download/canary";
 
   archives = {
     x86_64-linux = {
       asset = "bun-linux-x64.zip";
       url = "https://github.com/oven-sh/bun/releases/download/canary/bun-linux-x64.zip";
-      hash = "sha256-Sq54mcQhLOkHS/2b4xczwuE8AeGLUDzkeMcDGLkH2O8=";
-      etag = "";
-      lastModified = "Mon, 07 Dec 2026 23:38:58 GMT";
+      hash = "sha256-RpVVYFgZzGnCTw+oRHGwGWJGzUlnc/zNDH4xA1qNWK4=";
+      etag = "Mon, 07 Dec 2026 23:38:58 GMT";
+      lastModified = "Tue, 08 Dec 2026 02:29:28 GMT";
     };
   };
 
