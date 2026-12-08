@@ -14,10 +14,13 @@ client), and both workflows only build, gate, attest and upload:
 - **The repository decides.** The pi version is the `pi-src` revision `tui/flake.lock` pins, the Bun is
   `nix/bun-pin.nix`, the tag follows from that version. No step of either workflow moves a pin, and none of
   them runs `git commit`.
-- **The pin names bytes that stay downloadable.** `bun-pin-update.sh --publish` downloads one canary archive,
-  hashes it, uploads it as an asset of the `bun-pin` release, and points the pin at that asset. The asset's
-  name carries the first eight hex digits of its sha256, so an upload can never replace an archive an older
-  pin still names. A build days later resolves the same bytes.
+- **The hash is the decision, the URL is staging.** A dev bumps the hash (`bun-pin-update.sh`); no workflow
+  changes it. The build job's first step (`bun-pin-durable.sh`) reads the pin: if its URL already names an
+  asset of this repository's releases it does nothing; otherwise it downloads the archive, requires its hash
+  to equal the pin's — a canary that moved since the bump fails here, naming both hashes — uploads it as an
+  asset of the `bun-pin` release, and rewrites the pin's URL in the runner. The asset's name carries the first
+  eight hex digits of its sha256, so an upload can never replace an archive an older pin still names. CI
+  commits the rewrite never; `records` carries the pin the dev commits.
 - **The records belong to the dev.** The publish job emits `nix/manifest.nix` / `nix/manifest-tui.nix` and a
   `from-entries` pin into its run summary and a `records` artefact; a human hashes the published assets,
   commits them and marks the pin verified. `#pi-prebuilt` and `#rpi-prebuilt` then resolve the page.

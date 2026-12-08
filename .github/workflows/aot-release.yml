@@ -143,6 +143,20 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
+      - name: The pinned Bun is downloadable
+        # The hash is the repository's decision and this step never changes it. The URL is staging: a pin that
+        # already names one of this repo's release assets is left alone, and otherwise the archive is
+        # downloaded from the pin's URL, checked against the pin's hash (upstream's canary is replaced without
+        # notice, so a stale bump fails here rather than building from other bytes), uploaded as an asset
+        # whose name carries its own sha256, and the pin's URL is rewritten in this runner. CI commits nothing:
+        # the run's `records` artefact holds the pin a dev commits.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          ./nix/bun-pin-durable.sh --platform "${{ matrix.platform }}" --repo "$REPO"
+
       - name: Check out pi
         env:
           PI_REF: ${{ needs.watch.outputs.pi-ref }}

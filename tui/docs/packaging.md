@@ -107,19 +107,29 @@ is the fix for a month of releases that could fail for reasons outside the commi
 races upstream's `canary` (its assets are replaced several times a day — three hashes on 2026-12-08 alone),
 and a bot commit on `main` records numbers nobody read.
 
-**The pin a release builds from names bytes that stay downloadable.** `bun-pin-update.sh --publish` downloads
-upstream's canary, hashes it, uploads it as an asset of the `bun-pin` release and points the pin at that asset:
+**The hash is the decision, the URL is staging.** A dev bumps the hash with `bun-pin-update.sh`, and a
+workflow never changes it. The build job's first step, `bun-pin-durable.sh`, settles where the bytes live:
 
-```sh
-nix/bun-pin-update.sh --check      # exit 0 current, 10 moved; plain bash, no `nix develop`
-nix/bun-pin-update.sh --publish    # upload the archive, and point the pin at it (needs `gh`)
-nix/bun-pin-update.sh              # local dry run: the pin names upstream's URL, true for seconds
-nix/bun-pin-update.sh --stage      # local dry run: the pin names a store copy, true for this machine only
-```
+- the pin already names an asset of this repository's releases → nothing to do;
+- otherwise the archive is downloaded from the pin's URL, its hash **must** equal the pin's (upstream's canary
+  is replaced without notice, so a bump made minutes ago can already be stale — that fails here, naming both
+  hashes, rather than building from other bytes), it is uploaded as an asset of the `bun-pin` release, and the
+  pin's `url` is rewritten in the runner. The rewrite is never committed by CI; the run's `records` carries
+  the pin a dev commits.
 
 The asset's name carries the first eight hex digits of its sha256, so a later upload never replaces an archive
-an older pin points at. `bun-pin-tools.py claim` still records what upstream claims (asset, hash, etag) for
-the `bun-pin/v1` attestation.
+an older pin points at. A dev who prefers to stage before releasing runs the same step locally:
+
+```sh
+nix/bun-pin-update.sh --check         # exit 0 current, 10 moved; plain bash, no `nix develop`
+nix/bun-pin-update.sh                 # bump the hash from what upstream serves now
+nix/bun-pin-durable.sh --platform x86_64-linux   # what the build job runs: stage and rewrite the URL
+nix/bun-pin-update.sh --publish       # the same, from the bump script (needs `gh`)
+nix/bun-pin-update.sh --stage         # a local dry run: the pin names a store copy, true on this machine only
+```
+
+`bun-pin-tools.py claim` still records what upstream claims (asset, hash, etag) for the `bun-pin/v1`
+attestation.
 
 **The records are the dev's.** After the page exists, the publish job's run summary carries the two files the
 release makes — `nix/manifest.nix` (and `nix/manifest-tui.nix` for the client), and `nix/bun-pin.nix` from
