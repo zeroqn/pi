@@ -38,6 +38,12 @@ def main():
     ap.add_argument("--prompt", default="PLAIN: describe the render path")
     ap.add_argument("--needle", default="Done")
     ap.add_argument("--timeout", type=float, default=60.0)
+    ap.add_argument(
+        "--startup",
+        type=float,
+        default=180.0,
+        help="seconds to wait for the composer, which the client draws once the host has answered get_state",
+    )
     a = ap.parse_args()
     # A release directory stages `pi` beside its assets; accepting the directory keeps the caller from having
     # to know that, and a wrong guess here shows up as the client's own `NotFound` on screen.
@@ -47,9 +53,20 @@ def main():
         host = f"{a.host} --mode rpc {' '.join(MODEL_ARGS)}"
         tty = Tty([a.binary], pi_env(home, {"PI_TUI_HOST": host}), str(cwd), cols=120, rows=40)
         try:
-            deadline = time.time() + 30
-            while time.time() < deadline and b"\x1b[?2026h" not in tty.buf:
+            # The client paints its chrome before the host answers `get_state`, and a prompt typed then waits
+            # in the editor instead of running. The composer's placeholder is drawn only after that answer, and
+            # on a cold runner whose AOT host reconstructs itself it can take a minute or more — measured
+            # 2026-12-08: Gate 2's whole 60 s needle ran out on a spinner-only screen, because the prompt had
+            # never been sent. `smoke_questionnaire.py` waits the same way, with its own longer bound.
+            ready = "Ask pi to"
+            deadline = time.time() + a.startup
+            while time.time() < deadline and ready not in text_of(tty.buf):
                 tty.pump(0.05)
+            if ready not in text_of(tty.buf):
+                print(f"FAILED: the client never became ready within {a.startup:g} s; screen tail:")
+                print(text_of(tty.buf)[-600:])
+                sys.exit(1)
+            tty.pump(0.5)
             tty.send(a.prompt.replace(" ", " ").encode() + b"\r")
             deadline = time.time() + a.timeout
             seen = False
