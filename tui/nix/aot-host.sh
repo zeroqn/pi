@@ -113,6 +113,18 @@ STAGE="$PI_DIR/packages/coding-agent/.aot-plugins"
 stage_plugins() {
 	rm -rf "$STAGE"
 	mkdir -p "$STAGE/src"
+	# A plugin's sources keep their bare imports (`@sinclair/typebox`, `@mozilla/readability`), and Bun leaves
+	# them external when it cannot resolve them — the host then starts and dies with "Cannot find package ...
+	# imported from /$bunfs/..." the moment an extension loads. The install therefore has to exist before the
+	# bundle is built, and its tree has to be reachable from the stage: a fresh CI checkout has neither. Measured
+	# 2026-12-08: a tree with `node_modules` builds a host that loads every extension, the same tree archived
+	# without it builds one that cannot load two of them.
+	if [ ! -d "$EXT_ROOT/node_modules" ] && [ -w "$EXT_ROOT" ]; then
+		echo "==> installing the extensions' dependencies (no $EXT_ROOT/node_modules yet)"
+		(cd "$EXT_ROOT" && "$BUN" install --frozen-lockfile) || die "cannot install $EXT_ROOT"
+	fi
+	[ -d "$EXT_ROOT/node_modules" ] || die "no $EXT_ROOT/node_modules: the plugins' imports cannot resolve"
+	ln -sfn "$EXT_ROOT/node_modules" "$STAGE/node_modules"
 	for top in $(grep -v '^#\|^$' "$LIST" | cut -f2 | cut -d/ -f1 | grep -v '^$' | sort -u); do
 		tar -C "$EXT_ROOT" --exclude=node_modules --exclude='tsconfig*.json' -cf - "$top" |
 			tar -C "$STAGE/src" -xf -
