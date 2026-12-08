@@ -152,7 +152,8 @@ jobs:
   publish:
     needs: [watch, build]
     # A platform that passed is installable on its own; the manifest names only the platforms that passed.
-    if: ${{ !cancelled() && needs.watch.outputs.publish == 'true' }}
+    # Nothing to upload when the build leg failed, so the run does not report two failures for one cause.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.watch.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
