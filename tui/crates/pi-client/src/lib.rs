@@ -25,6 +25,7 @@ pub use markdown::text_to_lines;
 mod render_worker;
 pub mod repaint;
 mod selection;
+mod session_scan;
 pub mod splash;
 mod storage_writer;
 mod styled;

@@ -1606,6 +1606,99 @@ fn summary_of(path: &Path) -> Option<SessionSummary> {
     })
 }
 
+/// What a whole-file read adds to a picker row: how many messages the session
+/// holds, and the text a search reaches into.
+///
+/// `pi -r` reads every session file in full for these two facts, and streams a
+/// progress line while it fills. A row is drawn from bounded windows instead,
+/// and this is the expensive answer, taken off the UI thread afterwards.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scanned {
+    pub messages: u32,
+    /// The conversation's text, lowercased and whitespace-collapsed: a search
+    /// compares it with `contains`, so one normalised copy answers both an exact
+    /// token and a quoted phrase. Capped at [`TEXT_CAP`].
+    pub text: String,
+}
+
+/// How much of one session's text is kept for a search. Measured 2026-12-09 over
+/// this machine's 527 pi sessions: 6.5 MiB of user and assistant text in all, and
+/// the largest single file 13 MiB, so the cap costs nothing real and bounds a
+/// store that holds one very long session.
+pub const TEXT_CAP: usize = 1024 * 1024;
+
+impl Scanned {
+    /// Adds one message's text, up to the cap. Messages are separated by one
+    /// space, the same way pi joins them.
+    pub fn append(&mut self, text: &str) {
+        for word in text.split_whitespace() {
+            if !self.text.is_empty() {
+                if self.text.len() >= TEXT_CAP {
+                    return;
+                }
+                self.text.push(' ');
+            }
+            for ch in word.chars().flat_map(char::to_lowercase) {
+                if self.text.len() >= TEXT_CAP {
+                    return;
+                }
+                self.text.push(ch);
+            }
+        }
+    }
+}
+
+/// Every text block of a message's `content`, joined by a space; `None` when the
+/// content holds no text at all (an image-only prompt, a call with no prose).
+pub(crate) fn text_of_blocks(content: &Value) -> Option<String> {
+    let mut text = String::new();
+    match content {
+        Value::String(whole) => text.push_str(whole),
+        Value::Array(blocks) => {
+            for block in blocks {
+                let Some(piece) = block.get("text").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(piece);
+            }
+        }
+        _ => {}
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+/// The whole-file read of one session this client wrote: its message records
+/// counted, their text collected. The envelope is this crate's own (`t`/`d`
+/// lines), so the shape it reads is the one [`RecordLine`] writes.
+pub fn scanned(path: &Path) -> Option<Scanned> {
+    let file = fs::File::open(path).ok()?;
+    let mut scanned = Scanned::default();
+    for line in std::io::BufRead::lines(std::io::BufReader::new(file)) {
+        let Ok(line) = line else { break };
+        let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if record.get("t").and_then(Value::as_str) != Some("msg") {
+            continue;
+        }
+        scanned.messages += 1;
+        let Some(message) = record.get("d") else {
+            continue;
+        };
+        let role = message.get("role").and_then(Value::as_str);
+        if !matches!(role, Some("user" | "assistant")) {
+            continue;
+        }
+        if let Some(text) = message.get("content").and_then(text_of_blocks) {
+            scanned.append(&text);
+        }
+    }
+    Some(scanned)
+}
+
 /// Removes everything one session wrote under `dir`: its transcript, and the
 /// archives a rewrite parked before dropping turns.
 ///

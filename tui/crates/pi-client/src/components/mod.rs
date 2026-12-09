@@ -19,6 +19,7 @@ pub mod queue_panel;
 pub(crate) mod scrollbar;
 pub(crate) mod search_modal;
 pub(crate) mod session_picker;
+pub(crate) mod session_rows;
 pub mod status_bar;
 pub(crate) mod streaming_content;
 pub(crate) mod text_prompt;

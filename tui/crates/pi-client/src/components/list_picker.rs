@@ -32,8 +32,18 @@ const DETAIL_RIGHT_PAD: u16 = 1;
 /// Key and action pairs for the bottom border, empty for none.
 type Hints = &'static [(&'static str, &'static str)];
 
+/// Which items a query leaves, in the order they are drawn, given every item and the query.
+///
+/// The default is nucleo's fuzzy match over the labels; a list with its own query dialect — the session
+/// picker, whose `re:` and `"phrase"` search pi defines — supplies one instead.
+type Filter<T> = Box<dyn Fn(&[T], &str) -> Vec<usize>>;
+
 pub trait PickerItem {
     fn label(&self) -> &str;
+    /// Drawn dim before the label, on the same line: the threaded session list's `├─`/`└─` guides.
+    fn prefix(&self) -> &str {
+        ""
+    }
     fn suffix(&self) -> Option<&str> {
         None
     }
@@ -79,6 +89,9 @@ pub struct ListPicker<T> {
     max_visible: Option<u16>,
     footer: Hints,
     error_text: Option<String>,
+    /// A line above the list: a left part and a right part, for the state a list is in.
+    header: Option<(String, String)>,
+    filter: Option<Filter<T>>,
 }
 
 struct State<T> {
@@ -91,11 +104,11 @@ struct State<T> {
     inner_area: Rect,
     enabled: Option<Vec<bool>>,
     matcher: Matcher,
-    notice: Option<&'static str>,
+    notice: Option<String>,
 }
 
 impl<T: PickerItem> State<T> {
-    fn new(items: Vec<T>) -> Self {
+    fn new(items: Vec<T>, filter: Option<&Filter<T>>) -> Self {
         let mut state = Self {
             items,
             filtered: Vec::new(),
@@ -108,18 +121,22 @@ impl<T: PickerItem> State<T> {
             matcher: Matcher::new(Config::DEFAULT),
             notice: None,
         };
-        state.rebuild_filter();
+        state.rebuild_filter(filter);
         state
     }
 
-    fn replace_items(&mut self, items: Vec<T>) {
+    fn replace_items(&mut self, items: Vec<T>, filter: Option<&Filter<T>>) {
         self.items = items;
-        self.rebuild_filter();
+        self.rebuild_filter(filter);
         self.clamp_selection();
     }
 
-    fn rebuild_filter(&mut self) {
+    fn rebuild_filter(&mut self, filter: Option<&Filter<T>>) {
         let query = self.search.value();
+        if let Some(filter) = filter {
+            self.filtered = filter(&self.items, &query);
+            return;
+        }
         if query.is_empty() {
             self.filtered = (0..self.items.len())
                 .filter(|&idx| !self.items[idx].is_hidden())
@@ -162,8 +179,8 @@ impl<T: PickerItem> State<T> {
         }
     }
 
-    fn update_search_and_clamp(&mut self) {
-        self.rebuild_filter();
+    fn update_search_and_clamp(&mut self, filter: Option<&Filter<T>>) {
+        self.rebuild_filter(filter);
         self.clamp_selection();
     }
 
@@ -252,6 +269,8 @@ impl<T: PickerItem> ListPicker<T> {
             max_visible: None,
             footer: &[],
             error_text: None,
+            header: None,
+            filter: None,
         }
     }
 
@@ -265,9 +284,27 @@ impl<T: PickerItem> ListPicker<T> {
         self
     }
 
+    /// A query dialect of the owner's own, replacing nucleo's fuzzy match over the labels.
+    pub fn with_filter(mut self, filter: Filter<T>) -> Self {
+        self.filter = Some(filter);
+        self
+    }
+
+    /// The key hints on the bottom border, swapped while a list is asking for something else (a
+    /// delete's confirm step).
+    pub fn set_footer(&mut self, hints: Hints) {
+        self.footer = hints;
+    }
+
+    /// A line above the list: what the list is of, on the left, and the state it is in on the right.
+    pub fn set_header(&mut self, header: Option<(String, String)>) {
+        self.header = header;
+    }
+
     pub fn open(&mut self, items: Vec<T>, title: impl Into<String>) {
         self.title = title.into();
-        self.state = Some(State::new(items));
+        let state = State::new(items, self.filter.as_ref());
+        self.state = Some(state);
     }
 
     pub fn select(&mut self, index: usize) {
@@ -298,16 +335,31 @@ impl<T: PickerItem> ListPicker<T> {
     }
 
     /// A dim line under the list, for state that is not an item.
-    pub fn set_notice(&mut self, notice: Option<&'static str>) {
+    pub fn set_notice(&mut self, notice: Option<String>) {
         if let Some(s) = self.state.as_mut() {
             s.notice = notice;
         }
     }
 
     pub fn replace_items(&mut self, items: Vec<T>) {
+        let filter = self.filter.as_ref();
         if let Some(s) = self.state.as_mut() {
-            s.replace_items(items);
+            s.replace_items(items, filter);
         }
+    }
+
+    /// Runs the owner's filter again, for a list whose rows changed under it: a scan result upgrading a
+    /// session's text, a scope switch hiding half of them.
+    pub fn refilter(&mut self) {
+        let filter = self.filter.as_ref();
+        if let Some(s) = self.state.as_mut() {
+            s.update_search_and_clamp(filter);
+        }
+    }
+
+    /// The query the search field holds, for a list whose owner filters the items itself.
+    pub fn query(&self) -> &str {
+        self.state.as_ref().map_or("", |s| s.search.value())
     }
 
     pub fn is_open(&self) -> bool {
@@ -341,6 +393,7 @@ impl<T: PickerItem> ListPicker<T> {
     }
 
     fn handle_ready_key(&mut self, key: KeyEvent) -> PickerAction<T> {
+        let filter = self.filter.as_ref();
         let s = self
             .state
             .as_mut()
@@ -352,7 +405,7 @@ impl<T: PickerItem> ListPicker<T> {
         }
         if key::DELETE_WORD.matches(key) {
             s.search.remove_word_before_cursor();
-            s.update_search_and_clamp();
+            s.update_search_and_clamp(filter);
             return PickerAction::Consumed;
         }
         if key::SCROLL_HALF_UP.matches(key) {
@@ -406,12 +459,12 @@ impl<T: PickerItem> ListPicker<T> {
             }
             KeyCode::Char(c) => {
                 s.search.push_char(c);
-                s.update_search_and_clamp();
+                s.update_search_and_clamp(filter);
                 PickerAction::Consumed
             }
             KeyCode::Backspace => {
                 s.search.remove_char();
-                s.update_search_and_clamp();
+                s.update_search_and_clamp(filter);
                 PickerAction::Consumed
             }
             KeyCode::Left => {
@@ -452,11 +505,12 @@ impl<T: PickerItem> ListPicker<T> {
     }
 
     pub fn handle_paste(&mut self, text: &str) {
+        let filter = self.filter.as_ref();
         let Some(s) = self.state.as_mut() else {
             return;
         };
         s.search.insert_text(text);
-        s.update_search_and_clamp();
+        s.update_search_and_clamp(filter);
     }
 
     pub fn scroll(&mut self, delta: i32) {
@@ -488,6 +542,7 @@ impl<T: PickerItem> ListPicker<T> {
                 self.max_visible,
                 footer,
                 self.error_text.as_deref(),
+                self.header.as_ref(),
             ),
         }
     }
@@ -507,6 +562,7 @@ impl<T: PickerItem> Overlay for ListPicker<T> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_ready<T: PickerItem>(
     frame: &mut Frame,
     area: Rect,
@@ -515,8 +571,9 @@ fn render_ready<T: PickerItem>(
     max_visible: Option<u16>,
     footer: Hints,
     error_text: Option<&str>,
+    header: Option<&(String, String)>,
 ) -> (Rect, Option<Position>) {
-    let notice = s.notice;
+    let notice_rows = s.notice.is_some() as u16;
     let content_rows = if s.filtered.is_empty() {
         1
     } else {
@@ -527,7 +584,7 @@ fn render_ready<T: PickerItem>(
         }
     };
     let error_rows = error_text.is_some() as u16;
-    let notice_rows = notice.is_some() as u16;
+    let header_rows = header.is_some() as u16;
     let modal = Modal {
         title,
         width_percent: MIN_WIDTH_PERCENT,
@@ -537,28 +594,38 @@ fn render_ready<T: PickerItem>(
     let (popup, inner) = modal.render_with_footer(
         frame,
         area,
-        content_rows + SEARCH_ROW + error_rows + notice_rows,
+        content_rows + SEARCH_ROW + error_rows + notice_rows + header_rows,
         (!footer.is_empty()).then(|| hint_footer(footer)),
     );
     let viewport_h = inner
         .height
-        .saturating_sub(error_rows + notice_rows + SEARCH_ROW);
+        .saturating_sub(error_rows + notice_rows + SEARCH_ROW + header_rows);
     s.viewport_height = viewport_h as usize;
     s.ensure_visible();
 
-    let mut constraints: Vec<Constraint> =
-        Vec::with_capacity(3 + error_text.is_some() as usize + notice.is_some() as usize);
+    let mut constraints: Vec<Constraint> = Vec::with_capacity(
+        3 + error_text.is_some() as usize + notice_rows as usize + header.is_some() as usize,
+    );
+    if header.is_some() {
+        constraints.push(Constraint::Length(1)); // the list's own state line
+    }
     if error_text.is_some() {
         constraints.push(Constraint::Length(1)); // error line
     }
     constraints.push(Constraint::Min(1)); // list
-    if notice.is_some() {
+    if notice_rows > 0 {
         constraints.push(Constraint::Length(1));
     }
     constraints.push(Constraint::Length(1)); // search
 
     let areas = Layout::vertical(constraints).split(inner);
     let mut area_idx = 0;
+
+    if let Some((left, right)) = header {
+        let line = header_line(left, right, areas[area_idx].width);
+        frame.render_widget(Paragraph::new(vec![line]), areas[area_idx]);
+        area_idx += 1;
+    }
 
     if let Some(err) = error_text {
         let line = Line::from(Span::styled(format!("  {err}"), theme::current().error));
@@ -569,7 +636,7 @@ fn render_ready<T: PickerItem>(
     let list_area = areas[area_idx];
     area_idx += 1;
 
-    if let Some(notice) = notice {
+    if let Some(notice) = s.notice.as_deref() {
         let line = Line::from(Span::styled(
             format!("  {notice}"),
             theme::current().tool_dim,
@@ -800,6 +867,22 @@ fn render_list<T: PickerItem>(
     }
 
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// The list's own state line: what the list holds on the left, the state it is in on the right, each
+/// cut to the room it has. pi draws its selector header this way.
+fn header_line(left: &str, right: &str, width: u16) -> Line<'static> {
+    let width = width as usize;
+    let t = theme::current();
+    let right_width = right.width();
+    let left_room = width.saturating_sub(right_width + 1);
+    let left = truncate_label(&format!("  {left}"), left_room);
+    let gap = width.saturating_sub(left.width() + right_width);
+    Line::from(vec![
+        Span::styled(left, t.panel_title),
+        Span::styled(" ".repeat(gap), t.item_desc),
+        Span::styled(right.to_string(), t.item_desc),
+    ])
 }
 
 fn render_search(frame: &mut Frame, area: Rect, search: &TextBuffer) -> Option<Position> {
@@ -1147,7 +1230,7 @@ mod tests {
         s.selected = 15;
 
         s.search.insert_text("0");
-        s.update_search_and_clamp();
+        s.update_search_and_clamp(None);
         s.ensure_visible();
         assert_eq!(s.scroll_offset, 0);
     }

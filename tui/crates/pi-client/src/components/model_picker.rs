@@ -244,7 +244,8 @@ impl ModelPicker {
     /// list that looks final without this.
     fn show_loading(&mut self) {
         let loading = self.available.get().is_none();
-        self.picker.set_notice(loading.then_some(LOADING_NOTICE));
+        self.picker
+            .set_notice(loading.then(|| LOADING_NOTICE.to_string()));
     }
 
     fn load_entries(&self, tiers: &BTreeMap<String, ModelTier>) -> Vec<ModelEntry> {

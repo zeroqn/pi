@@ -278,6 +278,8 @@ mod tests {
             cwd: "/workspace/pi".to_string(),
             title: title.to_string(),
             updated_at: NOW - age,
+            parent: None,
+            named: false,
         }
     }
 

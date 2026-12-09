@@ -12,12 +12,15 @@
 //! pi, and the tab that opens one asks the host for it; what the picker needs is
 //! only enough to draw a row, so two bounded windows per file are read — the head
 //! for the header, the first prompt and the name a session is given early, the
-//! tail for a rename — and never the whole transcript.
+//! tail for a rename — and never the whole transcript. The one exception is
+//! [`scanned`], the whole-file read that answers a row's message count and the
+//! text a search reaches into; the picker runs it off the UI thread, after the
+//! rows are already drawn.
 //!
-//! Two things this deliberately does not do: it reads the default layout only
-//! (a `--session-dir` or `PI_CODING_AGENT_SESSION_DIR` override is not consulted),
-//! and it lists one directory rather than walking every project's, which is what
-//! `pi -r` does until you press Tab.
+//! One thing this deliberately does not do: it reads the default layout only (a
+//! `--session-dir` or `PI_CODING_AGENT_SESSION_DIR` override is not consulted). The
+//! directory of one project is [`scan`]; every project's, which is what `pi -r`
+//! draws after Tab, is [`scan_all`].
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -57,6 +60,13 @@ pub struct PiSession {
     /// `modified` from the last entry; the file's mtime is the same fact without
     /// reading the file.
     pub updated_at: u64,
+    /// The file this session was forked from, from the header's `parentSession`:
+    /// what the picker's threaded view nests a row under. A parent in another
+    /// project's directory is not a row of this list, and the row reads as a root.
+    pub parent: Option<PathBuf>,
+    /// Whether a `session_info` entry gave this session its name, rather than its
+    /// first prompt standing in for one: the picker's `Name: Named` filter.
+    pub named: bool,
 }
 
 /// pi's agent directory: `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`.
@@ -118,6 +128,89 @@ pub fn scan(dir: &Path) -> Result<Vec<PiSession>, StorageError> {
     Ok(sessions)
 }
 
+/// Every project directory under `root`, the sessions root, in name order. A
+/// root that is not there is an empty list, like a single project's directory.
+///
+/// pi names a directory after the working directory it holds sessions for
+/// (`--workspace-pi--`), so these are every folder a `pi` process has run in.
+pub fn project_dirs(root: &Path) -> Vec<PathBuf> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(_) => return Vec::new(),
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.path())
+        .collect();
+    dirs.sort_unstable();
+    dirs
+}
+
+/// Every session in every project's directory, newest first: the list `pi -r`
+/// draws once Tab has been pressed.
+///
+/// One project's directory that cannot be read is skipped rather than failing the
+/// list: a store with one unreadable folder still has every other folder to offer.
+pub fn scan_all(root: &Path) -> Result<Vec<PiSession>, StorageError> {
+    let mut sessions = Vec::new();
+    for dir in project_dirs(root) {
+        if let Ok(rows) = scan(&dir) {
+            sessions.extend(rows);
+        }
+    }
+    sessions.sort_unstable_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| b.path.cmp(&a.path))
+    });
+    Ok(sessions)
+}
+
+/// What a whole-file read adds to a row: how many messages the session holds, and
+/// the text a search reaches into.
+///
+/// pi's own selector reads every session file in full for exactly these two facts
+/// (`buildSessionInfo`), which is why `pi -r` streams a progress line while it
+/// fills. This client draws its rows first and calls this off the UI thread.
+pub fn scanned(path: &Path) -> Option<crate::sessions::Scanned> {
+    let file = File::open(path).ok()?;
+    let mut scanned = crate::sessions::Scanned::default();
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else { break };
+        let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if record.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        scanned.messages += 1;
+        let Some(message) = record.get("message") else {
+            continue;
+        };
+        if !is_conversation_role(message) {
+            continue;
+        }
+        if let Some(text) = message
+            .get("content")
+            .and_then(crate::sessions::text_of_blocks)
+        {
+            scanned.append(&text);
+        }
+    }
+    Some(scanned)
+}
+
+/// Whether this message is one a person or the model typed: the two roles a search
+/// reads. A tool result and the system prompt are neither, and pi's own selector
+/// skips them the same way.
+fn is_conversation_role(message: &Value) -> bool {
+    matches!(
+        message.get("role").and_then(Value::as_str),
+        Some("user" | "assistant")
+    )
+}
+
 /// pi's own files only: `<timestamp>_<uuid>.jsonl`. A session's extensions park
 /// siblings beside it whose names also end in `.jsonl`
 /// (`<file>.jsonl.rlm-journal.jsonl`), so a name that carries another suffix is
@@ -147,12 +240,15 @@ fn summary_of(path: &Path) -> Option<PiSession> {
     let head = head_of(path)?;
     // A rename appends, so a name found in the tail is newer than one in the head; a session named early
     // and then never again keeps the name its head carries.
-    let title = title_from(last_name(path).or(head.name).or(head.first_prompt).as_deref());
+    let name = last_name(path).or(head.name);
+    let title = title_from(name.as_deref().or(head.first_prompt.as_deref()));
     Some(PiSession {
         path: path.to_path_buf(),
         cwd: head.cwd,
         title,
         updated_at,
+        parent: head.parent,
+        named: name.is_some(),
     })
 }
 
@@ -164,6 +260,8 @@ fn summary_of(path: &Path) -> Option<PiSession> {
 /// is a string or a list of blocks.
 struct Head {
     cwd: String,
+    /// The header's `parentSession`: the file this session was forked from.
+    parent: Option<PathBuf>,
     first_prompt: Option<String>,
     name: Option<String>,
 }
@@ -172,6 +270,7 @@ fn head_of(path: &Path) -> Option<Head> {
     let reader = BufReader::new(File::open(path).ok()?.take(HEAD_BYTES));
     let mut head = Head {
         cwd: String::new(),
+        parent: None,
         first_prompt: None,
         name: None,
     };
@@ -187,6 +286,10 @@ fn head_of(path: &Path) -> Option<Head> {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
+                head.parent = record
+                    .get("parentSession")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from);
             }
             Some("message") if head.first_prompt.is_none() => {
                 let message = record.get("message");
@@ -340,6 +443,86 @@ mod tests {
 
         // A directory that is not there is an empty list rather than an error.
         assert!(scan(&dir.join("nowhere")).unwrap().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn every_project_directory_is_one_list_and_a_fork_names_its_parent() {
+        let root = temp_dir();
+        let one = root.join("--one--");
+        let two = root.join("--two--");
+        fs::create_dir_all(&one).unwrap();
+        fs::create_dir_all(&two).unwrap();
+        let parent = one.join("2026-12-01T10-00-00-000Z_01a30000-0000-7000-8000-000000000001.jsonl");
+        let child = two.join("2026-12-02T10-00-00-000Z_01a30000-0000-7000-8000-000000000002.jsonl");
+        fs::write(
+            &parent,
+            r#"{"type":"session","version":3,"id":"01a30000","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/one"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-01T10:00:01.000Z","message":{"role":"user","content":"the parent session"}}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            &child,
+            format!(
+                r#"{{"type":"session","version":3,"id":"01a30000","timestamp":"2026-12-02T10:00:00.000Z","cwd":"/two","parentSession":"{}"}}
+{{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-02T10:00:01.000Z","message":{{"role":"user","content":"the fork"}}}}
+"#,
+                parent.display()
+            ),
+        )
+        .unwrap();
+
+        let rows = scan_all(&root).unwrap();
+        assert_eq!(rows.len(), 2, "both projects are in the list");
+        let fork = rows.iter().find(|row| row.path == child).expect("the fork");
+        assert_eq!(fork.cwd, "/two");
+        assert_eq!(
+            fork.parent.as_deref(),
+            Some(parent.as_path()),
+            "a forked session names the file it came from"
+        );
+        let root_row = rows.iter().find(|row| row.path == parent).expect("the parent");
+        assert_eq!(root_row.parent, None, "a session that was not forked has no parent");
+
+        // A root that is not there is an empty list, like one project's directory.
+        assert!(scan_all(&root.join("nowhere")).unwrap().is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_whole_read_counts_every_message_and_keeps_the_conversation_text() {
+        let dir = temp_dir();
+        let path = dir.join("2026-12-03T10-00-00-000Z_01a30000-0000-7000-8000-000000000003.jsonl");
+        fs::write(
+            &path,
+            [
+                r#"{"type":"session","version":3,"id":"01a30000","timestamp":"2026-12-03T10:00:00.000Z","cwd":"/workspace/pi"}"#,
+                r#"{"type":"message","id":"s1","parentId":null,"timestamp":"2026-12-03T10:00:01.000Z","message":{"role":"system","content":"you are a helpful assistant"}}"#,
+                r#"{"type":"message","id":"u1","parentId":"s1","timestamp":"2026-12-03T10:00:02.000Z","message":{"role":"user","content":[{"type":"text","text":"Hello   World again"}]}}"#,
+                r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-03T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret"},{"type":"text","text":"Answer: YES"}]}}"#,
+                r#"{"type":"message","id":"t1","parentId":"a1","timestamp":"2026-12-03T10:00:04.000Z","message":{"role":"toolResult","content":[{"type":"text","text":"tool output"}]}}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+
+        let read = scanned(&path).expect("a file that reads");
+        assert_eq!(read.messages, 4, "every message record is counted, tool results too");
+        assert_eq!(
+            read.text, "hello world again answer: yes",
+            "the conversation is lowercased and its whitespace collapsed; the system prompt and the tool \
+             result are not searchable text"
+        );
+
+        // The cap is what bounds a store holding one very long session.
+        let mut capped = crate::sessions::Scanned::default();
+        let long = "word ".repeat(crate::sessions::TEXT_CAP / 2);
+        capped.append(&long);
+        assert!(capped.text.len() <= crate::sessions::TEXT_CAP);
+        assert!(capped.text.starts_with("word word"));
+
+        assert!(scanned(&dir.join("nowhere.jsonl")).is_none());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

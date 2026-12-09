@@ -572,6 +572,9 @@ enum Wake {
     /// Nothing to handle. The tick takes in what the worker finished for the
     /// chat input.
     Decor,
+    /// The session picker's background read has something the picker has not drawn yet: the picker
+    /// drains it on this frame.
+    Scan,
     Agent(usize, Box<pi_agent::Envelope>),
     Shell(usize, ShellEvent),
     Warn(String),
@@ -870,6 +873,7 @@ impl<'t> EventLoop<'t> {
             biased;
             event = self.input.next() => event.map_or(Wake::InputGone, Wake::Input),
             () = decor_worker::wakes().woken() => Wake::Decor,
+            () = crate::session_scan::wakes().woken() => Wake::Scan,
             Some(warning) = self.warn_rx.recv() => Wake::Warn(warning),
             Some(adopted) = self.adopt_rx.recv() => Wake::Adopt(adopted),
             answer = connect::next_answer(&mut self.connecting) => Wake::Connect(answer),
@@ -882,6 +886,8 @@ impl<'t> EventLoop<'t> {
             Wake::Input(ev) => self.handle_input(ev),
             Wake::InputGone => return Err(eyre!("terminal input reader stopped")),
             Wake::Decor => {}
+            // The session picker drains the scan itself, on the frame this wake owes.
+            Wake::Scan => {}
             Wake::Agent(i, envelope) => self.handle_agent(i, envelope),
             Wake::Shell(i, event) => self.sessions[i].app.handle_shell_event(event),
             Wake::Warn(warning) => self.focused_app().flash(warning),
