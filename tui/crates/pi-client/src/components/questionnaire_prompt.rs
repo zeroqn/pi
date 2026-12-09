@@ -17,6 +17,11 @@
 //! An answered question's tab carries a filled mark, and its answer travels in the result. A preview is drawn
 //! as text under the focused option: the side-by-side pane pi's TUI gives it has no room in a band.
 //!
+//! The typed answer is not drawn on a row: `Enter` on `Type something.` pops the client's own input card —
+//! the dialog the host's `input` method draws — over the whole screen, so the answer is typed in a real
+//! field that wraps, scrolls under the caret and takes a paste. `Enter` keeps the text and the walk
+//! advances; an empty draft writes nothing.
+//!
 //! The cancel chord is the extension's own: `ask-user-question` routes keys through pi's keybindings, and
 //! `tui.select.cancel` binds `escape` and `ctrl+c` alike. So both keys decline, in every mode of the window, and
 //! only the notes editor turns the chord into "close the note" — which is the extension's notes mode.
@@ -30,7 +35,8 @@ use ratatui::Frame;
 use serde_json::{Map, Value};
 
 use crate::components::keybindings::{fold_pressed, key};
-use crate::components::{hint_line, is_ctrl, render_folded_row, render_field, Overlay};
+use crate::components::text_prompt::{PromptAction, TextPrompt};
+use crate::components::{hint_line, is_ctrl, render_folded_row, Overlay};
 use crate::theme::{self, Theme};
 
 /// The `kind` `ask-user-question` sends its whole set under.
@@ -108,22 +114,22 @@ enum Row {
     Next,
 }
 
-/// The one-line editor over the question: a note about it, or the text of a `Type something.` answer. Either
-/// way the question stays on screen behind it.
+/// The one-line editor a note is typed in: the question stays on screen behind it, and the note is drawn
+/// under it once `Enter` keeps it. A typed answer is not edited here — it pops [`TypedAnswer`]'s card.
 #[derive(Debug, Clone, PartialEq)]
 struct Editor {
     /// The question it belongs to, or `None` for the shared note on the Submit tab.
     for_question: Option<usize>,
-    kind: EditorKind,
     text: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum EditorKind {
-    /// `n`: a note about this question, kept beside its answer.
-    Note,
-    /// Enter on `Type something.`: the answer itself.
-    Answer,
+/// The card a `Type something.` answer is typed in: the client's own input dialog, the one the host's
+/// `input` method draws. Its body is the question and its field a full editor — wrapped, scrolled under
+/// the caret, and pasted into — so an answer longer than one row is still readable.
+struct TypedAnswer {
+    /// The question the answer belongs to.
+    question: usize,
+    card: TextPrompt,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -144,6 +150,8 @@ pub(crate) struct QuestionnairePrompt {
     notes: Vec<String>,
     global_note: String,
     editor: Option<Editor>,
+    /// The typed answer's card, while one is open.
+    typed: Option<TypedAnswer>,
     folded: bool,
 }
 
@@ -163,6 +171,7 @@ impl QuestionnairePrompt {
         self.notes = vec![String::new(); tabs];
         self.global_note.clear();
         self.editor = None;
+        self.typed = None;
         self.folded = false;
     }
 
@@ -173,6 +182,14 @@ impl QuestionnairePrompt {
 
     pub(crate) fn is_folded(&self) -> bool {
         self.folded && !self.queue.is_empty()
+    }
+
+    /// A paste lands in the typed answer's card, which is the only field this window opens: its rows hold
+    /// none of their own, and the note editor takes one keystroke at a time.
+    pub(crate) fn handle_paste(&mut self, text: &str) {
+        if let Some(typed) = self.typed.as_mut() {
+            typed.card.handle_paste(text);
+        }
     }
 
     fn on_submit_tab(&self, questions: &Questions) -> bool {
@@ -206,6 +223,9 @@ impl QuestionnairePrompt {
             // Folded, the window is one row: only the fold and the cancel are reachable, because an answer
             // given to a question nobody can see is not one the user took.
             return if cancel_pressed(event) { self.decline() } else { QuestionnaireAction::Consumed };
+        }
+        if self.typed.is_some() {
+            return self.typed_key(event);
         }
         if self.editor.is_some() {
             return self.edit_key(event);
@@ -264,25 +284,16 @@ impl QuestionnairePrompt {
             Some(question) => self.notes.get(question).cloned().unwrap_or_default(),
             None => self.global_note.clone(),
         };
-        self.editor = Some(Editor { for_question, kind: EditorKind::Note, text });
+        self.editor = Some(Editor { for_question, text });
     }
 
     fn edit_key(&mut self, event: KeyEvent) -> QuestionnaireAction {
-        let Some(kind) = self.editor.as_ref().map(|editor| editor.kind) else {
-            return QuestionnaireAction::Consumed;
-        };
-        // The extension's own split: in the notes editor the cancel chord closes the note, and everywhere else
-        // it ends the whole questionnaire, so a drafted answer is not lost to a key that means "cancel".
+        // The extension's own split: in the notes editor the cancel chord closes the note and the question
+        // stays, which is what pi's own TUI does with its notes mode.
         if cancel_pressed(event) {
-            return match kind {
-                EditorKind::Note => {
-                    self.editor = None;
-                    QuestionnaireAction::Consumed
-                }
-                EditorKind::Answer => self.decline(),
-            };
+            self.editor = None;
+            return QuestionnaireAction::Consumed;
         }
-        let questions = self.snapshot().map(|(_, questions)| questions);
         let Some(editor) = self.editor.as_mut() else {
             return QuestionnaireAction::Consumed;
         };
@@ -291,27 +302,13 @@ impl QuestionnairePrompt {
                 let Some(done) = self.editor.take() else {
                     return QuestionnaireAction::Consumed;
                 };
-                match (done.kind, done.for_question) {
-                    (EditorKind::Note, Some(question)) => {
+                match done.for_question {
+                    Some(question) => {
                         if let Some(slot) = self.notes.get_mut(question) {
                             *slot = done.text;
                         }
                     }
-                    (EditorKind::Note, None) => self.global_note = done.text,
-                    (EditorKind::Answer, Some(question)) => {
-                        // An empty answer writes nothing: the row keeps what the user already had, which for
-                        // `Type something.` is no answer at all.
-                        if done.text.trim().is_empty() {
-                            return QuestionnaireAction::Consumed;
-                        }
-                        if let Some(slot) = self.answers.get_mut(question) {
-                            *slot = Answer::Custom(done.text);
-                        }
-                        if let Some(questions) = &questions {
-                            self.advance(questions);
-                        }
-                    }
-                    (EditorKind::Answer, None) => {}
+                    None => self.global_note = done.text,
                 }
             }
             KeyCode::Backspace => {
@@ -321,6 +318,36 @@ impl QuestionnairePrompt {
             _ => {}
         }
         QuestionnaireAction::Consumed
+    }
+
+    /// One key while the typed answer's card holds the screen. The card owns the field, so it decides what a
+    /// key typed and when `Enter` keeps the text; what is left here is what an answer is at all: an empty
+    /// draft writes nothing, a kept one is the question's answer and the walk advances, and the cancel
+    /// chord declines the whole set — the extension reads one key, and a drafted answer is no reason to
+    /// change what it means.
+    fn typed_key(&mut self, event: KeyEvent) -> QuestionnaireAction {
+        let Some(mut typed) = self.typed.take() else {
+            return QuestionnaireAction::Consumed;
+        };
+        match typed.card.handle_key(event) {
+            PromptAction::Consumed => {
+                self.typed = Some(typed);
+                QuestionnaireAction::Consumed
+            }
+            PromptAction::Answer { value: None, .. } => self.decline(),
+            PromptAction::Answer { value: Some(text), .. } => {
+                if text.trim().is_empty() {
+                    return QuestionnaireAction::Consumed;
+                }
+                if let Some(slot) = self.answers.get_mut(typed.question) {
+                    *slot = Answer::Custom(text);
+                }
+                if let Some((_, questions)) = self.snapshot() {
+                    self.advance(&questions);
+                }
+                QuestionnaireAction::Consumed
+            }
+        }
     }
 
     /// Space toggles a multi-select option; on a single-select question it is the Enter the user meant.
@@ -366,10 +393,10 @@ impl QuestionnairePrompt {
                 QuestionnaireAction::Consumed
             }
             Some(Row::Typed) => {
-                self.editor = Some(Editor {
-                    for_question: Some(self.tab),
-                    kind: EditorKind::Answer,
-                    text: String::new(),
+                let question = self.tab;
+                self.typed = Some(TypedAnswer {
+                    question,
+                    card: typed_answer_card(questions, question, self.answers.get(question)),
                 });
                 QuestionnaireAction::Consumed
             }
@@ -474,13 +501,14 @@ impl QuestionnairePrompt {
             Some(tabs) => self.reset(tabs),
             None => {
                 self.editor = None;
+                self.typed = None;
                 self.folded = false;
             }
         }
         QuestionnaireAction::Answer { id, value }
     }
 
-    pub(crate) fn view(&self, frame: &mut Frame, area: Rect) -> Option<Position> {
+    pub(crate) fn view(&mut self, frame: &mut Frame, area: Rect) -> Option<Position> {
         let Some((_, questions)) = self.snapshot() else {
             return None;
         };
@@ -489,8 +517,7 @@ impl QuestionnairePrompt {
             return None;
         }
         let theme = theme::current();
-        let inner = area.width.saturating_sub(2);
-        let (lines, editor_row) = self.build_lines(&questions, &theme);
+        let lines = self.build_lines(&questions, &theme);
         // The window floats over the transcript, and a Paragraph writes only the cells its own text reaches:
         // without this the rows behind it run on past the end of every line it draws, which is what the first
         // user test saw. Clearing alone is not enough — the window is a card and not a hole — so the block
@@ -503,54 +530,40 @@ impl QuestionnairePrompt {
         // Every line carries its own indent, so a wrapped continuation keeps it: `trim` would drop it and
         // land the rest of a description against the left border.
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block), area);
-        let (editor_row, editor) = (editor_row?, self.editor.as_ref()?);
-        let row = Rect::new(area.x + 1, area.y + 1 + editor_row as u16, inner, 1);
-        let prefix = match editor.kind {
-            EditorKind::Note => "  note> ",
-            EditorKind::Answer => "  type> ",
-        };
-        render_field(
-            frame,
-            row,
-            vec![Span::styled(prefix, theme.keybind_key)],
-            &editor.text,
-            editor.text.len(),
-            theme.cursor,
-        )
+        // The typed answer's card floats over the whole screen, as the host's own `input` dialog does, and
+        // the window it came from stays behind it: the card is the answer's field, not a second questionnaire.
+        self.typed
+            .as_mut()
+            .and_then(|typed| typed.card.view(frame, frame.area()).1)
     }
 
-    /// The window's rows, and the row the note editor sits on when one is open.
-    fn build_lines(&self, questions: &Questions, theme: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
+    /// The window's rows. The note editor adds a row under the question; a typed answer is drawn in its
+    /// card over the window instead, so the window says nothing about it — the card carries its own hints.
+    fn build_lines(&self, questions: &Questions, theme: &Theme) -> Vec<Line<'static>> {
         let mut lines = vec![self.tab_bar(questions, theme), Line::default()];
         if self.on_submit_tab(questions) {
             lines.extend(self.submit_lines(questions, theme));
         } else {
             lines.extend(self.question_lines(questions, theme));
         }
-        let mut editor_row = None;
         if let Some(editor) = &self.editor {
             lines.push(Line::default());
-            editor_row = Some(lines.len());
-            let prefix = match editor.kind {
-                EditorKind::Note => "  note> ",
-                EditorKind::Answer => "  type> ",
-            };
             lines.push(Line::from(vec![
-                Span::styled(prefix, theme.keybind_key),
+                Span::styled("  note> ", theme.keybind_key),
                 Span::styled(editor.text.clone(), Style::new().fg(theme.foreground)),
             ]));
         }
+        if self.typed.is_some() {
+            return lines;
+        }
         lines.push(Line::default());
         lines.push(hint_line(self.hints(questions)));
-        (lines, editor_row)
+        lines
     }
 
     fn hints(&self, questions: &Questions) -> &'static [(&'static str, &'static str)] {
-        if let Some(editor) = &self.editor {
-            return match editor.kind {
-                EditorKind::Note => &[("Enter", "Keep note"), ("Esc", "Discard"), (key::FOLD.label, "Hide")],
-                EditorKind::Answer => &[("Enter", "Answer"), ("Esc", "Discard"), (key::FOLD.label, "Hide")],
-            };
+        if self.editor.is_some() {
+            return &[("Enter", "Keep note"), ("Esc", "Discard"), (key::FOLD.label, "Hide")];
         }
         if self.on_submit_tab(questions) {
             return &[
@@ -714,10 +727,35 @@ impl QuestionnairePrompt {
         };
         let theme = theme::current();
         let inner = width.saturating_sub(2);
-        let (lines, _) = self.build_lines(&questions, &theme);
+        let lines = self.build_lines(&questions, &theme);
         let count = Paragraph::new(lines).wrap(Wrap { trim: false }).line_count(inner) as u16;
         count.saturating_add(2).min(MAX_ROWS)
     }
+}
+
+/// The card the typed answer is typed in: the client's input dialog, its body the text the extension's own
+/// dialog fallback would have put in a title — the header, the question, and where it sits in the set — and
+/// its field holding the answer the question already has, so a revision starts from that text.
+fn typed_answer_card(questions: &Questions, question: usize, answer: Option<&Answer>) -> TextPrompt {
+    let item = &questions.items[question];
+    let header = if item.header.is_empty() {
+        String::new()
+    } else {
+        format!("[{}] ", item.header)
+    };
+    let total = questions.items.len();
+    let at = if total > 1 {
+        format!(" ({}/{total})", question + 1)
+    } else {
+        String::new()
+    };
+    let prefill = match answer {
+        Some(Answer::Custom(text)) => Some(text.clone()),
+        _ => None,
+    };
+    let mut card = TextPrompt::new();
+    card.open_answer(format!("{header}{}{at}", item.question), prefill);
+    card
 }
 
 /// `Esc` and `Ctrl-C` are one chord, not two keys: pi binds both to `tui.select.cancel`, the extension routes
@@ -731,9 +769,11 @@ impl Overlay for QuestionnairePrompt {
         !self.queue.is_empty()
     }
 
-    /// The window floats over the transcript's rows, so a click behind it is still the wheel's.
+    /// The window floats over the transcript's rows, so a click behind it is still the wheel's. The typed
+    /// answer's card is a dialog in its own right, though, so nothing behind it takes a click while it is
+    /// open.
     fn is_modal(&self) -> bool {
-        false
+        self.typed.is_some()
     }
 
     /// Cancel and a session reset both close the window; the extension's `await` is pi's to resolve.
@@ -827,20 +867,23 @@ mod tests {
         assert_eq!(answers[1]["selected"], serde_json::json!(["WAL", "Backup"]));
     }
 
-    /// The typed answer row is the third kind of answer, and it advances like a pick.
+    /// The typed answer row pops the client's input card, and the text kept there is the answer: the card
+    /// closes and the walk advances, as a pick would.
     #[test]
     fn type_something_sends_a_custom_answer() {
         let mut prompt = opened();
         prompt.handle_key(key(KeyCode::Down));
         prompt.handle_key(key(KeyCode::Down)); // Type something.
         assert_eq!(prompt.handle_key(key(KeyCode::Enter)), QuestionnaireAction::Consumed);
-        assert!(prompt.editor.is_some(), "the editor is open");
+        assert!(prompt.typed.is_some(), "the input card is open");
+        assert!(Overlay::is_modal(&prompt), "and it takes the clicks nothing behind it should");
         for c in "mysql".chars() {
             prompt.handle_key(key(KeyCode::Char(c)));
         }
         prompt.handle_key(key(KeyCode::Enter));
         assert_eq!(prompt.answers[0], Answer::Custom("mysql".into()));
-        assert!(prompt.editor.is_none(), "Enter keeps it and closes");
+        assert!(prompt.typed.is_none(), "Enter keeps it and closes");
+        assert!(!Overlay::is_modal(&prompt));
         assert_eq!(prompt.tab, 1);
 
         prompt.handle_key(key(KeyCode::Char(' ')));
@@ -848,6 +891,67 @@ mod tests {
         let (_, value) = answered(prompt.handle_key(key(KeyCode::Enter)));
         assert_eq!(value["answers"][0]["kind"], Value::from("custom"));
         assert_eq!(value["answers"][0]["answer"], Value::from("mysql"));
+    }
+
+    /// The card is the client's own input dialog, drawn over the whole screen: the question is its body, a
+    /// long answer wraps instead of running off the edge, and a paste lands in the field.
+    #[test]
+    fn the_typed_answer_is_typed_in_the_clients_input_card() {
+        let area = Rect::new(0, 0, 100, 30);
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(key(KeyCode::Down)); // Type something.
+        prompt.handle_key(key(KeyCode::Enter));
+        prompt.handle_paste("the answer runs well past the dialog's own row and keeps going");
+        prompt.handle_key(key(KeyCode::Char('!')));
+
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+                .expect("a test backend");
+        terminal
+            .draw(|frame| {
+                let height = prompt.height(area.width);
+                prompt.view(frame, Rect::new(area.x, area.bottom() - height, area.width, height));
+            })
+            .expect("the frame draws");
+        let buffer = terminal.backend().buffer();
+        let screen: Vec<String> =
+            (0..area.height).map(|row| row_text(buffer, area.width, row)).collect();
+        let drawn = screen.join("\n");
+
+        // The card names the question it is answering and where it sits in the set.
+        assert!(drawn.contains("[Store] Which storage engine? (1/2)"), "{drawn}");
+        // Its field wraps, so the tail of a long answer is drawn rather than clipped.
+        assert!(drawn.contains("keeps"), "the end of the answer is drawn: {drawn}");
+        assert!(drawn.contains("going!"), "the last word and the typed `!` are drawn: {drawn}");
+        // And the window it came from is still behind it: its tabs and its options are on screen.
+        assert!(drawn.contains("Features"), "the window is still drawn behind the card: {drawn}");
+        assert!(drawn.contains("A real server."), "{drawn}");
+    }
+
+    /// The card starts from the answer the question already has, so a revision is an edit rather than a
+    /// retype.
+    #[test]
+    fn reopening_the_typed_row_starts_from_the_answer_it_holds() {
+        let mut prompt = opened();
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(key(KeyCode::Enter));
+        for c in "mysql".chars() {
+            prompt.handle_key(key(KeyCode::Char(c)));
+        }
+        prompt.handle_key(key(KeyCode::Enter));
+        assert_eq!(prompt.answers[0], Answer::Custom("mysql".into()));
+
+        prompt.handle_key(key(KeyCode::Left)); // back to the first question
+        prompt.handle_key(key(KeyCode::Down));
+        prompt.handle_key(key(KeyCode::Down)); // Type something.
+        prompt.handle_key(key(KeyCode::Enter));
+        for c in "8".chars() {
+            prompt.handle_key(key(KeyCode::Char(c)));
+        }
+        prompt.handle_key(key(KeyCode::Enter));
+        assert_eq!(prompt.answers[0], Answer::Custom("mysql8".into()), "the revision edits the old answer");
     }
 
     /// `n` writes a note beside the question; the Submit tab's `n` writes the shared one.
@@ -921,13 +1025,13 @@ mod tests {
         let mut prompt = QuestionnairePrompt::default();
         prompt.push("q1".into(), Questions::from_params(&params).expect("parses"));
         let theme = theme::current();
-        let (lines, _) = prompt.build_lines(&prompt.snapshot().unwrap().1, &theme);
+        let lines = prompt.build_lines(&prompt.snapshot().unwrap().1, &theme);
         let drawn: String = lines.iter().map(|line| format!("{line:?}")).collect();
         assert!(drawn.contains("line one"));
         assert!(drawn.contains("line two"));
 
         prompt.handle_key(key(KeyCode::Down)); // Postgres, which has no preview
-        let (lines, _) = prompt.build_lines(&prompt.snapshot().unwrap().1, &theme);
+        let lines = prompt.build_lines(&prompt.snapshot().unwrap().1, &theme);
         let drawn: String = lines.iter().map(|line| format!("{line:?}")).collect();
         assert!(!drawn.contains("line one"));
     }
@@ -972,7 +1076,7 @@ mod tests {
         let mut prompt = opened();
         prompt.handle_key(key(KeyCode::Right)); // the multi-select question
         let theme = theme::current();
-        let (lines, _) = prompt.build_lines(&prompt.snapshot().unwrap().1, &theme);
+        let lines = prompt.build_lines(&prompt.snapshot().unwrap().1, &theme);
         let drawn: String = lines.iter().map(|line| format!("{line:?}")).collect();
         assert!(drawn.contains("Select one or more"), "the question says it takes several");
         assert_eq!(drawn.matches("[ ] ").count(), 3, "a box for each option, all of them empty");
@@ -1071,7 +1175,7 @@ mod tests {
         let area = Rect::new(0, 0, 100, 24);
         let transcript = Line::from(Span::raw("TRANSCRIPT-BLEED ".repeat(8)));
         let mut prompt = opened();
-        let draw = |prompt: &QuestionnairePrompt| {
+        let draw = |prompt: &mut QuestionnairePrompt| {
             let height = prompt.height(area.width);
             let rect = Rect::new(area.x, area.bottom() - height, area.width, height);
             let mut terminal =
@@ -1094,7 +1198,7 @@ mod tests {
             rows
         };
 
-        let rows = draw(&prompt);
+        let rows = draw(&mut prompt);
         assert!(
             rows.join("").contains("Which storage engine?"),
             "the window draws its own text: {rows:?}"
@@ -1105,7 +1209,7 @@ mod tests {
 
         // Folded to one row, that row covers what it lands on in the same way.
         prompt.handle_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL));
-        let rows = draw(&prompt);
+        let rows = draw(&mut prompt);
         assert_eq!(rows.len(), 1);
         assert!(rows[0].contains("question hidden"));
         assert!(!rows[0].contains("TRANSCRIPT-BLEED"), "the folded row shows through: {:?}", rows[0]);

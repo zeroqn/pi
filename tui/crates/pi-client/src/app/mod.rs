@@ -298,7 +298,7 @@ pub struct App {
     /// The host's `select`/`confirm` dialogs, oldest on screen.
     pub(super) choice_prompt: ChoicePrompt,
     /// The whole questionnaire in one window, for a client that can draw it (`custom_request`, kind
-    /// `questionnaire`).
+    /// `questionnaire`). Its typed answer pops [`TextPrompt`]'s card over it.
     pub(super) questionnaire_prompt: QuestionnairePrompt,
     /// Actions an event handler produced: agent events arrive through `Msg::Agent`, which has no return value,
     /// so what they have to send waits here for the update to take.
@@ -1592,10 +1592,11 @@ impl App {
         match self.keyboard_owner() {
             KeyboardOwner::Alert
             | KeyboardOwner::Choice
-            | KeyboardOwner::Questionnaire
             | KeyboardOwner::Help
             | KeyboardOwner::Usage
             | KeyboardOwner::Queue => {}
+            // Only the typed answer has a field: the window's own rows take no text.
+            KeyboardOwner::Questionnaire => self.questionnaire_prompt.handle_paste(text),
             KeyboardOwner::TextPrompt => self.text_prompt.handle_paste(text),
             KeyboardOwner::Search => {
                 self.search_modal.handle_paste(text);

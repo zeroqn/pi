@@ -63,6 +63,9 @@ const MIN_WIDTH: u16 = 0;
 const MAX_HEIGHT_PERCENT: u16 = 80;
 const INPUT_TITLE: &str = " Input ";
 const EDITOR_TITLE: &str = " Editor ";
+/// The border and the `Enter` hint of a card this client pops for itself, not one the host asked for.
+const ANSWER_TITLE: &str = " Answer ";
+const ANSWER_ENTER: &str = "Answer";
 const WAITING_ONE: &str = "1 more request waiting";
 const WAITING_MANY: &str = "more requests waiting";
 
@@ -75,6 +78,9 @@ struct Ask {
     prefill: Option<String>,
     /// `editor`: a newline key types a newline instead of answering.
     multiline: bool,
+    /// The host's own dialog, whose `Enter` answers its `await`, or a card this client opened for itself,
+    /// whose `Enter` keeps the text for whoever asked. The border and the hint say which.
+    keeps: bool,
 }
 
 /// What a key did. `Answer` carries the text, or `None` for a cancel.
@@ -142,14 +148,32 @@ impl TextPrompt {
         prefill: Option<String>,
         multiline: bool,
     ) {
-        let first = self.queue.is_empty();
-        self.queue.push_back(Ask {
+        self.add(Ask {
             id,
             title,
             placeholder,
             prefill,
             multiline,
+            keeps: false,
         });
+    }
+
+    /// The card this client pops for itself — the questionnaire's typed answer — so no host `await` is
+    /// behind it: its border names it, and `Enter` keeps the text for the question instead of answering.
+    pub(crate) fn open_answer(&mut self, body: String, prefill: Option<String>) {
+        self.add(Ask {
+            id: String::new(),
+            title: body,
+            placeholder: None,
+            prefill,
+            multiline: false,
+            keeps: true,
+        });
+    }
+
+    fn add(&mut self, ask: Ask) {
+        let first = self.queue.is_empty();
+        self.queue.push_back(ask);
         if first {
             self.adopt_front();
         }
@@ -398,16 +422,18 @@ impl TextPrompt {
         // The popup's width never depends on its height, so the wrap is measured before the content
         // height that sizes the popup.
         let (lines, field) = self.build_lines(field_width(area.width));
-        let hints: &[(&str, &str)] = if self.queue.front().is_some_and(|ask| ask.multiline) {
+        let front = self.queue.front();
+        let enter: &str = if front.is_some_and(|ask| ask.keeps) { ANSWER_ENTER } else { "Submit" };
+        let hints: &[(&str, &str)] = if front.is_some_and(|ask| ask.multiline) {
             &[
-                ("Enter", "Submit"),
+                ("Enter", enter),
                 ("Alt-Enter", "Newline"),
                 ("Esc", "Cancel"),
                 (key::FOLD.label, "Hide"),
             ]
         } else {
             &[
-                ("Enter", "Submit"),
+                ("Enter", enter),
                 ("Ctrl-J", "Newline"),
                 ("Esc", "Cancel"),
                 (key::FOLD.label, "Hide"),
@@ -542,6 +568,7 @@ fn is_whitespace(grapheme: &str) -> bool {
 /// ([`TextPrompt::build_lines`]), because a border cannot wrap it.
 fn modal_title(ask: Option<&Ask>) -> &'static str {
     match ask {
+        Some(ask) if ask.keeps => ANSWER_TITLE,
         Some(ask) if ask.multiline => EDITOR_TITLE,
         _ => INPUT_TITLE,
     }
@@ -774,6 +801,28 @@ mod tests {
         assert!(screen.contains("well past the"), "{screen}");
         assert!(screen.contains("dialog"), "{screen}");
         assert!(caret.is_some(), "no caret on the wrapped field\n{screen}");
+    }
+
+    /// A card this client pops for itself says what it is and what `Enter` keeps: no host `await` sits
+    /// behind it, so "Submit" would name the wrong thing.
+    #[test]
+    fn an_answer_card_names_itself_and_keeps_what_enter_holds() {
+        let mut host = opened(false);
+        let (screen, _) = rendered(&mut host, 100, 20);
+        assert!(screen.contains(" Input "), "{screen}");
+        assert!(screen.contains("Enter Submit"), "{screen}");
+
+        let mut answer = TextPrompt::new();
+        answer.open_answer("[Store] Which engine?".into(), Some("mysql".into()));
+        let (screen, _) = rendered(&mut answer, 100, 20);
+        assert!(screen.contains(" Answer "), "{screen}");
+        assert!(screen.contains("Enter Answer"), "{screen}");
+        assert!(screen.contains("[Store] Which engine?"), "its body is the question: {screen}");
+        assert!(screen.contains("mysql"), "the prefill is in the field: {screen}");
+        assert!(matches!(
+            answer.handle_key(key_ev(KeyCode::Esc)),
+            PromptAction::Answer { value: None, .. }
+        ));
     }
 
     /// `Ctrl+]`, the chord `ask-user-question` advertises in pi's own TUI.
