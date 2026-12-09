@@ -188,7 +188,7 @@ mod tests {
         let deadline = Instant::now() + TIMEOUT;
         let mut events = Vec::new();
         loop {
-            if let Some(event) = scan.events.recv_timeout(Duration::from_millis(50)).ok() {
+            if let Ok(event) = scan.events.recv_timeout(Duration::from_millis(50)) {
                 let done = event == ScanEvent::Done;
                 events.push(event);
                 if done {

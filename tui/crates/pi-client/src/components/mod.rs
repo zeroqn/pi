@@ -371,6 +371,10 @@ pub enum Action {
     OpenHostSession(PathBuf),
     /// `/new`: the host starts an empty session, so the tab and its conversation stay in step.
     NewSession,
+    /// The session picker's Ctrl+D: remove the file the row draws. The event loop performs it — the
+    /// client's own through its writer (a lock and its archives), pi's with pi's own rule (trash
+    /// first when the tool is installed, then an unlink).
+    DeleteSession(session_rows::SessionSource),
     /// A URL to open in the user's browser, e.g. a provider's keys page.
     OpenUrl(String),
     EditInputInEditor,

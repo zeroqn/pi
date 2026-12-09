@@ -1,9 +1,10 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::app::tasks::{TaskClock, TaskOutcome};
-use crate::components::session_picker::{epoch_now, merge_rows};
+use crate::components::session_rows::{Sources, epoch_now, merge_rows};
 use crate::chat::{Chat, DONE_TEXT, history_to_display};
 use crate::components::fork_picker::ForkEntry;
 use crate::components::Action;
@@ -25,8 +26,6 @@ use super::{App, MAIN_CHAT, Status};
 const SOFT_SAVE_DELAY: Duration = Duration::from_millis(1000);
 
 pub(super) const FORK_TITLE_PREFIX: &str = "fork of ";
-const NO_SESSIONS_MSG: &str = "No saved sessions yet";
-
 /// How much of a file `first_user_text_head` may read. The first prompt is the first record after the
 /// header in every file this writer produces, so this is generous by an order of magnitude.
 const FIRST_PROMPT_HEAD: usize = 64 * 1024;
@@ -425,7 +424,9 @@ impl App {
     /// The list exists because pi has no session *list* on the wire: `switch_session` takes a path, so a
     /// client lists files it can read (`results/wire-storage-models.md` §5.6). A client row costs one file
     /// read — the header and the trailing meta record — and a pi row costs two bounded windows of one, so a
-    /// list of a hundred sessions is not a hundred transcripts.
+    /// list of a hundred sessions is not a hundred transcripts. Everything a row cannot answer from those
+    /// windows — its message count, the text a search reaches into, and the sessions other projects hold
+    /// — the picker asks a background scan for (`session_scan`), so the list is drawn first.
     pub(crate) fn open_session_picker(&mut self) {
         let dir = match self.storage.ensure_subdir(SESSIONS_DIR) {
             Ok(dir) => dir,
@@ -452,21 +453,23 @@ impl App {
                 }
             }
         }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from(&self.state.session.cwd));
         // pi's store for this working directory, read-only: a session a `pi` process wrote has no client
-        // row, and it is exactly what `pi -r` would have offered.
-        let pi = std::env::current_dir()
-            .ok()
-            .and_then(|cwd| pi_sessions::session_dir_for(&cwd))
+        // row, and it is exactly what `pi -r` would have offered. The other projects' rows are the
+        // background scan's to find.
+        let pi = pi_sessions::session_dir_for(&cwd)
             .and_then(|dir| pi_sessions::scan(&dir).ok())
             .unwrap_or_default();
-        let now = epoch_now();
-        let host = self.state.host_session.as_deref().map(std::path::Path::new);
-        let rows = merge_rows(summaries, pi, self.state.session.id, host, now);
-        if rows.is_empty() {
-            self.flash(NO_SESSIONS_MSG.into());
-            return;
-        }
-        self.session_picker.open(rows);
+        let sources = Sources {
+            client_dir: dir,
+            current: self.state.session.id,
+            current_host: self.state.host_session.as_deref().map(PathBuf::from),
+            cwd,
+            now: epoch_now(),
+        };
+        let rows = merge_rows(summaries, pi, &sources);
+        let root = pi_sessions::sessions_root().unwrap_or_default();
+        self.session_picker.open(rows, sources, root);
     }
 
     /// The host's projected conversation, into the tab's own session.

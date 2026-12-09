@@ -46,7 +46,8 @@ use crate::components::fork_picker::{ForkPicker, ForkPickerAction};
 use crate::components::tree::{TreeAction, TreeSelector};
 use crate::components::scrollbar;
 use crate::components::search_modal::{SearchAction, SearchModal};
-use crate::components::session_picker::{SessionPicker, SessionPickerAction, SessionSource};
+use crate::components::session_picker::{SessionPicker, SessionPickerAction};
+use crate::components::session_rows::SessionSource;
 use crate::components::status_bar::{Motion, StatusBar};
 use crate::components::text_prompt::{PromptAction, TextPrompt};
 use crate::components::theme_picker::{ThemePicker, ThemePickerAction};
@@ -898,9 +899,10 @@ impl App {
             KeyboardOwner::SessionPicker => Some(match self.session_picker.handle_key(key) {
                 SessionPickerAction::Consumed => vec![],
                 SessionPickerAction::Select(source) => vec![match source {
-            SessionSource::Client(id) => Action::SwitchSession(id),
-            SessionSource::Pi(path) => Action::OpenHostSession(path),
-        }],
+                    SessionSource::Client(id) => Action::SwitchSession(id),
+                    SessionSource::Pi(path) => Action::OpenHostSession(path),
+                }],
+                SessionPickerAction::Delete(source) => vec![Action::DeleteSession(source)],
                 SessionPickerAction::Close => vec![],
             }),
             KeyboardOwner::Chat => {

@@ -81,6 +81,12 @@ pub fn agent_dir() -> Option<PathBuf> {
     home().map(|home| home.join(".pi").join("agent"))
 }
 
+/// pi's sessions root: every project's directory lives under it. `None` when there is no agent
+/// directory to name, which is the same case that leaves this client without a store.
+pub fn sessions_root() -> Option<PathBuf> {
+    Some(agent_dir()?.join("sessions"))
+}
+
 /// The directory pi keeps {cwd}'s sessions in, whether or not it exists yet.
 pub fn session_dir_for(cwd: &Path) -> Option<PathBuf> {
     Some(agent_dir()?.join("sessions").join(dir_name_for(cwd)))
@@ -165,6 +171,29 @@ pub fn scan_all(root: &Path) -> Result<Vec<PiSession>, StorageError> {
             .then_with(|| b.path.cmp(&a.path))
     });
     Ok(sessions)
+}
+
+/// Removes one of pi's session files, the way `pi -r` does: `trash` when the tool is installed, so a
+/// deleted conversation can still be recovered, and an unlink when it is not.
+///
+/// `trash` is another program, and its exit status is the only answer it gives; a run that fails for
+/// its own reasons (no display, an unwritable trash directory) falls back to the unlink rather than
+/// leaving the file behind, which is what pi's own `deleteSessionFile` does.
+pub fn delete(path: &Path) -> Result<(), StorageError> {
+    if std::process::Command::new("trash")
+        .arg(path)
+        .output()
+        .is_ok_and(|output| output.status.success() || !path.exists())
+    {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(StorageError::NotFound(path.display().to_string()))
+        }
+        Err(error) => Err(StorageError::Io(error)),
+    }
 }
 
 /// What a whole-file read adds to a row: how many messages the session holds, and

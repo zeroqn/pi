@@ -18,8 +18,8 @@ use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher};
 
 use pi_storage::id::MakiId;
-use pi_storage::pi_sessions::PiSession;
-use pi_storage::sessions::{SessionSummary, title_from};
+use pi_storage::pi_sessions::{self, PiSession};
+use pi_storage::sessions::{SessionSummary, jsonl_path, title_from};
 
 /// A row's title, cwd, id and text are every field a search reads; the tiers separate an exact hit
 /// anywhere from a scattered subsequence. Higher is worse, like pi's own scores, so the sort is ascending.
@@ -37,20 +37,17 @@ pub enum SessionSource {
     Pi(PathBuf),
 }
 
-impl SessionSource {
-    /// What a scan result names, and what a delete removes.
-    pub fn key(&self) -> String {
-        match self {
-            SessionSource::Client(id) => format!("c:{id}"),
-            SessionSource::Pi(path) => format!("p:{}", path.display()),
-        }
-    }
-}
 
 /// One session as a picker row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
     pub source: SessionSource,
+    /// The file this row is: a client session's own log, or pi's. It is the row's identity — what a
+    /// scan result names, what a delete removes — because an id is only a file name in one store.
+    pub file: PathBuf,
+    /// The pi file this client session mirrors, when its record names one. A conversation with a file
+    /// in both stores is one row: the client's, and this is what hides pi's.
+    pub host_session: Option<PathBuf>,
     pub title: String,
     pub cwd: String,
     /// Epoch seconds: the file's meta record, or the file's mtime for pi's.
@@ -74,9 +71,12 @@ pub struct SessionRow {
 }
 
 impl SessionRow {
-    pub fn new(summary: SessionSummary, now: u64, current: bool) -> Self {
+    pub fn new(summary: SessionSummary, sources: &Sources) -> Self {
+        let current = summary.id == sources.current;
         Self {
-            age: age_of(summary.updated_at, now),
+            age: age_of(summary.updated_at, sources.now),
+            file: jsonl_path(&sources.client_dir, summary.id),
+            host_session: summary.host_session.as_deref().map(PathBuf::from),
             source: SessionSource::Client(summary.id),
             named: is_named(&summary.title),
             title: title_of(summary.title),
@@ -91,9 +91,12 @@ impl SessionRow {
 
     /// A row for pi's own file. The client's title rules still apply, so a session nothing named reads
     /// `(untitled)` here as well.
-    pub fn from_pi(session: PiSession, now: u64, current: bool) -> Self {
+    pub fn from_pi(session: PiSession, sources: &Sources) -> Self {
+        let current = sources.current_host.as_deref() == Some(session.path.as_path());
         Self {
-            age: age_of(session.updated_at, now),
+            age: age_of(session.updated_at, sources.now),
+            file: session.path.clone(),
+            host_session: None,
             source: SessionSource::Pi(session.path),
             named: session.named,
             title: title_of(session.title),
@@ -106,13 +109,25 @@ impl SessionRow {
         }
     }
 
-    /// The path pi's `parentSession` is compared with. Only pi's rows nest: a client session is a
-    /// conversation this client wrote, and `/fork` branches pi's session rather than writing a second
-    /// file, so a client row is always a root.
-    pub fn path(&self) -> Option<&Path> {
+    /// The path pi's `parentSession` is compared with, and the file a delete removes. Only pi's rows
+    /// nest: a client session is a conversation this client wrote, and `/fork` branches pi's session
+    /// rather than writing a second file, so a client row is always a root.
+    pub fn path(&self) -> &Path {
+        &self.file
+    }
+
+    /// Whether this row belongs to the folder {cwd}, which is pi's `Current Folder` scope.
+    ///
+    /// Each store answers with the rule it was written by: pi keeps a folder's sessions in the
+    /// directory named after that folder, so the file's own parent directory is the answer, while the
+    /// client keeps every session in one directory and its header's `cwd` is the only thing that says
+    /// where it belongs.
+    pub fn in_scope(&self, cwd: &Path) -> bool {
         match &self.source {
-            SessionSource::Pi(path) => Some(path.as_path()),
-            SessionSource::Client(_) => None,
+            SessionSource::Client(_) => paths_match(&self.cwd, cwd),
+            SessionSource::Pi(path) => {
+                pi_sessions::session_dir_for(cwd).is_some_and(|dir| dir == path.parent().unwrap_or(path))
+            }
         }
     }
 
@@ -172,53 +187,51 @@ pub fn epoch_now() -> u64 {
         .unwrap_or_default()
 }
 
+/// What the rows are built from: the client's own directory, which derives a client row's file from
+/// its id, and which session the focused tab is on — in each store, so its row is accented rather than
+/// hidden and `Enter` on it is a no-op instead of a reload.
+#[derive(Debug, Clone)]
+pub struct Sources {
+    pub client_dir: PathBuf,
+    pub current: MakiId,
+    /// The pi file the focused tab is on, when it has one.
+    pub current_host: Option<PathBuf>,
+    /// The folder this client runs in: what the `Current Folder` scope means.
+    pub cwd: PathBuf,
+    pub now: u64,
+}
+
 /// The two scans as one list, newest first.
 ///
 /// A pi row whose file is the `host_session` of a client row is dropped: that conversation is already in
-/// the list, under the row that can draw its transcript. `current_host` is the pi file the focused tab is
-/// on, so a tab resumed straight from pi's store still accents its own row. Ties keep the client's rows
-/// first, because the sort is stable and they are pushed first.
-pub fn merge_rows(
-    client: Vec<SessionSummary>,
-    pi: Vec<PiSession>,
-    current: MakiId,
-    current_host: Option<&Path>,
-    now: u64,
-) -> Vec<SessionRow> {
-    merge_live(client, pi, current, current_host, now, &[])
+/// the list, under the row that can draw its transcript. Ties keep the client's rows first, because the
+/// sort is stable and they are pushed first.
+pub fn merge_rows(client: Vec<SessionSummary>, pi: Vec<PiSession>, sources: &Sources) -> Vec<SessionRow> {
+    merge_live(client, pi, sources, &[])
 }
 
-/// [`merge_rows`], with the rows a scan has already upgraded: a scan result for a file the list already
-/// holds replaces the row's count and text instead of adding a second row for the same conversation.
+/// [`merge_rows`], with the answers a scan has already given: a scan result for a file the list holds
+/// fills the row's count and text instead of adding a second row for the same conversation.
 pub fn merge_live(
     client: Vec<SessionSummary>,
     pi: Vec<PiSession>,
-    current: MakiId,
-    current_host: Option<&Path>,
-    now: u64,
+    sources: &Sources,
     scanned: &[ScanResult],
 ) -> Vec<SessionRow> {
-    let mirrored: std::collections::BTreeSet<PathBuf> = client
-        .iter()
-        .filter_map(|summary| summary.host_session.as_deref())
-        .map(PathBuf::from)
-        .collect();
     let mut rows: Vec<SessionRow> = client
         .into_iter()
-        .map(|summary| {
-            let current = summary.id == current;
-            SessionRow::new(summary, now, current)
-        })
+        .map(|summary| SessionRow::new(summary, sources))
+        .collect();
+    let mirrored: std::collections::BTreeSet<PathBuf> = rows
+        .iter()
+        .filter_map(|row| row.host_session.clone())
         .collect();
     rows.extend(
         pi.into_iter()
             .filter(|session| !mirrored.contains(&session.path))
-            .map(|session| {
-                let current = current_host == Some(session.path.as_path());
-                SessionRow::from_pi(session, now, current)
-            }),
+            .map(|session| SessionRow::from_pi(session, sources)),
     );
-    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.updated_at));
     for result in scanned {
         apply_scan(&mut rows, result);
     }
@@ -228,19 +241,52 @@ pub fn merge_live(
 /// One file's whole read, as the scan thread hands it over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanResult {
-    pub key: String,
+    pub path: PathBuf,
     pub messages: u32,
     pub text: String,
 }
 
 /// Puts a scan result on the row it belongs to. Returns whether any row took it.
 pub fn apply_scan(rows: &mut [SessionRow], result: &ScanResult) -> bool {
-    let Some(row) = rows.iter_mut().find(|row| row.source.key() == result.key) else {
+    let Some(row) = rows.iter_mut().find(|row| row.file == result.path) else {
         return false;
     };
     row.messages = Some(result.messages);
     row.text = Some(result.text.clone());
     true
+}
+
+/// Adds a row a scan found in another project's directory, unless this client already draws that
+/// conversation. Returns whether the list gained a row.
+pub fn add_row(rows: &mut Vec<SessionRow>, session: PiSession, sources: &Sources) -> bool {
+    if rows
+        .iter()
+        .any(|row| row.host_session.as_deref() == Some(session.path.as_path()))
+    {
+        return false;
+    }
+    let row = SessionRow::from_pi(session, sources);
+    rows.push(row);
+    rows.sort_by_key(|row| std::cmp::Reverse(row.updated_at));
+    true
+}
+
+/// Drops the row whose file is {file}: what a delete leaves behind.
+pub fn remove_row(rows: &mut Vec<SessionRow>, file: &Path) -> bool {
+    let Some(index) = rows.iter().position(|row| row.file == file) else {
+        return false;
+    };
+    rows.remove(index);
+    true
+}
+
+/// Whether two spellings of one folder are the same folder for the client's own store: the header's
+/// `cwd` string against the folder this process runs in. A trailing separator is not a difference, and
+/// neither is the two ways a lossy path is written on a platform with two separators.
+fn paths_match(cwd: &str, folder: &Path) -> bool {
+    let stored = cwd.trim_end_matches(['/', '\\']);
+    let folder = folder.to_string_lossy();
+    stored == folder.trim_end_matches(['/', '\\'])
 }
 
 /// Which order the list is drawn in. pi cycles threaded → recent → relevance.
@@ -317,12 +363,28 @@ pub struct Arrangement {
     pub error: Option<String>,
 }
 
-/// The rows pi's selector would draw for this query, this order and this name filter.
+/// The rows pi's selector would draw for this query, this order and this name filter, every row
+/// offered. The picker passes a scope, so this is the tests' entry as well: one query dialect, one
+/// arrangement.
+#[cfg(test)]
 pub fn arrange(rows: &[SessionRow], query: &str, sort: SortMode, names: NameFilter) -> Arrangement {
+    arrange_where(rows, query, sort, names, &|_| true)
+}
+
+/// [`arrange`], for the rows a scope keeps: `Current Folder` hides the sessions other projects hold
+/// before the query is read, so a hidden row can never be matched or drawn.
+pub fn arrange_where(
+    rows: &[SessionRow],
+    query: &str,
+    sort: SortMode,
+    names: NameFilter,
+    keep: &dyn Fn(&SessionRow) -> bool,
+) -> Arrangement {
     let visible: Vec<usize> = rows
         .iter()
         .enumerate()
         .filter(|(_, row)| names == NameFilter::All || row.named)
+        .filter(|(_, row)| keep(row))
         .map(|(index, _)| index)
         .collect();
 
@@ -393,9 +455,7 @@ fn plain(visible: &[usize]) -> Vec<RowView> {
 fn threaded(rows: &[SessionRow], visible: &[usize]) -> Vec<RowView> {
     let mut by_path: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
     for (position, &row) in visible.iter().enumerate() {
-        if let Some(path) = rows[row].path() {
-            by_path.insert(path.to_path_buf(), position);
-        }
+        by_path.insert(rows[row].path().to_path_buf(), position);
     }
 
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); visible.len()];
@@ -729,6 +789,16 @@ mod tests {
         }
     }
 
+    fn sources(current: u32) -> Sources {
+        Sources {
+            client_dir: PathBuf::from("/state/sessions"),
+            current: id(current),
+            current_host: None,
+            cwd: PathBuf::from("/workspace/pi"),
+            now: NOW,
+        }
+    }
+
     /// Two client sessions and two of pi's, the newest a fork of the oldest.
     fn rows() -> Vec<SessionRow> {
         merge_rows(
@@ -741,9 +811,7 @@ mod tests {
                 pi("/pi/fork.jsonl", "a fork", 5, Some("/pi/root.jsonl"), false),
                 pi("/pi/root.jsonl", "the root", 900_000, None, true),
             ],
-            id(8),
-            None,
-            NOW,
+            &sources(8),
         )
     }
 
@@ -769,8 +837,8 @@ mod tests {
             rows[2].current,
             "the tab's own session is accented, not hidden"
         );
-        assert_eq!(rows[1].source.key(), format!("c:{}", id(9)));
-        assert_eq!(rows[0].source.key(), "p:/pi/fork.jsonl");
+        assert_eq!(rows[1].file, PathBuf::from(format!("/state/sessions/{}.jsonl", id(9))));
+        assert_eq!(rows[0].file, PathBuf::from("/pi/fork.jsonl"));
         // Each store answers "named" for itself: pi's row when a `session_info` entry named it, the
         // client's row when its own title is not the placeholder storage writes for a fresh session.
         assert!(rows[3].named, "the root was given a name");
@@ -780,10 +848,10 @@ mod tests {
     #[test]
     fn a_scan_result_upgrades_the_row_it_names() {
         let mut rows = rows();
-        let key = rows[1].source.key();
+        let path = rows[1].file.clone();
         assert!(rows[1].text.is_none() && rows[1].messages.is_none());
         let result = ScanResult {
-            key: key.clone(),
+            path: path.clone(),
             messages: 42,
             text: "wire the picker rows".to_string(),
         };
@@ -794,7 +862,7 @@ mod tests {
             !apply_scan(
                 &mut rows,
                 &ScanResult {
-                    key: "p:/nowhere.jsonl".into(),
+                    path: PathBuf::from("/pi/nowhere.jsonl"),
                     ..result
                 }
             ),
@@ -867,9 +935,7 @@ mod tests {
                 pi("/pi/prompt.jsonl", "the first prompt", 40, None, false),
                 pi("/pi/named.jsonl", "a name", 20, None, true),
             ],
-            id(1),
-            None,
-            NOW,
+            &sources(1),
         );
         let named = arrange(&rows, "", SortMode::Recent, NameFilter::Named);
         let titles: Vec<&str> = named
@@ -924,7 +990,7 @@ mod tests {
             pi("/pi/a.jsonl", "a", 10, Some("/pi/b.jsonl"), false),
             pi("/pi/b.jsonl", "b", 20, Some("/pi/a.jsonl"), false),
         ];
-        let rows = merge_rows(client, cycle, id(1), None, NOW);
+        let rows = merge_rows(client, cycle, &sources(1));
         let arrangement = arrange(&rows, "", SortMode::Threaded, NameFilter::All);
         assert_eq!(arrangement.views.len(), 2);
         assert_eq!(

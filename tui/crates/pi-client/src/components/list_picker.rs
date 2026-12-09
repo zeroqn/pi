@@ -134,7 +134,7 @@ impl<T: PickerItem> State<T> {
     fn rebuild_filter(&mut self, filter: Option<&Filter<T>>) {
         let query = self.search.value();
         if let Some(filter) = filter {
-            self.filtered = filter(&self.items, &query);
+            self.filtered = filter(&self.items, query);
             return;
         }
         if query.is_empty() {
@@ -345,15 +345,6 @@ impl<T: PickerItem> ListPicker<T> {
         let filter = self.filter.as_ref();
         if let Some(s) = self.state.as_mut() {
             s.replace_items(items, filter);
-        }
-    }
-
-    /// Runs the owner's filter again, for a list whose rows changed under it: a scan result upgrading a
-    /// session's text, a scope switch hiding half of them.
-    pub fn refilter(&mut self) {
-        let filter = self.filter.as_ref();
-        if let Some(s) = self.state.as_mut() {
-            s.update_search_and_clamp(filter);
         }
     }
 
@@ -805,6 +796,7 @@ fn render_list<T: PickerItem>(
             }
             (false, false) => (t.item, t.item_desc),
         };
+        let prefix = item.prefix();
         let checkbox = enabled.map(|en| {
             let sym = if en[item_idx] { "✓ " } else { "✗ " };
             let sty = if i == selected {
@@ -816,7 +808,7 @@ fn render_list<T: PickerItem>(
             };
             Span::styled(sym, sty)
         });
-        let label = format!("  {}", item.label());
+        let label = format!("  {prefix}{}", item.label());
         let suffix = item.suffix();
         let detail: Option<&str> = if item.is_spinning() {
             Some(spinner_str(animation_elapsed_ms()))
@@ -829,17 +821,29 @@ fn render_list<T: PickerItem>(
         let line = match detail {
             Some(detail) => {
                 let max_label = area.width.saturating_sub(
-                    detail.width() as u16 + trailing_gap as u16 + 1 + DETAIL_RIGHT_PAD,
+                    detail.width() as u16
+                        + trailing_gap as u16
+                        + prefix.width() as u16
+                        + 1
+                        + DETAIL_RIGHT_PAD,
                 ) as usize;
                 let label = truncate_label(&label, max_label);
                 let pad = (area.width as usize).saturating_sub(
                     label.width() + trailing_gap + detail.width() + DETAIL_RIGHT_PAD as usize + 1,
                 );
-                let mut spans = Vec::with_capacity(7);
+                let mut spans = Vec::with_capacity(9);
                 if let Some(cb) = checkbox {
                     spans.push(cb);
                 }
-                spans.push(Span::styled(label, style));
+                if !prefix.is_empty() {
+                    // Two cells of indent, the guides, then the label: the guides stay dim whatever
+                    // state the row is in, so the name is what the eye lands on.
+                    spans.push(Span::styled("  ".to_string(), style));
+                    spans.push(Span::styled(prefix.to_string(), theme::dim_style(style, 0.5)));
+                    spans.push(Span::styled(item.label().to_string(), style));
+                } else {
+                    spans.push(Span::styled(label, style));
+                }
                 if let Some(s) = suffix {
                     spans.push(Span::styled(" ".repeat(suffix_gap), style));
                     spans.push(Span::styled(s.to_string(), theme::dim_style(style, 0.4)));

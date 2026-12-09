@@ -10,6 +10,7 @@
 
 use std::future::{pending, ready};
 use std::sync::Arc;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwapOption;
@@ -45,6 +46,7 @@ use crate::color_compat;
 use crate::config_watch::{self, ConfigWatch};
 use crate::components::Status;
 use crate::components::choice_prompt::ChoiceAnswer;
+use crate::components::session_rows::SessionSource;
 use crate::components::input::Submission;
 use crate::components::keybindings::key;
 use crate::components::model_picker::PickerMemory;
@@ -371,6 +373,8 @@ impl Focus {
 /// session a live host opened.
 enum Adopted {
     Client(MakiId, Result<OpenSession, String>),
+    /// The session picker's Ctrl+D landed: the file it was, and what came of removing it.
+    Deleted(PathBuf, Result<(), String>),
     Host(std::path::PathBuf, Result<crate::driver::state::HostSession, String>),
     /// A fork the picker asked pi for: the tab that asked, the title it had, the prompt the branch was
     /// cut at, and the conversation the new session holds.
@@ -892,6 +896,7 @@ impl<'t> EventLoop<'t> {
             Wake::Shell(i, event) => self.sessions[i].app.handle_shell_event(event),
             Wake::Warn(warning) => self.focused_app().flash(warning),
             Wake::Adopt(Adopted::Client(id, outcome)) => self.adopt_session(id, outcome),
+            Wake::Adopt(Adopted::Deleted(file, outcome)) => self.adopt_deleted(file, outcome),
             Wake::Adopt(Adopted::Host(path, outcome)) => self.adopt_host_session(path, outcome),
             Wake::Adopt(Adopted::Forked {
                 tab,
@@ -1719,6 +1724,44 @@ impl<'t> EventLoop<'t> {
     /// The picked session arrived. The tab takes it through [`App::apply_loaded_session`] — the same path
     /// a fork or a stored session takes — so the transcript is drawn by the code that already knows how,
     /// and then the host is told which pi session the tab mirrors.
+    /// The session picker's Ctrl+D. A tab that holds the session keeps its file: the delete is refused
+    /// there rather than unlinking a transcript another tab is still writing.
+    fn delete_session(&mut self, source: SessionSource) {
+        match source {
+            SessionSource::Client(id) => {
+                if self.sessions.iter().any(|rt| rt.id() == id) {
+                    self.focused_app()
+                        .flash("Cannot delete a session a tab has open".to_string());
+                    return;
+                }
+                let sessions = self.ctx.storage.path().join(pi_storage::sessions::SESSIONS_DIR);
+                let file = pi_storage::sessions::jsonl_path(&sessions, id);
+                let adopt = self.adopt_tx.clone();
+                self.ctx.storage_writer.delete(id, None, move |outcome| {
+                    let _ = adopt.send(Adopted::Deleted(file, outcome.map_err(|error| error.to_string())));
+                });
+            }
+            SessionSource::Pi(path) => {
+                let adopt = self.adopt_tx.clone();
+                let file = path.clone();
+                tokio::task::spawn_blocking(move || {
+                    let outcome = pi_storage::pi_sessions::delete(&file).map_err(|error| error.to_string());
+                    let _ = adopt.send(Adopted::Deleted(file, outcome));
+                });
+            }
+        }
+    }
+
+    /// What a delete left: the row goes, or the tab is told why the file is still there.
+    fn adopt_deleted(&mut self, file: PathBuf, outcome: Result<(), String>) {
+        match outcome {
+            Ok(()) => self.focused_app().session_picker.remove(&file),
+            Err(error) => self
+                .focused_app()
+                .flash(format!("cannot delete {}: {error}", file.display())),
+        }
+    }
+
     fn adopt_session(&mut self, id: MakiId, outcome: Result<OpenSession, String>) {
         let open = match outcome {
             Ok(open) => open,
@@ -1905,6 +1948,7 @@ impl<'t> EventLoop<'t> {
             // `/resume`'s pick: the tab takes that session, and the host follows it to the pi file the
             // session records. Loading reads the whole file, so it happens off this thread.
             Action::SwitchSession(id) => self.open_session(id),
+            Action::DeleteSession(source) => self.delete_session(source),
             // `/resume`'s other pick: pi's own file, which only the host can read.
             Action::OpenHostSession(path) => self.open_host_session(path),
             // `/new`: the client has already blanked the tab; pi replaces its session object in step.
