@@ -10,7 +10,7 @@ the picker with pi's keys and reads **what is on the screen**, replayed into a V
    query reaches into;
 3. `Tab` draws the other project's session and says the scope is All;
 4. `Ctrl+S` sorts by Recent, `Ctrl+N` keeps only named sessions, `Ctrl+P` puts the file path in a row;
-5. `Ctrl+D` refuses the session a tab has open, and Esc leaves the list without deleting anything.
+5. `Ctrl+D` asks before it removes a row, refuses the row a tab has open, and Esc leaves every file in place.
 
 No session is deleted and nothing the caller owns is written: the store is the script's own temporary
 pi home, removed at the end unless `--keep` is given.
@@ -228,6 +228,21 @@ def main():
             drain(tty)
             check("the question closes on Esc", "Delete \"" not in "\n".join(rows_of(tty)))
             check("nothing was removed", here.exists() and there.exists())
+
+            # The row a tab resumes is the row it will not delete: Enter opens it, `/resume` lists it again as
+            # the tab's own session, and `Ctrl+D` there refuses instead of asking.
+            tty.send(b"\r")
+            ok, screen = wait_for(tty, "an answer to it")
+            check("Enter resumes the row under the cursor", ok, line_with(screen, "Resume Session"))
+            tty.send(b"/resume\r")
+            ok, screen = wait_for(tty, "Resume Session")
+            check("/resume lists the sessions again", ok)
+            tty.send(b"\x04")  # Ctrl+D
+            ok, screen = wait_for(tty, "Cannot delete")
+            check("Ctrl+D refuses the session this tab has open", ok, line_with(screen, "Resume Session"))
+            tty.send(b"\x1b")  # Esc
+            drain(tty)
+            check("and the resumed session's file is still there", here.exists())
         finally:
             if args.dump:
                 print("\n--- final screen ---")

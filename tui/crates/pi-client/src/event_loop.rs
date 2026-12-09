@@ -1455,16 +1455,22 @@ impl<'t> EventLoop<'t> {
         });
     }
 
+    /// The tab mirroring that pi session file, if one is. `Enter` and `Ctrl+D` in the picker ask the
+    /// same question of the same file — is a tab on it? — so they answer it through one rule: the file
+    /// the host named, and the name the tab recorded at its last checkpoint.
+    fn tab_on_pi_file(&self, path: &std::path::Path) -> Option<usize> {
+        self.sessions.iter().position(|rt| {
+            rt.host_file_seen.as_deref() == Some(path)
+                || rt.app.state.host_session.as_deref() == path.to_str()
+        })
+    }
+
     /// The picker's pick from pi's own store. The tab has no transcript of this conversation, so it starts
     /// empty and the host is the one that opens the file: `switch_session` first, then the conversation it
     /// answers with (`driver::open_host_session`). A tab already on that file is focused instead, which is
     /// what makes `Enter` on its own row a no-op rather than a reload.
     fn open_host_session(&mut self, path: std::path::PathBuf) {
-        let mirroring = |rt: &SessionRuntime| {
-            rt.host_file_seen.as_deref() == Some(path.as_path())
-                || rt.app.state.host_session.as_deref() == path.to_str()
-        };
-        if let Some(i) = self.sessions.iter().position(mirroring) {
+        if let Some(i) = self.tab_on_pi_file(&path) {
             self.set_focused(i);
             self.sessions[i].app.flash(ALREADY_OPEN_MSG.into());
             return;
@@ -1721,9 +1727,6 @@ impl<'t> EventLoop<'t> {
         }
     }
 
-    /// The picked session arrived. The tab takes it through [`App::apply_loaded_session`] — the same path
-    /// a fork or a stored session takes — so the transcript is drawn by the code that already knows how,
-    /// and then the host is told which pi session the tab mirrors.
     /// The session picker's Ctrl+D. A tab that holds the session keeps its file: the delete is refused
     /// there rather than unlinking a transcript another tab is still writing.
     fn delete_session(&mut self, source: SessionSource) {
@@ -1742,6 +1745,14 @@ impl<'t> EventLoop<'t> {
                 });
             }
             SessionSource::Pi(path) => {
+                // A tab whose host is writing that file keeps it, exactly as a client session a tab
+                // holds keeps its own: unlinking a transcript under a live host loses the turns it
+                // writes next.
+                if self.tab_on_pi_file(&path).is_some() {
+                    self.focused_app()
+                        .flash("Cannot delete a session a tab has open".to_string());
+                    return;
+                }
                 let adopt = self.adopt_tx.clone();
                 let file = path.clone();
                 tokio::task::spawn_blocking(move || {
@@ -1762,6 +1773,9 @@ impl<'t> EventLoop<'t> {
         }
     }
 
+    /// The picked session arrived. The tab takes it through [`App::apply_loaded_session`] — the same path
+    /// a fork or a stored session takes — so the transcript is drawn by the code that already knows how,
+    /// and then the host is told which pi session the tab mirrors.
     fn adopt_session(&mut self, id: MakiId, outcome: Result<OpenSession, String>) {
         let open = match outcome {
             Ok(open) => open,
