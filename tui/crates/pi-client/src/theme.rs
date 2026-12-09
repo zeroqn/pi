@@ -1,5 +1,5 @@
 #[cfg(test)]
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -303,6 +303,14 @@ thread_local! {
 #[cfg(test)]
 static TEST_GENERATION: AtomicU64 = AtomicU64::new(1);
 
+// The same rule for the window's colour: `ui.background` is a process-wide setting, and a test that
+// changes it would recolour a test drawing beside it — a band blended over another test's field. A test
+// that set none reads the process setting, which is what the client does.
+#[cfg(test)]
+thread_local! {
+    static TEST_WINDOW_BACKGROUND: Cell<Option<WindowBackground>> = const { Cell::new(None) };
+}
+
 pub fn current() -> Arc<Theme> {
     #[cfg(test)]
     if let Some((theme, _)) = test_theme() {
@@ -373,12 +381,28 @@ pub(crate) enum WindowBackground {
 static WINDOW_BACKGROUND: LazyLock<ArcSwap<WindowBackground>> =
     LazyLock::new(|| ArcSwap::from_pointee(WindowBackground::Auto));
 
+/// The `ui.background` in force: this thread's in a test, the process's in a client.
+fn window_background_mode() -> WindowBackground {
+    #[cfg(test)]
+    if let Some(choice) = TEST_WINDOW_BACKGROUND.with(|slot| slot.get()) {
+        return choice;
+    }
+    **WINDOW_BACKGROUND.load()
+}
+
 /// The colour the window's own cells fall back to. Read where the root is painted and inside the panels
 /// that would otherwise carry a theme's rectangle over it.
 pub fn background() -> Color {
-    match **WINDOW_BACKGROUND.load() {
-        WindowBackground::Auto => current().window_background(),
-        WindowBackground::Theme => current().background,
+    window_background_of(&current())
+}
+
+/// [`background`] for a palette the caller holds. Installing one reads its own styles from that palette,
+/// not from whatever `current()` still names while the install is half done — which is why `background`
+/// takes the theme where every other named style does.
+fn window_background_of(theme: &Theme) -> Color {
+    match window_background_mode() {
+        WindowBackground::Auto => theme.window_background(),
+        WindowBackground::Theme => theme.background,
         WindowBackground::Color(color) => color,
     }
 }
@@ -459,6 +483,9 @@ pub(crate) fn set_window_background(choice: &pi_config::BackgroundChoice) -> Opt
             ),
         },
     };
+    #[cfg(test)]
+    TEST_WINDOW_BACKGROUND.with(|slot| slot.set(Some(window)));
+    #[cfg(not(test))]
     WINDOW_BACKGROUND.store(Arc::new(window));
     warning
 }
@@ -596,7 +623,7 @@ named_styles!(t => {
     "item_match" | "match" => t.item_match,
     "item_match_selected" | "match_selected" => t.item_match_selected,
     "cursor" => t.cursor,
-    "background" => Style::new().bg(background()),
+    "background" => Style::new().bg(window_background_of(&t)),
     "foreground" => Style::new().fg(t.foreground),
     "accent" => t.accent,
     "shell_prefix" => t.shell_prefix,
@@ -1837,6 +1864,22 @@ diff_new_line_nr = { fg = "red" }
             assert_eq!(published.italic, has(Modifier::ITALIC), "{name} italic");
             assert_eq!(published.dim, has(Modifier::DIM), "{name} dim");
         }
+    }
+
+    /// The styles an install publishes are read from the palette it installs, not from whatever
+    /// `current()` still names while the install is half done: `background` was the one arm that read the
+    /// globals, so a `set` published the window colour of the palette it was leaving.
+    #[test]
+    fn an_install_reads_the_window_colour_from_the_palette_it_installs() {
+        set_window_background(&pi_config::BackgroundChoice::Theme);
+        set(tokyonight());
+        let dracula = dracula();
+        assert_eq!(
+            style_in(&dracula, "background").bg,
+            Some(dracula.background),
+            "the palette being installed names its own window"
+        );
+        set_window_background(&pi_config::BackgroundChoice::Auto);
     }
 
     // The Lua picker tints its peer rows out of these, so a renamed theme field
