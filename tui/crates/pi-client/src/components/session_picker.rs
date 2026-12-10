@@ -32,9 +32,9 @@ use crate::session_scan::{Request, Scan, ScanEvent};
 use crate::theme;
 use pi_storage::pi_sessions;
 
-/// Rows visible at once. The picker's own cap is the terminal's height; a session list is long, and the
-/// search field is the way through it.
-const MAX_VISIBLE: u16 = 16;
+/// Rows visible at once: pi's own cap (`session-selector.ts:303`). A session list is long, and the search
+/// field is the way through it.
+const MAX_VISIBLE: u16 = 10;
 
 /// Which sessions the list offers: this folder's, or every project's. pi's `Tab`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,6 +306,8 @@ impl SessionPicker {
                     changed |= apply_scan(&mut self.rows, &result);
                     self.loading = Some((done, total));
                 }
+                // A file that vanished keeps its row and its count; only the progress moves.
+                ScanEvent::Skipped { done, total } => self.loading = Some((done, total)),
                 ScanEvent::Done => {
                     self.loading = None;
                     changed = true;
@@ -447,10 +449,22 @@ impl SessionPicker {
         if let Some(error) = self.query_error() {
             self.notice = Some(error);
         } else if items.is_empty() && self.picker.query().is_empty() {
-            self.notice = Some(match self.scope {
-                Scope::Current => "No sessions in this folder: Tab shows every project".to_string(),
-                Scope::All => "No sessions in any project".to_string(),
-            });
+            // pi says which filter emptied the list and which key undoes it (`session-selector.ts:435-455`).
+            self.notice = Some(
+                match (self.names, self.scope) {
+                    (NameFilter::Named, Scope::Current) => {
+                        "No named sessions in current folder. Press ctrl+n to show all, or Tab to view all."
+                    }
+                    (NameFilter::Named, Scope::All) => {
+                        "No named sessions found. Press ctrl+n to show all."
+                    }
+                    (NameFilter::All, Scope::Current) => {
+                        "No sessions in current folder. Press Tab to view all."
+                    }
+                    (NameFilter::All, Scope::All) => "No sessions found",
+                }
+                .to_string(),
+            );
         }
         self.picker.replace_items(items);
         if let Some(previous) = previous {
@@ -850,7 +864,7 @@ mod tests {
         picker.refresh();
         assert_eq!(
             picker.notice.as_deref(),
-            Some("No sessions in this folder: Tab shows every project")
+            Some("No sessions in current folder. Press Tab to view all.")
         );
     }
 
@@ -1003,5 +1017,34 @@ mod tests {
             "the cursor is marked"
         );
         assert!(mark("this folder").starts_with("  "), "and no other row is");
+    }
+    /// pi says which filter emptied the list, and which key undoes it (`session-selector.ts:435-455`).
+    #[test]
+    fn an_empty_list_says_which_filter_emptied_it() {
+        let empty = merge_rows(Vec::new(), Vec::new(), &sources());
+        let mut picker = SessionPicker::new();
+        picker.open(empty, sources(), PathBuf::from("/state/pi-sessions"));
+        picker.refresh();
+        assert_eq!(
+            picker.notice.as_deref(),
+            Some("No sessions in current folder. Press Tab to view all.")
+        );
+
+        picker.handle_key(key(KeyCode::Tab));
+        assert_eq!(picker.notice.as_deref(), Some("No sessions found"));
+
+        picker.handle_key(ctrl('n'));
+        assert_eq!(
+            picker.notice.as_deref(),
+            Some("No named sessions found. Press ctrl+n to show all.")
+        );
+
+        picker.handle_key(key(KeyCode::Tab));
+        assert_eq!(
+            picker.notice.as_deref(),
+            Some(
+                "No named sessions in current folder. Press ctrl+n to show all, or Tab to view all."
+            )
+        );
     }
 }

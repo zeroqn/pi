@@ -49,6 +49,9 @@ pub enum ScanEvent {
         done: usize,
         total: usize,
     },
+    /// A file that is no longer there, counted as read: the list must not claim a progress it will never
+    /// finish, and the row keeps the count it has rather than being told zero messages.
+    Skipped { done: usize, total: usize },
     /// Everything asked for has been read.
     Done,
 }
@@ -141,17 +144,12 @@ fn run(request: Request, events: &std::sync::mpsc::Sender<ScanEvent>) {
             pi_sessions::scanned(&path)
         };
         let Some(scanned) = scanned else {
-            // A file that vanished between the scan and the read counts as read: the list must not
-            // claim a progress it will never finish.
+            // A file that vanished between the scan and the read counts as read, and says nothing about
+            // the row: zero messages is a fact about a file nobody can open.
             done += 1;
-            let _ = events.send(ScanEvent::Scanned {
-                path,
-                client,
-                messages: 0,
-                text: String::new(),
-                done,
-                total,
-            });
+            if events.send(ScanEvent::Skipped { done, total }).is_err() {
+                return;
+            }
             continue;
         };
         done += 1;
@@ -299,5 +297,31 @@ mod tests {
 
         assert!(matches!(events.last(), Some(ScanEvent::Done)));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+    /// A file that vanished between the scan and the read is counted as read and says nothing else: a row
+    /// told zero messages would read `0 now` for a session nobody can open.
+    #[test]
+    fn a_file_that_vanished_is_counted_and_says_nothing_about_a_row() {
+        let root = std::env::temp_dir().join(format!(
+            "pi-session-scan-gone-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let gone = root.join("gone.jsonl");
+        let scan = Scan::start(Request::new(root.clone(), None, vec![(gone, true)]));
+        let events = collect(&scan);
+        assert!(
+            matches!(
+                events.first(),
+                Some(ScanEvent::Skipped { done: 1, total: 1 })
+            ),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ScanEvent::Scanned { .. })),
+            "a file nobody can open has no count to give"
+        );
     }
 }

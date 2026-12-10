@@ -6,7 +6,6 @@ use nucleo_matcher::{Config, Matcher};
 use crate::animation::{animation_elapsed_ms, spinner_str};
 use crate::components::Overlay;
 use crate::components::keybindings::key;
-use crate::components::scrollbar::render_vertical_scrollbar;
 use crate::components::{hint_line, is_ctrl, render_field};
 use crate::repaint::Cadence;
 use crate::text_buffer::TextBuffer;
@@ -612,7 +611,7 @@ fn render_ready<T: PickerItem>(
     // them, the search field and a blank under it, the list, the key hints, a blank line, a rule
     // (`session-selector.ts:767-779`, `model-selector.ts:103-155`). One count spaces the viewport and
     // sizes the panel, so the two cannot drift apart.
-    let chrome = PANEL_PAD
+    let fixed = PANEL_PAD
         + header_rows
         + header_gap
         + SEARCH_ROW
@@ -620,10 +619,20 @@ fn render_ready<T: PickerItem>(
         + error_rows
         + notice_rows
         + footer_rows;
+    // pi counts the rows it cannot show on a line under them, `(3/419)`, rather than drawing a bar
+    // (`session-selector.ts:526-530`). That line is a row, so it has to be counted before the panel is
+    // sized; adding it can only make the list shorter, so one pass settles it.
+    let total_visual = visual_rows_in_range(&s.filtered, &s.items, 0, s.filtered.len());
+    let max_inner = area.height.saturating_sub(RULES * 2);
+    let inner_for = |counter: u16| (fixed + counter + content_rows).min(max_inner).max(1);
+    let mut counter_rows = 0;
+    let mut inner_height = inner_for(0);
+    if total_visual > inner_height.saturating_sub(fixed) as usize {
+        counter_rows = 1;
+        inner_height = inner_for(1);
+    }
+    let chrome = fixed + counter_rows;
     // Full width and top-anchored, as tall as its content: pi's selector is a panel, not a float.
-    let inner_height = (chrome + content_rows)
-        .min(area.height.saturating_sub(RULES * 2))
-        .max(1);
     let panel = Rect {
         height: inner_height + RULES * 2,
         ..area
@@ -668,6 +677,9 @@ fn render_ready<T: PickerItem>(
         constraints.push(Constraint::Length(1)); // error line
     }
     constraints.push(Constraint::Min(1)); // list
+    if counter_rows > 0 {
+        constraints.push(Constraint::Length(1)); // the rows it cannot show, `(3/419)`
+    }
     if notice_rows > 0 {
         constraints.push(Constraint::Length(1));
     }
@@ -704,6 +716,13 @@ fn render_ready<T: PickerItem>(
     let list_area = areas[area_idx];
     area_idx += 1;
 
+    if counter_rows > 0 {
+        let counter = format!("  ({}/{})", s.selected + 1, s.filtered.len());
+        let line = Line::from(Span::styled(counter, theme::current().item_desc));
+        frame.render_widget(Paragraph::new(vec![line]), areas[area_idx]);
+        area_idx += 1;
+    }
+
     if let Some(notice) = s.notice.as_deref() {
         let line = Line::from(Span::styled(
             format!("  {notice}"),
@@ -728,12 +747,6 @@ fn render_ready<T: PickerItem>(
         s.enabled.as_deref(),
         marker,
     );
-    let total_visual = visual_rows_in_range(&s.filtered, &s.items, 0, s.filtered.len());
-    if total_visual as u16 > viewport_h {
-        let visual_offset = visual_rows_in_range(&s.filtered, &s.items, 0, s.scroll_offset);
-        render_vertical_scrollbar(frame, list_area, total_visual as u32, visual_offset as u32);
-    }
-
     s.inner_area = panel;
     (panel, caret)
 }
@@ -1508,5 +1521,64 @@ mod tests {
         };
         assert!(mark("first row").starts_with("› "), "the cursor is marked");
         assert!(mark("second row").starts_with("  "), "and no other row is");
+    }
+    /// pi counts the rows it cannot show on a line under them, `(3/419)`, instead of drawing a bar
+    /// (`session-selector.ts:526-530`).
+    #[test]
+    fn a_list_too_long_for_its_cap_counts_the_rows_it_hides() {
+        let names: Vec<String> = (1..=30).map(|n| format!("row {n}")).collect();
+        let borrowed: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut p = ListPicker::new()
+            .with_max_visible(5)
+            .with_footer(&[("Enter", "pick")]);
+        p.open(entries(&borrowed));
+        let width = 60u16;
+        let height = 16u16;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("a test terminal");
+        terminal
+            .draw(|f| {
+                p.view(f, f.area());
+            })
+            .expect("the frame draws");
+        let text = crate::components::buffer_text(terminal.backend().buffer());
+        let signs: Vec<String> = text.chars().map(|c| c.to_string()).collect();
+        let rows: Vec<String> = (0..height as usize)
+            .map(|row| signs[row * width as usize..(row + 1) * width as usize].concat())
+            .collect();
+        let counter = rows
+            .iter()
+            .position(|row| row.contains("(1/30)"))
+            .unwrap_or_else(|| panic!("no counter line: {rows:?}"));
+        let last = rows
+            .iter()
+            .position(|row| row.contains("row 5"))
+            .expect("the fifth row is drawn");
+        let footer = rows
+            .iter()
+            .position(|row| row.contains("Enter"))
+            .expect("the hints are drawn");
+        assert!(last < counter, "the count follows the rows it counts");
+        assert!(counter < footer, "and comes before the key hints");
+
+        // A list that fits says nothing: pi appends its line only while the range is partial.
+        let mut short = ListPicker::new()
+            .with_max_visible(5)
+            .with_footer(&[("Enter", "pick")]);
+        short.open(entries(&["one", "two"]));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("a test terminal");
+        terminal
+            .draw(|f| {
+                short.view(f, f.area());
+            })
+            .expect("the frame draws");
+        let text = crate::components::buffer_text(terminal.backend().buffer());
+        assert!(
+            !text.contains("(1/2)"),
+            "a complete list carries no counter"
+        );
     }
 }

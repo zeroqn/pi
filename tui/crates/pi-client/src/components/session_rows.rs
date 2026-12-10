@@ -563,6 +563,11 @@ fn subtree_activity(rows: &[SessionRow], visible: &[usize], children: &[Vec<usiz
 }
 
 /// A query, read the way pi reads one: a `re:` pattern, or words and `"phrases"`.
+///
+/// The engine is Rust's `regex`, not the JavaScript `RegExp` pi compiles with, so a pattern that needs
+/// lookaround or a backreference — `foo(?=bar)`, `(a)\1` — is refused here and accepted there. The refusal
+/// is not silent: it becomes the notice line, and the list is empty until the pattern is fixed. Everything
+/// the two engines share (classes, anchors, alternation, groups, repetition, the `i` flag) reads the same.
 #[derive(Debug, Clone, Default)]
 struct Query {
     tokens: Vec<(TokenKind, String)>,
@@ -602,14 +607,7 @@ fn parse_query(query: &str) -> Query {
             Err(error) => Query {
                 tokens: Vec::new(),
                 regex: None,
-                error: Some(
-                    error
-                        .to_string()
-                        .lines()
-                        .next()
-                        .unwrap_or("invalid regex")
-                        .to_string(),
-                ),
+                error: Some(regex_cause(&error)),
             },
         };
     }
@@ -651,6 +649,22 @@ fn parse_query(query: &str) -> Query {
         regex: None,
         error: None,
     }
+}
+
+/// The one line of `regex`'s multi-line parse report worth showing: it draws the pattern and a caret
+/// first, then states the cause as `error: …`. The cause is what a person needs to fix the query.
+fn regex_cause(error: &regex::Error) -> String {
+    let text = error.to_string();
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("error: "))
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            text.lines()
+                .next()
+                .unwrap_or("invalid regex")
+                .trim()
+                .to_string()
+        })
 }
 
 fn push_token(tokens: &mut Vec<(TokenKind, String)>, kind: TokenKind, buf: &mut String) {
@@ -918,6 +932,19 @@ mod tests {
                 .error
                 .as_deref()
                 .is_some_and(|error| !error.is_empty())
+        );
+
+        // What pi's `RegExp` accepts and this engine cannot. The list is empty and the notice says why,
+        // rather than a query nobody can explain hiding every row.
+        let lookahead = arrange(&rows, "re:pick(?=er)", SortMode::Recent, NameFilter::All);
+        assert!(lookahead.views.is_empty());
+        assert!(
+            lookahead
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("not supported")),
+            "{:?}",
+            lookahead.error
         );
     }
 
