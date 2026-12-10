@@ -7,7 +7,6 @@ use crossterm::event::KeyEvent;
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 
-const TITLE: &str = " Themes ";
 const MAX_VISIBLE: u16 = 15;
 
 pub enum ThemePickerAction {
@@ -36,7 +35,7 @@ impl ThemePicker {
             .position(|name| *name == current_name)
             .unwrap_or(0);
         self.original_theme_name = Some(current_name);
-        self.picker.open(entries, TITLE);
+        self.picker.open(entries);
         self.picker.select(current_idx);
     }
 

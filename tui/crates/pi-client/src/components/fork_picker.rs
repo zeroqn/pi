@@ -8,7 +8,6 @@ use pi_providers::{Message, Role};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 
-const TITLE: &str = " Fork ";
 const PREVIEW_MAX_LEN: usize = 80;
 pub(crate) const NO_TURNS_MSG: &str = "No user turns to fork from";
 /// A footer is a hint, not the whole key set: `Ctrl-F` is the same pick, and the help screen lists it.
@@ -93,7 +92,7 @@ impl ForkPicker {
         }
         entries.reverse();
         self.picker.set_error_text(None);
-        self.picker.open(entries, TITLE);
+        self.picker.open(entries);
         Ok(())
     }
 

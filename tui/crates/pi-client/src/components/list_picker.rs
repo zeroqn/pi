@@ -6,9 +6,8 @@ use nucleo_matcher::{Config, Matcher};
 use crate::animation::{animation_elapsed_ms, spinner_str};
 use crate::components::Overlay;
 use crate::components::keybindings::key;
-use crate::components::modal::{BORDER, Modal};
 use crate::components::scrollbar::render_vertical_scrollbar;
-use crate::components::{chevron_span, hint_footer, is_ctrl, render_field};
+use crate::components::{hint_line, is_ctrl, render_field};
 use crate::repaint::Cadence;
 use crate::text_buffer::TextBuffer;
 use crate::theme;
@@ -16,20 +15,24 @@ use crate::theme;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Clear, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const NO_MATCHES: &str = "No matches";
 const ERROR_LABEL: &str = "Error: ";
-const MIN_WIDTH_PERCENT: u16 = 65;
-/// Fits a long model id next to its tier and price columns.
-const MIN_WIDTH_COLS: u16 = 72;
-const MAX_HEIGHT_PERCENT: u16 = 80;
+/// The panel's top rule and its bottom rule, one row each.
+const RULES: u16 = 1;
 const SEARCH_ROW: u16 = 1;
+/// The blank line under the top rule and the one above the bottom rule, together.
+const PANEL_PAD: u16 = 2;
+/// pi draws its search field with a blank line under it, so the field reads as apart from the list
+/// (`session-selector.ts:431-433`).
+const SEARCH_GAP: u16 = 1;
 const DETAIL_RIGHT_PAD: u16 = 1;
 
-/// Key and action pairs for the bottom border, empty for none.
+/// Key and action pairs for the line under the list, empty for none.
 type Hints = &'static [(&'static str, &'static str)];
 
 /// Which items a query leaves, in the order they are drawn, given every item and the query.
@@ -59,6 +62,11 @@ pub trait PickerItem {
     fn is_highlighted(&self) -> bool {
         false
     }
+    /// Drawn in pi's warning colour, which this client names `warning` too: the session picker marks a
+    /// session something gave a name to (`session-selector.ts:505`).
+    fn is_named(&self) -> bool {
+        false
+    }
     /// Drawn in place of its section header, so the cursor can land on the
     /// section itself. It stands out by style, so it gets no spacer above.
     fn is_section_row(&self) -> bool {
@@ -76,6 +84,15 @@ impl PickerItem for String {
     }
 }
 
+/// What a list says above its search field: what it is on the left, the state it is in on the right, and
+/// the hint lines under it. pi's session selector draws its query dialect and its keys there
+/// (`session-selector.ts:146-170`), and the owner words them.
+pub struct Header {
+    pub left: String,
+    pub right: String,
+    pub hints: Vec<Line<'static>>,
+}
+
 pub enum PickerAction<T> {
     Consumed,
     Select(T),
@@ -85,13 +102,18 @@ pub enum PickerAction<T> {
 
 pub struct ListPicker<T> {
     state: Option<State<T>>,
-    title: String,
     max_visible: Option<u16>,
     footer: Hints,
     error_text: Option<String>,
-    /// A line above the list: a left part and a right part, for the state a list is in.
-    header: Option<(String, String)>,
+    /// The block above the list: what the list is, the state it is in, and its hint lines.
+    header: Option<Header>,
     filter: Option<Filter<T>>,
+    /// Draw pi's `› ` on the cursor row: the session picker stands in for a selector that marks it
+    /// (`session-selector.ts:490`), and the client's own lists highlight the row with colour alone.
+    marker: bool,
+    /// Stop at the ends of the list rather than wrap: pi's session selector clamps there (`:620-626`) and
+    /// its other selectors wrap (`select-list.ts:150-157`).
+    clamp: bool,
 }
 
 struct State<T> {
@@ -184,15 +206,15 @@ impl<T: PickerItem> State<T> {
         self.clamp_selection();
     }
 
-    fn move_up(&mut self) {
+    fn move_up(&mut self, clamp: bool) {
         let len = self.filtered.len();
         if len == 0 {
             return;
         }
-        self.selected = if self.selected == 0 {
-            len - 1
-        } else {
-            self.selected - 1
+        self.selected = match self.selected {
+            0 if clamp => 0,
+            0 => len - 1,
+            selected => selected - 1,
         };
         self.ensure_visible();
     }
@@ -217,15 +239,15 @@ impl<T: PickerItem> State<T> {
         self.ensure_visible();
     }
 
-    fn move_down(&mut self) {
+    fn move_down(&mut self, clamp: bool) {
         let len = self.filtered.len();
         if len == 0 {
             return;
         }
-        self.selected = if self.selected == len - 1 {
-            0
-        } else {
-            self.selected + 1
+        self.selected = match self.selected {
+            selected if clamp && selected == len - 1 => selected,
+            selected if selected == len - 1 => 0,
+            selected => selected + 1,
         };
         self.ensure_visible();
     }
@@ -265,12 +287,13 @@ impl<T: PickerItem> ListPicker<T> {
     pub fn new() -> Self {
         Self {
             state: None,
-            title: String::new(),
             max_visible: None,
             footer: &[],
             error_text: None,
             header: None,
             filter: None,
+            marker: false,
+            clamp: false,
         }
     }
 
@@ -290,19 +313,25 @@ impl<T: PickerItem> ListPicker<T> {
         self
     }
 
-    /// The key hints on the bottom border, swapped while a list is asking for something else (a
-    /// delete's confirm step).
-    pub fn set_footer(&mut self, hints: Hints) {
-        self.footer = hints;
+    /// Mark the cursor row with pi's `› `.
+    pub fn with_cursor_marker(mut self) -> Self {
+        self.marker = true;
+        self
     }
 
-    /// A line above the list: what the list is of, on the left, and the state it is in on the right.
-    pub fn set_header(&mut self, header: Option<(String, String)>) {
+    /// Stop at the ends of the list instead of wrapping around.
+    pub fn with_clamped_navigation(mut self) -> Self {
+        self.clamp = true;
+        self
+    }
+
+    /// The block above the list: what the list is of, on the left, the state it is in on the right, and
+    /// the hint lines under both.
+    pub fn set_header(&mut self, header: Option<Header>) {
         self.header = header;
     }
 
-    pub fn open(&mut self, items: Vec<T>, title: impl Into<String>) {
-        self.title = title.into();
+    pub fn open(&mut self, items: Vec<T>) {
         let state = State::new(items, self.filter.as_ref());
         self.state = Some(state);
     }
@@ -385,6 +414,7 @@ impl<T: PickerItem> ListPicker<T> {
 
     fn handle_ready_key(&mut self, key: KeyEvent) -> PickerAction<T> {
         let filter = self.filter.as_ref();
+        let clamp = self.clamp;
         let s = self
             .state
             .as_mut()
@@ -412,11 +442,11 @@ impl<T: PickerItem> ListPicker<T> {
         }
         match key.code {
             KeyCode::Up => {
-                s.move_up();
+                s.move_up(clamp);
                 PickerAction::Consumed
             }
             KeyCode::Down => {
-                s.move_down();
+                s.move_down(clamp);
                 PickerAction::Consumed
             }
             KeyCode::PageUp => {
@@ -529,11 +559,11 @@ impl<T: PickerItem> ListPicker<T> {
                 frame,
                 area,
                 s,
-                &self.title,
                 self.max_visible,
                 footer,
                 self.error_text.as_deref(),
                 self.header.as_ref(),
+                self.marker,
             ),
         }
     }
@@ -558,11 +588,11 @@ fn render_ready<T: PickerItem>(
     frame: &mut Frame,
     area: Rect,
     s: &mut State<T>,
-    title: &str,
     max_visible: Option<u16>,
     footer: Hints,
     error_text: Option<&str>,
-    header: Option<&(String, String)>,
+    header: Option<&Header>,
+    marker: bool,
 ) -> (Rect, Option<Position>) {
     let notice_rows = s.notice.is_some() as u16;
     let content_rows = if s.filtered.is_empty() {
@@ -575,31 +605,65 @@ fn render_ready<T: PickerItem>(
         }
     };
     let error_rows = error_text.is_some() as u16;
-    let header_rows = header.is_some() as u16;
-    let modal = Modal {
-        title,
-        width_percent: MIN_WIDTH_PERCENT,
-        min_width: MIN_WIDTH_COLS + BORDER,
-        max_height_percent: MAX_HEIGHT_PERCENT,
+    let footer_rows = u16::from(!footer.is_empty());
+    let header_rows = header.map_or(0, |header| 1 + header.hints.len() as u16);
+    let header_gap = u16::from(header_rows > 0);
+    // pi's panel, row for row: a rule, a blank line, the state line and its hints and a blank under
+    // them, the search field and a blank under it, the list, the key hints, a blank line, a rule
+    // (`session-selector.ts:767-779`, `model-selector.ts:103-155`). One count spaces the viewport and
+    // sizes the panel, so the two cannot drift apart.
+    let chrome = PANEL_PAD
+        + header_rows
+        + header_gap
+        + SEARCH_ROW
+        + SEARCH_GAP
+        + error_rows
+        + notice_rows
+        + footer_rows;
+    // Full width and top-anchored, as tall as its content: pi's selector is a panel, not a float.
+    let inner_height = (chrome + content_rows)
+        .min(area.height.saturating_sub(RULES * 2))
+        .max(1);
+    let panel = Rect {
+        height: inner_height + RULES * 2,
+        ..area
     };
-    let (popup, inner) = modal.render_with_footer(
-        frame,
-        area,
-        content_rows + SEARCH_ROW + error_rows + notice_rows + header_rows,
-        (!footer.is_empty()).then(|| hint_footer(footer)),
+    let inner = Rect {
+        y: panel.y + RULES,
+        height: inner_height,
+        ..panel
+    };
+    frame.render_widget(Clear, panel);
+    frame.render_widget(
+        Block::new().style(Style::new().bg(theme::background())),
+        panel,
     );
-    let viewport_h = inner
-        .height
-        .saturating_sub(error_rows + notice_rows + SEARCH_ROW + header_rows);
+    let rule = Line::from(Span::styled(
+        "─".repeat(panel.width as usize),
+        theme::current().panel_border,
+    ));
+    for y in [panel.y, panel.bottom() - RULES] {
+        frame.render_widget(
+            Paragraph::new(vec![rule.clone()]),
+            Rect {
+                y,
+                height: RULES,
+                ..panel
+            },
+        );
+    }
+    let viewport_h = inner.height.saturating_sub(chrome);
     s.viewport_height = viewport_h as usize;
     s.ensure_visible();
 
-    let mut constraints: Vec<Constraint> = Vec::with_capacity(
-        3 + error_text.is_some() as usize + notice_rows as usize + header.is_some() as usize,
-    );
-    if header.is_some() {
-        constraints.push(Constraint::Length(1)); // the list's own state line
+    let mut constraints: Vec<Constraint> = Vec::with_capacity(3 + chrome as usize);
+    constraints.push(Constraint::Length(1)); // the blank line under the top rule
+    if header_rows > 0 {
+        constraints.push(Constraint::Length(header_rows)); // the state line and its hint lines
+        constraints.push(Constraint::Length(header_gap)); // the blank line under them
     }
+    constraints.push(Constraint::Length(SEARCH_ROW));
+    constraints.push(Constraint::Length(SEARCH_GAP));
     if error_text.is_some() {
         constraints.push(Constraint::Length(1)); // error line
     }
@@ -607,16 +671,29 @@ fn render_ready<T: PickerItem>(
     if notice_rows > 0 {
         constraints.push(Constraint::Length(1));
     }
-    constraints.push(Constraint::Length(1)); // search
+    if footer_rows > 0 {
+        constraints.push(Constraint::Length(1));
+    }
+    constraints.push(Constraint::Length(1)); // the blank line above the bottom rule
 
     let areas = Layout::vertical(constraints).split(inner);
-    let mut area_idx = 0;
+    // The padding rows draw nothing: the index starts past the one under the top rule.
+    let mut area_idx = 1;
 
-    if let Some((left, right)) = header {
-        let line = header_line(left, right, areas[area_idx].width);
-        frame.render_widget(Paragraph::new(vec![line]), areas[area_idx]);
-        area_idx += 1;
+    if let Some(header) = header {
+        let mut lines = vec![header_line(
+            &header.left,
+            &header.right,
+            areas[area_idx].width,
+        )];
+        lines.extend(header.hints.iter().cloned());
+        frame.render_widget(Paragraph::new(lines), areas[area_idx]);
+        area_idx += 2; // the block and the blank line under it
     }
+
+    let search_area = areas[area_idx];
+    let caret = render_search(frame, search_area, &s.search);
+    area_idx += 2; // the field and the blank line under it
 
     if let Some(err) = error_text {
         let line = Line::from(Span::styled(format!("  {err}"), theme::current().error));
@@ -636,7 +713,9 @@ fn render_ready<T: PickerItem>(
         area_idx += 1;
     }
 
-    let search_area = areas[area_idx];
+    if !footer.is_empty() {
+        frame.render_widget(Paragraph::new(vec![hint_line(footer)]), areas[area_idx]);
+    }
 
     render_list(
         frame,
@@ -647,17 +726,16 @@ fn render_ready<T: PickerItem>(
         s.scroll_offset,
         s.viewport_height,
         s.enabled.as_deref(),
+        marker,
     );
-    let caret = render_search(frame, search_area, &s.search);
-
     let total_visual = visual_rows_in_range(&s.filtered, &s.items, 0, s.filtered.len());
     if total_visual as u16 > viewport_h {
         let visual_offset = visual_rows_in_range(&s.filtered, &s.items, 0, s.scroll_offset);
         render_vertical_scrollbar(frame, list_area, total_visual as u32, visual_offset as u32);
     }
 
-    s.inner_area = inner;
-    (popup, caret)
+    s.inner_area = panel;
+    (panel, caret)
 }
 
 fn section_gap<T: PickerItem>(filtered: &[usize], items: &[T], idx: usize, start: usize) -> usize {
@@ -743,6 +821,7 @@ fn render_list<T: PickerItem>(
     scroll_offset: usize,
     viewport_height: usize,
     enabled: Option<&[bool]>,
+    marker: bool,
 ) {
     if filtered.is_empty() {
         let line = Line::from(Span::styled(
@@ -794,6 +873,10 @@ fn render_list<T: PickerItem>(
             (false, false) if item.is_section_row() => {
                 (t.keybind_section, theme::dim_style(t.keybind_section, 0.4))
             }
+            (false, false) if item.is_named() => {
+                let named = theme::style_by_name("warning");
+                (named, theme::dim_style(named, 0.4))
+            }
             (false, false) => (t.item, t.item_desc),
         };
         let prefix = item.prefix();
@@ -809,6 +892,17 @@ fn render_list<T: PickerItem>(
             Span::styled(sym, sty)
         });
         let label = format!("  {prefix}{}", item.label());
+        // The cursor replaces the two cells every row is indented by, so a marked row keeps its place.
+        let cursor = if marker && i == selected {
+            "› "
+        } else {
+            "  "
+        };
+        let cursor_style = if marker && i == selected {
+            style.fg(t.accent.fg.unwrap_or_default())
+        } else {
+            style
+        };
         let suffix = item.suffix();
         let detail: Option<&str> = if item.is_spinning() {
             Some(spinner_str(animation_elapsed_ms()))
@@ -828,6 +922,7 @@ fn render_list<T: PickerItem>(
                         + DETAIL_RIGHT_PAD,
                 ) as usize;
                 let label = truncate_label(&label, max_label);
+                let body = label.strip_prefix("  ").unwrap_or(&label).to_string();
                 let pad = (area.width as usize).saturating_sub(
                     label.width() + trailing_gap + detail.width() + DETAIL_RIGHT_PAD as usize + 1,
                 );
@@ -835,14 +930,18 @@ fn render_list<T: PickerItem>(
                 if let Some(cb) = checkbox {
                     spans.push(cb);
                 }
-                if !prefix.is_empty() {
-                    // Two cells of indent, the guides, then the label: the guides stay dim whatever
-                    // state the row is in, so the name is what the eye lands on.
-                    spans.push(Span::styled("  ".to_string(), style));
-                    spans.push(Span::styled(prefix.to_string(), theme::dim_style(style, 0.5)));
-                    spans.push(Span::styled(item.label().to_string(), style));
-                } else {
-                    spans.push(Span::styled(label, style));
+                spans.push(Span::styled(cursor.to_string(), cursor_style));
+                match body.strip_prefix(prefix) {
+                    // The guides stay dim whatever state the row is in, so the name is what the eye lands
+                    // on.
+                    Some(rest) if !prefix.is_empty() => {
+                        spans.push(Span::styled(
+                            prefix.to_string(),
+                            theme::dim_style(style, 0.5),
+                        ));
+                        spans.push(Span::styled(rest.to_string(), style));
+                    }
+                    _ => spans.push(Span::styled(body, style)),
                 }
                 if let Some(s) = suffix {
                     spans.push(Span::styled(" ".repeat(suffix_gap), style));
@@ -854,11 +953,22 @@ fn render_list<T: PickerItem>(
                 Line::from(spans)
             }
             None => {
-                let mut spans: Vec<Span> = Vec::with_capacity(4);
+                let mut spans: Vec<Span> = Vec::with_capacity(5);
                 if let Some(cb) = checkbox {
                     spans.push(cb);
                 }
-                spans.push(Span::styled(label, style));
+                let body = label.strip_prefix("  ").unwrap_or(&label).to_string();
+                spans.push(Span::styled(cursor.to_string(), cursor_style));
+                match body.strip_prefix(prefix) {
+                    Some(rest) if !prefix.is_empty() => {
+                        spans.push(Span::styled(
+                            prefix.to_string(),
+                            theme::dim_style(style, 0.5),
+                        ));
+                        spans.push(Span::styled(rest.to_string(), style));
+                    }
+                    _ => spans.push(Span::styled(body, style)),
+                }
                 if let Some(s) = suffix {
                     spans.push(Span::styled(" ".repeat(suffix_gap), style));
                     spans.push(Span::styled(s.to_string(), theme::dim_style(style, 0.4)));
@@ -890,10 +1000,12 @@ fn header_line(left: &str, right: &str, width: u16) -> Line<'static> {
 }
 
 fn render_search(frame: &mut Frame, area: Rect, search: &TextBuffer) -> Option<Position> {
+    // pi's field opens with `> ` (pi-tui `input.ts:57`), and a screenshot of the two should read alike.
+    let prompt = Span::styled("> ", theme::current().tool_dim);
     render_field(
         frame,
         area,
-        vec![chevron_span()],
+        vec![prompt],
         search.value(),
         search.cursor_byte(),
         theme::current().cursor,
@@ -949,7 +1061,7 @@ mod tests {
     #[test]
     fn a_spinning_item_animates_the_picker() {
         let mut p = ListPicker::new();
-        p.open(entries(&["idle task"]), " Test ");
+        p.open(entries(&["idle task"]));
         assert_eq!(p.cadence(), Cadence::IDLE);
 
         let mut running = Entry::new("running task");
@@ -968,7 +1080,7 @@ mod tests {
     #[test]
     fn select_item_by_uses_visible_row_and_preserves_filter() {
         let mut p = ListPicker::new();
-        p.open(entries(&["Alpha", "Beta", "Alpine"]), " Test ");
+        p.open(entries(&["Alpha", "Beta", "Alpine"]));
         p.handle_key(key(KeyCode::Char('a')));
         p.handle_key(key(KeyCode::Char('l')));
 
@@ -982,7 +1094,7 @@ mod tests {
     #[test]
     fn navigation_wraps_around() {
         let mut p = ListPicker::new();
-        p.open(entries(&["A", "B", "C"]), " Test ");
+        p.open(entries(&["A", "B", "C"]));
 
         p.handle_key(key(KeyCode::Up));
         assert_eq!(ready_state(&p).selected, 2);
@@ -995,7 +1107,7 @@ mod tests {
     fn page_down_advances_and_clamps() {
         let items: Vec<Entry> = (0..50).map(|i| Entry::new(&format!("Item {i}"))).collect();
         let mut p = ListPicker::new();
-        p.open(items, " Test ");
+        p.open(items);
         ready_state_mut(&mut p).viewport_height = 10;
 
         p.handle_key(key(KeyCode::PageDown));
@@ -1011,7 +1123,7 @@ mod tests {
     fn page_up_retreats_and_clamps() {
         let items: Vec<Entry> = (0..50).map(|i| Entry::new(&format!("Item {i}"))).collect();
         let mut p = ListPicker::new();
-        p.open(items, " Test ");
+        p.open(items);
         let s = ready_state_mut(&mut p);
         s.viewport_height = 10;
         s.selected = 25;
@@ -1029,7 +1141,7 @@ mod tests {
     fn ctrl_d_and_ctrl_u_page_like_page_keys() {
         let items: Vec<Entry> = (0..50).map(|i| Entry::new(&format!("Item {i}"))).collect();
         let mut p = ListPicker::new();
-        p.open(items, " Test ");
+        p.open(items);
         ready_state_mut(&mut p).viewport_height = 10;
 
         p.handle_key(key::SCROLL_HALF_DOWN.to_key_event());
@@ -1042,7 +1154,7 @@ mod tests {
     #[test]
     fn search_filters_progressively() {
         let mut p = ListPicker::new();
-        p.open(entries(&["Alpha", "Beta"]), " Test ");
+        p.open(entries(&["Alpha", "Beta"]));
         assert_eq!(ready_state(&p).filtered, vec![0, 1]);
 
         p.handle_key(key(KeyCode::Char('a')));
@@ -1055,10 +1167,12 @@ mod tests {
     #[test]
     fn fuzzy_search_with_nucleo_matcher() {
         let mut p = ListPicker::new();
-        p.open(
-            entries(&["claude-sonnet", "claude-opus", "gemini-pro", "gpt-4"]),
-            " Test ",
-        );
+        p.open(entries(&[
+            "claude-sonnet",
+            "claude-opus",
+            "gemini-pro",
+            "gpt-4",
+        ]));
 
         // Test fuzzy matching - should find "claude-sonnet" with "clu"
         p.handle_key(key(KeyCode::Char('c')));
@@ -1070,7 +1184,7 @@ mod tests {
 
         // Test that non-matching items are filtered out
         p.close();
-        p.open(entries(&["claude-sonnet", "gemini-pro", "gpt-4"]), " Test ");
+        p.open(entries(&["claude-sonnet", "gemini-pro", "gpt-4"]));
         p.handle_key(key(KeyCode::Char('c')));
         p.handle_key(key(KeyCode::Char('l')));
         p.handle_key(key(KeyCode::Char('u')));
@@ -1081,7 +1195,7 @@ mod tests {
     #[test]
     fn enter_returns_selected_item() {
         let mut p = ListPicker::new();
-        p.open(entries(&["A", "B", "C"]), " Test ");
+        p.open(entries(&["A", "B", "C"]));
         p.handle_key(key(KeyCode::Down));
 
         let action = p.handle_key(key(KeyCode::Enter));
@@ -1093,7 +1207,7 @@ mod tests {
     #[test_case(kb::QUIT.to_key_event() ; "ctrl_c_returns_close")]
     fn cancel_returns_close(cancel_key: KeyEvent) {
         let mut p = ListPicker::new();
-        p.open(entries(&["A", "B"]), " Test ");
+        p.open(entries(&["A", "B"]));
 
         let action = p.handle_key(cancel_key);
         assert!(matches!(action, PickerAction::Close));
@@ -1103,7 +1217,7 @@ mod tests {
     #[test]
     fn enter_on_empty_results_consumed() {
         let mut p = ListPicker::new();
-        p.open(entries(&["Alpha"]), " Test ");
+        p.open(entries(&["Alpha"]));
         p.handle_key(key(KeyCode::Char('z')));
 
         let action = p.handle_key(key(KeyCode::Enter));
@@ -1117,7 +1231,7 @@ mod tests {
     fn scroll_bounds(initial: usize, delta: i32, expected: usize) {
         let items: Vec<Entry> = (0..30).map(|i| Entry::new(&format!("Item {i}"))).collect();
         let mut p = ListPicker::new();
-        p.open(items, " Test ");
+        p.open(items);
         let s = ready_state_mut(&mut p);
         s.viewport_height = 10;
         s.scroll_offset = initial;
@@ -1129,7 +1243,7 @@ mod tests {
     #[test]
     fn ctrl_w_deletes_word() {
         let mut p = ListPicker::new();
-        p.open(entries(&["A", "B"]), " Test ");
+        p.open(entries(&["A", "B"]));
         p.handle_key(key(KeyCode::Char('h')));
         p.handle_key(key(KeyCode::Char('i')));
         assert_eq!(ready_state(&p).search.value(), "hi");
@@ -1214,7 +1328,7 @@ mod tests {
     #[test]
     fn section_navigation_accounts_for_headers() {
         let mut p = ListPicker::new();
-        p.open(section_entries(), " Test ");
+        p.open(section_entries());
         let s = ready_state_mut(&mut p);
         s.viewport_height = 3;
 
@@ -1227,7 +1341,7 @@ mod tests {
     fn ensure_visible_clamps_scroll_offset_after_filter() {
         let mut p = ListPicker::new();
         let items: Vec<Entry> = (0..20).map(|i| Entry::new(&format!("Item {i}"))).collect();
-        p.open(items, " Test ");
+        p.open(items);
         let s = ready_state_mut(&mut p);
         s.viewport_height = 10;
         s.scroll_offset = 10;
@@ -1271,5 +1385,128 @@ mod tests {
         let sfx = "Anthropic".width();
         assert_eq!(end_col(&long, sfx), end_col("  hi", sfx));
         assert!(end_col(&long, sfx) <= width as usize);
+    }
+    /// pi's panel is full width and top-anchored: a rule, a blank line, the state line and its hints,
+    /// a blank, the field, a blank, the list, the key hints, a blank, a rule, and the field opens with
+    /// `> `. A picker drawn here has to read like the one it stands in for.
+    #[test]
+    fn the_panel_is_full_width_and_the_search_field_sits_above_the_list() {
+        let mut p = ListPicker::new().with_footer(&[("Tab", "scope")]);
+        p.open(entries(&["first row", "second row"]));
+        p.set_header(Some(Header {
+            left: "Resume Session".into(),
+            right: "Sort: Threaded".into(),
+            hints: vec![],
+        }));
+        let width = 60u16;
+        let height = 14u16;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("a test terminal");
+        terminal
+            .draw(|f| {
+                p.view(f, f.area());
+            })
+            .expect("the frame draws");
+        let text = crate::components::buffer_text(terminal.backend().buffer());
+        let signs: Vec<String> = text.chars().map(|c| c.to_string()).collect();
+        let rows: Vec<String> = (0..height as usize)
+            .map(|row| signs[row * width as usize..(row + 1) * width as usize].concat())
+            .collect();
+        let blank = |row: usize| rows[row].trim().is_empty();
+        let row_of = |needle: &str| {
+            rows.iter()
+                .position(|row| row.contains(needle))
+                .unwrap_or_else(|| panic!("no row holds {needle}: {rows:?}"))
+        };
+
+        // The top rule spans every column the picker was given.
+        assert_eq!(
+            rows[0],
+            "─".repeat(width as usize),
+            "pi's panel starts with a full-width rule"
+        );
+        let header = row_of("Resume Session");
+        let prompt = row_of("> ");
+        let first = row_of("first row");
+        let footer = row_of("Tab");
+        let bottom = rows
+            .iter()
+            .rposition(|row| row == &"─".repeat(width as usize))
+            .expect("a bottom rule");
+        assert!(blank(1), "a blank line sits under the top rule");
+        assert!(
+            header < prompt && prompt < first,
+            "the field is above the list"
+        );
+        assert!(
+            blank(header + 1),
+            "a blank line separates the header from the field"
+        );
+        assert!(blank(prompt + 1), "and the field from the list");
+        assert!(first < footer, "the key hints come under the list");
+        assert!(bottom > footer, "the bottom rule closes the panel");
+        assert!(
+            rows[bottom + 1..].iter().all(|row| row.trim().is_empty()),
+            "and the screen past the panel is left alone"
+        );
+    }
+
+    /// pi's session selector stops at the ends of its list (`session-selector.ts:620-626`) while its other
+    /// selectors wrap (`select-list.ts:150-157`), so a list has to be able to ask for either.
+    #[test]
+    fn a_clamped_list_stops_at_its_ends_where_a_wrapping_one_moves_past_them() {
+        let mut wrapping = ListPicker::new();
+        wrapping.open(entries(&["one", "two"]));
+        wrapping.handle_key(key(KeyCode::Up));
+        assert_eq!(
+            wrapping.selected_index(),
+            Some(1),
+            "the default wraps, as pi's SelectList does"
+        );
+
+        let mut clamped = ListPicker::new().with_clamped_navigation();
+        clamped.open(entries(&["one", "two"]));
+        clamped.handle_key(key(KeyCode::Up));
+        assert_eq!(
+            clamped.selected_index(),
+            Some(0),
+            "a clamped list stops at the top"
+        );
+        clamped.handle_key(key(KeyCode::Down));
+        clamped.handle_key(key(KeyCode::Down));
+        assert_eq!(clamped.selected_index(), Some(1), "and at the bottom");
+    }
+
+    /// A marked list draws pi's `› ` on the cursor row, and two spaces on every other row, so the rows
+    /// keep one column.
+    #[test]
+    fn a_marked_cursor_row_opens_with_pi_s_glyph() {
+        let mut p = ListPicker::new().with_cursor_marker();
+        p.open(entries(&["first row", "second row"]));
+        let width = 40u16;
+        let height = 10u16;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("a test terminal");
+        terminal
+            .draw(|f| {
+                p.view(f, f.area());
+            })
+            .expect("the frame draws");
+        let text = crate::components::buffer_text(terminal.backend().buffer());
+        let signs: Vec<String> = text.chars().map(|c| c.to_string()).collect();
+        let rows: Vec<String> = (0..height as usize)
+            .map(|row| signs[row * width as usize..(row + 1) * width as usize].concat())
+            .collect();
+        let mark = |needle: &str| {
+            let row = rows
+                .iter()
+                .position(|row| row.contains(needle))
+                .unwrap_or_else(|| panic!("no row holds {needle}"));
+            rows[row].to_string()
+        };
+        assert!(mark("first row").starts_with("› "), "the cursor is marked");
+        assert!(mark("second row").starts_with("  "), "and no other row is");
     }
 }

@@ -16,7 +16,6 @@ use crate::components::Overlay;
 use crate::components::list_picker::{ListPicker, PickerAction, PickerItem};
 use crate::repaint::{Cadence, Dirty, Watch};
 
-const TITLE: &str = " Models ";
 const RECENT_SECTION: &str = "Recent";
 const FREE_LABEL: &str = "Free";
 const PRICE_SEPARATOR: &str = " · ";
@@ -208,7 +207,7 @@ impl ModelPicker {
         self.needs_rebuild = false;
         let _ = self.available.poll(self.models.load_full());
         let entries = self.load_entries(tiers);
-        self.picker.open(entries, TITLE);
+        self.picker.open(entries);
         self.show_loading();
         if self.preselect_current_model() {
             self.anchor = self.selected_anchor();

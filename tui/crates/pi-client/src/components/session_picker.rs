@@ -19,33 +19,22 @@ use std::path::{Path, PathBuf};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
+use ratatui::text::{Line, Span};
 
 use crate::components::Overlay;
-use crate::components::list_picker::{ListPicker, PickerAction, PickerItem};
+use crate::components::list_picker::{Header, ListPicker, PickerAction, PickerItem};
 use crate::components::session_rows::{
     Arrangement, NameFilter, RowView, ScanResult, SessionRow, SessionSource, SortMode, Sources,
     add_row, apply_scan, arrange_where, remove_row,
 };
 use crate::repaint::Cadence;
 use crate::session_scan::{Request, Scan, ScanEvent};
+use crate::theme;
 use pi_storage::pi_sessions;
 
-const TITLE: &str = " Sessions ";
 /// Rows visible at once. The picker's own cap is the terminal's height; a session list is long, and the
 /// search field is the way through it.
 const MAX_VISIBLE: u16 = 16;
-
-/// The keys a row can be picked with, on the border. A footer is a hint, not the whole key set.
-const FOOTER: &[(&str, &str)] = &[
-    ("Tab", "folder"),
-    ("^S", "sort"),
-    ("^N", "named"),
-    ("^P", "path"),
-    ("^D", "delete"),
-    ("Enter", "resume"),
-];
-/// What a destructive key asks before it acts: the same picker, one question.
-const CONFIRM_FOOTER: &[(&str, &str)] = &[("Enter", "delete"), ("Esc", "cancel")];
 
 /// Which sessions the list offers: this folder's, or every project's. pi's `Tab`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +67,10 @@ struct RowItem {
     label: String,
     prefix: String,
     detail: String,
+    /// The tab's own session: accented rather than hidden, and a no-op on Enter.
     current: bool,
+    /// Something gave this session a name: pi draws it in its warning colour (`session-selector.ts:505`).
+    named: bool,
 }
 
 impl PickerItem for RowItem {
@@ -96,6 +88,10 @@ impl PickerItem for RowItem {
 
     fn is_highlighted(&self) -> bool {
         self.current
+    }
+
+    fn is_named(&self) -> bool {
+        self.named
     }
 }
 
@@ -134,7 +130,8 @@ impl SessionPicker {
             // nucleo's, and the owner is the one that knows a query from this list's point of view.
             picker: ListPicker::new()
                 .with_max_visible(MAX_VISIBLE)
-                .with_footer(FOOTER)
+                .with_cursor_marker()
+                .with_clamped_navigation()
                 .with_filter(Box::new(|items: &[RowItem], _query: &str| {
                     (0..items.len()).collect()
                 })),
@@ -183,7 +180,7 @@ impl SessionPicker {
         self.sources = Some(sources);
 
         let items = self.items();
-        self.picker.open(items, TITLE);
+        self.picker.open(items);
     }
 
     pub fn is_open(&self) -> bool {
@@ -236,6 +233,12 @@ impl SessionPicker {
             self.ask_to_delete();
             return SessionPickerAction::Consumed;
         }
+        // Ctrl+Backspace is pi's other delete key: it deletes only when there is no query to lose, and
+        // otherwise it edits the query (`session-selector.ts:605-615`).
+        if backspace(key) && self.picker.query().is_empty() {
+            self.ask_to_delete();
+            return SessionPickerAction::Consumed;
+        }
 
         let query = self.picker.query().to_string();
         let action = self.picker.handle_key(key);
@@ -264,10 +267,7 @@ impl SessionPicker {
 
     pub fn view(&mut self, frame: &mut Frame, area: Rect) -> (Rect, Option<Position>) {
         self.drain();
-        let (left, right) = self.header();
-        self.picker.set_header(Some((left, right)));
-        self.picker
-            .set_footer(if self.confirming { CONFIRM_FOOTER } else { FOOTER });
+        self.picker.set_header(Some(self.header()));
         self.picker.set_notice(self.notice.clone());
         self.picker.view(frame, area)
     }
@@ -318,7 +318,7 @@ impl SessionPicker {
         changed
     }
 
-    fn header(&self) -> (String, String) {
+    fn header(&self) -> Header {
         let right = match self.loading {
             Some((done, total)) => format!("Loading {done}/{total}"),
             None => format!(
@@ -328,7 +328,62 @@ impl SessionPicker {
                 self.sort.label()
             ),
         };
-        ("Resume Session".to_string(), right)
+        // pi names the scope twice: in the title, and in the state on the right (`session-selector.ts:121`).
+        let title = match self.scope {
+            Scope::Current => "Resume Session (Current Folder)",
+            Scope::All => "Resume Session (All)",
+        };
+        Header {
+            left: title.to_string(),
+            right,
+            hints: self.hints(),
+        }
+    }
+
+    /// The two lines pi draws under its title, in its words: the query dialect first, the keys second
+    /// (`session-selector.ts:146-170`). A delete waiting for one Enter asks its question in the first
+    /// line instead, and keeps the header's height so the list does not jump.
+    fn hints(&self) -> Vec<Line<'static>> {
+        let t = theme::current();
+        let hint = |key: &str, label: &str| {
+            vec![
+                Span::styled(key.to_string(), t.keybind_key),
+                Span::styled(format!(" {label}"), t.tool_dim),
+            ]
+        };
+        let sep = || Span::styled(" · ", t.tool_dim);
+
+        let mut first = vec![Span::raw("  ")];
+        if self.confirming {
+            first.push(Span::styled("Delete session? ", t.error));
+            first.extend(hint("enter", "confirm"));
+            first.push(sep());
+            first.extend(hint("esc", "cancel"));
+            return vec![Line::from(first), Line::from("")];
+        }
+        first.extend(hint("tab", "scope"));
+        first.push(sep());
+        first.push(Span::styled(
+            "re:<pattern> regex · \"phrase\" exact",
+            t.tool_dim,
+        ));
+
+        let mut second = vec![Span::raw("  ")];
+        second.extend(hint("ctrl+s", "sort"));
+        second.push(sep());
+        second.extend(hint("ctrl+n", "named"));
+        second.push(sep());
+        second.extend(hint("ctrl+d", "delete"));
+        second.push(sep());
+        second.extend(hint(
+            "ctrl+p",
+            if self.show_path {
+                "path (on)"
+            } else {
+                "path (off)"
+            },
+        ));
+        vec![Line::from(first), Line::from(second)]
     }
 
     /// The items the list draws: the rows a scope, a name filter and the query leave, in the order the
@@ -364,6 +419,7 @@ impl SessionPicker {
             prefix: tree_prefix(view),
             detail: self.detail(row),
             current: row.current,
+            named: row.named,
         }
     }
 
@@ -371,10 +427,11 @@ impl SessionPicker {
     /// how many messages, how old.
     fn detail(&self, row: &SessionRow) -> String {
         let mut parts: Vec<String> = Vec::new();
+        if self.scope == Scope::All {
+            parts.push(shorten_home(&row.cwd));
+        }
         if self.show_path {
             parts.push(shorten_home(&row.file.to_string_lossy()));
-        } else if self.scope == Scope::All {
-            parts.push(shorten_home(&row.cwd));
         }
         if let Some(messages) = row.messages {
             parts.push(messages.to_string());
@@ -416,9 +473,8 @@ impl SessionPicker {
             self.notice = Some("Cannot delete the session this tab has open".to_string());
             return;
         }
-        let label = item.label.clone();
         self.confirming = true;
-        self.notice = Some(format!("Delete \"{label}\"?"));
+        self.notice = None;
     }
 
     fn answer_confirmation(&mut self, key: KeyEvent) -> SessionPickerAction {
@@ -478,6 +534,12 @@ fn shorten_home(text: &str) -> String {
         Some(rest) if rest.starts_with('/') => format!("~{rest}"),
         _ => text.to_string(),
     }
+}
+
+/// Whether this key is `Ctrl+Backspace`, which pi's selector treats as a delete key while its query is
+/// empty. A terminal sends it as the backspace byte with Control held.
+fn backspace(key: KeyEvent) -> bool {
+    key.code == KeyCode::Backspace && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
 /// Whether this key is `Ctrl+{letter}`: the picker's own chords, which no global binding owns.
@@ -592,18 +654,18 @@ mod tests {
     #[test]
     fn the_header_names_the_state_and_the_sort_cycle_moves_it() {
         let mut picker = picker();
-        let (_, right) = picker.header();
+        let right = picker.header().right;
         assert!(right.contains("◉ Current Folder"), "{right}");
         assert!(right.contains("Sort: Threaded"), "{right}");
 
         picker.handle_key(ctrl('s'));
         assert_eq!(picker.sort, SortMode::Recent);
-        let (_, right) = picker.header();
+        let right = picker.header().right;
         assert!(right.contains("Sort: Recent"), "{right}");
 
         picker.handle_key(ctrl('n'));
         assert_eq!(picker.names, NameFilter::Named);
-        let (_, right) = picker.header();
+        let right = picker.header().right;
         assert!(right.contains("Name: Named"), "{right}");
     }
 
@@ -669,11 +731,11 @@ mod tests {
         assert!(changed);
         assert_eq!(picker.rows[row].messages, Some(12));
         // The header counts the read while it runs, and stops when it is done.
-        let (_, right) = picker.header();
+        let right = picker.header().right;
         assert_eq!(right, "Loading 1/3");
         picker.apply_events(vec![ScanEvent::Done]);
         assert!(picker.loading.is_none());
-        let (_, right) = picker.header();
+        let right = picker.header().right;
         assert!(right.contains("Sort: Threaded"), "{right}");
 
         // The text is what a query reaches into, which is pi's message search.
@@ -790,5 +852,156 @@ mod tests {
             picker.notice.as_deref(),
             Some("No sessions in this folder: Tab shows every project")
         );
+    }
+
+    fn line_text(line: &Line<'_>) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    /// pi words its header hints itself: the query dialect on the first line, the keys on the second, and
+    /// the delete question in the first line while it waits for an Enter (`session-selector.ts:146-170`).
+    #[test]
+    fn the_header_carries_pi_s_hint_lines_and_the_delete_question() {
+        let mut picker = picker();
+        let header = picker.header();
+        assert_eq!(header.hints.len(), 2, "two hint lines under the title");
+        assert_eq!(
+            line_text(&header.hints[0]),
+            "  tab scope · re:<pattern> regex · \"phrase\" exact"
+        );
+        assert_eq!(
+            line_text(&header.hints[1]),
+            "  ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path (off)"
+        );
+
+        picker.handle_key(ctrl('p'));
+        assert_eq!(
+            line_text(&picker.header().hints[1]),
+            "  ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path (on)",
+            "the path's state is on the line that names its key"
+        );
+
+        picker.handle_key(key(KeyCode::Down));
+        picker.handle_key(ctrl('d'));
+        let hints = picker.header().hints;
+        assert_eq!(
+            line_text(&hints[0]),
+            "  Delete session? enter confirm · esc cancel",
+            "the question goes where pi asks it"
+        );
+        assert_eq!(
+            line_text(&hints[1]),
+            "",
+            "and the second line empties, as pi's does"
+        );
+    }
+
+    /// pi names the scope in its title as well as in the state line, and Tab moves both.
+    #[test]
+    fn the_title_names_the_scope_that_tab_moves() {
+        let mut picker = picker();
+        assert_eq!(picker.header().left, "Resume Session (Current Folder)");
+        picker.handle_key(key(KeyCode::Tab));
+        assert_eq!(
+            picker.header().left,
+            "Resume Session (All)",
+            "the title follows the scope"
+        );
+        assert!(
+            picker.header().right.contains("◉ All"),
+            "and so does the state"
+        );
+    }
+
+    /// pi piles both into the right column once the path is asked for: the folder, then the file
+    /// (`session-selector.ts:481-487`).
+    #[test]
+    fn ctrl_p_adds_the_file_beside_the_folder() {
+        let mut picker = picker();
+        picker.handle_key(key(KeyCode::Tab));
+        picker.handle_key(key(KeyCode::Down));
+        let row = picker
+            .picker
+            .selected_item()
+            .expect("a row under the cursor");
+        assert!(row.detail.contains("/workspace/maki"), "{}", row.detail);
+        picker.handle_key(ctrl('p'));
+        let row = picker
+            .picker
+            .selected_item()
+            .expect("a row under the cursor");
+        assert!(
+            row.detail.contains("/workspace/maki"),
+            "the folder stays: {}",
+            row.detail
+        );
+        assert!(
+            row.detail.contains(".jsonl"),
+            "and the file joins it: {}",
+            row.detail
+        );
+    }
+
+    /// Ctrl+Backspace is pi's other delete key, and it only deletes when the query is empty.
+    #[test]
+    fn ctrl_backspace_deletes_only_while_the_query_is_empty() {
+        let mut picker = picker();
+        picker.handle_key(key(KeyCode::Down));
+        picker.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::CONTROL));
+        assert!(picker.confirming, "an empty query makes it the delete key");
+        picker.handle_key(key(KeyCode::Esc));
+
+        let mut second = self::picker();
+        second.handle_paste("fold");
+        second.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::CONTROL));
+        assert!(!second.confirming, "a query keeps the key for editing");
+        assert_eq!(
+            second.picker.query(),
+            "fold",
+            "and nothing is deleted: pi's input has no binding for it"
+        );
+    }
+
+    /// The cursor row carries pi's `› `, and no other row does (`session-selector.ts:490`).
+    #[test]
+    fn the_cursor_row_carries_pi_s_glyph() {
+        let mut picker = picker();
+        let width = 90u16;
+        let height = 18u16;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("a terminal");
+        terminal
+            .draw(|f| {
+                picker.view(f, f.area());
+            })
+            .expect("a frame");
+        let text = crate::components::buffer_text(terminal.backend().buffer());
+        let signs: Vec<String> = text.chars().map(|c| c.to_string()).collect();
+        let rows: Vec<String> = (0..height as usize)
+            .map(|row| signs[row * width as usize..(row + 1) * width as usize].concat())
+            .collect();
+        // The panel is centred, so a row's content is what lies between its two borders.
+        let inner = |row: &str| -> String {
+            let chars: Vec<char> = row.chars().collect();
+            let open = chars.iter().position(|c| *c == '│').map_or(0, |at| at + 1);
+            let close = chars.iter().rposition(|c| *c == '│').unwrap_or(chars.len());
+            chars[open..close].iter().collect()
+        };
+        let mark = |needle: &str| {
+            let row = rows
+                .iter()
+                .position(|row| row.contains(needle))
+                .unwrap_or_else(|| panic!("no row holds {needle}"));
+            inner(&rows[row])
+        };
+        assert!(
+            mark("the current session").starts_with("› "),
+            "the cursor is marked"
+        );
+        assert!(mark("this folder").starts_with("  "), "and no other row is");
     }
 }

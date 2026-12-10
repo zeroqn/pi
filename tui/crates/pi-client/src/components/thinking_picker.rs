@@ -13,7 +13,6 @@ use crate::components::Overlay;
 use crate::components::list_picker::{ListPicker, PickerAction, PickerItem};
 use crate::repaint::Cadence;
 
-const TITLE: &str = " Thinking ";
 const MAX_VISIBLE: u16 = 7;
 const CURRENT_MARK: &str = "current";
 const FOOTER: &[(&str, &str)] = &[("Enter", "select"), ("Esc", "close")];
@@ -64,7 +63,7 @@ impl ThinkingPicker {
             })
             .collect();
         let selected = levels.iter().position(|level| *level == current).unwrap_or(0);
-        self.picker.open(rows, TITLE);
+        self.picker.open(rows);
         self.picker.select(selected);
     }
 
