@@ -59,6 +59,11 @@ export const RLM_GUIDELINES: string[] = [
 	// surface and never say when to reach for it, so a root delegated only when something outside the
 	// prompt — a skill — told it to. This bullet is that instruction.
 	"You are the root of an agent tree: work that is independent and substantial belongs in a child, not in your context. Delegate by default when a sub-task is a multi-file investigation, a second implementation to compare, an independent verification, or anything whose reading would otherwise fill your own context — `await rlm.spawn(name=..., prompt=...)` admits it and returns immediately, and the child runs in its own session and kernel. Do a single known lookup, edit, or command inline; delegate what you can state as a task.",
+	// What a child runs on (2026-12-10): `thinking=` was accepted from the first version and reached no
+	// child at all — `children.ts` never read it — and `model=` was taught nowhere, so a root spawned
+	// children on whatever pi's settings said. The two facts a root gets wrong are stated here: the level
+	// is refused rather than clamped, and an unnamed model is the settings default, not this session's.
+	"Choose what a child runs on: `await rlm.spawn(name=..., prompt=..., model='provider/id', thinking='high')` takes pi's model reference, with a `:<level>` suffix as an alternative — `thinking=` wins over that suffix, and an unknown level is refused by name instead of being clamped silently. With neither given the child runs on the model and level in settings — the default model, not this session's — so name a model when the work needs a particular one; `await find_models(query)` lists the references this host has.",
 	// The loop and the fan-in tactic (prime-agent's mandatory rules: "start independent workers without
 	// waiting for each other sequentially" and "have children write files and read those files").
 	"Reach for delegation without being asked, and fan out: spawn every independent piece before awaiting any of them, end the turn, then join with `await rlm.wait(names, timeout=180)` when the next step needs all the answers — it blocks this cell until they are done (or the timeout fires) and returns each child's status, tokens and final answer, and those children stop notifying you. Have children write their result to a file and read that file, so the detail stays out of your context.",

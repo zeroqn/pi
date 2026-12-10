@@ -111,6 +111,7 @@ export interface SpawnRequest {
 	prompt: string;
 	name: string;
 	model?: string;
+	/** A thinking level for the child; wins over a `:<level>` suffix on `model`. Validated by `thinkingLevelFor`. */
 	thinking?: string;
 	depth: number;
 	spawnCell: string;
@@ -129,6 +130,32 @@ export interface SpawnRequest {
 		source: "spawner" | "fallback";
 		dropped?: string[];
 	};
+}
+
+/**
+ * pi's thinking ladder in pi's own order (`cli/args.ts`). rlm owns the list because the host module
+ * exports no predicate for it: `isValidThinkingLevel` lives in a file pi's index does not re-export.
+ */
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/**
+ * The level a spawn settles on, validated before any session exists. Nothing downstream would refuse a
+ * bad one: pi hands it to `clampThinkingLevel`, which answers the model's lowest rung, so a typo would
+ * arrive as `off` with no error anywhere. pi's own CLI refuses by name for that reason, and the wording
+ * here is its wording.
+ *
+ * The keyword wins over `fromModel` — the thinking level a `:<level>` suffix on `model` resolved to —
+ * which is the precedence pi's own CLI gives `--thinking` over `--model …:level`: the keyword is a
+ * request about this spawn, the suffix rides a model reference. A blank keyword means "not given", so
+ * the suffix stays in charge, and no suffix either leaves the level to pi's settings.
+ */
+export function thinkingLevelFor(thinking: string | undefined, fromModel?: string): string | undefined {
+	const level = (thinking ?? "").trim();
+	if (!level) return fromModel;
+	if (!(THINKING_LEVELS as readonly string[]).includes(level)) {
+		throw new Error(`Invalid thinking level "${level}". Valid values: ${THINKING_LEVELS.join(", ")}`);
+	}
+	return level;
 }
 
 interface ChildRecord extends ChildHandle {
@@ -1130,6 +1157,10 @@ export function createChildManager(deps: ChildManagerDeps) {
 			? piModule.resolveCliModel({ cliModel: request.model, modelRuntime })
 			: undefined;
 		if (resolved?.error) throw new Error(resolved.error);
+		// Refused here, before the session is built: nothing downstream would refuse a bad level, and a
+		// spawn that fails later has already written provenance into this transcript. Absent a level, the
+		// field is left off the options bag, so pi reads the per-model override and then the session default.
+		const thinkingLevel = thinkingLevelFor(request.thinking, resolved?.thinkingLevel);
 
 		/** Filled once the record exists, which is after pi answers with the session (below). */
 		const recordRef: { current: ChildRecord | null } = { current: null };
@@ -1138,7 +1169,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 			agentDir: directory,
 			modelRuntime,
 			...(resolved?.model ? { model: resolved.model } : {}),
-			...(resolved?.thinkingLevel ? { thinkingLevel: resolved.thinkingLevel } : {}),
+			...(thinkingLevel ? { thinkingLevel } : {}),
 			resourceLoader: loader,
 			sessionManager,
 			// The **hard** half of the ceiling (ticket 03 §3). pi turns this into `allowedToolNames` and

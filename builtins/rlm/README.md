@@ -62,6 +62,12 @@ One `contribute()` call, at `session_start`, before the first cell:
   `rlm.tree_cost`, `find_models` and `agent_message.send(text, receiver_role=)`. Children load no
   ambient extensions; a child's kernel is mounted through the registry by rlm's own factory, in the
   parent's process and module instance. Depth is capped at 2, live children at 8.
+- **The child's model and thinking level**: `model=` is pi's own model reference — `provider/id`, its
+  fuzzy matching, and a `:<level>` suffix — resolved through the shared `ModelRuntime`; a resolve error
+  fails the spawn instead of building a child on another model. `thinking=` (one of `off`, `minimal`,
+  `low`, `medium`, `high`, `xhigh`, `max`) wins over that suffix, and an unknown level is refused by
+  name before the child exists, because pi would otherwise clamp it silently. Neither given leaves pi's
+  per-model override and then the session default in charge.
 - **A failed mount fails the spawn.** pi's default would create a child with the built-in tools and
   no kernel — a silently different agent than the parent asked for — so rlm reads its loader's
   errors after `reload()` and abandons the spawn instead.

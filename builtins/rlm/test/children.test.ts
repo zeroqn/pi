@@ -42,6 +42,7 @@ import {
 	readChildProvenance,
 	childPromptFor,
 	cleanReason,
+	thinkingLevelFor,
 	registerManagerView,
 	resolveOwnDepth,
 	ageText,
@@ -826,6 +827,35 @@ describe("the ceiling a child is built with", () => {
 			ownerDispatch: () => {},
 		});
 		expect(capturedSessionOptions.at(-1)?.tools).toEqual([]);
+	});
+});
+
+/* ------------------------------------------------------------------ *
+ * The thinking level a spawn settles on
+ * ------------------------------------------------------------------ */
+
+describe("the thinking level a spawn settles on", () => {
+	// pi clamps an unknown level to the model's lowest rung instead of refusing it (`clampThinkingLevel`),
+	// so nothing between a spawn and the provider would ever report a typo: the keyword is refused here or
+	// nowhere. The wording is pi's own CLI's, because it is the same rule.
+	it("refuses an unknown level by name, listing the valid ones", () => {
+		expect(() => thinkingLevelFor("hihg")).toThrow(
+			'Invalid thinking level "hihg". Valid values: off, minimal, low, medium, high, xhigh, max',
+		);
+	});
+
+	it("lets the keyword win over the level a model's suffix resolved to", () => {
+		// The precedence pi's CLI gives `--thinking` over `--model …:level`.
+		expect(thinkingLevelFor("high", "low")).toBe("high");
+	});
+
+	it("takes the model's level when the keyword is absent or blank", () => {
+		expect(thinkingLevelFor(undefined, "low")).toBe("low");
+		expect(thinkingLevelFor("   ", "low")).toBe("low");
+	});
+
+	it("leaves the level unset when neither is given, so pi's settings decide", () => {
+		expect(thinkingLevelFor(undefined)).toBeUndefined();
 	});
 });
 

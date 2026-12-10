@@ -59,6 +59,21 @@ describe("the guideline's calls (rlm-stop, live acceptance 2026-10-09)", () => {
 		expect(RLM_GUIDELINE).not.toContain("a resumed or forked session has none");
 	});
 
+	/**
+	 * 2026-12-10: `thinking=` was on the surface's call and in no child (`children.ts` never read it), and
+	 * `model=` was taught nowhere at all. A root that does not know it can name either spawns every child
+	 * on the settings default — which is not the model this session is on.
+	 */
+	it("teaches the model and the thinking level a spawn can name", () => {
+		expect(RLM_GUIDELINE).toContain("`await rlm.spawn(name=..., prompt=..., model='provider/id', thinking='high')`");
+		// Precedence, and the refusal: pi clamps an unknown level, so the surface has to say it is refused.
+		expect(RLM_GUIDELINE).toContain("`thinking=` wins over that suffix");
+		expect(RLM_GUIDELINE).toContain("an unknown level is refused by name instead of being clamped silently");
+		// The fact a root most likely gets wrong: no `model=` means settings, not this session.
+		expect(RLM_GUIDELINE).toContain("the default model, not this session's");
+		expect(RLM_GUIDELINE).toContain("`await find_models(query)` lists the references");
+	});
+
 	it("keeps both sentences ticket 08 decided, in order, with nothing promised that is absent", () => {
 		const stale = RLM_GUIDELINE.indexOf("stops making progress is reported stale");
 		const stop = RLM_GUIDELINE.indexOf("ends an unwanted child and everything below it");
