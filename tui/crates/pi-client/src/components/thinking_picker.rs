@@ -80,6 +80,8 @@ impl ThinkingPicker {
             PickerAction::Select(row) => ThinkingPickerAction::Select(row.level),
             PickerAction::Close => ThinkingPickerAction::Close,
             PickerAction::Consumed | PickerAction::Toggle => ThinkingPickerAction::Consumed,
+            // This list asks for no text: the two prompt actions belong to a picker that does.
+            PickerAction::Submit(_) | PickerAction::CancelPrompt => ThinkingPickerAction::Consumed,
         }
     }
 

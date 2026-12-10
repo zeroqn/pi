@@ -903,6 +903,9 @@ impl App {
                     SessionSource::Pi(path) => Action::OpenHostSession(path),
                 }],
                 SessionPickerAction::Delete(source) => vec![Action::DeleteSession(source)],
+                SessionPickerAction::Rename { source, name } => {
+                    vec![Action::RenameSession(source, name)]
+                }
                 SessionPickerAction::Close => vec![],
             }),
             KeyboardOwner::Chat => {
@@ -1040,7 +1043,7 @@ impl App {
                 true
             }),
             BuiltinAction::SessionPicker => {
-                self.open_session_picker();
+                self.open_session_picker(true);
                 true
             }
         };

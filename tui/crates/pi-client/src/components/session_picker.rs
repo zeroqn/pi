@@ -102,6 +102,11 @@ pub enum SessionPickerAction {
     /// needs its writer (a lock and its archives), pi's own file needs pi's rule (trash first when it
     /// exists).
     Delete(SessionSource),
+    /// Ctrl+R, answered: give this session this name.
+    Rename {
+        source: SessionSource,
+        name: String,
+    },
     Close,
 }
 
@@ -112,6 +117,9 @@ pub struct SessionPicker {
     sort: SortMode,
     names: NameFilter,
     show_path: bool,
+    /// Whether Ctrl+R offers a rename. pi's `-r` picker does not (`cli/session-picker.ts:52`); the one
+    /// `/resume` opens does (`interactive-mode.ts:5988`).
+    rename: bool,
     /// A delete is one Enter away: every other key is refused until it is answered.
     confirming: bool,
     /// What the rows were built from: the client's session directory, this folder, and which session
@@ -140,6 +148,7 @@ impl SessionPicker {
             sort: SortMode::Threaded,
             names: NameFilter::All,
             show_path: false,
+            rename: false,
             confirming: false,
             sources: None,
             scan: None,
@@ -155,12 +164,19 @@ impl SessionPicker {
     /// projects the background scan lists. The whole-file scan is one request: the other projects'
     /// rows first, then every row's count and text, so Tab's scope is already filled when it is asked
     /// for.
-    pub fn open(&mut self, rows: Vec<SessionRow>, sources: Sources, sessions_root: PathBuf) {
+    pub fn open(
+        &mut self,
+        rows: Vec<SessionRow>,
+        sources: Sources,
+        sessions_root: PathBuf,
+        rename: bool,
+    ) {
         self.rows = rows;
         self.scope = Scope::Current;
         self.sort = SortMode::Threaded;
         self.names = NameFilter::All;
         self.show_path = false;
+        self.rename = rename;
         self.confirming = false;
         self.notice = None;
         self.loading = None;
@@ -203,6 +219,13 @@ impl SessionPicker {
         if self.confirming {
             return self.answer_confirmation(key);
         }
+        // While a name is being typed, every key belongs to that field.
+        if self.picker.is_asking() {
+            return match self.picker.handle_key(key) {
+                PickerAction::Submit(name) => self.finish_rename(name),
+                _ => SessionPickerAction::Consumed,
+            };
+        }
 
         // The picker's own chords come before the list, which answers every Ctrl chord as its own.
         if key.code == KeyCode::Tab {
@@ -239,12 +262,27 @@ impl SessionPicker {
             self.ask_to_delete();
             return SessionPickerAction::Consumed;
         }
+        // Ctrl+R asks for a name, prefilled with the one the session was given and empty when its title
+        // is only its first prompt — which is the value pi's own rename panel opens with
+        // (`session-selector.ts:880-900`).
+        if self.rename && ctrl(key, 'r') {
+            if let Some(item) = self.picker.selected_item() {
+                let value = if item.named {
+                    item.label.clone()
+                } else {
+                    String::new()
+                };
+                self.picker.ask("Rename Session", &value, rename_hint());
+            }
+            return SessionPickerAction::Consumed;
+        }
 
         let query = self.picker.query().to_string();
         let action = self.picker.handle_key(key);
         match action {
             PickerAction::Select(item) => SessionPickerAction::Select(item.source),
             PickerAction::Close => SessionPickerAction::Close,
+            PickerAction::Submit(_) | PickerAction::CancelPrompt => SessionPickerAction::Consumed,
             PickerAction::Consumed | PickerAction::Toggle => {
                 if self.picker.query() != query {
                     // A changed query selects the best row, which is what pi's selector does.
@@ -385,6 +423,10 @@ impl SessionPicker {
                 "path (off)"
             },
         ));
+        if self.rename {
+            second.push(sep());
+            second.extend(hint("ctrl+r", "rename"));
+        }
         vec![Line::from(first), Line::from(second)]
     }
 
@@ -491,6 +533,31 @@ impl SessionPicker {
         self.notice = None;
     }
 
+    /// The name the prompt took, for the row it was opened on. An empty answer is no answer, which is
+    /// pi's rule (`confirmRename` returns on a blank value).
+    fn finish_rename(&mut self, name: String) -> SessionPickerAction {
+        if name.is_empty() {
+            return SessionPickerAction::Consumed;
+        }
+        match self.picker.selected_item() {
+            Some(item) => SessionPickerAction::Rename {
+                source: item.source.clone(),
+                name,
+            },
+            None => SessionPickerAction::Consumed,
+        }
+    }
+
+    /// A rename landed: the row says the name it was given, without a second read of either store.
+    pub fn renamed(&mut self, source: &SessionSource, name: &str) {
+        let Some(row) = self.rows.iter_mut().find(|row| &row.source == source) else {
+            return;
+        };
+        row.title = name.to_string();
+        row.named = true;
+        self.refresh();
+    }
+
     fn answer_confirmation(&mut self, key: KeyEvent) -> SessionPickerAction {
         match key.code {
             KeyCode::Enter => {
@@ -548,6 +615,24 @@ fn shorten_home(text: &str) -> String {
         Some(rest) if rest.starts_with('/') => format!("~{rest}"),
         _ => text.to_string(),
     }
+}
+
+/// What the rename field's keys mean, on the line under it: pi's own panel's hint
+/// (`session-selector.ts:880-900`).
+fn rename_hint() -> Line<'static> {
+    let t = theme::current();
+    let mut spans = vec![Span::raw("  ")];
+    for (index, (key, label)) in [("enter", "to save"), ("esc", "to cancel")]
+        .iter()
+        .enumerate()
+    {
+        if index > 0 {
+            spans.push(Span::styled(" · ", t.tool_dim));
+        }
+        spans.push(Span::styled(key.to_string(), t.keybind_key));
+        spans.push(Span::styled(format!(" {label}"), t.tool_dim));
+    }
+    Line::from(spans)
 }
 
 /// Whether this key is `Ctrl+Backspace`, which pi's selector treats as a delete key while its query is
@@ -616,7 +701,7 @@ mod tests {
             &sources(),
         );
         let mut picker = SessionPicker::new();
-        picker.open(rows, sources(), PathBuf::from("/state/pi-sessions"));
+        picker.open(rows, sources(), PathBuf::from("/state/pi-sessions"), true);
         picker
     }
 
@@ -832,7 +917,7 @@ mod tests {
             now: NOW,
         };
         let rows = merge_rows(summaries, Vec::new(), &open);
-        picker.open(rows, open, root);
+        picker.open(rows, open, root, true);
 
         // The thread is a thread: wait for it, the way the loop's frames do.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -860,7 +945,7 @@ mod tests {
         // A folder with nothing in it points at the key that shows every project.
         let empty = merge_rows(Vec::new(), Vec::new(), &sources());
         let mut picker = SessionPicker::new();
-        picker.open(empty, sources(), PathBuf::from("/state/pi-sessions"));
+        picker.open(empty, sources(), PathBuf::from("/state/pi-sessions"), true);
         picker.refresh();
         assert_eq!(
             picker.notice.as_deref(),
@@ -888,13 +973,13 @@ mod tests {
         );
         assert_eq!(
             line_text(&header.hints[1]),
-            "  ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path (off)"
+            "  ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path (off) · ctrl+r rename"
         );
 
         picker.handle_key(ctrl('p'));
         assert_eq!(
             line_text(&picker.header().hints[1]),
-            "  ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path (on)",
+            "  ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path (on) · ctrl+r rename",
             "the path's state is on the line that names its key"
         );
 
@@ -1023,7 +1108,7 @@ mod tests {
     fn an_empty_list_says_which_filter_emptied_it() {
         let empty = merge_rows(Vec::new(), Vec::new(), &sources());
         let mut picker = SessionPicker::new();
-        picker.open(empty, sources(), PathBuf::from("/state/pi-sessions"));
+        picker.open(empty, sources(), PathBuf::from("/state/pi-sessions"), true);
         picker.refresh();
         assert_eq!(
             picker.notice.as_deref(),
@@ -1045,6 +1130,68 @@ mod tests {
             Some(
                 "No named sessions in current folder. Press ctrl+n to show all, or Tab to view all."
             )
+        );
+    }
+    /// Ctrl+R is pi's own rule: the `-r` picker has none (`cli/session-picker.ts:52`), the one `/resume`
+    /// opens does (`interactive-mode.ts:5988`), and a session whose title is only its first prompt opens
+    /// with an empty field so a rename does not freeze a prompt into a name.
+    #[test]
+    fn ctrl_r_asks_for_a_name_only_where_pi_does_and_prefills_the_real_one() {
+        let mut picker = picker();
+        picker.handle_key(ctrl('r'));
+        assert!(picker.picker.is_asking(), "Ctrl+R asks for a name");
+        match picker.handle_key(key(KeyCode::Enter)) {
+            SessionPickerAction::Rename { source, name } => {
+                assert!(matches!(source, SessionSource::Client(_)));
+                assert_eq!(
+                    name, "the current session",
+                    "the field opens on the name it has"
+                );
+            }
+            _ => panic!("Enter answers the rename"),
+        }
+        assert!(!picker.picker.is_asking(), "and the answer ends it");
+
+        // A title that is only the first prompt is not a name: the field opens empty, and an empty answer
+        // is no answer.
+        let rows = merge_rows(
+            vec![summary(
+                5,
+                &pi_storage::sessions::title_from(None),
+                "/workspace/pi",
+                10,
+            )],
+            Vec::new(),
+            &sources(),
+        );
+        let mut unnamed = SessionPicker::new();
+        unnamed.open(rows, sources(), PathBuf::from("/state/pi-sessions"), true);
+        unnamed.handle_key(ctrl('r'));
+        assert!(unnamed.picker.is_asking());
+        assert!(
+            matches!(
+                unnamed.handle_key(key(KeyCode::Enter)),
+                SessionPickerAction::Consumed
+            ),
+            "a blank name renames nothing"
+        );
+
+        // `rpi -r`: pi's own picker there has no rename, so this one offers none.
+        let rows = merge_rows(
+            vec![summary(9, "the current session", "/workspace/pi", 10)],
+            Vec::new(),
+            &sources(),
+        );
+        let mut plain = SessionPicker::new();
+        plain.open(rows, sources(), PathBuf::from("/state/pi-sessions"), false);
+        plain.handle_key(ctrl('r'));
+        assert!(!plain.picker.is_asking(), "no rename on the -r picker");
+        assert!(
+            !plain.header().hints[1]
+                .spans
+                .iter()
+                .any(|span| span.content.contains("rename")),
+            "and no hint for a key that does nothing"
         );
     }
 }

@@ -97,6 +97,18 @@ pub enum PickerAction<T> {
     Select(T),
     Toggle,
     Close,
+    /// A one-line prompt was answered: the text, trimmed.
+    Submit(String),
+    /// A one-line prompt was dismissed, by `Esc` or `Ctrl+C`.
+    CancelPrompt,
+}
+
+/// One line of text the list is asking for. pi's rename panel is the selector's own panel with the list
+/// replaced by a title, a field and the keys that end it (`session-selector.ts:860-880`).
+pub struct Prompt {
+    title: String,
+    buffer: TextBuffer,
+    hint: Line<'static>,
 }
 
 pub struct ListPicker<T> {
@@ -113,6 +125,8 @@ pub struct ListPicker<T> {
     /// Stop at the ends of the list rather than wrap: pi's session selector clamps there (`:620-626`) and
     /// its other selectors wrap (`select-list.ts:150-157`).
     clamp: bool,
+    /// A line of text the list is asking for, drawn in place of it until it is answered.
+    prompt: Option<Prompt>,
 }
 
 struct State<T> {
@@ -293,6 +307,7 @@ impl<T: PickerItem> ListPicker<T> {
             filter: None,
             marker: false,
             clamp: false,
+            prompt: None,
         }
     }
 
@@ -405,10 +420,42 @@ impl<T: PickerItem> ListPicker<T> {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> PickerAction<T> {
+        if self.prompt.is_some() {
+            return self.handle_prompt_key(key);
+        }
         if self.state.is_none() {
             return PickerAction::Close;
         }
         self.handle_ready_key(key)
+    }
+
+    fn handle_prompt_key(&mut self, key: KeyEvent) -> PickerAction<T> {
+        let Some(mut prompt) = self.prompt.take() else {
+            return PickerAction::Consumed;
+        };
+        if key::QUIT.matches(key) || key.code == KeyCode::Esc {
+            return PickerAction::CancelPrompt;
+        }
+        if key.code == KeyCode::Enter {
+            // The prompt stays taken: the answer ends it.
+            return PickerAction::Submit(prompt.buffer.value().trim().to_string());
+        }
+        if key::DELETE_WORD.matches(key) {
+            prompt.buffer.remove_word_before_cursor();
+        } else if !is_ctrl(&key) {
+            match key.code {
+                KeyCode::Char(c) => prompt.buffer.push_char(c),
+                KeyCode::Backspace => prompt.buffer.remove_char(),
+                KeyCode::Delete => prompt.buffer.delete_char(),
+                KeyCode::Left => prompt.buffer.move_left(),
+                KeyCode::Right => prompt.buffer.move_right(),
+                KeyCode::Home => prompt.buffer.move_home(),
+                KeyCode::End => prompt.buffer.move_end(),
+                _ => {}
+            }
+        }
+        self.prompt = Some(prompt);
+        PickerAction::Consumed
     }
 
     fn handle_ready_key(&mut self, key: KeyEvent) -> PickerAction<T> {
@@ -524,7 +571,28 @@ impl<T: PickerItem> ListPicker<T> {
         Some(state.items.swap_remove(idx))
     }
 
+    /// Replaces the list with a one-line prompt: {value} as the text and {hint} under it. `Enter` answers
+    /// with `PickerAction::Submit`, `Esc` or `Ctrl+C` with `CancelPrompt`, and the list comes back.
+    pub fn ask(&mut self, title: impl Into<String>, value: &str, hint: Line<'static>) {
+        let mut buffer = TextBuffer::new(String::new());
+        buffer.insert_text(value);
+        self.prompt = Some(Prompt {
+            title: title.into(),
+            buffer,
+            hint,
+        });
+    }
+
+    /// Whether a one-line prompt is up in place of the list.
+    pub fn is_asking(&self) -> bool {
+        self.prompt.is_some()
+    }
+
     pub fn handle_paste(&mut self, text: &str) {
+        if let Some(prompt) = self.prompt.as_mut() {
+            prompt.buffer.insert_text(text);
+            return;
+        }
         let filter = self.filter.as_ref();
         let Some(s) = self.state.as_mut() else {
             return;
@@ -551,6 +619,9 @@ impl<T: PickerItem> ListPicker<T> {
     }
 
     pub fn view(&mut self, frame: &mut Frame, area: Rect) -> (Rect, Option<Position>) {
+        if let Some(prompt) = self.prompt.as_ref() {
+            return render_prompt(frame, area, prompt);
+        }
         let footer = self.footer;
         match self.state.as_mut() {
             None => (Rect::default(), None),
@@ -632,35 +703,7 @@ fn render_ready<T: PickerItem>(
         inner_height = inner_for(1);
     }
     let chrome = fixed + counter_rows;
-    // Full width and top-anchored, as tall as its content: pi's selector is a panel, not a float.
-    let panel = Rect {
-        height: inner_height + RULES * 2,
-        ..area
-    };
-    let inner = Rect {
-        y: panel.y + RULES,
-        height: inner_height,
-        ..panel
-    };
-    frame.render_widget(Clear, panel);
-    frame.render_widget(
-        Block::new().style(Style::new().bg(theme::background())),
-        panel,
-    );
-    let rule = Line::from(Span::styled(
-        "─".repeat(panel.width as usize),
-        theme::current().panel_border,
-    ));
-    for y in [panel.y, panel.bottom() - RULES] {
-        frame.render_widget(
-            Paragraph::new(vec![rule.clone()]),
-            Rect {
-                y,
-                height: RULES,
-                ..panel
-            },
-        );
-    }
+    let (panel, inner) = draw_panel(frame, area, inner_height);
     let viewport_h = inner.height.saturating_sub(chrome);
     s.viewport_height = viewport_h as usize;
     s.ensure_visible();
@@ -748,6 +791,67 @@ fn render_ready<T: PickerItem>(
         marker,
     );
     s.inner_area = panel;
+    (panel, caret)
+}
+
+/// pi's panel: two full-width rules, {inner_height} rows between them, as wide as the area and anchored
+/// at its top (`session-selector.ts:767-779`). A modal is not what pi's selector is, so neither is this.
+fn draw_panel(frame: &mut Frame, area: Rect, inner_height: u16) -> (Rect, Rect) {
+    let panel = Rect {
+        height: inner_height + RULES * 2,
+        ..area
+    };
+    let inner = Rect {
+        y: panel.y + RULES,
+        height: inner_height,
+        ..panel
+    };
+    frame.render_widget(Clear, panel);
+    frame.render_widget(
+        Block::new().style(Style::new().bg(theme::background())),
+        panel,
+    );
+    let rule = Line::from(Span::styled(
+        "─".repeat(panel.width as usize),
+        theme::current().panel_border,
+    ));
+    for y in [panel.y, panel.bottom() - RULES] {
+        frame.render_widget(
+            Paragraph::new(vec![rule.clone()]),
+            Rect {
+                y,
+                height: RULES,
+                ..panel
+            },
+        );
+    }
+    (panel, inner)
+}
+
+/// The prompt pi's rename draws: the panel, its title, the field, and the keys that end it.
+fn render_prompt(frame: &mut Frame, area: Rect, prompt: &Prompt) -> (Rect, Option<Position>) {
+    // pad, title, blank, field, blank, hint, pad
+    let inner_height = (PANEL_PAD + 5)
+        .min(area.height.saturating_sub(RULES * 2))
+        .max(1);
+    let (panel, inner) = draw_panel(frame, area, inner_height);
+    let rows = Layout::vertical([
+        Constraint::Length(1), // pad
+        Constraint::Length(1), // title
+        Constraint::Length(1), // blank
+        Constraint::Length(1), // field
+        Constraint::Length(1), // blank
+        Constraint::Length(1), // hint
+        Constraint::Min(0),    // pad
+    ])
+    .split(inner);
+    let title = Line::from(Span::styled(
+        format!("  {}", prompt.title),
+        theme::current().panel_title,
+    ));
+    frame.render_widget(Paragraph::new(vec![title]), rows[1]);
+    let caret = render_search(frame, rows[3], &prompt.buffer);
+    frame.render_widget(Paragraph::new(vec![prompt.hint.clone()]), rows[5]);
     (panel, caret)
 }
 
@@ -1039,6 +1143,23 @@ mod tests {
 
     fn ready_state_mut<T>(p: &mut ListPicker<T>) -> &mut State<T> {
         p.state.as_mut().expect("expected open state")
+    }
+
+    /// The frame as text, one string per row.
+    fn frame_rows<T: PickerItem>(p: &mut ListPicker<T>, width: u16, height: u16) -> Vec<String> {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("a test terminal");
+        terminal
+            .draw(|f| {
+                p.view(f, f.area());
+            })
+            .expect("the frame draws");
+        let text = crate::components::buffer_text(terminal.backend().buffer());
+        let signs: Vec<String> = text.chars().map(|c| c.to_string()).collect();
+        (0..height as usize)
+            .map(|row| signs[row * width as usize..(row + 1) * width as usize].concat())
+            .collect()
     }
 
     struct Entry {
@@ -1580,5 +1701,62 @@ mod tests {
             !text.contains("(1/2)"),
             "a complete list carries no counter"
         );
+    }
+    /// A prompt takes the list's place: pi's rename draws a title, its field and the keys that end it
+    /// (`session-selector.ts:860-880`), and `Enter` answers with the text.
+    #[test]
+    fn a_prompt_takes_the_list_s_place_and_answers_with_its_text() {
+        let mut p = ListPicker::new();
+        p.open(entries(&["first row", "second row"]));
+        p.ask("Rename Session", "old name", Line::from("  enter to save"));
+        assert!(p.is_asking());
+        let rows = frame_rows(&mut p, 50, 10);
+        let drawn = rows.join("\n");
+        assert!(drawn.contains("Rename Session"), "{drawn}");
+        assert!(
+            drawn.contains("> old name"),
+            "the field opens on the value: {drawn}"
+        );
+        assert!(drawn.contains("enter to save"), "{drawn}");
+        assert!(
+            !drawn.contains("first row"),
+            "the list is out of the way: {drawn}"
+        );
+
+        p.handle_key(key(KeyCode::Backspace));
+        p.handle_key(key(KeyCode::Char('x')));
+        match p.handle_key(key(KeyCode::Enter)) {
+            PickerAction::Submit(name) => assert_eq!(name, "old namx"),
+            _ => panic!("Enter answers the prompt"),
+        }
+        assert!(!p.is_asking(), "the answer ends the prompt");
+        assert!(
+            frame_rows(&mut p, 50, 10).join("\n").contains("first row"),
+            "and the list comes back"
+        );
+    }
+
+    /// `Esc` leaves the prompt without an answer, and a paste lands in the field, not in the query.
+    #[test]
+    fn a_prompt_cancels_and_takes_a_paste() {
+        let mut p = ListPicker::new();
+        p.open(entries(&["first row"]));
+        p.ask("Rename Session", "old", Line::from(""));
+        p.handle_paste(" name");
+        assert!(matches!(
+            p.handle_key(key(KeyCode::Esc)),
+            PickerAction::CancelPrompt
+        ));
+        assert!(!p.is_asking());
+        assert_eq!(p.query(), "", "the paste never reached the search field");
+
+        let mut again = ListPicker::new();
+        again.open(entries(&["first row"]));
+        again.ask("Rename Session", "old", Line::from(""));
+        again.handle_paste(" name");
+        match again.handle_key(key(KeyCode::Enter)) {
+            PickerAction::Submit(name) => assert_eq!(name, "old name"),
+            _ => panic!("the paste is the field's text"),
+        }
     }
 }

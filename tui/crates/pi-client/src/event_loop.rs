@@ -375,6 +375,12 @@ enum Adopted {
     Client(MakiId, Result<OpenSession, String>),
     /// The session picker's Ctrl+D landed: the file it was, and what came of removing it.
     Deleted(PathBuf, Result<(), String>),
+    /// The session picker's Ctrl+R landed: the row's source, the name it was given, and what came of it.
+    Renamed {
+        source: SessionSource,
+        name: String,
+        outcome: Result<(), String>,
+    },
     Host(std::path::PathBuf, Result<crate::driver::state::HostSession, String>),
     /// A fork the picker asked pi for: the tab that asked, the title it had, the prompt the branch was
     /// cut at, and the conversation the new session holds.
@@ -749,7 +755,7 @@ impl<'t> EventLoop<'t> {
             app.open_alert(alert);
         }
         if open_picker {
-            runtimes[focused].app.open_session_picker();
+            runtimes[focused].app.open_session_picker(false);
         }
 
         Ok(Self {
@@ -897,6 +903,11 @@ impl<'t> EventLoop<'t> {
             Wake::Warn(warning) => self.focused_app().flash(warning),
             Wake::Adopt(Adopted::Client(id, outcome)) => self.adopt_session(id, outcome),
             Wake::Adopt(Adopted::Deleted(file, outcome)) => self.adopt_deleted(file, outcome),
+            Wake::Adopt(Adopted::Renamed {
+                source,
+                name,
+                outcome,
+            }) => self.adopt_renamed(source, name, outcome),
             Wake::Adopt(Adopted::Host(path, outcome)) => self.adopt_host_session(path, outcome),
             Wake::Adopt(Adopted::Forked {
                 tab,
@@ -1763,6 +1774,85 @@ impl<'t> EventLoop<'t> {
         }
     }
 
+    /// Gives this client's own stored session a title: it is claimed and loaded — the claim is what makes
+    /// the write safe — renamed, and written back, which is the path a row no tab holds takes.
+    fn rename_stored_session(
+        storage: &pi_storage::StateDir,
+        id: MakiId,
+        name: &str,
+    ) -> Result<(), String> {
+        let open = OpenSession::load(id, storage).map_err(|error| error.to_string())?;
+        let mut session = open.session.clone();
+        session.set_title(name.to_string());
+        open.claim
+            .persist(&session)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `/resume`'s rename, in the store that owns the session: this client's own file takes the title, pi's
+    /// file takes the `session_info` entry pi's own picker appends.
+    fn rename_session(&mut self, source: SessionSource, name: String) {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        match source {
+            SessionSource::Client(id) => {
+                // A tab that holds the session takes the name itself: the title is the session's field and
+                // the frame sync persists it, so no second claim is taken on a file already locked.
+                if let Some(idx) = self.sessions.iter().position(|rt| rt.id() == id) {
+                    self.sessions[idx].app.rename(&name);
+                    self.focused_app()
+                        .session_picker
+                        .renamed(&SessionSource::Client(id), &name);
+                    return;
+                }
+                let storage = self.ctx.storage.clone();
+                let adopt = self.adopt_tx.clone();
+                let source = SessionSource::Client(id);
+                tokio::task::spawn_blocking(move || {
+                    let outcome = Self::rename_stored_session(&storage, id, &name);
+                    let _ = adopt.send(Adopted::Renamed {
+                        source,
+                        name,
+                        outcome,
+                    });
+                });
+            }
+            SessionSource::Pi(path) => {
+                // A tab whose host is writing that file keeps it: an append under a live `pi` would
+                // interleave with the entries it writes next.
+                if self.tab_on_pi_file(&path).is_some() {
+                    self.focused_app()
+                        .flash("Cannot rename a session a tab has open".to_string());
+                    return;
+                }
+                let adopt = self.adopt_tx.clone();
+                let source = SessionSource::Pi(path.clone());
+                // pi spells the entry's instant with `toISOString()`; any ISO 8601 reading of the same
+                // instant parses there.
+                let timestamp = jiff::Timestamp::now().to_string();
+                tokio::task::spawn_blocking(move || {
+                    let outcome = pi_storage::pi_sessions::rename(&path, &name, &timestamp)
+                        .map_err(|error| error.to_string());
+                    let _ = adopt.send(Adopted::Renamed {
+                        source,
+                        name,
+                        outcome,
+                    });
+                });
+            }
+        }
+    }
+
+    /// What a rename left: the row says the name it was given, or the tab is told why it kept the old one.
+    fn adopt_renamed(&mut self, source: SessionSource, name: String, outcome: Result<(), String>) {
+        match outcome {
+            Ok(()) => self.focused_app().session_picker.renamed(&source, &name),
+            Err(error) => self.focused_app().flash(format!("cannot rename: {error}")),
+        }
+    }
+
     /// What a delete left: the row goes, or the tab is told why the file is still there.
     fn adopt_deleted(&mut self, file: PathBuf, outcome: Result<(), String>) {
         match outcome {
@@ -1963,6 +2053,7 @@ impl<'t> EventLoop<'t> {
             // session records. Loading reads the whole file, so it happens off this thread.
             Action::SwitchSession(id) => self.open_session(id),
             Action::DeleteSession(source) => self.delete_session(source),
+            Action::RenameSession(source, name) => self.rename_session(source, name),
             // `/resume`'s other pick: pi's own file, which only the host can read.
             Action::OpenHostSession(path) => self.open_host_session(path),
             // `/new`: the client has already blanked the tab; pi replaces its session object in step.

@@ -375,6 +375,8 @@ pub enum Action {
     /// client's own through its writer (a lock and its archives), pi's with pi's own rule (trash
     /// first when the tool is installed, then an unlink).
     DeleteSession(session_rows::SessionSource),
+    /// `/resume`'s other mutation: give a session a name, in the store that owns it.
+    RenameSession(session_rows::SessionSource, String),
     /// A URL to open in the user's browser, e.g. a provider's keys page.
     OpenUrl(String),
     EditInputInEditor,

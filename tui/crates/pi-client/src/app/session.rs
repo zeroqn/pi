@@ -427,7 +427,10 @@ impl App {
     /// list of a hundred sessions is not a hundred transcripts. Everything a row cannot answer from those
     /// windows — its message count, the text a search reaches into, and the sessions other projects hold
     /// — the picker asks a background scan for (`session_scan`), so the list is drawn first.
-    pub(crate) fn open_session_picker(&mut self) {
+    ///
+    /// `rename` is pi's own rule: the one `-r` opens has no rename (`cli/session-picker.ts:52`), the one
+    /// `/resume` opens does (`interactive-mode.ts:5988`).
+    pub(crate) fn open_session_picker(&mut self, rename: bool) {
         let dir = match self.storage.ensure_subdir(SESSIONS_DIR) {
             Ok(dir) => dir,
             Err(error) => {
@@ -469,7 +472,7 @@ impl App {
         };
         let rows = merge_rows(summaries, pi, &sources);
         let root = pi_sessions::sessions_root().unwrap_or_default();
-        self.session_picker.open(rows, sources, root);
+        self.session_picker.open(rows, sources, root, rename);
     }
 
     /// The host's projected conversation, into the tab's own session.
@@ -544,6 +547,12 @@ impl App {
 
     /// The session the tab shows is swapped for {open}; the stored spec decides the model unless the
     /// catalogue names it, so `model` is only a fallback for a spec nothing lists yet.
+    /// The picker's Ctrl+R on the session this tab holds: the title is part of the session, and the frame's
+    /// own sync writes it because `set_title` touches the revision.
+    pub(crate) fn rename(&mut self, name: &str) {
+        self.state.session_mut().set_title(name.to_string());
+    }
+
     pub(crate) fn apply_loaded_session(&mut self, open: OpenSession, model: &Model) {
         self.checkpoint_now();
         self.state = SessionState::from_session(open, model);
@@ -559,6 +568,9 @@ mod tests {
 
     use super::*;
     use crate::bench_support::app;
+
+    /// A title no fixture session starts with, so a rename that did nothing fails.
+    const NEW_NAME: &str = "a renamed session";
 
     fn said(text: &str) -> Message {
         Message::user(text.into())
@@ -636,6 +648,20 @@ mod tests {
         app.clear_extension_chrome();
         assert!(!app.status_bar.has_status("magic-context"));
         assert!(!app.status_bar.has_status("readonly-mode"));
+    }
+
+    /// Ctrl+R on the session a tab holds: the title is the session's own field, so the frame's sync writes
+    /// it and no second claim is taken on a file the tab already locks.
+    #[tokio::test]
+    async fn a_held_session_takes_the_name_it_is_given() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        assert_ne!(
+            app.state.session.title, NEW_NAME,
+            "the fixture starts elsewhere"
+        );
+        app.rename(NEW_NAME);
+        assert_eq!(app.state.session.title, NEW_NAME);
     }
 
     /// The picker's fork names the branch by counting prompts back from the newest, because that is the

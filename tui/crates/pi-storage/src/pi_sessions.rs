@@ -8,11 +8,13 @@
 //! `session_info` entry, and the first user message when nothing has named the
 //! session yet.
 //!
-//! It reads and never writes. The conversation in one of these files belongs to
-//! pi, and the tab that opens one asks the host for it; what the picker needs is
-//! only enough to draw a row, so two bounded windows per file are read — the head
-//! for the header, the first prompt and the name a session is given early, the
-//! tail for a rename — and never the whole transcript. The one exception is
+//! It reads, and writes one thing: the `session_info` entry [`rename`] appends,
+//! which is the entry pi's own picker writes when it names a session. Nothing
+//! else in these files is ever touched. The conversation in one of them belongs
+//! to pi, and the tab that opens one asks the host for it; what the picker needs
+//! is only enough to draw a row, so two bounded windows per file are read — the
+//! head for the header, the first prompt and the name a session is given early,
+//! the tail for a rename — and never the whole transcript. The one exception is
 //! [`scanned`], the whole-file read that answers a row's message count and the
 //! text a search reaches into; the picker runs it off the UI thread, after the
 //! rows are already drawn.
@@ -269,7 +271,7 @@ fn summary_of(path: &Path) -> Option<PiSession> {
     let head = head_of(path)?;
     // A rename appends, so a name found in the tail is newer than one in the head; a session named early
     // and then never again keeps the name its head carries.
-    let name = last_name(path).or(head.name);
+    let name = tail_of(path).name.or(head.name);
     let title = title_from(name.as_deref().or(head.first_prompt.as_deref()));
     Some(PiSession {
         path: path.to_path_buf(),
@@ -344,35 +346,124 @@ fn head_of(path: &Path) -> Option<Head> {
     Some(head)
 }
 
-/// The newest `session_info` name, from the tail of the file: a rename appends an
-/// entry, so the name a session goes by is the last one written.
-fn last_name(path: &Path) -> Option<String> {
-    let size = fs::metadata(path).ok()?.len();
-    let mut file = File::open(path).ok()?;
+/// What the tail of a file says: the newest name and the id of its last record.
+struct Tail {
+    /// The newest `session_info` name: a rename appends an entry, so the name a
+    /// session goes by is the last one written.
+    name: Option<String>,
+    /// The last record's id, which is where a new entry hangs from: pi's own
+    /// rename writes `parentId: leafId` (`session-manager.ts:1322-1333`).
+    leaf: Option<String>,
+}
+
+fn tail_of(path: &Path) -> Tail {
+    let mut tail = Tail {
+        name: None,
+        leaf: None,
+    };
+    let Some(size) = fs::metadata(path).ok().map(|meta| meta.len()) else {
+        return tail;
+    };
+    let Ok(mut file) = File::open(path) else {
+        return tail;
+    };
     let skip = size > TAIL_BYTES;
-    if skip {
-        file.seek(SeekFrom::Start(size - TAIL_BYTES)).ok()?;
+    if skip && file.seek(SeekFrom::Start(size - TAIL_BYTES)).is_err() {
+        return tail;
     }
     let mut text = String::new();
-    file.take(TAIL_BYTES).read_to_string(&mut text).ok()?;
-    let mut name = None;
+    if file.take(TAIL_BYTES).read_to_string(&mut text).is_err() {
+        return tail;
+    }
     // A window that started mid-file starts mid-line, and that fragment is not a
     // record: parsing it would either fail (harmless) or match something partial.
     for line in text.lines().skip(usize::from(skip)) {
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        if let Some(id) = record.get("id").and_then(Value::as_str) {
+            tail.leaf = Some(id.to_string());
+        }
         if record.get("type").and_then(Value::as_str) != Some("session_info") {
             continue;
         }
-        name = record
+        tail.name = record
             .get("name")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_string);
     }
-    name
+    tail
+}
+
+/// Names a session the way pi names one: one `session_info` entry appended to the file
+/// (`session-manager.ts:1322-1333`). `timestamp` is an ISO 8601 instant in pi's spelling
+/// (`new Date().toISOString()`); the caller's clock library formats it, because this crate keeps no
+/// calendar.
+///
+/// The entry hangs from the file's last record, so pi's tree reads it as the next step rather than as a
+/// second root. A session a running host has open is the caller's to refuse: an append under a live `pi`
+/// would interleave with the entries it writes.
+pub fn rename(path: &Path, name: &str, timestamp: &str) -> Result<(), StorageError> {
+    let tail = tail_of(path);
+    let entry = serde_json::json!({
+        "type": "session_info",
+        "id": crate::id::MakiId::generate().to_string(),
+        "parentId": tail.leaf,
+        "timestamp": timestamp,
+        "name": one_line(name),
+    });
+    let mut line = serde_json::to_string(&entry).map_err(StorageError::Json)?;
+    line.push('\n');
+    // A file whose last write left no newline would swallow the entry into its last record.
+    let needs_break = fs::metadata(path)
+        .map(|meta| meta.len())
+        .ok()
+        .filter(|len| *len > 0)
+        .is_some_and(|_| !ends_with_newline(path).unwrap_or(false));
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .map_err(StorageError::Io)?;
+    use std::io::Write as _;
+    if needs_break {
+        file.write_all(b"\n").map_err(StorageError::Io)?;
+    }
+    file.write_all(line.as_bytes()).map_err(StorageError::Io)?;
+    Ok(())
+}
+
+/// Whether the file's last byte is a newline, from one byte read.
+fn ends_with_newline(path: &Path) -> Option<bool> {
+    let size = fs::metadata(path).ok()?.len();
+    if size == 0 {
+        return Some(true);
+    }
+    let mut file = File::open(path).ok()?;
+    file.seek(SeekFrom::Start(size - 1)).ok()?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last).ok()?;
+    Some(last[0] == b'\n')
+}
+
+/// A name as pi writes it: line breaks become one space, and the ends are trimmed
+/// (`name.replace(/[\r\n]+/g, " ").trim()`).
+fn one_line(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut in_break = false;
+    for ch in name.chars() {
+        if ch == '\r' || ch == '\n' {
+            if !in_break {
+                out.push(' ');
+                in_break = true;
+            }
+            continue;
+        }
+        in_break = false;
+        out.push(ch);
+    }
+    out.trim().to_string()
 }
 
 /// A message's content as one line of text: the string form, or the first text
@@ -553,5 +644,41 @@ mod tests {
 
         assert!(scanned(&dir.join("nowhere.jsonl")).is_none());
         fs::remove_dir_all(&dir).unwrap();
+    }
+    /// A rename writes the entry pi's own picker writes: one `session_info` line, hanging from the file's
+    /// last record, with the name flattened to one line — and the row reads it back.
+    #[test]
+    fn a_rename_appends_pi_s_entry_and_the_row_reads_it() {
+        let dir = temp_dir().join("rename");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("2026-12-09T10-00-00-000Z_01a40000-0000-7000-8000-000000000001.jsonl");
+        fs::write(
+            &path,
+            [
+                r#"{"type":"session","version":3,"id":"01a40000","timestamp":"2026-12-09T10:00:00.000Z","cwd":"/workspace/pi"}"#,
+                r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-09T10:00:01.000Z","message":{"role":"user","content":"a first prompt"}}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+
+        rename(&path, "the\nrenamed\rsession", "2026-12-09T11:00:00.000Z").unwrap();
+
+        let rows = scan(&dir).unwrap();
+        assert_eq!(rows[0].title, "the renamed session");
+        assert!(rows[0].named, "a name is what `Name: Named` keeps");
+        let text = fs::read_to_string(&path).unwrap();
+        let last: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(last["type"], "session_info");
+        assert_eq!(
+            last["parentId"], "u1",
+            "the entry hangs from the last record"
+        );
+        assert_eq!(last["name"], "the renamed session");
+        assert_eq!(last["timestamp"], "2026-12-09T11:00:00.000Z");
+
+        // The second rename is the one that counts, and it lands after the first.
+        rename(&path, "again", "2026-12-09T12:00:00.000Z").unwrap();
+        assert_eq!(scan(&dir).unwrap()[0].title, "again");
     }
 }

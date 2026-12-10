@@ -65,6 +65,8 @@ impl ThemePicker {
                 ThemePickerAction::Closed
             }
             PickerAction::Toggle => ThemePickerAction::Consumed,
+            // This list asks for no text: the two prompt actions belong to a picker that does.
+            PickerAction::Submit(_) | PickerAction::CancelPrompt => ThemePickerAction::Consumed,
         }
     }
 

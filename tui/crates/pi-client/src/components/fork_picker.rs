@@ -129,6 +129,8 @@ impl ForkPicker {
             PickerAction::Select(entry) => ForkPickerAction::Fork(entry),
             PickerAction::Close => ForkPickerAction::Close,
             PickerAction::Toggle => ForkPickerAction::Consumed,
+            // This list asks for no text: the two prompt actions belong to a picker that does.
+            PickerAction::Submit(_) | PickerAction::CancelPrompt => ForkPickerAction::Consumed,
         }
     }
 

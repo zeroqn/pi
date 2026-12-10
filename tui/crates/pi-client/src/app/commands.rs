@@ -29,7 +29,7 @@ impl App {
             }
             "/new" => self.start_new_session(),
             "/resume" => {
-                self.open_session_picker();
+                self.open_session_picker(true);
                 vec![]
             }
             "/fork" => self.open_fork_picker(),

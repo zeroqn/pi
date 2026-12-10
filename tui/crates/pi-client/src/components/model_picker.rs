@@ -409,6 +409,8 @@ impl ModelPicker {
                 PickerAction::Select(entry) => ModelPickerAction::Select(entry.spec),
                 PickerAction::Close => ModelPickerAction::Close,
                 PickerAction::Toggle => ModelPickerAction::Consumed,
+                // This list asks for no text: the two prompt actions belong to a picker that does.
+                PickerAction::Submit(_) | PickerAction::CancelPrompt => ModelPickerAction::Consumed,
             }
         }
     }
