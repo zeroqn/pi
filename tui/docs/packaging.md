@@ -36,7 +36,7 @@ must neither wait for it nor drag a half-finished client into a pi version.
 | the agent | `pi-v<pi version>` | `pi-aot-<pi>-<platform>.tar.gz` (the host and its assets), `bun-aot-<pin>-<platform>.zip` (the engine it was compiled with) | `nix/manifest.nix` |
 | the client | `tui-v<client version>` | `pi-tui-<client>-<platform>.tar.gz` (`rpi` and the `pi` wrapper) | `nix/manifest-tui.nix` |
 
-The agent's host is pi's `v1.8.0` plus `nix/pi-channel.patch`, the one delta this repository takes on
+The agent's host is pi's `v1.10.0` plus `nix/pi-channel.patch`, the one delta this repository takes on
 upstream (`../docs/adr/0012-we-carry-a-patch-on-upstream-pi-for-the-extension-ui-channel.md`). The patch
 adds the generic extension-UI request rpc mode lacks (`custom_request`), which the client's questionnaire
 window rides. A `pi-src` bump rebases that patch in the same change: the pin and the patch move together,

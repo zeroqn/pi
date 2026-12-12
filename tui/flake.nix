@@ -8,7 +8,7 @@
   # and no overlay). A working checkout is a one-line override, and no machine-specific path is baked in:
   #   nix build .#pi --override-input pi-src path:/workspace/pi/pi
   inputs.pi-src = {
-    url = "github:earendil-works/pi/867444aa64f64a5dd69efe74a620530fa5fd37ea";
+    url = "github:earendil-works/pi/23b38e60d3506a7fefc2b31db65e680f4d7a8350";
     flake = false;
   };
 

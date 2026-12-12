@@ -8,7 +8,7 @@ whole set at once, with tabs, a shared note and a review before sending; walked 
 loses the review, and a user who answers five questions gets five modals.
 
 The gap is pi's, and no pi release closes it: `custom_request` has zero hits in the tagged sources of
-`v1.6.0`, `v1.7.0` and `v1.8.0`. The commit that adds it, `a6edcfadf` (2026-12-04), is ours and lives only
+`v1.6.0`, `v1.7.0`, `v1.8.0` and `v1.10.0`. The commit that adds it, `a6edcfadf` (2026-12-04), is ours and lives only
 in a local checkout one commit ahead of `25190b72c`; GitHub answers 422 for it, so nothing fetches it for
 us. It is four files and 138 lines: an optional `ExtensionUIContext.request(kind, params)` on the context
 type, a `custom_request` member on `RpcExtensionUIRequest`, the `createDialogPromise` call that emits it,
