@@ -25,8 +25,13 @@
  * host function was rejected.
  */
 export const PRELUDE_TAIL = `class _Rlm:
-    def spawn(self, prompt, name, model=None, thinking=None):
-        return rlm_spawn(prompt, name, model, thinking)
+    def spawn(self, prompt, name, model=None, thinking=None, readonly=False):
+        """Create a child and answer a handle at once; the answer arrives as a message.
+
+        readonly=True asks for a child whose kernel cannot write. It is enforced by readonly-mode's
+        guard when that extension is loaded, and recorded in the child's own transcript, so a resume
+        keeps it. With readonly-mode absent the child runs unguarded and no error is raised here."""
+        return rlm_spawn(prompt, name, model, thinking, readonly)
 
     def poll(self, selector):
         return rlm_poll(selector)

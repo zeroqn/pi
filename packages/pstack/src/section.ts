@@ -1,0 +1,87 @@
+/**
+ * The `pstack` system-prompt section: the adapter pointer, the mode reminder, and the roles.
+ *
+ * Written by mutating `event.systemPromptOptions.sections` and returning `undefined` — never by returning
+ * `{systemPrompt}`, which would drop every other extension's section (map Notes, memory #176).
+ *
+ * Two states are loud rather than silent (ticket *The enforcement package*): a role whose model this
+ * session cannot resolve, and a budget that no longer matches the stored levels. Each keeps the line it
+ * describes and adds the reason.
+ */
+import { ROLE_NAMES, type PstackConfig, type RoleName, parseModelRef, staleRoles } from "./config.ts";
+
+/** The section tag. Legal under pi's name rule, not `preamble`, and unused by pi and by this repo. */
+export const SECTION = "pstack";
+
+/** The hidden skill that maps Cursor names onto pi. Named, never pathed: the port's path differs. */
+export const ADAPTER_SKILL = "pstack-pi";
+
+/** The mode's lines (ticket *Is pstack a mode*, extended by *Explicit pstack names for the shadowed skills*). */
+export const MODE_LINES = [
+	"poteto mode is on. Read the poteto-mode skill (await skill(\"poteto-mode\")) before starting a task,",
+	"pick its playbook, and open the todo list before the first edit. Re-read pstack-pi before the first",
+	"spawn.",
+	"pstack's own tdd and teach are skill(\"pstack-tdd\") and skill(\"pstack-teach\"); the bare names reach the",
+	"installed skills, not these.",
+].join("\n");
+
+export type SectionInput = {
+	config: PstackConfig;
+	/** True when the mode is on for this session. */
+	mode: boolean;
+	/** Whether this session can resolve a model reference — false in a host with no registry. */
+	resolves: (ref: { provider: string; id: string }) => boolean;
+	warnings: string[];
+};
+
+function roleLine(name: RoleName, config: PstackConfig, resolves: SectionInput["resolves"]): string {
+	const role = config.roles?.[name];
+	if (!role) return `${name}=inherit (unset)`;
+	const parts: string[] = [];
+	role.models.forEach((value, index) => {
+		const ref = parseModelRef(value);
+		if (!ref) {
+			parts.push(`${value} (unreadable)`);
+			return;
+		}
+		if (ref.kind === "inherit") {
+			parts.push("inherit");
+			return;
+		}
+		const clause: string[] = [];
+		if (!resolves(ref)) clause.push("unavailable, inherits the session model");
+		if (ref.level !== undefined && !["xhigh", "high", "medium", "low"].includes(ref.level)) {
+			clause.push(`level "${ref.level}" is not one of xhigh/high/medium/low`);
+		}
+		const base = role.base?.[index];
+		if (base !== undefined && base !== "inherit" && ref.level !== undefined) {
+			clause.push(`base ${base}, budget ${config.budget ?? "large"}`);
+		}
+		parts.push(clause.length > 0 ? `${value} (${clause.join("; ")})` : value);
+	});
+	return `${name}=${parts.join(", ")}`;
+}
+
+/** The whole section text for one session. */
+export function sectionText(input: SectionInput): string {
+	const lines = [
+		`pstack skills are written for Cursor. Before following one, read the ${ADAPTER_SKILL} skill`,
+		`(await skill("${ADAPTER_SKILL}") in a cell, or /skill:${ADAPTER_SKILL}).`,
+	];
+	if (input.mode) lines.push("", MODE_LINES);
+	const configured = input.config.roles !== undefined && Object.keys(input.config.roles).length > 0;
+	if (!configured) {
+		lines.push("", "roles: unset — run /pstack, and every spawn inherits the session model.");
+	} else {
+		const stale = staleRoles(input.config);
+		lines.push("", "roles (model[:level], with the base and budget it came from):");
+		for (const name of ROLE_NAMES) lines.push(`- ${roleLine(name, input.config, input.resolves)}`);
+		if (stale.length > 0) {
+			lines.push(
+				`budget changed since /pstack wrote the roles (${stale.join(", ")}), so the stored levels stand. Run /pstack to re-derive them.`,
+			);
+		}
+	}
+	for (const warning of input.warnings) lines.push(warning);
+	return lines.join("\n");
+}

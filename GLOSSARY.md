@@ -537,3 +537,62 @@ server, because this repo's cell surface has exactly one model-facing tool; `hid
 back is omitted from discovery altogether. Not to be confused with the eager layer's line, which carries no
 reach label.
 _Avoid_: visibility, reach (say *reach* for the route a call takes)
+
+## A port package
+
+**Port package**:
+A package in `packages/` that carries somebody else's plugin tree — their skills, playbooks and assets,
+verbatim — beside the entry that adapts it, plus whatever delta this repository adds. `packages/pstack`
+is the first. It is not a **vendored member**: that exists to satisfy a bare specifier, and this exists to
+ship content.
+_Avoid_: fork (that is a git remote), vendored package (that is a member), plugin
+
+**Upstream checkout**:
+The read-only copy a port package is copied from and diffed against — `./pstack` for `packages/pstack` —
+and never the installed checkout under `~/.pi/agent`, which is a consumer of the port, not its source.
+_Avoid_: source, origin, submodule (a submodule arrives empty; see **sync**)
+
+**Sync**:
+Re-copying an **upstream checkout** into its **port package** and re-stamping the pinned version, as one
+reviewable operation. It is not a submodule update: pi clones without submodules, so a submodule would
+deliver nothing on an installed machine (measured 2026-12-12).
+_Avoid_: update, pull, bump (a bump is the decision to sync to a newer version)
+
+**Role**:
+One of pstack's nine model assignments — `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`,
+`judgment and prose`, `arena runners`, `arena cross-judge pool`, `swarm workers`, `interrogate
+reviewers` — each holding a pi model reference with a level, or `inherit`. The **base** level is what
+was chosen; the **effective** level is what a session runs after the budget moved it.
+_Avoid_: agent, seat (a seat is one entry in a list role), model slot
+
+**Budget**:
+The one knob that lowers every role's level — `large`, `medium`, `small`, moving 0, 1 or 2 rungs down
+the four-rung ladder `xhigh > high > medium > low`. It is applied when `/pstack` writes the config, not
+when a session reads it, so a hand-edited budget is caught rather than obeyed.
+_Avoid_: effort, thinking level (that is a role's own level, not the budget), tier
+
+**Agent definition**:
+pstack's `agents/<name>.md` — a persona plus harness fields — shipped in the port as a **hidden
+skill** so a spawn's prompt can carry its body without a path. The harness fields are dropped on the
+way in: the **role** supplies the model, every spawn is asynchronous, and read-only is enforced by the
+kernel guard rather than declared.
+_Avoid_: subagent, template, agent prompt (that is the composed spawn prompt)
+
+**Loop guard**:
+The counted continuation in the port's entry: armed by `/pstack-loop on [max]`, it appends a reminder
+naming the goal and the remaining count at `agent_before_settle` and asks pi for one more turn until the
+count runs out. It is not a kernel facility — a cell cannot request a turn — and it is not ralph-loop's
+`stop` hook either.
+_Avoid_: loop (that is Cursor's `/loop` command), autopilot, wake mechanism
+
+**pstack mode** (lowercase p):
+The port's session flag, `/pstack on|off`, which writes three routing lines into the `pstack` section
+each turn and persists as a session entry. It restricts nothing, unlike read-only mode, and it is not
+pi's `ctx.mode` — that word means `tui`, `rpc` or `print`.
+_Avoid_: mode (alone, which means pi's execution mode), custom mode, poteto-mode (that is the skill)
+
+**Upstream stamp**:
+`packages/pstack/upstream.json` — the repo, version, **tree hash** and file count a **sync** wrote. The hash
+is the load-bearing field, because the upstream checkout is not a git repository and no commit can be
+named; it is what makes "the destination is a clean copy" and "the copy matches upstream" one comparison.
+_Avoid_: lockfile, manifest (that is `package.json`), checksum file

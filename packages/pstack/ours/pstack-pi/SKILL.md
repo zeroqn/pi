@@ -1,0 +1,117 @@
+---
+name: pstack-pi
+description: How pstack's skills, written for Cursor, map onto pi and this repository's code mode. Read before following any pstack skill.
+disable-model-invocation: true
+---
+
+# pstack on pi
+
+pstack's text is verbatim upstream. It names Cursor tools and Cursor paths. Read this page once, then
+translate every name below as you meet it. A row you cannot find here is a row to skip and say so, not a
+row to guess.
+
+Deeper detail: `.scratch/pstack/` in this repository holds the map, the fourteen decisions and the
+acceptance bar.
+
+## Tools
+
+| Cursor | pi |
+| --- | --- |
+| `TodoWrite`, "open a todolist" | `await tool("todowrite", todos=[...])`. The payload replaces the whole list, so every call carries every item: `{content, status: "pending" \| "in_progress" \| "completed" \| "cancelled", priority?: "high" \| "medium" \| "low"}`. |
+| `AskQuestion`, `AskUserQuestion` | `await ask_user_question(questions=[{question, header, options: [{label, description}], multiSelect?}])`. Root sessions with a UI only; elsewhere ask in plain text. |
+| `Task` with `subagent_type: "poteto-agent"` | the spawn recipe below |
+| `Task` with `subagent_type: "comment-sicko"` | the same recipe with `pstack-comment-sicko` and `readonly=True` |
+| `Task` with `subagent_type: generalPurpose` | `rlm.spawn(brief, name=...)` with no definition, on the role the playbook names |
+| reading a delegate's answer | `await rlm.wait([child_id])` |
+| resuming a delegate | `await rlm.send(text, child)`; a fresh child with the earlier report pasted in is the default |
+| `Grep`, `Glob` | `await grep(...)`, `await find(...)`, or `bash` with `rg` |
+| running a pstack skill by name | `await skill("<name>")` in a cell, or `/skill:<name>` typed by the human |
+
+## The spawn recipe
+
+pstack never inlines a definition; it passes a path. On pi the definition is a skill, so read it and
+carry its body:
+
+```python
+d = (await skill("pstack-poteto-agent"))["content"]
+brief = "Goal: <the goal>.\nScope: <files, pointers — never inlined context>\nReport: <what to return>"
+h = await rlm.spawn(d + "\n\n" + brief, name="poteto-1", model=roles["bug-fix"])
+print(h["child_id"], h["status"])          # running; the answer arrives as a message
+w = await rlm.wait([h["child_id"]])        # its last assistant text, into the kernel
+```
+
+- **The model comes from the role the playbook names.** `bug-fix` spawns on `bug-fix`, an `arena
+  runners` seat on that list, and `swarm workers` on the workers model. The definition's own Cursor slug
+  never reaches a spawn.
+- **`name=` is required** and is what the notices quote.
+- **A delegate that must not write** gets `readonly=True`; its cell then cannot write, and the refusal
+  comes from the kernel guard rather than from the brief's good manners. Without readonly-mode the spawn
+  runs unguarded, so check `git status` after `comment-sicko` reports.
+
+## Roles
+
+The `pstack` system-prompt section lists every role with its model, its base level and the budget that
+moved it. Read the role from there; do not invent a model. When a line says `unavailable, inherits the
+session model`, omit `model=` for that role and say so in your reply.
+
+The operators's picker is `/pstack`. It writes `~/.pi/agent/extension-configs/pstack/pstack.jsonc` and
+its change reaches the next session, never the running one.
+
+## Paths
+
+| Cursor | pi |
+| --- | --- |
+| `.cursor/skills/`, `~/.cursor/skills/` | the skills this session loaded; `await skill(name)` is the door, `skills()` lists the providers' own |
+| `~/.cursor/rules/*.mdc`, `alwaysApply` | this section, plus `AGENTS.md` for a project's own rules |
+| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | the installed package: `extensions/packages/pstack/` in the checkout |
+| `../<name>/SKILL.md` from `poteto-mode` | `await skill("<name>")`; the upstream file is readable with `bash` when you need its exact text |
+| `~/.cursor/projects/<slug>/agent-transcripts/` | `await tool("ctx_search", query=...)`, or read `~/.pi/agent/sessions/<slug>/*.jsonl` with bash |
+| `https://github.com/cursor/plugins/blob/main/pstack/<path>` | the local copy in the package; read it, do not fetch it |
+
+## What is skipped, and how to say so
+
+Ten features have no host here. For each, put one line in your reply — `Skipped on pi: <step>. <reason>.`
+— then go to the next step. Do not stop, do not ask, do not retry.
+
+| Cursor | why it is skipped |
+| --- | --- |
+| `gh` PR flows: **opening-a-pr**, **babysit**, **shipping**, **autopilot-full**, **autopilot-stack** | no `gh` on this host, so the whole playbook is unavailable. Opening a PR by pushing and using the forge page is the human's step. |
+| Bugbot | its comments are ordinary review threads on the forge; with no `gh` there is nothing to poll. |
+| Cursor Automations, `api2.cursor.sh`, routine wakes, `SendToUser` | no automations host. |
+| Cursor cloud agents, `environment: "cloud"` | no cloud runner. `git worktree` is the nearest thing: create one, name its absolute path in the child's brief, and let the child `cd` there. |
+| `/loop` | replaced by the mode's own loop: `/pstack loop on [max]`. |
+| custom modes | `/pstack on` is the nearest thing: a session flag plus three routing lines. |
+| `/deslop`, `control-ui`, `control-cli` | they ship in `cursor-team-kit`, which is not ported. |
+| `/bug`-style forge automation | no forge CLI. |
+| transcript paths under `~/.cursor` | `ctx_search`, or the pi session files. |
+| `beforeSubmitPrompt` and other Cursor hooks | pi's own events; nothing in a skill depends on them. |
+
+## Name collisions
+
+The installed `tdd` and `teach` keep the bare names — pi's precedence lets a user-local skill outrank a
+package — so **pstack's two are published under their own names** and this port hides the installed pair
+from the block:
+
+- **`skill("pstack-tdd")`** — pstack's TDD procedure
+- **`skill("pstack-teach")`** — pstack's way of teaching a body of work
+
+Use those. `skill("tdd")` and `skill("teach")` still resolve, to the installed workflows, and they are a
+different procedure — reading one when pstack's playbook said `tdd` is the wrong route. The block
+advertises only `pstack-tdd` and `pstack-teach`.
+
+## Overlaps with what this repository already has
+
+Use the mature route when a pstack skill names one of these:
+
+| pstack | use instead |
+| --- | --- |
+| `recall` | `await tool("ctx_search", query=...)` — cross-session memory, not one transcript |
+| `reflect`, `correct` | `rsi`'s learned store, and `/rsi review` for the approval step |
+| `show-me-your-work` | `todowrite` plus the session journal |
+| `setup-pstack` | `/pstack` — it writes the role config and is the only writer of it |
+
+## The mode
+
+`/pstack on` makes this style apply to every turn; `/pstack off` ends it. The section then carries the
+reminder, and the mode survives a resume. With the mode off, a task wants `/skill:poteto-mode` on the
+message that needs it.

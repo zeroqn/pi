@@ -317,6 +317,13 @@ export default function readonlyModeExtension(pi: ExtensionAPI): void {
 	const floor = floors();
 	/** Child sessions this registration serves, keyed as the seam keys them. */
 	const children = new Set<string>();
+	/**
+	 * Children whose **spawner asked for them read-only** (`rlm.spawn(readonly=True)`), keyed by the
+	 * child's session file. Separate from `children`, which is only "the seam told us this one is mine":
+	 * a spawner in normal mode holds no floor, and this set is what makes one child read-only while its
+	 * siblings write.
+	 */
+	const forced = new Set<string>();
 
 	/**
 	 * The live hold over a session: a spawner in **this process**, whose answer is read live so its
@@ -336,6 +343,10 @@ export default function readonlyModeExtension(pi: ExtensionAPI): void {
 	 *      writing it into the child's own transcript.
 	 */
 	function stateFor(forKey: string): boolean {
+		// A child whose spawn asked for read-only. **Before** the live hold on purpose: the hold is the
+		// spawner's own answer, and a read-only delegate of a writable session is the case
+		// `comment-sicko` exists for — the ask is narrower than the parent's mode, never wider.
+		if (forced.has(forKey)) return true;
 		const held = holdOn(forKey);
 		if (held !== undefined) return held;
 		if (forKey === ownKey) return own ?? inherited;
@@ -544,6 +555,10 @@ export default function readonlyModeExtension(pi: ExtensionAPI): void {
 				if (!input.parentSessionFile || resolve(input.parentSessionFile) !== key) return;
 				const childKey = resolve(input.childSessionFile);
 				children.add(childKey);
+				// The spawn's own ask outranks the spawner's mode for that child: a read-only delegate of a
+				// writable session is the case `comment-sicko` exists for.
+				if (input.readonly === true) forced.add(childKey);
+				else forced.delete(childKey);
 				floor.set(childKey, () => stateFor(key));
 			},
 		});

@@ -402,6 +402,9 @@ export function createRlm(pi: any, childContext: ChildKernelContext | null) {
 				childSessionId: ctx?.sessionManager?.getSessionId?.(),
 				parentSessionFile: readChildProvenance(ctx?.sessionManager)?.parentSessionFile,
 				cwd: ctx?.cwd,
+				// The spawner's ask, read from the child's own provenance entry: a resumed child keeps it,
+				// and a contributor that enforces it needs no other channel.
+				readonly: readChildProvenance(ctx?.sessionManager)?.readonly === true ? true : undefined,
 			});
 			// RSI's own child signal, in RSI's own vocabulary: the bind carries the session file and
 			// nothing else, and being built by `childExtension()` is not enough on its own — a

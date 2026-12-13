@@ -1,0 +1,273 @@
+/**
+ * The pure half: the schema's arithmetic, the section's text, the visibility flip, the command grammar
+ * and the loop's counter. Everything that can be wrong without a session.
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { deriveRoles, parseCommand, setRole } from "../src/command.ts";
+import {
+	ROLE_NAMES,
+	loadConfig,
+	parseModelRef,
+	shift,
+	staleRoles,
+	stripJsonc,
+} from "../src/config.ts";
+import { aliasEntries, descriptionOf, readAlias, stripFrontmatter } from "../src/aliases.ts";
+import { continuation, parseMax } from "../src/loop.ts";
+import { ADAPTER_SKILL, SECTION, sectionText } from "../src/section.ts";
+import { applyVisibility } from "../src/visibility.ts";
+
+describe("the model reference", () => {
+	test("splits provider, id and level", () => {
+		expect(parseModelRef("deepseek/deepseek-v4-pro:xhigh")).toEqual({
+			kind: "model",
+			provider: "deepseek",
+			id: "deepseek-v4-pro",
+			level: "xhigh",
+		});
+	});
+
+	test("reads a reference without a level", () => {
+		expect(parseModelRef("deepseek/deepseek-flash")).toEqual({
+			kind: "model",
+			provider: "deepseek",
+			id: "deepseek-flash",
+			level: undefined,
+		});
+	});
+
+	test("reads the inherit alias", () => {
+		expect(parseModelRef("inherit")).toEqual({ kind: "inherit" });
+	});
+
+	test("refuses what is not a reference", () => {
+		for (const bad of ["", "  ", "deepseek", "deepseek/", "/x"]) expect(parseModelRef(bad)).toBeUndefined();
+	});
+});
+
+describe("the budget", () => {
+	test("moves a base down the four rungs", () => {
+		expect(shift("xhigh", "large")).toBe("xhigh");
+		expect(shift("xhigh", "medium")).toBe("high");
+		expect(shift("xhigh", "small")).toBe("medium");
+		expect(shift("medium", "small")).toBe("low");
+	});
+
+	test("never falls below low", () => {
+		expect(shift("low", "small")).toBe("low");
+	});
+});
+
+describe("the config file", () => {
+	test("strips comments and trailing commas", () => {
+		const raw = '{\n // a comment\n "budget": "medium",\n "roles": {},\n}';
+		expect(JSON.parse(stripJsonc(raw))).toEqual({ budget: "medium", roles: {} });
+	});
+
+	test("is unconfigured when the file is absent", () => {
+		const loaded = loadConfig("/nonexistent-agent-dir-for-pstack-tests");
+		expect(loaded.present).toBe(false);
+		expect(loaded.config).toEqual({});
+	});
+});
+
+describe("stale levels", () => {
+	const config = {
+		budget: "medium" as const,
+		roles: {
+			"bug-fix": { models: ["deepseek/a:high"], base: ["xhigh"] },
+			"perf-issue": { models: ["deepseek/b:xhigh"], base: ["xhigh"] },
+		},
+	};
+
+	test("names a role whose stored level disagrees with the budget", () => {
+		expect(staleRoles(config)).toEqual(["perf-issue"]);
+	});
+
+	test("says nothing when every role agrees", () => {
+		expect(staleRoles({ budget: "medium", roles: { "bug-fix": { models: ["deepseek/a:high"], base: ["xhigh"] } } })).toEqual([]);
+	});
+});
+
+describe("the section", () => {
+	const unset = sectionText({ config: {}, mode: false, resolves: () => true, warnings: [] });
+
+	test("always names the adapter skill, never a path", () => {
+		expect(unset).toContain(ADAPTER_SKILL);
+		expect(unset).not.toContain("/packages/pstack");
+		expect(SECTION).toBe("pstack");
+	});
+
+	test("says the roles are unset", () => {
+		expect(unset).toContain("roles: unset");
+	});
+
+	test("adds the mode reminder when the mode is on", () => {
+		const on = sectionText({ config: {}, mode: true, resolves: () => true, warnings: [] });
+		expect(on).toContain("poteto mode is on");
+		expect(on.length).toBeGreaterThan(unset.length);
+	});
+
+	test("prints every role, the base and the budget", () => {
+		const text = sectionText({
+			config: { budget: "medium", roles: { "bug-fix": { models: ["deepseek/x:high"], base: ["xhigh"] } } },
+			mode: false,
+			resolves: () => true,
+			warnings: [],
+		});
+		expect(text).toContain("bug-fix=deepseek/x:high (base xhigh, budget medium)");
+		for (const name of ROLE_NAMES) expect(text).toContain(name);
+	});
+
+	test("names an unresolvable model and keeps the line", () => {
+		const text = sectionText({
+			config: { roles: { "bug-fix": { models: ["deepseek/gone:xhigh"], base: ["xhigh"] } } },
+			mode: false,
+			resolves: () => false,
+			warnings: [],
+		});
+		expect(text).toContain("deepseek/gone:xhigh (unavailable, inherits the session model");
+	});
+
+	test("prints the stale-budget line once", () => {
+		const text = sectionText({
+			config: { budget: "small", roles: { "bug-fix": { models: ["deepseek/x:xhigh"], base: ["xhigh"] } } },
+			mode: false,
+			resolves: () => true,
+			warnings: [],
+		});
+		expect(text).toContain("budget changed since /pstack wrote the roles");
+	});
+});
+
+describe("visibility", () => {
+	test("shows poteto-mode, hides setup-pstack and the two shadowing skills, and touches nothing else", () => {
+		const skills = [
+			{ name: "poteto-mode", disableModelInvocation: true },
+			{ name: "setup-pstack", disableModelInvocation: false },
+			{ name: "tdd", disableModelInvocation: false },
+			{ name: "teach", disableModelInvocation: true },
+			{ name: "arena", disableModelInvocation: true },
+			{ name: "someone-elses", disableModelInvocation: true },
+		];
+		const changed = applyVisibility(skills);
+		expect(changed.sort()).toEqual(["poteto-mode", "setup-pstack", "tdd"]);
+		expect(skills).toEqual([
+			{ name: "poteto-mode", disableModelInvocation: false },
+			{ name: "setup-pstack", disableModelInvocation: true },
+			{ name: "tdd", disableModelInvocation: true },
+			{ name: "teach", disableModelInvocation: true },
+			{ name: "arena", disableModelInvocation: true },
+			{ name: "someone-elses", disableModelInvocation: true },
+		]);
+	});
+
+	test("is idempotent", () => {
+		const skills = [{ name: "poteto-mode", disableModelInvocation: false }];
+		expect(applyVisibility(skills)).toEqual([]);
+	});
+});
+
+describe("the shadowed-skill aliases", () => {
+	const skillsDir = resolve(new URL("../skills", import.meta.url).pathname);
+
+	test("lists exactly the two names, and they are shown", () => {
+		const entries = aliasEntries(skillsDir);
+		expect(entries.map((entry) => entry.name)).toEqual(["pstack-tdd", "pstack-teach"]);
+		expect(entries.every((entry) => entry.disableModelInvocation === false)).toBe(true);
+		expect(entries.every((entry) => entry.location.endsWith("/SKILL.md"))).toBe(true);
+	});
+
+	test("reads the verbatim upstream body, not a copy of it", () => {
+		const content = readAlias(skillsDir, "pstack-tdd")?.content ?? "";
+		expect(content).toContain("# TDD Bug");
+		expect(content.startsWith("---")).toBe(false);
+		const upstream = readFileSync(resolve(skillsDir, "tdd/SKILL.md"), "utf8");
+		expect(content).toBe(stripFrontmatter(upstream));
+	});
+
+	test("refuses a name it does not own", () => {
+		expect(readAlias(skillsDir, "tdd")).toBeUndefined();
+	});
+
+	test("quotes a description and survives one that wraps", () => {
+		expect(descriptionOf('---\ndescription: "a b c"\n---\nbody', "fallback")).toBe("a b c");
+		expect(descriptionOf("---\nname: x\n---\nbody", "fallback")).toBe("fallback");
+	});
+});
+
+describe("the command grammar", () => {
+	test("bare /pstack is the picker", () => {
+		expect(parseCommand("")).toEqual({ kind: "picker" });
+	});
+
+	test("the mode verbs", () => {
+		expect(parseCommand("on")).toEqual({ kind: "mode", on: true });
+		expect(parseCommand("off")).toEqual({ kind: "mode", on: false });
+	});
+
+	test("the loop verbs", () => {
+		expect(parseCommand("loop on")).toEqual({ kind: "loop", on: true, max: 8, problem: undefined });
+		expect(parseCommand("loop on 3")).toEqual({ kind: "loop", on: true, max: 3, problem: undefined });
+		expect(parseCommand("loop off")).toEqual({ kind: "loop", on: false });
+	});
+
+	test("the budget verb", () => {
+		expect(parseCommand("budget small")).toEqual({ kind: "budget", budget: "small" });
+	});
+
+	test("anything else is unknown, with the text kept", () => {
+		expect(parseCommand("nope")).toEqual({ kind: "unknown", text: "nope" });
+		expect(parseCommand("budget huge")).toEqual({ kind: "unknown", text: "budget huge" });
+	});
+});
+
+describe("the loop", () => {
+	test("counts down and stops at zero", () => {
+		expect(continuation({ max: 2, left: 2, goal: "ship it" })).toEqual({
+			left: 1,
+			content: expect.stringContaining("1 continuation(s) left"),
+		});
+		expect(continuation({ max: 2, left: 0, goal: "" })).toBeUndefined();
+	});
+
+	test("restates the goal, and says something when it has none", () => {
+		expect(continuation({ max: 1, left: 1, goal: "ship it" })?.content).toContain("Continue ship it.");
+		expect(continuation({ max: 1, left: 1, goal: "" })?.content).toContain("the task you were given");
+	});
+
+	test("refuses a bad count and caps a huge one", () => {
+		expect(parseMax("0").problem).toBeDefined();
+		expect(parseMax("x").max).toBe(8);
+		expect(parseMax("1000").max).toBe(100);
+	});
+});
+
+describe("writing roles", () => {
+	test("derives the effective level from the base and the budget", () => {
+		const next = deriveRoles({ roles: { "bug-fix": { models: ["deepseek/x:xhigh"], base: ["xhigh"] } } }, "small");
+		expect(next.budget).toBe("small");
+		expect(next.roles?.["bug-fix"]?.models).toEqual(["deepseek/x:medium"]);
+		expect(next.roles?.["bug-fix"]?.base).toEqual(["xhigh"]);
+	});
+
+	test("sets every seat of a list role", () => {
+		const config = {
+			roles: {
+				"arena runners": {
+					models: ["a/one:xhigh", "a/two:xhigh", "a/three:xhigh"],
+					base: ["xhigh", "xhigh", "xhigh"],
+				},
+			},
+		};
+		const next = setRole(config, "arena runners", { provider: "deepseek", id: "glm-5.3" }, "high", "medium");
+		expect(next.roles?.["arena runners"]?.models).toEqual([
+			"deepseek/glm-5.3:medium",
+			"deepseek/glm-5.3:medium",
+			"deepseek/glm-5.3:medium",
+		]);
+		expect(next.roles?.["arena runners"]?.base).toEqual(["high", "high", "high"]);
+	});
+});

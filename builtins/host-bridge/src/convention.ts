@@ -176,6 +176,15 @@ export type ChildBindInput = {
 	childSessionId?: string;
 	parentSessionFile?: string;
 	cwd?: string;
+	/**
+	 * The spawner asked for a **read-only** child (`rlm.spawn(readonly=True)`), a fact the child cannot
+	 * recover on its own: the bind is what carries it to a contributor that can enforce it.
+	 *
+	 * Read from the child's own provenance entry, so a resumed child keeps the answer. Absent means the
+	 * spawner said nothing, which is not the same as `false`: a contributor that already inherits a
+	 * floor keeps it.
+	 */
+	readonly?: boolean;
 };
 
 export type ContributorRegistration = {

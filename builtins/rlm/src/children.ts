@@ -113,6 +113,14 @@ export interface SpawnRequest {
 	model?: string;
 	/** A thinking level for the child; wins over a `:<level>` suffix on `model`. Validated by `thinkingLevelFor`. */
 	thinking?: string;
+	/**
+	 * Refuse a write from the child's kernel (`rlm.spawn(readonly=True)`).
+	 *
+	 * rlm does not enforce this itself: it records the fact in the child's provenance and hands it to
+	 * host-bridge's `bindChild`, and `readonly-mode` is what turns it into a kernel guard. With that
+	 * extension absent the child runs unguarded, which the spawn's caller is expected to check.
+	 */
+	readonly?: boolean;
 	depth: number;
 	spawnCell: string;
 	parentSessionFile?: string;
@@ -291,6 +299,8 @@ export interface ChildProvenance {
 	parentSessionFile?: string;
 	maxDepth?: number;
 	spawnedByRequestId?: string;
+	/** The spawner asked for a read-only child. Read back by the bind so a resume keeps it. */
+	readonly?: boolean;
 }
 
 /** The entry written at child creation is the authoritative record of provenance. */
@@ -1149,6 +1159,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 				parentSessionFile: parentFile,
 				maxDepth: deps.maxDepth,
 				spawnedByRequestId: request.spawnCell || undefined,
+				readonly: request.readonly === true ? true : undefined,
 			} satisfies ChildProvenance);
 		} catch {
 			// Provenance is not worth failing a child over; the header still carries the parent.

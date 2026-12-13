@@ -649,10 +649,15 @@ test("nothing is said when there is no kernel to be wrong about", async () => {
  * its runtime import of `client` into a suite that runs on node, which will not resolve an
  * extensionless relative import.
  */
-const spawn = (childFile, parentFile) => {
+const spawn = (childFile, parentFile, readonly) => {
 	for (const registration of contributors()) {
 		if (typeof registration.bindChild === "function") {
-			registration.bindChild({ childSessionFile: childFile, parentSessionFile: parentFile, cwd: "/workspace" });
+			registration.bindChild({
+				childSessionFile: childFile,
+				parentSessionFile: parentFile,
+				cwd: "/workspace",
+				...(readonly === true ? { readonly: true } : {}),
+			});
 		}
 	}
 };
@@ -661,6 +666,25 @@ const ask = (registration, sessionKey_, isChild) =>
 	registration.session({ ctx: {}, sessionKey: sessionKey_, handle: { apiVersion: 2 }, isChild, cwd: "/workspace" });
 
 const registrationFor = (key) => contributors().find((r) => r.key === `readonly-mode@${key}`);
+
+test("a spawn that asks for read-only guards that child while its spawner stays writable", async () => {
+	const parent = await cellLane();
+	const forcedFile = "/sessions/child-forced.jsonl";
+	spawn(forcedFile, parent.key, true);
+
+	const forcedGuard = ask(parent.registration, forcedFile, true).contribution.guard;
+	assert.equal(
+		forcedGuard.mountMode(),
+		"read-only",
+		"the ask is the child's own floor, and it outranks a writable spawner",
+	);
+	assert.equal(forcedGuard.before({ name: "write_text", args: [] }).allow, false);
+
+	// A sibling spawned without the ask inherits the writable spawner and stays writable.
+	const sibling = "/sessions/child-sibling.jsonl";
+	spawn(sibling, parent.key);
+	assert.equal(ask(parent.registration, sibling, true).contribution.guard.mountMode(), "read-write");
+});
 
 test("a child inherits its spawner's floor, and follows it", async () => {
 	const parent = await cellLane();

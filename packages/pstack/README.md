@@ -1,0 +1,80 @@
+# pi-pstack
+
+[pstack](https://github.com/cursor/plugins/tree/main/pstack) (v0.15.51, MIT) on pi and this
+repository's code mode. The upstream skill tree ships **verbatim**; one adapter skill maps Cursor names
+onto pi; one entry writes the section, the role picker and the mode.
+
+The decisions behind every shape here are in `.scratch/pstack/` — a closed wayfinder map with fourteen
+tickets — and the bar the port must meet is `.scratch/pstack/acceptance.md`.
+
+## What loads
+
+| path | what it is |
+| --- | --- |
+| `skills/` | upstream's 60 skills, 22 playbooks and their assets, **byte-identical** to `./pstack/plugins/pstack/skills` |
+| `ours/pstack-pi/` | the adapter: tools, subagent form, roles, paths, and the ten features pi skips |
+| `ours/pstack-poteto-agent/`, `ours/pstack-comment-sicko/` | pstack's two agent definitions, as skills, so a spawn can carry a body without a path |
+| `index.ts` | the entry: the `pstack` section, `/pstack`, `--pstack`, the visibility flip, the loop guard |
+
+Root `extensions/package.json` names both trees under `pi.skills` and the entry under `pi.extensions`. A
+session gets `/skill:poteto-mode`, `await skill("<name>")` for any of the 60, and the section that lists
+the nine roles.
+
+## Setup
+
+The port loads from the **installed package**, exactly as Magic Context does: run
+`pi install git:github.com/zeroqn/pi` once, or `pi update` after a push. A host built without the package
+has no pstack — and no Magic Context either.
+
+## Use
+
+```
+/skill:poteto-mode <task>     one message's worth of pstack's rules
+/pstack                       pick a model for a role
+/pstack on | off              poteto mode for every turn of this session
+/pstack loop on [max]         keep working until the count runs out
+/pstack budget large|medium|small
+/pstack show                  the config path and the roles as they stand
+```
+
+Roles live in `<agentDir>/extension-configs/pstack/pstack.jsonc` and reach the **next** session. Nine
+roles, a pi model reference each (`provider/id:level`), four levels (`xhigh`, `high`, `medium`, `low`) and
+the `inherit` alias. The budget is applied when `/pstack` writes, so a hand-edited budget is reported
+rather than obeyed.
+
+## Sync
+
+```bash
+bash tools/sync.sh --dry-run     # what a bump would change
+bash tools/sync.sh               # copy skills/ from ../../../pstack/plugins/pstack and re-stamp
+PSTACK_UPSTREAM=/path bash tools/sync.sh
+```
+
+`upstream.json` stamps the repo, the version, a **tree hash** and the file count — there is no commit to
+name, because the upstream checkout is not a git repository. The sync refuses when `skills/` no longer
+matches the stamp: that is a hand edit, and it is never overwritten silently. Nothing of ours lives
+inside `skills/`, so a bump has no delta to re-apply.
+
+## Tests
+
+```bash
+bun test        # this package only (bunfig root = ./test)
+bun run typecheck
+```
+
+`test/no-drift.test.ts` asserts the committed tree against the stamp, and against the upstream checkout
+when `$PSTACK_UPSTREAM` (or `../../../pstack/plugins/pstack`) exists — and **skips loudly** without it, so
+an installed machine is not red. `test/unit.test.ts` covers the schema arithmetic, the section text, the
+visibility flip, the command grammar and the loop counter.
+
+`bun test` from this directory does **not** walk `skills/`: its `bunfig.toml` roots discovery at `test/`.
+Upstream's own `statechart` test files live under `skills/statechart/scripts/test/` and are not ours to
+run.
+
+## Provenance
+
+- Upstream: `github.com/cursor/plugins`, plugin `pstack`, version **0.15.51**, MIT (see `LICENSE`).
+- `skills/` is a copy, never edited. Every difference we need lives in `ours/`, in `index.ts`, in
+  `upstream.json` and in `tools/`.
+- The adapter is ours, written in this repository's register, and is hidden from the skills block: the
+  section names it instead, so it costs one line per turn rather than one entry.

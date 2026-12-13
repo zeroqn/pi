@@ -126,7 +126,6 @@
       },
       "peerDependencies": {
         "pi-code-mode": "*",
-        "pi-tool-bridge": "*",
       },
     },
     "builtins/rsi": {
@@ -201,7 +200,7 @@
     },
     "packages/magic-context": {
       "name": "pi-magic-context-prebuilt",
-      "version": "0.49.86",
+      "version": "0.49.123",
       "dependencies": {
         "@cortexkit/subc-client": "0.4.1",
         "@jitl/quickjs-singlefile-cjs-release-asyncify": "0.32.0",
@@ -225,6 +224,14 @@
       "version": "1.24.3",
       "dependencies": {
         "onnxruntime-common": "1.24.3",
+      },
+    },
+    "packages/pstack": {
+      "name": "pi-pstack",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/node": "^22.20.0",
+        "typescript": "^5.8.0",
       },
     },
   },
@@ -669,6 +676,8 @@
 
     "pi-mcp-lazy": ["pi-mcp-lazy@workspace:builtins/mcp-lazy"],
 
+    "pi-pstack": ["pi-pstack@workspace:packages/pstack"],
+
     "pi-skill-bridge": ["pi-skill-bridge@workspace:builtins/skill-bridge"],
 
     "pi-tool-bridge": ["pi-tool-bridge@workspace:builtins/tool-bridge"],
@@ -769,6 +778,8 @@
 
     "pi-mcp-lazy/@types/node": ["@types/node@22.20.4", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-zJRE40jpHtKqE/C4fgHrAKQLJuSpzEnP9ff9Y7YtoR3Wd2pwqzlekDeEuUQXjRd+QCYnVnNwuJYmhdk9XV8gvA=="],
 
+    "pi-pstack/@types/node": ["@types/node@22.20.4", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-zJRE40jpHtKqE/C4fgHrAKQLJuSpzEnP9ff9Y7YtoR3Wd2pwqzlekDeEuUQXjRd+QCYnVnNwuJYmhdk9XV8gvA=="],
+
     "pi-skill-bridge/@types/node": ["@types/node@22.20.4", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-zJRE40jpHtKqE/C4fgHrAKQLJuSpzEnP9ff9Y7YtoR3Wd2pwqzlekDeEuUQXjRd+QCYnVnNwuJYmhdk9XV8gvA=="],
 
     "pi-tool-bridge/@types/node": ["@types/node@22.20.4", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-zJRE40jpHtKqE/C4fgHrAKQLJuSpzEnP9ff9Y7YtoR3Wd2pwqzlekDeEuUQXjRd+QCYnVnNwuJYmhdk9XV8gvA=="],
@@ -794,6 +805,8 @@
     "pi-host-bridge/@types/node/undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
 
     "pi-mcp-lazy/@types/node/undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
+
+    "pi-pstack/@types/node/undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
 
     "pi-skill-bridge/@types/node/undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
 

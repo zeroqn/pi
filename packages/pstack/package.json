@@ -1,0 +1,21 @@
+{
+	"name": "pi-pstack",
+	"version": "0.1.0",
+	"description": "pstack on pi: the upstream skill tree verbatim, an adapter skill for Cursor-named affordances, and one entry that writes the pstack section, the role picker and the mode.",
+	"type": "module",
+	"private": true,
+	"scripts": {
+		"test": "bun test test/",
+		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"sync": "bash tools/sync.sh"
+	},
+	"keywords": ["pi-package", "pi", "pi-coding-agent", "pstack"],
+	"license": "MIT",
+	"pi": {
+		"extensions": ["./index.ts"]
+	},
+	"devDependencies": {
+		"@types/node": "^22.20.0",
+		"typescript": "^5.8.0"
+	}
+}

@@ -50,14 +50,26 @@ export type DelegationDeps = {
 
 export function delegationHostFns(deps: DelegationDeps): Record<string, (...args: unknown[]) => Promise<unknown>> {
 	const spawnHandle = async (depth: number, args: unknown[]): Promise<ChildHandle> => {
-		const { prompt, name, model, thinking } = bind(args, ["prompt", "name", "model", "thinking"], "rlm.spawn");
+		const { prompt, name, model, thinking, readonly } = bind(
+			args,
+			["prompt", "name", "model", "thinking", "readonly"],
+			"rlm.spawn",
+		);
 		const label = str(name).trim();
 		if (!label) throw new Error("rlm.spawn requires a name");
+		// A non-boolean is refused rather than coerced: `readonly="false"` would otherwise be truthy, and a
+		// child that believed it was guarded is the failure this field exists to prevent.
+		if (readonly !== null && typeof readonly !== "boolean") {
+			const error = new Error(`rlm.spawn: readonly must be true or false, got ${typeof readonly}`);
+			error.name = "ValueError";
+			throw error;
+		}
 		const inner = {
 			prompt: str(prompt),
 			name: label,
 			model: model ? str(model) : undefined,
 			thinking: thinking ? str(thinking) : undefined,
+			readonly: readonly === true ? true : undefined,
 		};
 		if (deps.childContext) {
 			// The child's own session file is *its* child's parent — provenance, not the root's.
