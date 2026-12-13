@@ -53,7 +53,6 @@ const LOOP_MESSAGE = "pstack-loop";
 type Surface = ExtensionAPI & {
 	getFlag?: (name: string) => unknown;
 	appendEntry?: (customType: string, data?: unknown) => void;
-	setStatus?: (key: string, text: string | undefined) => void;
 };
 
 type SessionsContext = {
@@ -215,7 +214,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			const on = verb.kind === "toggle" ? !state.mode : verb.on;
 			state.mode = on;
 			surface.appendEntry?.("pstack-mode", { on });
-			surface.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
+			ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
 			notify(on ? "pstack mode on: poteto style applies to every turn." : "pstack mode off.");
 			return;
 		}
@@ -224,14 +223,14 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (!verb.on) {
 				state.loop = undefined;
 				surface.appendEntry?.("pstack-loop", { max: 0, left: 0, goal: "" });
-				surface.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
+				ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
 				notify("pstack loop off.");
 				return;
 			}
 			const max = verb.max ?? DEFAULT_MAX;
 			state.loop = { max, left: max, goal: state.goal ?? "" };
 			surface.appendEntry?.("pstack-loop", { ...state.loop });
-			surface.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
+			ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
 			notify(`pstack loop on: at most ${max} continuation(s) when a turn ends with work left.`);
 			return;
 		}
@@ -325,7 +324,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			// follows the mode: a session in it gets one, a session out of it leaves none, because an off row
 			// at session start is chrome.
 			const row = statusLine(ctx, state, false);
-			if (row !== undefined) target.setStatus?.(STATUS_KEY, row);
+			if (row !== undefined) ctx.ui?.setStatus?.(STATUS_KEY, row);
 			return undefined;
 		});
 
@@ -343,8 +342,10 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			return undefined;
 		});
 
-		target.on("agent_before_settle", (event: any) => {
-			const ctx = (event?.context ?? {}) as SessionsContext;
+		target.on("agent_before_settle", (event: any, rawCtx: ExtensionContext) => {
+			// The boundary event carries a context *preview* (entries and messages), not the extension
+			// context: the session key and `ctx.ui` are the second handler argument.
+			const ctx = rawCtx as unknown as SessionsContext;
 			const key = sessionKey(ctx as never);
 			const state = stateFor(key);
 			if (!state.loop) return undefined;
@@ -352,12 +353,12 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (!next) {
 				state.loop = undefined;
 				target.appendEntry?.("pstack-loop", { max: 0, left: 0, goal: "" });
-				target.setStatus?.(STATUS_KEY, statusLine(ctx, state, false));
+				ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, false));
 				return undefined;
 			}
 			state.loop = { ...state.loop, left: next.left };
 			target.appendEntry?.("pstack-loop", { ...state.loop });
-			target.setStatus?.(STATUS_KEY, statusLine(ctx, state, false));
+			ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, false));
 			const entries = Array.isArray(event?.entries) ? [...event.entries] : [];
 			entries.push({ type: "custom_message", customType: LOOP_MESSAGE, content: next.content, display: false });
 			return { entries, continue: true };

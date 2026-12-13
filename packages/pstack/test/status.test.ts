@@ -17,11 +17,9 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 
 type Fake = {
 	handlers: Record<string, Handler>;
-	statuses: Array<{ key: string; text: string | undefined }>;
 	entries: Array<{ type: string; data?: unknown }>;
 	on(event: string, handler: Handler): void;
 	appendEntry(type: string, data?: unknown): void;
-	setStatus(key: string, text: string | undefined): void;
 	registerCommand(name: string, spec: { handler: (args: string, ctx: unknown) => Promise<void> }): void;
 	registerFlag(): void;
 	getFlag(name: string): unknown;
@@ -32,7 +30,6 @@ type Fake = {
 function fakePi(): Fake {
 	const fake: Fake = {
 		handlers: {},
-		statuses: [],
 		entries: [],
 		commands: {},
 		flagValues: {},
@@ -41,9 +38,6 @@ function fakePi(): Fake {
 		},
 		appendEntry(type, data) {
 			fake.entries.push({ type, data });
-		},
-		setStatus(key, text) {
-			fake.statuses.push({ key, text });
 		},
 		registerCommand(name, spec) {
 			fake.commands[name] = spec.handler;
@@ -105,9 +99,9 @@ describe("the footer row", () => {
 	test("starts in the mode, with no command, and says so in the accent colour", async () => {
 		const file = freshSession();
 		await entry(pi);
-		const { ctx, painted } = context(file);
+		const { ctx, painted, sink } = context(file);
 		pi.handlers.session_start?.({}, ctx);
-		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
 		expect(painted.at(-1)).toBe("accent");
 	});
 
@@ -115,23 +109,23 @@ describe("the footer row", () => {
 		const file = freshSession();
 		await entry(pi);
 		pi.flagValues["no-pstack"] = true;
-		const { ctx } = context(file);
+		const { ctx, sink } = context(file);
 		pi.handlers.session_start?.({}, ctx);
-		expect(pi.statuses).toEqual([]);
+		expect(sink).toEqual([]);
 	});
 
 	test("turns the mode off with a bare `/pstack`, in the muted colour, and back on", async () => {
 		const file = freshSession();
 		await entry(pi);
-		const { ctx, painted } = context(file);
+		const { ctx, painted, sink } = context(file);
 		pi.handlers.session_start?.({}, ctx);
 		await pi.commands.pstack("", ctx);
-		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<muted>· poteto mode off</muted>" });
+		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<muted>· poteto mode off</muted>" });
 		expect(painted.at(-1)).toBe("muted");
 		// The verb lands in the transcript, so a resume can rebuild it.
 		expect(pi.entries.filter((e) => e.type === "pstack-mode").at(-1)?.data).toEqual({ on: false });
 		await pi.commands.pstack("", ctx);
-		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
 		expect(pi.entries.filter((e) => e.type === "pstack-mode").at(-1)?.data).toEqual({ on: true });
 	});
 
@@ -160,12 +154,30 @@ describe("the footer row", () => {
 	test("keeps the loop count on its own row while the mode is off", async () => {
 		const file = freshSession();
 		await entry(pi);
-		const { ctx } = context(file);
+		const { ctx, sink } = context(file);
 		pi.handlers.session_start?.({}, ctx);
 		await pi.commands.pstack("off", ctx);
 		await pi.commands.pstack("loop on 3", ctx);
-		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<muted>pstack: loop 3/3</muted>" });
+		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<muted>pstack: loop 3/3</muted>" });
 		await pi.commands.pstack("", ctx);
-		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+	});
+
+	test("writes the settle boundary's row and continuation from the ctx the handler is handed", async () => {
+		const file = freshSession();
+		await entry(pi);
+		const { ctx, sink } = context(file);
+		pi.handlers.session_start?.({}, ctx);
+		await pi.commands.pstack("off", ctx);
+		await pi.commands.pstack("loop on 2", ctx);
+		// The boundary event carries a context *preview*, not the extension context, so the row and the
+		// session key both have to come from the handler's second argument.
+		const result = pi.handlers.agent_before_settle?.({ context: { canContinue: true } }, ctx) as {
+			continue?: boolean;
+			entries?: Array<{ customType?: string }>;
+		};
+		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<muted>pstack: loop 1/2</muted>" });
+		expect(result.continue).toBe(true);
+		expect(result.entries?.at(-1)?.customType).toBe("pstack-loop");
 	});
 });
