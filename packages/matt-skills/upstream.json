@@ -1,0 +1,13 @@
+{
+	"repo": "https://github.com/mattpocock/skills",
+	"tag": "v1.3.2",
+	"commit": "d1478fcb140db0b93c0c8df17bcfd311844749d0",
+	"version": "1.3.2",
+	"categories": [
+		"engineering",
+		"productivity"
+	],
+	"treeSha256": "d60781f0b37576da83ab51c9b8561a52dcbc8b2bcbc3eba590e5c37f67014662",
+	"fileCount": 81,
+	"syncedAt": "2026-12-13"
+}

@@ -143,41 +143,69 @@ describe("the section", () => {
 });
 
 describe("visibility", () => {
-	test("shows poteto-mode, hides setup-pstack and the two shadowing skills, and touches nothing else", () => {
-		const skills = [
-			{ name: "poteto-mode", disableModelInvocation: true },
-			{ name: "setup-pstack", disableModelInvocation: false },
-			{ name: "tdd", disableModelInvocation: false },
-			{ name: "teach", disableModelInvocation: true },
-			{ name: "arena", disableModelInvocation: true },
-			{ name: "someone-elses", disableModelInvocation: true },
-		];
-		const changed = applyVisibility(skills);
-		expect(changed.sort()).toEqual(["poteto-mode", "setup-pstack", "tdd"]);
+	/** Fresh entries per test: the flip writes on them, and a shared list would leak one test into the next. */
+	const fresh = () => [
+		{ name: "poteto-mode", disableModelInvocation: true },
+		{ name: "setup-pstack", disableModelInvocation: false },
+		{ name: "tdd", disableModelInvocation: false },
+		{ name: "teach", disableModelInvocation: true },
+		{ name: "arena", disableModelInvocation: true },
+		{ name: "someone-elses", disableModelInvocation: true },
+	];
+
+	test("mode off: shows poteto-mode, hides setup-pstack, and leaves tdd and teach as they arrive", () => {
+		const skills = fresh();
+		const changed = applyVisibility(skills, false);
+		expect(changed.sort()).toEqual(["poteto-mode", "setup-pstack"]);
 		expect(skills).toEqual([
 			{ name: "poteto-mode", disableModelInvocation: false },
 			{ name: "setup-pstack", disableModelInvocation: true },
-			{ name: "tdd", disableModelInvocation: true },
+			{ name: "tdd", disableModelInvocation: false },
 			{ name: "teach", disableModelInvocation: true },
 			{ name: "arena", disableModelInvocation: true },
 			{ name: "someone-elses", disableModelInvocation: true },
 		]);
 	});
 
+	test("mode on: hides tdd and teach as well", () => {
+		const skills = fresh();
+		const changed = applyVisibility(skills, true);
+		expect(changed.sort()).toEqual(["poteto-mode", "setup-pstack", "tdd"]);
+		expect(skills[2]).toEqual({ name: "tdd", disableModelInvocation: true });
+		expect(skills[3]).toEqual({ name: "teach", disableModelInvocation: true });
+	});
+
+	test("switching the mode off restores the flag each entry arrived with", () => {
+		const once = [{ name: "tdd", disableModelInvocation: false }, { name: "teach", disableModelInvocation: true }];
+		expect(applyVisibility(once, true)).toEqual(["tdd"]);
+		expect(applyVisibility(once, false)).toEqual(["tdd"]);
+		expect(once).toEqual([
+			{ name: "tdd", disableModelInvocation: false },
+			{ name: "teach", disableModelInvocation: true },
+		]);
+	});
+
 	test("is idempotent", () => {
-		const skills = [{ name: "poteto-mode", disableModelInvocation: false }];
-		expect(applyVisibility(skills)).toEqual([]);
+		const once = [{ name: "poteto-mode", disableModelInvocation: false }];
+		expect(applyVisibility(once, true)).toEqual([]);
+		expect(applyVisibility(once, true)).toEqual([]);
 	});
 });
 
 describe("the shadowed-skill aliases", () => {
 	const skillsDir = resolve(new URL("../skills", import.meta.url).pathname);
 
-	test("lists exactly the two names, and they are shown", () => {
+	test("lists exactly the two names, shown while the mode is off", () => {
 		const entries = aliasEntries(skillsDir);
 		expect(entries.map((entry) => entry.name)).toEqual(["pstack-tdd", "pstack-teach"]);
 		expect(entries.every((entry) => entry.disableModelInvocation === false)).toBe(true);
 		expect(entries.every((entry) => entry.location.endsWith("/SKILL.md"))).toBe(true);
+	});
+
+	test("hides both names while poteto mode is on, and keeps the bodies readable", () => {
+		const entries = aliasEntries(skillsDir, true);
+		expect(entries.every((entry) => entry.disableModelInvocation === true)).toBe(true);
+		expect(readAlias(skillsDir, "pstack-tdd")?.content).toContain("# TDD Bug");
 	});
 
 	test("reads the verbatim upstream body, not a copy of it", () => {

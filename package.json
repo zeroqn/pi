@@ -9,7 +9,7 @@
 		"builtins/*"
 	],
 	"scripts": {
-		"test": "bun run --cwd builtins/skill-bridge test && bun run --cwd builtins/code-mode test && bun run --cwd builtins/ask-user-question test && bun run --cwd builtins/advisor test && bun run --cwd builtins/btw test && bun run --cwd builtins/host-bridge test && bun run --cwd builtins/rlm test && bun run --cwd builtins/web-access test && bun run --cwd builtins/rsi test && bun run --cwd builtins/readonly-mode test && bun run --cwd builtins/zvec-grep test && bun run --cwd builtins/fff-search test && bun run --cwd builtins/tool-bridge test && bun run --cwd builtins/mcp-lazy test && bun run --cwd packages/onnxruntime-node test && bun run --cwd packages/pstack test",
+		"test": "bun run --cwd builtins/skill-bridge test && bun run --cwd builtins/code-mode test && bun run --cwd builtins/ask-user-question test && bun run --cwd builtins/advisor test && bun run --cwd builtins/btw test && bun run --cwd builtins/host-bridge test && bun run --cwd builtins/rlm test && bun run --cwd builtins/web-access test && bun run --cwd builtins/rsi test && bun run --cwd builtins/readonly-mode test && bun run --cwd builtins/zvec-grep test && bun run --cwd builtins/fff-search test && bun run --cwd builtins/tool-bridge test && bun run --cwd builtins/mcp-lazy test && bun run --cwd packages/onnxruntime-node test && bun run --cwd packages/pstack test && bun run --cwd packages/matt-skills test",
 		"typecheck": "bun run --cwd builtins/skill-bridge typecheck && bun run --cwd builtins/code-mode typecheck && bun run --cwd builtins/ask-user-question typecheck && bun run --cwd builtins/advisor typecheck && bun run --cwd builtins/btw typecheck && bun run --cwd builtins/host-bridge typecheck && bun run --cwd builtins/rlm typecheck && bun run --cwd builtins/web-access typecheck && bun run --cwd builtins/rsi typecheck && bun run --cwd builtins/readonly-mode typecheck && bun run --cwd builtins/zvec-grep typecheck && bun run --cwd builtins/fff-search typecheck && bun run --cwd builtins/tool-bridge typecheck && bun run --cwd builtins/mcp-lazy typecheck && bun run --cwd packages/pstack typecheck",
 		"check": "bun run test && bun run typecheck",
 		"submodule:init": "git submodule update --init --recursive"
@@ -22,7 +22,10 @@
 		],
 		"skills": [
 			"packages/pstack/skills",
-			"packages/pstack/ours"
+			"packages/pstack/ours",
+			"packages/matt-skills/skills",
+			"!packages/pstack/skills/tdd",
+			"!packages/pstack/skills/teach"
 		]
 	}
 }

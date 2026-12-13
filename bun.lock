@@ -219,6 +219,14 @@
         "@earendil-works/pi-tui": "*",
       },
     },
+    "packages/matt-skills": {
+      "name": "pi-matt-skills",
+      "version": "1.3.2",
+      "devDependencies": {
+        "@types/node": "^22.20.0",
+        "typescript": "^5.8.0",
+      },
+    },
     "packages/onnxruntime-node": {
       "name": "onnxruntime-node",
       "version": "1.24.3",
@@ -674,6 +682,8 @@
 
     "pi-magic-context-prebuilt": ["pi-magic-context-prebuilt@workspace:packages/magic-context"],
 
+    "pi-matt-skills": ["pi-matt-skills@workspace:packages/matt-skills"],
+
     "pi-mcp-lazy": ["pi-mcp-lazy@workspace:builtins/mcp-lazy"],
 
     "pi-pstack": ["pi-pstack@workspace:packages/pstack"],
@@ -776,6 +786,8 @@
 
     "pi-magic-context-prebuilt/onnxruntime-node": ["onnxruntime-node@file:packages/onnxruntime-node", { "dependencies": { "onnxruntime-common": "1.24.3" } }],
 
+    "pi-matt-skills/@types/node": ["@types/node@22.20.4", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-zJRE40jpHtKqE/C4fgHrAKQLJuSpzEnP9ff9Y7YtoR3Wd2pwqzlekDeEuUQXjRd+QCYnVnNwuJYmhdk9XV8gvA=="],
+
     "pi-mcp-lazy/@types/node": ["@types/node@22.20.4", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-zJRE40jpHtKqE/C4fgHrAKQLJuSpzEnP9ff9Y7YtoR3Wd2pwqzlekDeEuUQXjRd+QCYnVnNwuJYmhdk9XV8gvA=="],
 
     "pi-pstack/@types/node": ["@types/node@22.20.4", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-zJRE40jpHtKqE/C4fgHrAKQLJuSpzEnP9ff9Y7YtoR3Wd2pwqzlekDeEuUQXjRd+QCYnVnNwuJYmhdk9XV8gvA=="],
@@ -803,6 +815,8 @@
     "htmlparser2/domutils/dom-serializer": ["dom-serializer@2.0.0", "", { "dependencies": { "domelementtype": "^2.3.0", "domhandler": "^5.0.2", "entities": "^4.2.0" } }, "sha512-wIkAryiqt/nV5EQKqQpo3SToSOV9J0DnbJqwK7Wv/Trc92zIAYZ4FlMu+JPFW1DfGFt81ZTCGgDEabffXeLyJg=="],
 
     "pi-host-bridge/@types/node/undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
+
+    "pi-matt-skills/@types/node/undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
 
     "pi-mcp-lazy/@types/node/undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
 

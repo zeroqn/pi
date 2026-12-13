@@ -20,6 +20,11 @@ Root `extensions/package.json` names both trees under `pi.skills` and the entry 
 session gets `/skill:poteto-mode`, `await skill("<name>")` for any of the 60, and the section that lists
 the nine roles.
 
+Two of those 60 are excluded in that same manifest, `skills/tdd` and `skills/teach`: `pi-matt-skills`
+ships a skill of each name, pi keeps the first of a collision and warns about it, and matt's copies own
+the bare names here. These two files stay on disk, which is what `pstack-tdd` and `pstack-teach` read,
+so nothing is lost: the aliases still answer, and poteto mode hides all four names from the block.
+
 ## Setup
 
 The port loads from the **installed package**, exactly as Magic Context does: run

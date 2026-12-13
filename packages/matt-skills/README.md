@@ -1,0 +1,48 @@
+# pi-matt-skills
+
+[Matt Pocock's agent skills](https://github.com/mattpocock/skills) at **v1.3.2** (MIT), vendored verbatim
+as a pi package. No adapter, no filter: the files are upstream's, and the stamp in `upstream.json` is what
+proves it.
+
+## What loads
+
+| path | what it is |
+| --- | --- |
+| `skills/engineering/`, `skills/productivity/` | upstream's two categories, 27 skills and 81 files, **byte-identical** to the released tag |
+| `upstream.json` | the tag, the commit, and the tree hash the copy was made from |
+| `tools/tree-hash.ts`, `tools/sync.ts` | one definition of "the tree", and the copy that re-stamps it |
+| `test/no-drift.test.ts` | the committed tree against its stamp, plus upstream when a checkout is present |
+
+Upstream also ships `misc/`, `in-progress/` and `deprecated/`. This package carries neither, so a sync
+copies two categories rather than the whole tree.
+
+Root `extensions/package.json` names `packages/matt-skills/skills` under `pi.skills`. Two entries in the
+same manifest exclude `packages/pstack/skills/tdd` and `packages/pstack/skills/teach`: both pstack and
+this package ship a skill named `tdd` and one named `teach`, and pi keeps the first of a name collision
+while warning about it. The exclusion gives these copies the bare names. pstack's two files stay on disk
+and reachable as `pstack-tdd` and `pstack-teach`, which its own provider publishes.
+
+## Setup
+
+The package loads from the installed package: run `pi install git:github.com/zeroqn/pi` once, or
+`pi update` after a push. Do **not** copy these skills into `~/.pi/agent/skills` as well: a user skill
+outranks a package skill in pi, so the copies would shadow this package and a bump would reach nothing.
+
+## The two skills poteto mode turns off
+
+`tdd` and `teach` are here, and pstack's entry hides all four names (`tdd`, `teach`, `pstack-tdd`,
+`pstack-teach`) from the skills block while poteto mode is on. The flag filters the block, never the
+lookup: `skill("tdd")` and `/skill:tdd` still answer while the mode is on, and the bare names come back
+when it is off.
+
+## Bump
+
+```
+bash tools/sync.sh --dry-run --upstream /path/to/mattpocock-skills   # what the bump would change
+bash tools/sync.sh --upstream /path/to/mattpocock-skills             # copy and re-stamp
+bun run --cwd packages/matt-skills test                              # the stamp, the count, upstream
+```
+
+Then set `version` in `package.json` and `tag`/`commit` in `upstream.json` to the release. The sync fills
+`version` from upstream's manifest, and leaves `tag` and `commit` for the operator, because a checkout
+carries neither.

@@ -1,0 +1,28 @@
+{
+	"name": "pi-matt-skills",
+	"version": "1.3.2",
+	"private": true,
+	"description": "Matt Pocock's agent skills (upstream v1.3.2, MIT) vendored verbatim as a pi package: engineering and productivity, 27 skills.",
+	"type": "module",
+	"scripts": {
+		"test": "bun test test/",
+		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"sync": "bash tools/sync.sh"
+	},
+	"keywords": [
+		"pi-package",
+		"pi",
+		"pi-coding-agent",
+		"skills"
+	],
+	"license": "MIT",
+	"pi": {
+		"skills": [
+			"./skills"
+		]
+	},
+	"devDependencies": {
+		"@types/node": "^22.20.0",
+		"typescript": "^5.8.0"
+	}
+}

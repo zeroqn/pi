@@ -110,7 +110,10 @@ function writeSection(
 	ctx: SessionsContext,
 	state: SessionState,
 ): void {
-	applyVisibility(Array.isArray(event.systemPromptOptions?.skills) ? (event.systemPromptOptions?.skills as unknown[]) : []);
+	applyVisibility(
+		Array.isArray(event.systemPromptOptions?.skills) ? (event.systemPromptOptions?.skills as unknown[]) : [],
+		state.mode,
+	);
 	let loaded = state.loaded ? undefined : loadConfig(agentDir());
 	if (!state.loaded) {
 		state.loaded = true;
@@ -315,7 +318,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			const state = stateFor(key);
 			const entries = (ctx.sessionManager?.getEntries?.() ?? []) as Array<{ type?: unknown; customType?: unknown; data?: unknown }>;
 			restoreFrom(key, entries);
-			registerAliases(key, skillsDir);
+			registerAliases(key, skillsDir, () => stateFor(key).mode === true);
 			const flag = target.getFlag?.("pstack");
 			if (flag === true) state.mode = true;
 			// A resumed session with the mode on, or a `--pstack` launch, gets the row; one nobody armed leaves
@@ -332,8 +335,9 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			const prompt = (event as { prompt?: unknown }).prompt;
 			if (typeof prompt === "string" && prompt.trim().length > 0) state.goal = prompt.trim().slice(0, 400);
 			// Re-registered each turn on purpose: the provider slot is keyed by session and replaced, and
-			// a `/reload` or a resumed session must find the names again.
-			registerAliases(key, skillsDir);
+			// a `/reload` or a resumed session must find the names again. The mode is read at `list()`
+			// time, so this registration is the same object whichever handler runs first.
+			registerAliases(key, skillsDir, () => stateFor(key).mode === true);
 			writeSection(target, event as never, ctx, state);
 			return undefined;
 		});

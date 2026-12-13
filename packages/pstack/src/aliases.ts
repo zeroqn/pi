@@ -7,13 +7,18 @@
  * invariant forbids — so the explicit route is **a different name**, and the name reads the verbatim body
  * from `skills/` at call time. One copy on disk, no edit, no drift.
  *
- * A bare `tdd` answers this package's file while no installed copy shadows it, and the alias keeps
- * answering here when one returns. The alias is also the only route that shows the body: both upstream
- * files carry `disable-model-invocation: true`.
+ * A bare `tdd` answers another package's copy (`pi-matt-skills` ships one, and root `pi.skills` excludes
+ * these two files so the two names no longer collide), and the alias still answers here. The alias is
+ * the route this package owns: both of its files carry `disable-model-invocation: true`, and the mode
+ * hides the alias too.
  *
  * The vehicle is `pi-skill-bridge`'s provider contract, duplicated as a literal rather than imported:
  * a provider that cannot resolve a private workspace package must still be able to publish, and the
  * reader must not learn providers by name (`.scratch/skill-bridge`, `src/convention.ts`).
+ *
+ * **Visibility follows the mode.** The block advertises the two names only while poteto mode is off. The
+ * flag is read at `list()` time rather than at registration, so a `/pstack` toggle reaches the very next
+ * prompt no matter which extension's `before_agent_start` handler runs first.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -74,8 +79,13 @@ function fileFor(skillsDir: string, upstream: string): string {
 	return join(skillsDir, upstream, "SKILL.md");
 }
 
-/** The entries `list()` answers with. A missing file is dropped rather than advertised. */
-export function aliasEntries(skillsDir: string): AliasEntry[] {
+/**
+ * The entries `list()` answers with. A missing file is dropped rather than advertised.
+ *
+ * `hidden` is poteto mode: the models are not told the names exist, and `skill("pstack-tdd")` still
+ * answers, because a hidden skill is still a resolvable one.
+ */
+export function aliasEntries(skillsDir: string, hidden = false): AliasEntry[] {
 	const out: AliasEntry[] = [];
 	for (const alias of ALIASES) {
 		const file = fileFor(skillsDir, alias.upstream);
@@ -86,10 +96,11 @@ export function aliasEntries(skillsDir: string): AliasEntry[] {
 				description: descriptionOf(content, `pstack's own copy of ${alias.upstream}.`),
 				location: file,
 				scope: OWNER,
-				// **Shown**, unlike every other pstack skill: the two names exist precisely because the
-				// installed `tdd` and `teach` are hidden from the block below, and a hidden alias would be
-				// reachable only by a model that already knew to ask for it.
-				disableModelInvocation: false,
+				// **Shown while the mode is off**, unlike every other pstack skill: the two names exist
+				// precisely because the bare `tdd` and `teach` are hidden from the block, and a hidden alias
+				// would be reachable only by a model that already knew to ask for it. With the mode on,
+				// pstack's two bodies go quiet as well.
+				disableModelInvocation: hidden,
 			});
 		} catch {
 			/* a port without its tree advertises nothing */
@@ -125,11 +136,11 @@ function slot(): Map<string, SessionProviders> {
  * is what makes it safe to call on every turn: pi's jiti loader re-imports an entry while `globalThis`
  * survives.
  */
-export function registerAliases(sessionKey: string, skillsDir: string): void {
+export function registerAliases(sessionKey: string, skillsDir: string, hidden: () => boolean): void {
 	const provider = {
 		owner: OWNER,
 		apiVersion: API_VERSION,
-		list: () => aliasEntries(skillsDir),
+		list: () => aliasEntries(skillsDir, hidden()),
 		read: (name: string) => readAlias(skillsDir, name),
 	};
 	const holders = slot();

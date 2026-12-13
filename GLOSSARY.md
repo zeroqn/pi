@@ -541,9 +541,10 @@ _Avoid_: visibility, reach (say *reach* for the route a call takes)
 ## A port package
 
 **Port package**:
-A package in `packages/` that carries somebody else's plugin tree — their skills, playbooks and assets,
+A package in `packages/` that carries somebody else's tree — their skills, playbooks and assets,
 verbatim — beside the entry that adapts it, plus whatever delta this repository adds. `packages/pstack`
-is the first. It is not a **vendored member**: that exists to satisfy a bare specifier, and this exists to
+is the first. `packages/matt-skills` is the bare case: a tree with no adapter and no delta, shipped as
+the copy. It is not a **vendored member**: that exists to satisfy a bare specifier, and this exists to
 ship content.
 _Avoid_: fork (that is a git remote), vendored package (that is a member), plugin
 
@@ -592,7 +593,10 @@ pi's `ctx.mode` — that word means `tui`, `rpc` or `print`.
 _Avoid_: mode (alone, which means pi's execution mode), custom mode, poteto-mode (that is the skill)
 
 **Upstream stamp**:
-`packages/pstack/upstream.json` — the repo, version, **tree hash** and file count a **sync** wrote. The hash
-is the load-bearing field, because the upstream checkout is not a git repository and no commit can be
-named; it is what makes "the destination is a clean copy" and "the copy matches upstream" one comparison.
+A port package's `upstream.json` — the repo, version, **tree hash** and file count a **sync** wrote. The
+hash is the load-bearing field: it is what makes "the destination is a clean copy" and "the copy matches
+upstream" one comparison, and it stands in for a commit where the upstream checkout names none.
+`packages/pstack/upstream.json` is that first case, an upstream with no commit to name.
+`packages/matt-skills/upstream.json` is the other: its upstream is a git repository, so the stamp carries
+the tag and commit beside the hash.
 _Avoid_: lockfile, manifest (that is `package.json`), checksum file
