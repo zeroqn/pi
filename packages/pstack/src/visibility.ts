@@ -9,10 +9,12 @@
  *
  *  - **ours**: `poteto-mode` is shown because its own description says to use it on request, and
  *    `setup-pstack` is hidden because `/pstack` replaces it on pi;
- *  - **the collision**: the user-local `tdd` and `teach` are hidden, so the only tdd and teach the model
- *    sees are pstack's own — `pstack-tdd` and `pstack-teach`, contributed by the provider in
- *    `aliases.ts` and shown there (ticket *Explicit pstack names for the shadowed skills*). The bare
- *    names still *resolve*, which is pi's rule for the flag: it filters the block, never the lookup.
+ *  - **tdd and teach**: hidden under the bare names. No installed copy shadows them today, so this list
+ *    hides pstack's own two files, which already carry `disable-model-invocation: true`: the flip is a
+ *    no-op that keeps them out of the block if upstream ever drops the flag. The block shows them as
+ *    `pstack-tdd` and `pstack-teach`, contributed by the provider in `aliases.ts` (ticket *Explicit
+ *    pstack names for the shadowed skills*). The bare names still *resolve*, which is pi's rule for the
+ *    flag: it filters the block, never the lookup.
  */
 export const SHOWN = ["poteto-mode"] as const;
 export const HIDDEN = ["setup-pstack", "tdd", "teach"] as const;

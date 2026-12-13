@@ -91,16 +91,17 @@ Ten features have no host here. For each, put one line in your reply — `Skippe
 
 ## Name collisions
 
-The installed `tdd` and `teach` keep the bare names — pi's precedence lets a user-local skill outrank a
-package — so **pstack's two are published under their own names** and this port hides the installed pair
-from the block:
+**pstack's tdd and teach are published as `pstack-tdd` and `pstack-teach`**, and those are the names the
+block advertises:
 
 - **`skill("pstack-tdd")`** — pstack's TDD procedure
-- **`skill("pstack-teach")`** — pstack's way of teaching a body of work
+- **`skill("pstack-teach")** — pstack's way of teaching a body of work
 
-Use those. `skill("tdd")` and `skill("teach")` still resolve, to the installed workflows, and they are a
-different procedure — reading one when pstack's playbook said `tdd` is the wrong route. The block
-advertises only `pstack-tdd` and `pstack-teach`.
+The reason is precedence, not taste. pi ranks skill sources, so a user-local copy (rank 2) or a project
+copy (rank 3) outranks a package (rank 4): any `tdd` or `teach` installed there wins the bare name, and
+the alias keeps pstack's route fixed when that happens. No installed copy exists today, so a bare
+`skill("tdd")` also answers pstack's own file. It is still not advertised, because both upstream files
+carry `disable-model-invocation: true` and only the alias puts them in the block.
 
 ## Overlaps with what this repository already has
 

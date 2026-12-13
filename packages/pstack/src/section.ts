@@ -21,8 +21,8 @@ export const MODE_LINES = [
 	"poteto mode is on. Read the poteto-mode skill (await skill(\"poteto-mode\")) before starting a task,",
 	"pick its playbook, and open the todo list before the first edit. Re-read pstack-pi before the first",
 	"spawn.",
-	"pstack's own tdd and teach are skill(\"pstack-tdd\") and skill(\"pstack-teach\"); the bare names reach the",
-	"installed skills, not these.",
+	"pstack's tdd and teach are skill(\"pstack-tdd\") and skill(\"pstack-teach\"). A bare \"tdd\" or \"teach\" also",
+	"resolves, to whichever file pi's rank puts first.",
 ].join("\n");
 
 export type SectionInput = {

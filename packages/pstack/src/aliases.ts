@@ -1,11 +1,15 @@
 /**
- * `pstack-tdd` and `pstack-teach`: pstack's own copies of the two skills a user-local skill shadows.
+ * `pstack-tdd` and `pstack-teach`: pstack's own tdd and teach, under names no installed skill can take.
  *
- * Precedence in pi is ranked (`core/package-manager.ts:262`): `~/.pi/agent/skills` (rank 2) outranks this
- * package (rank 4), so the installed `tdd` and `teach` always win the bare names. A package can never win
- * that collision without renaming upstream's file, which the byte-identity invariant forbids — so the
- * explicit route is **a different name**, and the name reads the verbatim body from `skills/` at call
- * time. One copy on disk, no edit, no drift.
+ * Precedence in pi is ranked (`core/package-manager.ts:262`): a user-local skill (rank 2) and a project
+ * skill (rank 3) both outrank this package (rank 4), so any `tdd` or `teach` installed there wins the bare
+ * name. A package can never win that collision without renaming upstream's file, which the byte-identity
+ * invariant forbids — so the explicit route is **a different name**, and the name reads the verbatim body
+ * from `skills/` at call time. One copy on disk, no edit, no drift.
+ *
+ * A bare `tdd` answers this package's file while no installed copy shadows it, and the alias keeps
+ * answering here when one returns. The alias is also the only route that shows the body: both upstream
+ * files carry `disable-model-invocation: true`.
  *
  * The vehicle is `pi-skill-bridge`'s provider contract, duplicated as a literal rather than imported:
  * a provider that cannot resolve a private workspace package must still be able to publish, and the
