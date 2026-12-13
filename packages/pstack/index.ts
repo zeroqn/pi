@@ -62,6 +62,8 @@ type SessionsContext = {
 	ui?: {
 		notify?: (text: string, level?: string) => void;
 		select?: (title: string, options: string[]) => Promise<string | undefined>;
+		setStatus?: (key: string, text: string | undefined) => void;
+		theme?: { fg?: (name: string, text: string) => string };
 	};
 };
 
@@ -131,11 +133,34 @@ function writeSection(
 	}
 }
 
-function modeLine(state: SessionState): string | undefined {
-	const loop = state.loop;
-	const parts: string[] = [state.mode ? "poteto mode on" : "poteto mode off"];
-	if (loop) parts.push(`loop ${loop.left}/${loop.max}`);
-	return `pstack: ${parts.join(" · ")}`;
+/**
+ * The footer row, the same fact `/readonly` puts in the footer in the same shape: a marker and a colour
+ * when the mode is on. `· poteto mode off` appears in the muted colour only after `/pstack` turned it off,
+ * so the toggle reports what it did and a session nobody armed stays clean. A loop that is armed keeps its
+ * own row, because the count moves and the mode does not.
+ */
+const STATUS_KEY = "pstack";
+
+export const STATUS_ON = "🚀 pstack";
+/** What the row says after `/pstack` switched the mode off; nothing is written when nobody switched it. */
+export const MODE_OFF = "· poteto mode off";
+
+function modeLine(state: SessionState, had: boolean): string | undefined {
+	if (state.mode) return STATUS_ON;
+	if (state.loop) return `pstack: loop ${state.loop.left}/${state.loop.max}`;
+	return had ? MODE_OFF : undefined;
+}
+
+/** The accent colour when the mode is on, the muted one when it is off or a loop count is what is left. */
+function statusLine(ctx: SessionsContext, state: SessionState, had: boolean): string | undefined {
+	const text = modeLine(state, had);
+	if (text === undefined) return undefined;
+	const colour = ctx.ui?.theme?.fg;
+	try {
+		return colour === undefined ? text : colour(state.mode ? "accent" : "muted", text);
+	} catch {
+		return text;
+	}
 }
 
 export default async function pstack(pi: ExtensionAPI): Promise<void> {
@@ -187,7 +212,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			const on = verb.kind === "toggle" ? !state.mode : verb.on;
 			state.mode = on;
 			surface.appendEntry?.("pstack-mode", { on });
-			surface.setStatus?.("pstack", modeLine(state));
+			surface.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
 			notify(on ? "pstack mode on: poteto style applies to every turn." : "pstack mode off.");
 			return;
 		}
@@ -196,14 +221,14 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (!verb.on) {
 				state.loop = undefined;
 				surface.appendEntry?.("pstack-loop", { max: 0, left: 0, goal: "" });
-				surface.setStatus?.("pstack", modeLine(state));
+				surface.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
 				notify("pstack loop off.");
 				return;
 			}
 			const max = verb.max ?? DEFAULT_MAX;
 			state.loop = { max, left: max, goal: state.goal ?? "" };
 			surface.appendEntry?.("pstack-loop", { ...state.loop });
-			surface.setStatus?.("pstack", modeLine(state));
+			surface.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
 			notify(`pstack loop on: at most ${max} continuation(s) when a turn ends with work left.`);
 			return;
 		}
@@ -293,7 +318,10 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			registerAliases(key, skillsDir);
 			const flag = target.getFlag?.("pstack");
 			if (flag === true) state.mode = true;
-			target.setStatus?.("pstack", modeLine(state));
+			// A resumed session with the mode on, or a `--pstack` launch, gets the row; one nobody armed leaves
+			// none behind, because an off row at session start is chrome.
+			const row = statusLine(ctx, state, false);
+			if (row !== undefined) target.setStatus?.(STATUS_KEY, row);
 			return undefined;
 		});
 
@@ -319,22 +347,36 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (!next) {
 				state.loop = undefined;
 				target.appendEntry?.("pstack-loop", { max: 0, left: 0, goal: "" });
-				target.setStatus?.("pstack", modeLine(state));
+				target.setStatus?.(STATUS_KEY, statusLine(ctx, state, false));
 				return undefined;
 			}
 			state.loop = { ...state.loop, left: next.left };
 			target.appendEntry?.("pstack-loop", { ...state.loop });
-			target.setStatus?.("pstack", modeLine(state));
+			target.setStatus?.(STATUS_KEY, statusLine(ctx, state, false));
 			const entries = Array.isArray(event?.entries) ? [...event.entries] : [];
 			entries.push({ type: "custom_message", customType: LOOP_MESSAGE, content: next.content, display: false });
 			return { entries, continue: true };
 		});
 
-		target.on("session_shutdown", (_event: unknown, rawCtx: ExtensionContext) => {
+		target.on("session_shutdown", (event: unknown, rawCtx: ExtensionContext) => {
+			const ctx = rawCtx as unknown as SessionsContext;
+			const key = sessionKey(ctx);
 			try {
-				forget(sessionKey(rawCtx as unknown as SessionsContext));
+				forget(key);
 			} catch {
 				/* a session on its way out does not need our hygiene */
+			}
+			// A host that rebinds the session for a new one clears its own footer, and one that only reloads
+			// extensions clears it too — but the context here is the outgoing session, which is a `session` and
+			// a `resume` as well. So a switch or a quit says nothing, while a reload keeps this row; it goes
+			// when pi clears the rest of the footer and the next `session_start` writes the new session's row.
+			const reason = (event as { reason?: unknown } | undefined)?.reason;
+			if (reason === "new" || reason === "resume" || reason === "quit") {
+				try {
+					ctx.ui?.setStatus?.(STATUS_KEY, undefined);
+				} catch {
+					/* a session on its way out does not need our hygiene */
+				}
 			}
 			return undefined;
 		});
