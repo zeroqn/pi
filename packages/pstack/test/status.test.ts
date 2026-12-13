@@ -110,7 +110,7 @@ describe("the footer row", () => {
 		const { ctx, painted } = context(file);
 		pi.handlers.session_start?.({}, ctx);
 		await pi.commands.pstack("", ctx);
-		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 pstack</accent>" });
+		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
 		expect(painted.at(-1)).toBe("accent");
 		// The verb still lands in the transcript, so a resume can rebuild it.
 		expect(pi.entries.filter((e) => e.type === "pstack-mode").at(-1)?.data).toEqual({ on: true });
@@ -159,6 +159,6 @@ describe("the footer row", () => {
 		await pi.commands.pstack("loop on 3", ctx);
 		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<muted>pstack: loop 3/3</muted>" });
 		await pi.commands.pstack("", ctx);
-		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 pstack</accent>" });
+		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
 	});
 });

@@ -141,7 +141,7 @@ function writeSection(
  */
 const STATUS_KEY = "pstack";
 
-export const STATUS_ON = "🚀 pstack";
+export const STATUS_ON = "🚀 poteto mode";
 /** What the row says after `/pstack` switched the mode off; nothing is written when nobody switched it. */
 export const MODE_OFF = "· poteto mode off";
 

@@ -41,7 +41,7 @@ has no pstack — and no Magic Context either.
 /pstack show                  the config path and the roles as they stand
 ```
 
-The footer carries the mode, the way `/readonly` carries its lock: `🚀 pstack` in the accent colour while
+The footer carries the mode, the way `/readonly` carries its lock: `🚀 poteto mode` in the accent colour while
 poteto mode is on, `· poteto mode off` in the muted colour once `/pstack` turned it off, and nothing at
 all for a session nobody armed or one resumed with the mode off. An armed loop keeps its own row
 (`pstack: loop 2/3`) so the count is visible while the mode is on.
