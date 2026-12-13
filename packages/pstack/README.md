@@ -14,7 +14,7 @@ tickets — and the bar the port must meet is `.scratch/pstack/acceptance.md`.
 | `skills/` | upstream's 60 skills, 22 playbooks and their assets, **byte-identical** to `./pstack/plugins/pstack/skills` |
 | `ours/pstack-pi/` | the adapter: tools, subagent form, roles, paths, and the ten features pi skips |
 | `ours/pstack-poteto-agent/`, `ours/pstack-comment-sicko/` | pstack's two agent definitions, as skills, so a spawn can carry a body without a path |
-| `index.ts` | the entry: the `pstack` section, `/pstack`, `--pstack`, the visibility flip, the loop guard |
+| `index.ts` | the entry: the `pstack` section, `/pstack`, `--no-pstack`, the visibility flip, the loop guard |
 
 Root `extensions/package.json` names both trees under `pi.skills` and the entry under `pi.extensions`. A
 session gets `/skill:poteto-mode`, `await skill("<name>")` for any of the 60, and the section that lists
@@ -46,10 +46,14 @@ has no pstack — and no Magic Context either.
 /pstack show                  the config path and the roles as they stand
 ```
 
+A session starts in poteto mode, so `/pstack` is a toggle off and back on rather than an arming step.
+`/pstack off` writes a session entry, which a resume reads back; `--no-pstack` starts one launch out of
+the mode.
+
 The footer carries the mode, the way `/readonly` carries its lock: `🚀 poteto mode` in the accent colour while
 poteto mode is on, `· poteto mode off` in the muted colour once `/pstack` turned it off, and nothing at
-all for a session nobody armed or one resumed with the mode off. An armed loop keeps its own row
-(`pstack: loop 2/3`) so the count is visible while the mode is on.
+all for a session started with `--no-pstack` or resumed with the mode off. An armed loop keeps its own
+row (`pstack: loop 2/3`) so the count is visible while the mode is off.
 
 `/pstack roles` with no argument opens a `select` dialog. An RPC client must answer the
 `extension_ui_request` (or the command waits forever, which is pi's contract for dialog methods); the

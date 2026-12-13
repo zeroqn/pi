@@ -10,7 +10,7 @@
  *    explicit-only skills*);
  *  - writes the `pstack` section each turn — the adapter pointer, the mode reminder, the nine roles —
  *    by mutating `systemPromptOptions.sections`, so no forced prompt drops anyone else's section;
- *  - carries `/pstack` (picker, mode, loop, budget) and the `--pstack` launch flag;
+ *  - carries `/pstack` (picker, mode, loop, budget) and the `--no-pstack` launch flag;
  *  - arms the counted continuation at `agent_before_settle`;
  *  - gives a spawned child the same two handlers through a host-bridge `childFactories` contribution, and
  *    no prompt text of its own (the handler writes it in the child too, so returning it would double).
@@ -181,8 +181,8 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 		childFactories: () => [(childPi: unknown) => install(childPi as Surface, join(packageDir, "skills"))],
 	});
 
-	surface.registerFlag?.("pstack", {
-		description: "Start in pstack's poteto mode",
+	surface.registerFlag?.("no-pstack", {
+		description: "Start with pstack's poteto mode off",
 		type: "boolean",
 		default: false,
 	} as never);
@@ -319,10 +319,11 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			const entries = (ctx.sessionManager?.getEntries?.() ?? []) as Array<{ type?: unknown; customType?: unknown; data?: unknown }>;
 			restoreFrom(key, entries);
 			registerAliases(key, skillsDir, () => stateFor(key).mode === true);
-			const flag = target.getFlag?.("pstack");
-			if (flag === true) state.mode = true;
-			// A resumed session with the mode on, or a `--pstack` launch, gets the row; one nobody armed leaves
-			// none behind, because an off row at session start is chrome.
+			const flag = target.getFlag?.("no-pstack");
+			if (flag === true) state.mode = false;
+			// The mode is on unless a `/pstack off` entry or a `--no-pstack` launch said otherwise, so the row
+			// follows the mode: a session in it gets one, a session out of it leaves none, because an off row
+			// at session start is chrome.
 			const row = statusLine(ctx, state, false);
 			if (row !== undefined) target.setStatus?.(STATUS_KEY, row);
 			return undefined;

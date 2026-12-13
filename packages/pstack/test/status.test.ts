@@ -24,6 +24,8 @@ type Fake = {
 	setStatus(key: string, text: string | undefined): void;
 	registerCommand(name: string, spec: { handler: (args: string, ctx: unknown) => Promise<void> }): void;
 	registerFlag(): void;
+	getFlag(name: string): unknown;
+	flagValues: Record<string, unknown>;
 	commands: Record<string, (args: string, ctx: unknown) => Promise<void>>;
 };
 
@@ -33,6 +35,7 @@ function fakePi(): Fake {
 		statuses: [],
 		entries: [],
 		commands: {},
+		flagValues: {},
 		on(event, handler) {
 			fake.handlers[event] = handler;
 		},
@@ -46,6 +49,9 @@ function fakePi(): Fake {
 			fake.commands[name] = spec.handler;
 		},
 		registerFlag() {},
+		getFlag(name) {
+			return fake.flagValues[name];
+		},
 	};
 	return fake;
 }
@@ -96,37 +102,37 @@ describe("the footer row", () => {
 		entry = mounted.entry;
 	});
 
-	test("leaves no row while the mode is off, as `/readonly` leaves none", async () => {
+	test("starts in the mode, with no command, and says so in the accent colour", async () => {
 		const file = freshSession();
 		await entry(pi);
+		const { ctx, painted } = context(file);
+		pi.handlers.session_start?.({}, ctx);
+		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+		expect(painted.at(-1)).toBe("accent");
+	});
+
+	test("leaves no row when `--no-pstack` starts the launch out of the mode", async () => {
+		const file = freshSession();
+		await entry(pi);
+		pi.flagValues["no-pstack"] = true;
 		const { ctx } = context(file);
 		pi.handlers.session_start?.({}, ctx);
 		expect(pi.statuses).toEqual([]);
 	});
 
-	test("says the mode is on, in the accent colour, as soon as the toggle writes it", async () => {
+	test("turns the mode off with a bare `/pstack`, in the muted colour, and back on", async () => {
 		const file = freshSession();
 		await entry(pi);
 		const { ctx, painted } = context(file);
 		pi.handlers.session_start?.({}, ctx);
-		await pi.commands.pstack("", ctx);
-		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
-		expect(painted.at(-1)).toBe("accent");
-		// The verb still lands in the transcript, so a resume can rebuild it.
-		expect(pi.entries.filter((e) => e.type === "pstack-mode").at(-1)?.data).toEqual({ on: true });
-	});
-
-	test("says the mode is off again on a second toggle, in the muted colour", async () => {
-		const file = freshSession();
-		await entry(pi);
-		const { ctx, painted } = context(file);
-		pi.handlers.session_start?.({}, ctx);
-		await pi.commands.pstack("", ctx);
 		await pi.commands.pstack("", ctx);
 		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<muted>· poteto mode off</muted>" });
 		expect(painted.at(-1)).toBe("muted");
-		// A session started after that reads the off entry and leaves no row, which is how a fresh session
-		// starts too — see the first test.
+		// The verb lands in the transcript, so a resume can rebuild it.
+		expect(pi.entries.filter((e) => e.type === "pstack-mode").at(-1)?.data).toEqual({ on: false });
+		await pi.commands.pstack("", ctx);
+		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+		expect(pi.entries.filter((e) => e.type === "pstack-mode").at(-1)?.data).toEqual({ on: true });
 	});
 
 	test("clears the row on a switch and a quit, and leaves a reload's row to pi's own footer reset", async () => {
@@ -156,6 +162,7 @@ describe("the footer row", () => {
 		await entry(pi);
 		const { ctx } = context(file);
 		pi.handlers.session_start?.({}, ctx);
+		await pi.commands.pstack("off", ctx);
 		await pi.commands.pstack("loop on 3", ctx);
 		expect(pi.statuses.at(-1)).toEqual({ key: "pstack", text: "<muted>pstack: loop 3/3</muted>" });
 		await pi.commands.pstack("", ctx);

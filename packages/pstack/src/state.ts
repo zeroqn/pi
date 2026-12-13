@@ -51,11 +51,15 @@ export function sessionKey(ctx: unknown): SessionKey {
 
 const states = new Map<SessionKey, SessionState>();
 
-/** This session's state, created empty on first use. */
+/**
+ * This session's state, created on first use. A fresh session starts in the mode: `/pstack off` writes
+ * the entry that turns it off, a resume reads that entry back, and `--no-pstack` starts a launch out of
+ * it.
+ */
 export function stateFor(key: SessionKey): SessionState {
 	const existing = states.get(key);
 	if (existing) return existing;
-	const created: SessionState = { mode: false, loop: undefined, loaded: false };
+	const created: SessionState = { mode: true, loop: undefined, loaded: false };
 	states.set(key, created);
 	return created;
 }
