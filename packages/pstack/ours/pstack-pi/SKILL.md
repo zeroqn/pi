@@ -54,8 +54,11 @@ The `pstack` system-prompt section lists every role with its model, its base lev
 moved it. Read the role from there; do not invent a model. When a line says `unavailable, inherits the
 session model`, omit `model=` for that role and say so in your reply.
 
-The operators's picker is `/pstack`. It writes `~/.pi/agent/extension-configs/pstack/pstack.jsonc` and
-its change reaches the next session, never the running one.
+The operator's switch is `/pstack`: bare, it toggles poteto mode for the session. `/pstack roles` opens
+the picker, `/pstack roles <role> <provider/id:level>` writes one role without a dialog, and
+`/pstack show` prints the file. Every one of them writes
+`~/.pi/agent/extension-configs/pstack/pstack.jsonc`, and the change reaches the next session, never the
+running one.
 
 ## Paths
 

@@ -29,13 +29,21 @@ has no pstack — and no Magic Context either.
 ## Use
 
 ```
-/skill:poteto-mode <task>     one message's worth of pstack's rules
-/pstack                       pick a model for a role
-/pstack on | off              poteto mode for every turn of this session
-/pstack loop on [max]         keep working until the count runs out
+/skill:poteto-mode <task>     one message's worth of pstack's rules, then forgotten
+/pstack                       toggle poteto mode for this session (like /readonly)
+/pstack on | off              say which, rather than toggling
+/pstack roles                 pick a role's model — a dialog, so it needs a UI
+/pstack roles <role>          what that role holds now
+/pstack roles <role> <provider/id:level>
+                              write it with no dialog; the form a script can use
+/pstack loop on [max] | off   keep working until the count runs out
 /pstack budget large|medium|small
 /pstack show                  the config path and the roles as they stand
 ```
+
+`/pstack roles` with no argument opens a `select` dialog. An RPC client must answer the
+`extension_ui_request` (or the command waits forever, which is pi's contract for dialog methods); the
+argument form and every other verb need no UI.
 
 Roles live in `<agentDir>/extension-configs/pstack/pstack.jsonc` and reach the **next** session. Nine
 roles, a pi model reference each (`provider/id:level`), four levels (`xhigh`, `high`, `medium`, `low`) and

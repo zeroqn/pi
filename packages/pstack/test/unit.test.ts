@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { deriveRoles, parseCommand, setRole } from "../src/command.ts";
+import { deriveRoles, parseCommand, setRole, setRoleFromString } from "../src/command.ts";
 import {
 	ROLE_NAMES,
 	loadConfig,
@@ -199,8 +199,36 @@ describe("the shadowed-skill aliases", () => {
 });
 
 describe("the command grammar", () => {
-	test("bare /pstack is the picker", () => {
-		expect(parseCommand("")).toEqual({ kind: "picker" });
+	test("bare /pstack toggles the mode", () => {
+		expect(parseCommand("")).toEqual({ kind: "toggle" });
+	});
+
+	test("the picker has its own verb", () => {
+		expect(parseCommand("roles")).toEqual({ kind: "picker" });
+		expect(parseCommand("picker")).toEqual({ kind: "picker" });
+	});
+
+	test("roles takes a role and a model, without a dialog", () => {
+		expect(parseCommand("roles bug-fix deepseek/x:xhigh")).toEqual({
+			kind: "roles-set",
+			role: "bug-fix",
+			model: "deepseek/x:xhigh",
+		});
+		// A role whose name carries a space and a comma.
+		expect(parseCommand("roles feature, refactoring deepseek/x:high")).toEqual({
+			kind: "roles-set",
+			role: "feature, refactoring",
+			model: "deepseek/x:high",
+		});
+	});
+
+	test("roles with only a role says what it holds", () => {
+		expect(parseCommand("roles bug-fix")).toEqual({ kind: "roles-show", role: "bug-fix" });
+		expect(parseCommand("roles arena runners")).toEqual({ kind: "roles-show", role: "arena runners" });
+	});
+
+	test("an unknown role is refused by name", () => {
+		expect(parseCommand("roles nope deepseek/x:high").kind).toBe("unknown");
 	});
 
 	test("the mode verbs", () => {
@@ -251,6 +279,21 @@ describe("writing roles", () => {
 		expect(next.budget).toBe("small");
 		expect(next.roles?.["bug-fix"]?.models).toEqual(["deepseek/x:medium"]);
 		expect(next.roles?.["bug-fix"]?.base).toEqual(["xhigh"]);
+	});
+
+	test("the scripted form requires a level from the four rungs", () => {
+		const base = { roles: { "bug-fix": { models: ["deepseek/a:xhigh"], base: ["xhigh"] } } };
+		expect(setRoleFromString(base, "bug-fix", "deepseek/b", "large").ok).toBe(false);
+		expect(setRoleFromString(base, "bug-fix", "deepseek/b:max", "large")).toEqual({
+			ok: false,
+			problem: 'level "max" is not one of xhigh, high, medium, low',
+		});
+		const ok = setRoleFromString(base, "bug-fix", "deepseek/b:high", "medium");
+		expect(ok.ok).toBe(true);
+		if (ok.ok) {
+			expect(ok.effective).toBe("deepseek/b:medium");
+			expect(ok.next.roles?.["bug-fix"]).toEqual({ models: ["deepseek/b:medium"], base: ["high"] });
+		}
 	});
 
 	test("sets every seat of a list role", () => {

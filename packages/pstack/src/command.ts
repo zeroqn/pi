@@ -26,7 +26,12 @@ import {
 import { parseMax } from "./loop.ts";
 
 export type Verb =
+	| { kind: "toggle" }
 	| { kind: "picker" }
+	/** `/pstack roles <role> <model>:<level>` — the same job as the picker, with no dialog. */
+	| { kind: "roles-set"; role: RoleName; model: string }
+	/** `/pstack roles <role>` — say what that role holds now. */
+	| { kind: "roles-show"; role: RoleName }
 	| { kind: "mode"; on: boolean }
 	| { kind: "loop"; on: boolean; max?: number; problem?: string }
 	| { kind: "budget"; budget: Budget }
@@ -37,7 +42,24 @@ export type Verb =
 export function parseCommand(args: string): Verb {
 	const words = args.trim().split(/\s+/).filter((word) => word.length > 0);
 	const [first, ...rest] = words;
-	if (first === undefined) return { kind: "picker" };
+	// Bare `/pstack` toggles the mode, the way `/readonly` does: a command with no argument is the one
+	// people type most, so it carries the cheapest action.
+	if (first === undefined) return { kind: "toggle" };
+	if (first === "roles" || first === "picker") {
+		// No argument: the picker, a dialog. `roles <role>` says what that role holds; `roles <role>
+		// <provider/id:level>` writes it without a dialog, which is the only form a script or a headless
+		// client can use. The model is the last word, and the role is everything before it, because three
+		// of the nine names carry a space or a comma.
+		if (rest.length === 0) return { kind: "picker" };
+		// The whole tail wins if it names a role: three of the nine carry a space or a comma, so
+		// `roles arena runners` is a question, not a role and a model called "runners".
+		const whole = rest.join(" ");
+		if (isRoleName(whole)) return { kind: "roles-show", role: whole };
+		const model = rest[rest.length - 1] ?? "";
+		const name = rest.slice(0, -1).join(" ");
+		if (isRoleName(name)) return { kind: "roles-set", role: name, model };
+		return { kind: "unknown", text: `${first} ${rest.join(" ")}`.trim() };
+	}
 	if (first === "on" && rest.length === 0) return { kind: "mode", on: true };
 	if (first === "off" && rest.length === 0) return { kind: "mode", on: false };
 	if (first === "show" && rest.length === 0) return { kind: "show" };
@@ -64,7 +86,10 @@ export function parseCommand(args: string): Verb {
 /** The help text, one line per verb. */
 export function helpText(): string {
 	return [
-		"/pstack — pick a model per role",
+		"/pstack — toggle poteto mode for this session",
+		"/pstack roles — pick a model per role (a dialog)",
+		"/pstack roles <role> — what that role holds now",
+		"/pstack roles <role> <provider/id:level> — write it, no dialog",
 		"/pstack on | off — poteto mode for this session",
 		"/pstack loop on [max] | off — keep working until the count runs out",
 		`/pstack budget ${BUDGETS.join("|")} — lower every role and re-derive its level`,
@@ -124,3 +149,34 @@ export function isLevel(value: unknown): value is Rung {
 }
 
 export { isRoleName };
+
+/**
+ * The scripted form: one role, one `provider/id:level`, and the budget that is already in the file.
+ *
+ * The level becomes the base (the budget lowers it at write, exactly as the picker does), and every seat
+ * of a list role takes the same value — a seat-at-a-time edit is the file's own job.
+ */
+export type SetOutcome =
+	| { ok: true; next: PstackConfig; effective: string }
+	| { ok: false; problem: string };
+
+export function setRoleFromString(
+	config: PstackConfig,
+	name: RoleName,
+	model: string,
+	budget: Budget,
+): SetOutcome {
+	const ref = parseModelRef(model);
+	if (!ref || ref.kind !== "model") {
+		return { ok: false, problem: `"${model}" is not provider/id[:level]` };
+	}
+	if (ref.level === undefined) {
+		return { ok: false, problem: `"${model}" has no level; give one of ${RUNGS.join(", ")} (for example ${ref.provider}/${ref.id}:xhigh)` };
+	}
+	if (!isLevel(ref.level)) {
+		return { ok: false, problem: `level "${ref.level}" is not one of ${RUNGS.join(", ")}` };
+	}
+	const next = setRole(config, name, { provider: ref.provider, id: ref.id }, ref.level, budget);
+	const effective = `${ref.provider}/${ref.id}:${shift(ref.level, budget)}`;
+	return { ok: true, next, effective };
+}

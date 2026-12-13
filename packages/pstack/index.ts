@@ -31,6 +31,7 @@ import {
 	isLevel,
 	parseCommand,
 	setRole,
+	setRoleFromString,
 } from "./src/command.ts";
 import { type Budget, type PstackConfig, loadConfig, saveConfig } from "./src/config.ts";
 import { registerAliases } from "./src/aliases.ts";
@@ -182,11 +183,12 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			notify(`pstack: ${loaded.path}\n${JSON.stringify(loaded.config, null, 2)}`);
 			return;
 		}
-		if (verb.kind === "mode") {
-			state.mode = verb.on;
-			surface.appendEntry?.("pstack-mode", { on: state.mode });
+		if (verb.kind === "toggle" || verb.kind === "mode") {
+			const on = verb.kind === "toggle" ? !state.mode : verb.on;
+			state.mode = on;
+			surface.appendEntry?.("pstack-mode", { on });
 			surface.setStatus?.("pstack", modeLine(state));
-			notify(verb.on ? "pstack mode on: poteto style applies to every turn." : "pstack mode off.");
+			notify(on ? "pstack mode on: poteto style applies to every turn." : "pstack mode off.");
 			return;
 		}
 		if (verb.kind === "loop") {
@@ -212,7 +214,29 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			notify(`pstack: budget ${verb.budget}; every role re-derived. It reaches the next session.`);
 			return;
 		}
-		// The picker.
+		if (verb.kind === "roles-show") {
+			const loaded = loadConfig(agentDir());
+			const role = loaded.config.roles?.[verb.role];
+			notify(role ? `${verb.role}=${role.models.join(", ")}` : `${verb.role}: unset (inherits the session model)`);
+			return;
+		}
+		if (verb.kind === "roles-set") {
+			const loaded = loadConfig(agentDir());
+			const budget = loaded.config.budget ?? "large";
+			const outcome = setRoleFromString(loaded.config, verb.role, verb.model, budget);
+			if (!outcome.ok) {
+				notify(`pstack: ${outcome.problem}`, "warning");
+				return;
+			}
+			const file = saveConfig(agentDir(), outcome.next);
+			const known = availableModels(ctx).includes(outcome.effective.split(":")[0] ?? "");
+			notify(
+				`pstack: ${verb.role} -> ${outcome.effective} (budget ${budget}). Written to ${file}; it reaches the next session.` +
+					(known ? "" : " This session's registry does not know that model, and the section will say so."),
+			);
+			return;
+		}
+		// The picker: `/pstack roles` with no argument.
 		const available = availableModels(ctx);
 		if (available.length === 0) {
 			notify("pstack: this session has no models to pick from.", "warning");
