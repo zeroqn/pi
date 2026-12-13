@@ -1,3 +1,11 @@
+# Handlers run in this order, so two lines are not alphabetical neighbours:
+#   - `host-bridge` composes a session in its own `session_start`, asking every contributor for what it
+#     files there. `rlm` files its child manager in *its* `session_start`, so it must come first, or the
+#     session gets no delegation surface at all (measured 2026-12-11: alphabetical order dropped every
+#     `rlm_*` host function from the host).
+#   - `tool-bridge` corrects pi's active set at `session_start` from the session's record, so it must come
+#     after `host-bridge`, which is what writes that record.
+# `builtins/host-bridge/test/plugin-order.test.ts` pins both.
 # Extensions `aot-host.sh --plugins` compiles into the host, one per line: name<TAB>entry relative to the
 # extensions root (PI_TUI_EXTENSIONS, default the checkout this script sits in).
 #
@@ -13,11 +21,11 @@ ask-user-question	builtins/ask-user-question/index.ts
 btw	builtins/btw/index.ts
 code-mode	builtins/code-mode/index.ts
 fff-search	builtins/fff-search/index.ts
-host-bridge	builtins/host-bridge/index.ts
 mcp-lazy	builtins/mcp-lazy/index.ts
 pi-fff	builtins/pi-fff/index.js
 readonly-mode	builtins/readonly-mode/index.ts
 rlm	builtins/rlm/index.ts
+host-bridge	builtins/host-bridge/index.ts
 rsi	builtins/rsi/index.ts
 skill-bridge	builtins/skill-bridge/index.ts
 tool-bridge	builtins/tool-bridge/index.ts
