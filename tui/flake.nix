@@ -264,6 +264,24 @@
               export PI_TUI_OUT="''${PI_TUI_OUT:-$PI_TUI_TREE/results/pi}"
             fi
 
+            # pi reads its assets *and its version* from `PI_PACKAGE_DIR` when one is set, and a pi session
+            # that started this shell exports its own (`bin/pi`'s wrapper names its `share/pi`). Inherited,
+            # that value outranks the executable's own directory, so this tree's host answers the *installed*
+            # pi's version and reads that installation's package.json, theme and docs — measured 2026-12-13:
+            # `pi-dev --version` said 1.8.0 out of a store path while the binary says 1.6.0 with the
+            # variable removed. Set rather than defaulted, like MONTY_BIN below: the host this shell runs is
+            # `$PI_TUI_OUT`, and that directory is the one pi should read. No package.json there means no
+            # host has been built yet, and pointing pi at a directory with none is how it answers `0.0.0`.
+            if [ -n "''${PI_TUI_OUT:-}" ] && [ -f "$PI_TUI_OUT/package.json" ]; then
+              if [ -n "''${PI_PACKAGE_DIR-}" ] && [ "$PI_PACKAGE_DIR" != "$PI_TUI_OUT" ]; then
+                echo "pi-tui: ignoring inherited PI_PACKAGE_DIR=$PI_PACKAGE_DIR; this shell's host is $PI_TUI_OUT"
+              fi
+              export PI_PACKAGE_DIR="$PI_TUI_OUT"
+            elif [ -n "''${PI_PACKAGE_DIR-}" ]; then
+              echo "pi-tui: ignoring inherited PI_PACKAGE_DIR=$PI_PACKAGE_DIR; no host is built at ''${PI_TUI_OUT:-<none>}"
+              unset PI_PACKAGE_DIR 2>/dev/null || true
+            fi
+
             # The worker `builtin:code-mode` spawns for a cell, and set rather than defaulted, like the
             # ONNX exports above: a worker and its client reject each other over a protocol version, so
             # the pair this shell names is the pair it runs. `nix develop` keeps the caller's environment
@@ -297,7 +315,7 @@
               echo "pi-tui: no tui tree found — set PI_TUI_TREE; rpi-dev/pi-dev resolve it when they run"
             fi
             echo "pi-tui: no store build here — just rpi | just pi (nix build .#rpi | nix build .#pi) build it when asked"
-            echo "pi-tui: MONTY_BIN=''${MONTY_BIN:-<unset>}"
+            echo "pi-tui: MONTY_BIN=''${MONTY_BIN:-<unset>} PI_PACKAGE_DIR=''${PI_PACKAGE_DIR:-<none>}"
             echo "pi-tui: PI_TUI_HOST=''${PI_TUI_HOST:-<none — run 'just pi-dev'>}"
             echo "pi-tui: just | aot-host | aot-release | tui-release | aot-smoke | onnxruntime-check | bun-pin-update | cargo build"
 
