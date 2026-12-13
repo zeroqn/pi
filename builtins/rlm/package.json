@@ -9,8 +9,7 @@
     "extensions": ["./index.ts"]
   },
   "peerDependencies": {
-    "pi-code-mode": "*",
-    "pi-tool-bridge": "*"
+    "pi-code-mode": "*"
   },
   "scripts": {
     "test": "bun test",

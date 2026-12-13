@@ -2,9 +2,10 @@
  * v2's additions to the child manager — tickets 07 (cost), 09 (re-serve) and 10
  * (durable depth).
  *
- * Ticket 02's granted tool surface moved to `packages/tool-bridge/test/child-seam.test.ts`
- * with the shim itself (`.scratch/tool-ownership/` ticket 05): the child seam is the
- * bridge's now, so its tests are the bridge's.
+ * Ticket 02's granted tool surface moved with the shim itself (`.scratch/tool-ownership/`
+ * ticket 05, then `.scratch/host-bridge` ticket 05): the child seam is the host bridge's
+ * now, so its tests live there — `builtins/host-bridge/test/compose.test.ts`, plus what
+ * `pi-tool-bridge` still decides in `builtins/tool-bridge/test/child.test.ts`.
  *
  * These are the parts that can be tested without spawning a real child session, so
  * they are the parts that should never regress silently: a depth that reads as zero

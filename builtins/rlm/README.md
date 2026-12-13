@@ -12,7 +12,7 @@ ambient extensions at all. The reasoning is in
 
 ## It requires code mode, and says so when it is missing
 
-`packages/rlm/package.json` declares `peerDependencies: { "pi-code-mode": "*" }` and there is no
+`builtins/rlm/package.json` declares `peerDependencies: { "pi-code-mode": "*" }` and there is no
 runtime dependency, because rlm never resolves code mode as code. Installed without it, or against a
 code mode whose contract version is older than rlm needs, a session comes up **loudly and inertly**:
 no `python` tool, one sentence in the system prompt, `rlm-preflight` recording which of *absent*,
@@ -22,31 +22,24 @@ pi exits 1 before any session exists), so nothing here throws to "refuse to load
 
 ## What it contributes to the kernel
 
-One `contribute()` call, at `session_start`, before the first cell:
+One registration with the composition root (`src/registration.ts`), answered at `session_start` and
+composed before the first cell:
 
-- **The prelude's delegation half** (`src/prelude-rlm.ts`): `_Rlm`/`rlm`, `agent_message`,
-  `find_models`, and the learned-skill seam's `skills`/`skill`.
-- **The host functions they name**: `rlm_spawn`, `rlm_poll`, `rlm_list`, `rlm_remove`, `rlm_send`,
-  `rlm_find_models`, `rlm_tree_cost`, `agent_message_send`, `skills_host`, `skill_host` — bound to
-  this session's child manager, or to the child's own `ChildKernelContext` inside a child.
+- **The prelude's delegation half** (`src/prelude-rlm.ts`): `_Rlm`/`rlm`, `agent_message` and
+  `find_models`. The `skills()` / `skill(name)` half is `pi-skill-bridge`'s and composes after it.
+- **The host functions they name**: `rlm_spawn`, `rlm_stop`, `rlm_note`, `rlm_poll`, `rlm_list`,
+  `rlm_remove`, `rlm_send`, `rlm_wait`, `rlm_find_models`, `rlm_tree_cost`, `agent_message_send` —
+  bound to this session's child manager, or to the child's own `ChildKernelContext` inside a child.
 - **The snippet connector and the delegation guideline**, so the composed tool surface is
   byte-identical to what it was before the split (`.scratch/code-mode/acceptance-baseline.md`
   records the hashes).
 - **Provenance**: which journals this session replays and which scratch to seed from — a fork's
   fragment plus its parent's prefix, a child's own journal only.
-- **The host-call observer**: `bash_host` reports every command, and RSI's counted backstop owns the
-  matching. The caller identity lives in this session's closure, not in a module-level ref — which
-  is a bug the split *fixed*: the old code kept one global caller for the whole process, so a
-  child's report could be attributed to whichever session bound last.
-- **The tool bridge**: what other extensions publish on `pi-tool-bridge`'s process-global slot
+- **Not the tool bridge.** What other extensions publish on `pi-tool-bridge`'s process-global slot
   (`Symbol.for("pi-tool-bridge:owners")`) becomes one host function named `tool`, so a cell can call
   an owner's pi tools — `await tool("ctx_reduce", drop="3-5")`, `await tool()` to list the catalogue —
-  while pi's active set stays `["python"]`. Adopted through `pi-tool-bridge`'s own adopter
-  (`src/adopter.ts`) after the bind and before the first cell; the matching surface rule (a name a
-  cell can reach is not an active pi tool) lives in the `pi-tool-bridge` entry, which is declared
-  after every owner whose tools it strips, so an owner's `session_start` re-append cannot win. Not
-  adopted in a child: a child's reachable set is its owners' policy, while a publication is answered
-  by the owner's own session policy, so adopting there would widen the child's bound.
+  while pi's active set stays `["python"]`. That is `pi-tool-bridge`'s own contribution to the
+  composition root, with its own surface rule; rlm neither adopts it nor names it.
 
 ## What it keeps
 
@@ -74,10 +67,12 @@ One `contribute()` call, at `session_start`, before the first cell:
 - **Notices** for a finished child or background handle, held while the parent is mid-turn and
   withdrawn only if a cell read a *finished* child first (pi cannot retract a delivered message).
   `rlm.send()` to a finished child resumes it through the same path, so that turn notifies too.
-- **The child seam**: a child gets whatever the bridge's owners provide for one — the extension
+- **The child seam**: a child gets whatever the contributors provide for one — the extension
   factories their owner modules inject, and the session binding they need — through
-  `pi-tool-bridge`'s generic `childFactories` / `bindChild` / `childStatus`. rlm asks the seam and
-  names no owner, so adding an owner is a module in that package and nothing here.
+  `pi-host-bridge`'s generic `childFactories` / `bindChild` / `childStatus` (`.scratch/host-bridge`
+  ticket 05 moved it there from `pi-tool-bridge`). rlm asks the seam and names no owner, so adding a
+  contributor is a module in that package and nothing here. RSI is the one exception and it is rlm's
+  own seam: `src/rsi-seam.ts` injects its child factory and tells it a session is a child.
 - **The skills block**: pi renders no skills for a session whose active tools are `["python"]`, so
   rlm appends the block itself — the human tier from the event plus the learned store from the RSI
   seam.
@@ -111,29 +106,37 @@ trusted project, because it can loosen this posture. `src/config.ts` owns the ru
 ## Tests
 
 ```bash
-cd /workspace/pi/extensions/packages/rlm
-bun test        # 63 tests, 0 fail
+cd /workspace/pi/extensions/builtins/rlm
+bun test        # 154 tests, 0 fail
 ```
 
-`test/delegation`-adjacent suites are `children.test.ts` (spawning, caps, cost, provenance and the
-child prompt's two shapes), `fork-source.test.ts` (which journals a fork replays),
+`children.test.ts` is the manager (spawning, caps, notices, the join, the stop tree, cost, provenance
+and the child prompt's two shapes); `status.test.ts`, `environment.test.ts` and `spawn-record.test.ts`
+drive the entry itself with a fake `pi`; `fork-source.test.ts` (which journals a fork replays),
 `prelude-tail.test.ts` (the contributed prelude names routing to host functions, in a real kernel),
-`rsi-seam.test.ts`, `skills-block.test.ts`, `owner-free.test.ts` (which pins that nothing under
-`src/` names an owner), `config.test.ts` and `environment.test.ts` (the `rlm.json` gate, the second
-driven through the entry) and `web-hook.test.ts` (both deleted with the hook).
+`rsi-seam.test.ts`, `live-work.test.ts`, `staleness.test.ts`, `host-util.test.ts`,
+`owner-free.test.ts` (which pins that nothing under `src/` names an owner), `guideline.test.ts` and
+`config.test.ts` cover the rest. There is no `skills-block.test.ts` and no `web-hook.test.ts`: both
+went with the hook.
+
+Every file shares one fake `pi` (`test/fake-pi.ts`), because `mock.module` is process-wide. Its state
+lives on a process-global slot rather than in module scope: registering a mock makes bun evaluate
+`fake-pi.ts` again, so one run holds two instances of it, and module scope would leave the file that
+armed a held turn and the file that released it holding different slots (measured 2026-12-11: 23
+cross-file failures with every file passing alone).
 
 ## Run it
 
-`packages/host-bridge/index.ts` is the composition root and has to be loaded after rlm (the
+`builtins/host-bridge/index.ts` is the composition root and has to be loaded after rlm (the
 manifest's order): it is what composes a session — mount, contribute, record — and a contributor's
 host functions land only through it.
 
 ```bash
 cd /workspace/pi
 MONTY_BIN=$(nix build --no-link --print-out-paths /workspace/pi/monty#monty-bin)/bin/monty \
-pi -ne -e /workspace/pi/extensions/packages/code-mode/index.ts \
-      -e /workspace/pi/extensions/packages/rlm/index.ts \
-      -e /workspace/pi/extensions/packages/host-bridge/index.ts -nbt \
+pi -ne -e /workspace/pi/extensions/builtins/code-mode/index.ts \
+      -e /workspace/pi/extensions/builtins/rlm/index.ts \
+      -e /workspace/pi/extensions/builtins/host-bridge/index.ts -nbt \
    --session-dir /tmp/rlm-sessions -p "your task"
 ```
 
@@ -144,9 +147,9 @@ cd /workspace/pi
 D=/tmp/rlm-surface
 rm -rf $D && mkdir -p $D/sessions
 
-pi -ne -e /workspace/pi/extensions/packages/code-mode/index.ts \
-      -e /workspace/pi/extensions/packages/rlm/index.ts \
-      -e /workspace/pi/extensions/packages/host-bridge/index.ts -nbt --session-dir $D/sessions -p \
+pi -ne -e /workspace/pi/extensions/builtins/code-mode/index.ts \
+      -e /workspace/pi/extensions/builtins/rlm/index.ts \
+      -e /workspace/pi/extensions/builtins/host-bridge/index.ts -nbt --session-dir $D/sessions -p \
   "Use the python tool exactly once, with ONE CELL: h = await rlm.spawn('Reply with exactly CHILD-OK.', name='probe'); print('spawned', h['child_id'], h['status']); b = await bash('printf hello', background=True); await bash('sleep 6'); print('bg', (await b.poll())['status'], (await b.output())['text'])"
 
 ls $D/sessions/                        # the child's session file sits beside the parent's
@@ -157,8 +160,8 @@ Expected: the handle is `running` with no answer in it; the child's transcript a
 parent's with `parentSession` in its header; the background handle reaches `done` with output
 `hello`, and its completion notice is dispatched and sent (`rlm-notice-trace` entries).
 
-Observability: `rlm-child` (the notice), `rlm-notice-trace`, `rlm-web`, `rlm-rsi`, `rlm-tools`
-and `rlm-preflight` record what happened. None of them carry LLM context.
+Observability: `rlm-child` (the notice), `rlm-notice-trace`, `rlm-rsi`, `rlm-tools`,
+`rlm-environment`, `rlm-preflight`, `rlm-spawn` and `rlm-stop` record what happened. None of them carry LLM context.
 
 ## Known limitations
 

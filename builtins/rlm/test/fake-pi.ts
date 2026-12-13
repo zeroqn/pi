@@ -10,68 +10,112 @@
  * each install their own fake do not coexist, and the loser fails on whatever its rival omitted
  * (measured: the entry's child spawn reaching `ModelRuntime`, which only the manager's fake carried).
  * One factory, installed by every file that needs it, with the seams they need between them.
+ *
+ * ## Why the state below is not module scope
+ *
+ * Registering a mock also invalidates modules already loaded, so a second test file that calls
+ * {@link installFakePi} makes bun **evaluate this module again**: one whole-suite run holds two
+ * instances of it (measured 2026-12-11 — `bun test test/children.test.ts test/status.test.ts` loads
+ * it twice). Module scope would then be per instance, and the children file would arm a held turn in
+ * one instance while its own `releaseTurnNow()` read the other, armed by nothing: 23 cross-file
+ * failures, with every file passing alone. The mutable state therefore lives on a process-global
+ * slot — the same rendezvous the extensions themselves use — so every instance shares one.
  */
 import { mock } from "bun:test";
 
-/** Every option bag the manager handed pi, so a test can read what a child was actually built with. */
-export const capturedSessionOptions: any[] = [];
+const STATE_SYMBOL = Symbol.for("pi-rlm:fake-pi");
 
-/** Every option bag given to `DefaultResourceLoader` — where a child's appended prompt is decided. */
-export const capturedLoaderOptions: any[] = [];
-
-/**
- * What a spawned child's session reports as its entries. A child's *answer* is read from exactly this
- * source (rlm-wait ticket 01), so a test that wants a join to find one seeds it here.
- */
-export let childEntries: unknown[] = [];
-
-/** Seed the entries the next spawned child's session reports. */
-export function setChildEntries(entries: unknown[]): void {
-	childEntries = entries;
-}
-
-let releaseTurn: (() => void) | null = null;
-
-/** A turn that blocks until `releaseTurnNow()`, so "still running" is controllable. */
 function hold(): Promise<void> {
 	return new Promise<void>((resolve) => {
-		releaseTurn = resolve;
+		state.releaseTurn = resolve;
 	});
 }
 
-let turnBehavior: () => Promise<void> = hold;
+type FakeState = {
+	/** Every option bag the manager handed pi, so a test can read what a child was actually built with. */
+	capturedSessionOptions: any[];
+	/** Every option bag given to `DefaultResourceLoader` — where a child's appended prompt is decided. */
+	capturedLoaderOptions: any[];
+	/** What a spawned child's session reports as its entries (rlm-wait ticket 01). */
+	childEntries: unknown[];
+	releaseTurn: (() => void) | null;
+	turnBehavior: () => Promise<void>;
+	/** Every child session `dispose()`d, by its session file — what a stop's teardown must reach. */
+	disposedSessions: string[];
+	/** Every `session_shutdown` a disposed session emitted, by reason. */
+	shutdownReasons: string[];
+	shutdownBehavior: () => Promise<void>;
+	sessionCounter: number;
+};
+
+function createState(): FakeState {
+	return {
+		capturedSessionOptions: [],
+		capturedLoaderOptions: [],
+		childEntries: [],
+		releaseTurn: null,
+		turnBehavior: hold,
+		disposedSessions: [],
+		shutdownReasons: [],
+		shutdownBehavior: async () => {},
+		sessionCounter: 0,
+	};
+}
+
+function stateSlot(): FakeState {
+	const holder = globalThis as Record<symbol, unknown>;
+	const existing = holder[STATE_SYMBOL];
+	if (existing !== undefined && existing !== null) return existing as FakeState;
+	const created = createState();
+	holder[STATE_SYMBOL] = created;
+	return created;
+}
+
+const state = stateSlot();
+
+/** Every option bag the manager handed pi, so a test can read what a child was actually built with. */
+export const capturedSessionOptions: any[] = state.capturedSessionOptions;
+
+/** Every option bag given to `DefaultResourceLoader` — where a child's appended prompt is decided. */
+export const capturedLoaderOptions: any[] = state.capturedLoaderOptions;
+
+/**
+ * Seed the entries the next spawned child's session reports. A child's *answer* is read from exactly
+ * this source (rlm-wait ticket 01), so a test that wants a join to find one seeds it here.
+ */
+export function setChildEntries(entries: unknown[]): void {
+	state.childEntries = entries;
+}
 
 /** The next turn blocks until released — the default. */
 export function holdTurn(): void {
-	turnBehavior = hold;
-	releaseTurn = null;
+	state.turnBehavior = hold;
+	state.releaseTurn = null;
 }
 
 /** The next turn finishes on its own. */
 export function completeTurn(): void {
-	turnBehavior = async () => {};
-	releaseTurn = null;
+	state.turnBehavior = async () => {};
+	state.releaseTurn = null;
 }
 
 /** The next turn does whatever the test needs (a failure, a no-op, a hold of its own). */
 export function setTurnBehavior(behavior: () => Promise<void>): void {
-	turnBehavior = behavior;
-	releaseTurn = null;
+	state.turnBehavior = behavior;
+	state.releaseTurn = null;
 }
 
 /** Let the blocked turn finish. */
 export function releaseTurnNow(): void {
-	releaseTurn?.();
-	releaseTurn = null;
+	state.releaseTurn?.();
+	state.releaseTurn = null;
 }
 
 /** Every child session `dispose()`d, by its session file — what a stop's teardown must reach. */
-export const disposedSessions: string[] = [];
+export const disposedSessions: string[] = state.disposedSessions;
 
 /** Every `session_shutdown` a disposed session emitted, by reason. */
-export const shutdownReasons: string[] = [];
-
-let shutdownBehavior: () => Promise<void> = async () => {};
+export const shutdownReasons: string[] = state.shutdownReasons;
 
 /**
  * What a disposed session's `session_shutdown` emit does. A held emit is how a test proves a stop is
@@ -79,20 +123,18 @@ let shutdownBehavior: () => Promise<void> = async () => {};
  * for it (`.scratch/rlm-stop` ticket 03; a monty-spinning child never lets `abort()` resolve at all).
  */
 export function setShutdownBehavior(behavior: () => Promise<void>): void {
-	shutdownBehavior = behavior;
+	state.shutdownBehavior = behavior;
 }
-
-let sessionCounter = 0;
 
 /**
  * Each spawned child gets its own session file. The tree rlm now walks is made of these strings, so a
  * constant would collapse every child onto one node (`parent_session_file`, ticket 04).
  */
 export function resetFakeSessions(): void {
-	disposedSessions.length = 0;
-	shutdownReasons.length = 0;
-	sessionCounter = 0;
-	shutdownBehavior = async () => {};
+	state.disposedSessions.length = 0;
+	state.shutdownReasons.length = 0;
+	state.sessionCounter = 0;
+	state.shutdownBehavior = async () => {};
 }
 
 export function installFakePi(): void {
@@ -101,14 +143,14 @@ export function installFakePi(): void {
 		ModelRuntime: { create: () => ({}) },
 		DefaultResourceLoader: class {
 			constructor(options: any) {
-				capturedLoaderOptions.push(options);
+				state.capturedLoaderOptions.push(options);
 			}
 			async reload() {}
 		},
 		SessionManager: { create: () => ({ appendCustomEntry() {} }) },
 		createAgentSession: async (options: any) => {
-			capturedSessionOptions.push(options);
-			const sessionFile = `/tmp/child-${++sessionCounter}.jsonl`;
+			state.capturedSessionOptions.push(options);
+			const sessionFile = `/tmp/child-${++state.sessionCounter}.jsonl`;
 			// pi's `AgentSession.messages` is a live array of the child's **model** messages, each with an
 			// epoch-ms `timestamp` — what the staleness floor reads. A spawned child always has at least
 			// its prompt, and a held turn adds nothing.
@@ -118,9 +160,9 @@ export function installFakePi(): void {
 					sessionFile,
 					messages,
 					model: null,
-					sessionManager: { getEntries: () => childEntries },
+					sessionManager: { getEntries: () => state.childEntries },
 					bindExtensions: async () => {},
-					prompt: () => turnBehavior(),
+					prompt: () => state.turnBehavior(),
 					followUp: async () => {},
 					abort: async () => {},
 					// `disposeChildSession` tells the child's own extensions first, through exactly this
@@ -128,12 +170,12 @@ export function installFakePi(): void {
 					extensionRunner: {
 						hasHandlers: () => true,
 						emit: async (event: any) => {
-							shutdownReasons.push(String(event?.reason));
-							await shutdownBehavior();
+							state.shutdownReasons.push(String(event?.reason));
+							await state.shutdownBehavior();
 						},
 					},
 					dispose: () => {
-						disposedSessions.push(sessionFile);
+						state.disposedSessions.push(sessionFile);
 					},
 				},
 			};
