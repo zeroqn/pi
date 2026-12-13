@@ -42,29 +42,32 @@ nix build .#pi --override-input pi-src path:/workspace/pi/pi
 **The dev lane** — the fast loop, in this directory:
 
 ```sh
-nix develop                # rust, node 22, nix/runtime.nix's Bun (the one with --aot); builds nothing
-just pi-dev                # nix/aot-host.sh --plugins -> results/pi/pi
+nix develop                # rust, node 22, nix/runtime.nix's Bun (the one with --aot), and the shell's `.#pi`
+just pi-dev                # the pi-checkout lane: nix/aot-host.sh --plugins -> results/pi/pi
 just rpi-dev               # cargo build --release -p pi-client -> target/release/rpi
-./target/release/rpi       # the dev client, driving the dev host — PI_TUI_HOST names it
+./target/release/rpi       # the dev client, driving the shell's `.#pi` — PI_TUI_HOST names it
 ```
 
 `just` alone builds both nix-lane artifacts (`rpi`, then `pi`). Outside the shell a recipe re-enters
 it with `nix develop --command`.
 
-The shell names two commands, and both are the dev lane:
+The shell names one host and one command:
 
-| command | runs | built by |
+| name | runs | built by |
 |---|---|---|
-| `rpi-dev` | `target/release/rpi`, driving `results/pi/pi` | `just rpi-dev` and `just pi-dev` |
-| `pi-dev` | `results/pi/pi` alone | `just pi-dev` |
+| `pi`, `pi-dev` | `.#pi`: the pinned pi (1.10.0) with `nix/pi-channel.patch` and `nix/aot-plugins.txt`'s builtins compiled in | the shell's own realisation of `.#pi` |
+| `rpi-dev` | `target/release/rpi`, driving `.#pi` (`PI_TUI_HOST`) | `just rpi-dev` |
 
-Entering this shell builds nothing: `nix develop` is 20-35 s of evaluation and no compile (measured
-2026-12-07; about 10 s of it is nixpkgs' `onnxruntime`, which the embedding shim pulls in). It used to
-install `.#rpi` and `.#pi` as `rpi` and `pi`, so every entry realised them — a cold Rust compile of the
-client per source edit, ~40 minutes measured the same day. A nix build reaches no compiler cache either:
-its sandbox holds the store and `/build` alone, so kache's directory and its daemon are absent. The store
-lane is therefore built when asked for — `just rpi`, `just pi`, `nix build .#rpi` — and `.#rpi` and `.#pi`
-stay flake outputs.
+So `pi --version` and `pi-dev --version` answer the pinned release, whatever `pi` the caller has on
+PATH, and `pi` is the same host a client drives.
+
+Entering this shell realises `.#pi` and nothing else: an AOT compile of the extensions, no Rust and no
+npm, made only when that derivation has no store path yet — `builtins/`, the plugin list or this tree's
+nix files changed (measured 2026-12-13: 1 m 31 s from cold, an instant cache hit beside it; about 10 s
+of a plain entry is nixpkgs' `onnxruntime`, which the embedding shim pulls in). `.#rpi` is *not* installed:
+a cold Rust compile of the client per source edit was ~40 minutes (measured 2026-12-07), and a nix build
+reaches no compiler cache — its sandbox holds the store and `/build` alone, so kache's directory and its
+daemon are absent. `just rpi` and `just pi` still build both into `./result-*` when asked.
 
 `rpi-dev` and `pi-dev` take the tree from `PI_TUI_TREE`, resolved once by the shell hook at entry
 (`nix/tui-tree.sh` looks up for `extensions/tui/flake.nix` from the caller's `$PWD` and its six parents,
@@ -72,15 +75,16 @@ and prints an absolute path). A nix evaluation cannot name the checkout itself �
 store copy — so the hook is where it becomes known. Nothing reads `$PWD` afterwards: both commands work
 from any directory in the shell, and each names the `just` recipe that builds what it cannot find.
 
-A session started with the binary by path (`./target/release/rpi`) is the dev lane too: `PI_TUI_HOST` names
-the dev host when the tree has one, and nothing when it has not. It is an interactive terminal client, so
+A session started with the binary by path (`./target/release/rpi`) drives the same host: the hook points
+`PI_TUI_HOST` at `.#pi`, so a client started by path and a client started through `rpi-dev` drive one
+installation. It is an interactive terminal client, so
 scripted callers go through a shell of their own — `nix develop --command bash -c './target/release/rpi
 …'`. Plain
 `nix develop --command ./target/release/rpi …` runs the client as nix's own child process, where its
 terminal reader gets no usable input and it exits after its first frame.
 
-The builtins in `nix/aot-plugins.txt` exist in the two hosts alone — `just pi`'s `result-pi/bin/pi` and
-`pi-dev`. A `pi-prebuilt` from `nix/manifest.nix` carries none until a release
+The builtins in `nix/aot-plugins.txt` exist in the two hosts alone — `.#pi` (what this shell runs as `pi`
+and `pi-dev`, and what `just pi` links at `./result-pi`) and the tree lane's `results/pi/pi`. A `pi-prebuilt` from `nix/manifest.nix` carries none until a release
 is dispatched, because the plugin compile landed after the current pin was published.
 
 The shell also exports what Magic Context's local embeddings need — `LD_LIBRARY_PATH` carrying the shim and

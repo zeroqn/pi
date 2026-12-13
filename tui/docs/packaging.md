@@ -17,10 +17,10 @@ load-bearing: a machine with only the stock pi still works, because the client s
 whatever answers.
 
 The client resolves the same host on its own when the wrapper is not in front of it: `PI_TUI_HOST` as one
-command line, else `pi` on PATH in RPC mode. The `nix develop` shell exports that variable — the dev host
-(`results/pi/pi`) when the tree has one, and nothing otherwise — and carries no store client or host of
-its own: `.#rpi` and `.#pi` are built by `just rpi` and `just pi` when asked for, so entering the shell
-compiles nothing. The wrapper exports that variable rather than passing a flag: the client has no host
+command line, else `pi` on PATH in RPC mode. The `nix develop` shell exports that variable as `.#pi` — the
+pinned pi with this repository's builtins and `nix/pi-channel.patch` compiled in — and installs it as both
+`pi` and `pi-dev`, so the shell has one host and one version whatever `pi` the caller has on PATH. It is
+`.#pi` alone that the shell realises; `.#rpi` is still built by `just rpi` when asked for. The wrapper exports that variable rather than passing a flag: the client has no host
 flag since v1 retired (`--pi` became the first prompt instead of the host, which is why `bin/pi` used to
 run the wrong host).
 

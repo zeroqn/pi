@@ -139,15 +139,19 @@
             installPhase = "install -Dm755 $src $out/bin/${lib.removeSuffix extension name}";
           };
 
-          # The two commands this shell carries, and the only lane it builds: the tree's own binaries, from
-          # `cargo build --release` and `nix/aot-host.sh --plugins`. The store lane is *not* here. A shell
-          # that installs `.#rpi` and `.#pi` makes `nix develop` realise them on entry, and that was ~40
-          # minutes of cold Rust compile per source edit (measured 2026-12-07): a nix build reaches no
-          # compiler cache either, because the sandbox holds the store and `/build` alone. So the store
-          # builds are made when asked for — `just rpi`, `just pi`, `nix build .#rpi` — and entering this
-          # shell builds nothing.
+          # The host this shell points at: `.#pi`, the pinned pi (1.10.0) with `nix/pi-channel.patch` and
+          # this tree's builtins compiled in. It is a package below, so `pi` on PATH is that host, `pi-dev`
+          # is the same binary, and `PI_TUI_HOST` names it — one host, one version, whatever `pi` the caller
+          # happens to have. Entering the shell realises it: an AOT compile of the extensions, no Rust and
+          # no npm, only when its derivation has no store path yet (this tree's `builtins/`, the plugin list
+          # or its nix files). The client is still the tree's own `cargo build`, which is the loop that
+          # wants the fast path.
           #
-          # Both commands read `PI_TUI_TREE`, the absolute tree path the hook below resolves once, and fall
+          # The tree lane — `just pi-dev` -> `results/pi` — is the pi *checkout* lane: that host is the
+          # checkout's version and is launched by path, not by these names.
+          host = hostFor system;
+
+          # Each command reads `PI_TUI_TREE`, the absolute tree path the hook below resolves once, and falls
           # back to `tui-tree` where that hook did not run (`nix develop --command` on older Nix). Each
           # fails with the recipe that would build what it cannot find, never with a stale copy.
           tuiTree = script "tui-tree.sh" ".sh";
@@ -158,18 +162,14 @@
               echo "rpi-dev: no client at $tree/target/release/rpi — run 'just rpi-dev'" >&2
               exit 127
             fi
-            export PI_TUI_HOST="$tree/results/pi/pi --mode rpc"
+            # The host this client drives is the shell's `.#pi`, never the caller's `pi`: the wrapper at
+            # `${host}/bin/pi` names its own package.json, so its version and assets are the pinned
+            # release's whatever `PI_PACKAGE_DIR` the launching environment carries.
+            export PI_TUI_HOST="${host}/bin/pi --mode rpc"
             exec "$tree/target/release/rpi" "$@"
           '';
-          piDev = pkgs.writeShellScriptBin "pi-dev" ''
-            tree="''${PI_TUI_TREE:-}"
-            [ -n "$tree" ] || tree="$(${tuiTree}/bin/tui-tree)" || exit 127
-            if [ ! -x "$tree/results/pi/pi" ]; then
-              echo "pi-dev: no host at $tree/results/pi/pi — run 'just pi-dev'" >&2
-              exit 127
-            fi
-            exec "$tree/results/pi/pi" "$@"
-          '';
+          # The same host under the name this tree's docs and Justfile use.
+          piDev = pkgs.writeShellScriptBin "pi-dev" "exec ${host}/bin/pi \"\$@\"";
 
         in
         pkgs.mkShell {
@@ -210,8 +210,8 @@
             # The tree resolver the hook and the `-dev` commands read: one directory, not a search of
             # whatever `target` happens to be near the caller.
             (script "tui-tree.sh" ".sh")
-            # The tree lane's two commands. Nothing here is a store build of this tree, so the shell installs
-            # what is already in the store and compiles nothing to be entered.
+            # The host, and the tree lane's two commands.
+            host
             rpiDev
             piDev
           ]
@@ -264,17 +264,11 @@
               export PI_TUI_OUT="''${PI_TUI_OUT:-$PI_TUI_TREE/results/pi}"
             fi
 
-            # pi reads its assets *and its version* from `PI_PACKAGE_DIR` when one is set, and a pi session
-            # that started this shell exports its own (`bin/pi`'s wrapper names its `share/pi`). Inherited,
-            # that value outranks the executable's own directory, so this tree's host answers the *installed*
-            # pi's version and reads that installation's package.json, theme and docs — measured 2026-12-13:
-            # `pi-dev --version` said 1.8.0 out of a store path while the binary says 1.6.0 with the
-            # variable removed. Set rather than defaulted, like MONTY_BIN below: the host this shell runs is
-            # `$PI_TUI_OUT`, and that directory is the one pi should read. No package.json there means no
-            # host has been built yet, and pointing pi at a directory with none is how it answers `0.0.0`.
+            # The store wrappers set PI_PACKAGE_DIR themselves. The unwrapped checkout host instead
+            # inherits the shell's value, so point it at its own assets or clear the caller's override.
             if [ -n "''${PI_TUI_OUT:-}" ] && [ -f "$PI_TUI_OUT/package.json" ]; then
               if [ -n "''${PI_PACKAGE_DIR-}" ] && [ "$PI_PACKAGE_DIR" != "$PI_TUI_OUT" ]; then
-                echo "pi-tui: ignoring inherited PI_PACKAGE_DIR=$PI_PACKAGE_DIR; this shell's host is $PI_TUI_OUT"
+                echo "pi-tui: ignoring inherited PI_PACKAGE_DIR=$PI_PACKAGE_DIR; the checkout host is $PI_TUI_OUT"
               fi
               export PI_PACKAGE_DIR="$PI_TUI_OUT"
             elif [ -n "''${PI_PACKAGE_DIR-}" ]; then
@@ -296,25 +290,20 @@
               export MONTY_BIN="${monty}/bin/monty"
             ''}
 
-            # The host a client run by path drives: the dev host when the tree has one, and nothing
-            # otherwise. This shell carries no store host, so a `pi` left on PATH is not named — it may load
-            # its builtins from disk or carry none at all, and a client spawned against it answers nothing.
-            # `rpi-dev` names this host itself, so only a client run by path (`./target/release/rpi`)
-            # depends on this default. The line is one argv: the client adds no mode of its own.
-            if [ -n "''${PI_TUI_OUT:-}" ] && [ -x "$PI_TUI_OUT/pi" ]; then
-              export PI_TUI_HOST="''${PI_TUI_HOST:-$PI_TUI_OUT/pi --mode rpc}"
-            else
-              unset PI_TUI_HOST 2>/dev/null || true
-            fi
+            # The host a client run by path drives (`./target/release/rpi`): this shell's `.#pi`, which is
+            # `pi` on PATH as well, so a client started either way drives the same host. The line is one
+            # argv: the client adds no mode of its own. `PI_TUI_OUT` stays the tree lane's output, for a
+            # host built from the pi checkout by `just pi-dev`.
+            export PI_TUI_HOST="''${PI_TUI_HOST:-${host}/bin/pi --mode rpc}"
 
             echo "pi-tui: bun $("$PI_TUI_RUNTIME" --version), node $(node --version)"
             echo "pi-tui: PI_TUI_TREE=''${PI_TUI_TREE:-<none>} PI_TUI_OUT=''${PI_TUI_OUT:-<unset>} PI_REPO=''${PI_REPO:-<unset>}"
+            echo "pi-tui: pi & pi-dev -> ${host}/bin/pi ($(${host}/bin/pi --version 2>/dev/null || echo '?'))"
             if [ -n "$PI_TUI_TREE" ]; then
-              echo "pi-tui: rpi-dev -> $PI_TUI_TREE/target/release/rpi, pi-dev -> $PI_TUI_TREE/results/pi/pi (just rpi-dev | pi-dev)"
+              echo "pi-tui: rpi-dev -> $PI_TUI_TREE/target/release/rpi; tree lane (pi checkout) -> $PI_TUI_TREE/results/pi/pi (just rpi-dev | just pi-dev)"
             else
-              echo "pi-tui: no tui tree found — set PI_TUI_TREE; rpi-dev/pi-dev resolve it when they run"
+              echo "pi-tui: no tui tree found — set PI_TUI_TREE; rpi-dev resolves it when it runs"
             fi
-            echo "pi-tui: no store build here — just rpi | just pi (nix build .#rpi | nix build .#pi) build it when asked"
             echo "pi-tui: MONTY_BIN=''${MONTY_BIN:-<unset>} PI_PACKAGE_DIR=''${PI_PACKAGE_DIR:-<none>}"
             echo "pi-tui: PI_TUI_HOST=''${PI_TUI_HOST:-<none — run 'just pi-dev'>}"
             echo "pi-tui: just | aot-host | aot-release | tui-release | aot-smoke | onnxruntime-check | bun-pin-update | cargo build"
