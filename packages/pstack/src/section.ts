@@ -4,12 +4,23 @@
  * Written by mutating `event.systemPromptOptions.sections` and returning `undefined` — never by returning
  * `{systemPrompt}`, which would drop every other extension's section (map Notes, memory #176).
  *
- * Two states are loud rather than silent (ticket *The enforcement package*): a role whose model this
- * session cannot resolve, and a budget that no longer matches the stored levels. Each keeps the line it
- * describes and adds the reason.
+ * Three states are loud rather than silent (ticket *The enforcement package*): a role whose model this
+ * session cannot resolve, a level the model does not offer (pi would clamp it, and pi's clamp searches
+ * upward first), and a budget that no longer matches the stored levels. Each keeps the line it describes
+ * and adds the reason.
  */
 import type { Mode } from "./state.ts";
-import { ROLE_NAMES, RUNGS, type PstackConfig, type RoleName, isRung, parseModelRef, staleRoles } from "./config.ts";
+import {
+	ROLE_NAMES,
+	RUNGS,
+	type Levels,
+	type PstackConfig,
+	type RoleName,
+	type Rung,
+	isRung,
+	parseModelRef,
+	staleRoles,
+} from "./config.ts";
 
 /** The section tag. Legal under pi's name rule, not `preamble`, and unused by pi and by this repo. */
 export const SECTION = "pstack";
@@ -38,10 +49,12 @@ export type SectionInput = {
 	mode: Mode;
 	/** Whether this session can resolve a model reference — false in a host with no registry. */
 	resolves: (ref: { provider: string; id: string }) => boolean;
+	/** The rungs each model offers, when the session's registry knows them. */
+	offers?: Levels;
 	warnings: string[];
 };
 
-function roleLine(name: RoleName, config: PstackConfig, resolves: SectionInput["resolves"]): string {
+function roleLine(name: RoleName, config: PstackConfig, input: SectionInput): string {
 	const role = config.roles?.[name];
 	if (!role) return `${name}=inherit (unset)`;
 	const parts: string[] = [];
@@ -56,9 +69,20 @@ function roleLine(name: RoleName, config: PstackConfig, resolves: SectionInput["
 			return;
 		}
 		const clause: string[] = [];
-		if (!resolves(ref)) clause.push("unavailable, inherits the session model");
+		if (!input.resolves(ref)) clause.push("unavailable, inherits the session model");
 		if (ref.level !== undefined && !isRung(ref.level)) {
 			clause.push(`level "${ref.level}" is not one of ${RUNGS.join("/")}`);
+		} else if (ref.level !== undefined) {
+			// A rung the model hides is the trap this clause exists for: pi clamps it upward rather than
+			// down, so a budget that meant to lower a kimi seat would raise it to `max`.
+			const offered = input.offers?.(ref.provider, ref.id);
+			if (offered && !offered.includes(ref.level as Rung)) {
+				clause.push(
+					offered.length === 0
+						? "this model offers none of pstack's rungs"
+						: `this model does not offer "${ref.level}"; it offers ${offered.join("/")}`,
+				);
+			}
 		}
 		const base = role.base?.[index];
 		if (base !== undefined && base !== "inherit" && ref.level !== undefined) {
@@ -83,7 +107,7 @@ export function sectionText(input: SectionInput): string {
 	} else {
 		const stale = staleRoles(input.config);
 		lines.push("", "roles (model[:level], with the base and budget it came from):");
-		for (const name of ROLE_NAMES) lines.push(`- ${roleLine(name, input.config, input.resolves)}`);
+		for (const name of ROLE_NAMES) lines.push(`- ${roleLine(name, input.config, input)}`);
 		if (stale.length > 0) {
 			lines.push(
 				`budget changed since /pstack wrote the roles (${stale.join(", ")}), so the stored levels stand. Run /pstack to re-derive them.`,

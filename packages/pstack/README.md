@@ -70,6 +70,12 @@ roles, a pi model reference each (`provider/id:level`), five levels (`max`, `xhi
 `low`) and the `inherit` alias. The budget is applied when `/pstack` writes, so a hand-edited budget is reported
 rather than obeyed.
 
+A write asks the session's registry which levels the model offers, and steps past a rung it hides. pi clamps
+a hidden level to the nearest one it offers, and pi's clamp searches **upward** first: kimi k3.1 pro hides
+`xhigh`, so a `budget medium` write of `xhigh` would arrive as `max` — a budget that raises effort. pstack
+therefore writes the nearest offered rung below the target, and never one above the base. The section names
+any seat whose stored level the model does not offer, because a hand edit can still write one.
+
 ## Wayfinder mode
 
 Start with `/skill:wayfinder <idea or map>` or `/pstack wayfinder`. The footer shows `🔭 wayfinder mode`.

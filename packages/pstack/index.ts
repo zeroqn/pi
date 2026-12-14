@@ -19,6 +19,8 @@
  */
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	API_VERSION as HOST_API_VERSION,
@@ -34,7 +36,7 @@ import {
 	setRole,
 	setRoleFromString,
 } from "./src/command.ts";
-import { RUNGS, type Budget, type PstackConfig, loadConfig, saveConfig } from "./src/config.ts";
+import { RUNGS, type Budget, type Levels, type PstackConfig, type Rung, loadConfig, saveConfig } from "./src/config.ts";
 import { readAlias, registerAliases } from "./src/aliases.ts";
 import { DEFAULT_MAX, continuation } from "./src/loop.ts";
 import { ADAPTER_SKILL, SECTION, sectionText } from "./src/section.ts";
@@ -69,6 +71,24 @@ function resolves(ctx: ExtensionContext, provider: string, id: string): boolean 
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * The rungs each model offers, from pi's own predicate (`getSupportedThinkingLevels`), filtered to pstack's
+ * ladder. `undefined` when this session's registry has no such model, which is the section's own
+ * `unavailable` case, not a level complaint.
+ */
+function levelsOf(ctx: ExtensionContext): Levels {
+	return (provider, id) => {
+		let model: Model<Api> | undefined;
+		try {
+			model = ctx.modelRegistry?.find?.(provider, id);
+		} catch {
+			return undefined;
+		}
+		if (!model) return undefined;
+		return RUNGS.filter((rung) => getSupportedThinkingLevels(model).includes(rung));
+	};
 }
 
 /** The registry's models as `provider/id`, for the picker. */
@@ -112,6 +132,7 @@ function writeSection(
 		config,
 		mode: state.mode,
 		resolves: (ref) => resolves(ctx, ref.provider, ref.id),
+		offers: levelsOf(ctx),
 		warnings: state.warnings ?? [],
 	});
 	const sections = event.systemPromptOptions?.sections;
@@ -238,7 +259,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 		}
 		if (verb.kind === "budget") {
 			const loaded = loadConfig(agentDir());
-			const next = deriveRoles(loaded.config, verb.budget);
+			const next = deriveRoles(loaded.config, verb.budget, levelsOf(ctx));
 			saveConfig(agentDir(), next);
 			notify(`pstack: budget ${verb.budget}; every role re-derived. It reaches the next session.`);
 			return;
@@ -252,7 +273,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 		if (verb.kind === "roles-set") {
 			const loaded = loadConfig(agentDir());
 			const budget = loaded.config.budget ?? "large";
-			const outcome = setRoleFromString(loaded.config, verb.role, verb.model, budget);
+			const outcome = setRoleFromString(loaded.config, verb.role, verb.model, budget, levelsOf(ctx));
 			if (!outcome.ok) {
 				notify(`pstack: ${outcome.problem}`, "warning");
 				return;
@@ -295,13 +316,26 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			notify("pstack: nothing changed.");
 			return;
 		}
-		const level = await ctx.ui?.select?.(`pstack: level for ${role} (base; the budget may lower it)`, [...RUNGS]);
+		const slash = model.indexOf("/");
+		const offers = levelsOf(ctx);
+		const rungs: readonly Rung[] = offers(model.slice(0, slash), model.slice(slash + 1)) ?? RUNGS;
+		if (rungs.length === 0) {
+			notify(`pstack: ${model} offers none of pstack's levels.`, "warning");
+			return;
+		}
+		const level = await ctx.ui?.select?.(`pstack: level for ${role} (base; the budget may lower it)`, [...rungs]);
 		if (level === undefined || !isLevel(level)) {
 			notify("pstack: nothing changed.");
 			return;
 		}
-		const slash = model.indexOf("/");
-		config = setRole(config, role as never, { provider: model.slice(0, slash), id: model.slice(slash + 1) }, level, budget);
+		config = setRole(
+			config,
+			role as never,
+			{ provider: model.slice(0, slash), id: model.slice(slash + 1) },
+			level,
+			budget,
+			offers,
+		);
 		const file = saveConfig(agentDir(), config);
 		notify(`pstack: ${role} -> ${model}:${level} (base). Written to ${file}; it reaches the next session.`);
 	}

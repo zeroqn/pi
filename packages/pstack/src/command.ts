@@ -15,6 +15,7 @@ import {
 	ROLE_NAMES,
 	RUNGS,
 	type Budget,
+	type Levels,
 	type PstackConfig,
 	type RoleName,
 	type Rung,
@@ -105,7 +106,7 @@ export function helpText(): string {
  * This is the only place the budget is applied (ticket *The model-role schema*): the file stores the
  * result, and a hand-edited budget is caught by the section rather than obeyed.
  */
-export function deriveRoles(config: PstackConfig, budget: Budget): PstackConfig {
+export function deriveRoles(config: PstackConfig, budget: Budget, offered?: Levels): PstackConfig {
 	const roles: Partial<Record<RoleName, Role>> = {};
 	for (const name of ROLE_NAMES) {
 		const role = config.roles?.[name];
@@ -114,7 +115,7 @@ export function deriveRoles(config: PstackConfig, budget: Budget): PstackConfig 
 			const ref = parseModelRef(value);
 			const base = role.base?.[index];
 			if (!ref || ref.kind !== "model" || base === undefined || base === "inherit") return value;
-			return `${ref.provider}/${ref.id}:${shift(base as Rung, budget)}`;
+			return `${ref.provider}/${ref.id}:${shift(base as Rung, budget, offered?.(ref.provider, ref.id))}`;
 		});
 		roles[name] = { models, base: role.base ?? role.models.map(() => "xhigh") };
 	}
@@ -131,9 +132,10 @@ export function setRole(
 	model: { provider: string; id: string },
 	level: Rung,
 	budget: Budget,
+	offered?: Levels,
 ): PstackConfig {
 	const seats = config.roles?.[name]?.models.length ?? 1;
-	const effective = shift(level, budget);
+	const effective = shift(level, budget, offered?.(model.provider, model.id));
 	return {
 		budget,
 		roles: {
@@ -167,6 +169,7 @@ export function setRoleFromString(
 	name: RoleName,
 	model: string,
 	budget: Budget,
+	offered?: Levels,
 ): SetOutcome {
 	const ref = parseModelRef(model);
 	if (!ref || ref.kind !== "model") {
@@ -178,7 +181,7 @@ export function setRoleFromString(
 	if (!isLevel(ref.level)) {
 		return { ok: false, problem: `level "${ref.level}" is not one of ${RUNGS.join(", ")}` };
 	}
-	const next = setRole(config, name, { provider: ref.provider, id: ref.id }, ref.level, budget);
-	const effective = `${ref.provider}/${ref.id}:${shift(ref.level, budget)}`;
+	const next = setRole(config, name, { provider: ref.provider, id: ref.id }, ref.level, budget, offered);
+	const effective = `${ref.provider}/${ref.id}:${shift(ref.level, budget, offered?.(ref.provider, ref.id))}`;
 	return { ok: true, next, effective };
 }

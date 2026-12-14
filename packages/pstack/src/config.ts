@@ -49,6 +49,12 @@ export type RoleValue = string;
 
 export type Role = { models: RoleValue[]; base?: RoleValue[] };
 
+/** The rungs one model offers, as pi reports them. */
+export type Offered = readonly Rung[];
+
+/** `(provider, id) -> rungs`, supplied by the session's registry; `undefined` when it has no such model. */
+export type Levels = (provider: string, id: string) => Offered | undefined;
+
 export type PstackConfig = { budget?: Budget; roles?: Partial<Record<RoleName, Role>> };
 
 export type Loaded = { config: PstackConfig; warnings: string[]; path: string; present: boolean };
@@ -103,11 +109,29 @@ export function isRung(value: unknown): value is Rung {
 	return typeof value === "string" && (RUNGS as readonly string[]).includes(value);
 }
 
-/** The rung a base level lands on under a budget: 0, 1 or 2 steps down, never below `low`. */
-export function shift(base: Rung, budget: Budget | undefined): Rung {
+/**
+ * The rung a base level lands on under a budget: 0, 1 or 2 steps down, never below `low`.
+ *
+ * `offered` is what the model actually offers, and it keeps the walk honest. pi clamps a level a model
+ * hides to the nearest one it offers, and pi's own clamp searches **upward** first: kimi k3.1 pro hides
+ * `xhigh` and offers `max`, so a `budget medium` write of `xhigh` would arrive as `max` — a budget that
+ * raises effort. A hidden rung therefore steps down to the next offered one, and never above the base.
+ */
+export function shift(base: Rung, budget: Budget | undefined, offered?: Offered): Rung {
 	const steps = budget === "medium" ? 1 : budget === "small" ? 2 : 0;
-	const at = RUNGS.indexOf(base);
-	return RUNGS[Math.min(RUNGS.length - 1, at + steps)];
+	const at = Math.min(RUNGS.length - 1, RUNGS.indexOf(base) + steps);
+	/** The tuple index is typed as the element type; `at` is bounded by the line above. */
+	const target = RUNGS[at] as Rung;
+	if (!offered || offered.includes(target)) return target;
+	// Down from the target first; then down from the base, because a model with a gap in the middle
+	// (deepseek-flash hides `medium` and `low`) has nowhere lower to land, and pi would clamp the target
+	// back up to the base's own rung anyway. Never above the base, and never a rung the model hides while
+	// it offers one below the base at all.
+	return (
+		RUNGS.slice(at).find((rung) => offered.includes(rung)) ??
+		RUNGS.slice(RUNGS.indexOf(base) + 1).find((rung) => offered.includes(rung)) ??
+		(offered.includes(base) ? base : target)
+	);
 }
 
 /** A model string's parts: `provider/id[:level]`, or `inherit`. */

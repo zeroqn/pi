@@ -61,6 +61,31 @@ describe("the budget", () => {
 	test("never falls below low", () => {
 		expect(shift("low", "small")).toBe("low");
 	});
+
+	// kimi k3.1 pro hides xhigh and offers max, so pi's own clamp would take xhigh upward to max: a
+	// budget that meant to lower effort would raise it.
+	const kimi = ["low", "high", "max"] as const;
+
+	test("steps past a rung the model hides, never up to one above it", () => {
+		expect(shift("max", "large", kimi)).toBe("max");
+		expect(shift("max", "medium", kimi)).toBe("high");
+		expect(shift("max", "small", kimi)).toBe("high");
+		expect(shift("xhigh", "large", kimi)).toBe("high");
+	});
+
+	test("falls back to the base's own rung when the model has a gap below it", () => {
+		// deepseek-flash offers max, xhigh and high: a small budget asks for medium, then for low, and
+		// neither exists. Its floor is `high`, which is also the nearest real rung under the base.
+		expect(shift("xhigh", "small", ["max", "xhigh", "high"])).toBe("high");
+		expect(shift("high", "small", ["max", "xhigh", "high"])).toBe("high");
+	});
+
+	test("keeps the target when the model offers it, and when the caller knows nothing", () => {
+		expect(shift("max", "medium", ["xhigh", "high", "max"])).toBe("xhigh");
+		// Nothing offered at or below the target: the target stands, and the section names the mismatch.
+		expect(shift("max", "medium", [])).toBe("xhigh");
+		expect(shift("max", "medium")).toBe("xhigh");
+	});
 });
 
 describe("the config file", () => {
@@ -156,6 +181,28 @@ describe("the section", () => {
 		expect(text).toContain("arena cross-judge pool=deepseek/a:max (base max, budget large)");
 		expect(text).not.toContain("not one of");
 		expect(text).not.toContain("budget changed since /pstack");
+	});
+
+	test("names a rung the model does not offer, and the ones it does", () => {
+		const text = sectionText({
+			config: { budget: "large", roles: { "arena runners": { models: ["deepseek/kimi:max", "deepseek/a:xhigh"], base: ["max", "xhigh"] } } },
+			mode: "off",
+			resolves: () => true,
+			offers: () => ["low", "high", "max"],
+			warnings: [],
+		});
+		expect(text).toContain('this model does not offer "xhigh"; it offers low/high/max');
+		expect(text).toContain("deepseek/kimi:max (base max, budget large)");
+	});
+
+	test("says nothing about a level when the model's rungs are unknown", () => {
+		const text = sectionText({
+			config: { roles: { "bug-fix": { models: ["deepseek/a:xhigh"], base: ["xhigh"] } } },
+			mode: "off",
+			resolves: () => true,
+			warnings: [],
+		});
+		expect(text).not.toContain("does not offer");
 	});
 
 	test("still names a level pstack does not know", () => {
@@ -371,6 +418,27 @@ describe("writing roles", () => {
 			expect(ok.effective).toBe("deepseek/b:medium");
 			expect(ok.next.roles?.["bug-fix"]).toEqual({ models: ["deepseek/b:medium"], base: ["high"] });
 		}
+	});
+
+	test("derives a level down to the nearest rung the model offers", () => {
+		const config = { roles: { "arena cross-judge pool": { models: ["deepseek/kimi-k3.1-pro:max"], base: ["max"] } } };
+		const kimi = () => ["low", "high", "max"] as const;
+		expect(deriveRoles(config, "medium", kimi).roles?.["arena cross-judge pool"]?.models).toEqual([
+			"deepseek/kimi-k3.1-pro:high",
+		]);
+		expect(deriveRoles(config, "large", kimi).roles?.["arena cross-judge pool"]?.models).toEqual([
+			"deepseek/kimi-k3.1-pro:max",
+		]);
+	});
+
+	test("the scripted form reports the level it actually wrote", () => {
+		const base = { roles: { "arena cross-judge pool": { models: ["deepseek/a:max"], base: ["max"] } } };
+		const kimi = () => ["low", "high", "max"] as const;
+		expect(setRoleFromString(base, "arena cross-judge pool", "deepseek/kimi-k3.1-pro:max", "medium", kimi)).toEqual({
+			ok: true,
+			next: { budget: "medium", roles: { "arena cross-judge pool": { models: ["deepseek/kimi-k3.1-pro:high"], base: ["max"] } } },
+			effective: "deepseek/kimi-k3.1-pro:high",
+		});
 	});
 
 	test("sets every seat of a list role", () => {
