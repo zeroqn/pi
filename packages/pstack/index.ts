@@ -139,27 +139,36 @@ function writeSection(
 }
 
 /**
- * The footer row, the same fact `/readonly` puts in the footer in the same shape: a marker and a colour
+ * The footer rows, the same fact `/readonly` puts in the footer in the same shape: a marker and a colour
  * when the mode is on. `· poteto mode off` appears in the muted colour only after `/pstack` turned it off,
- * so the toggle reports what it did and a session nobody armed stays clean. A loop that is armed keeps its
- * own row, because the count moves and the mode does not.
+ * so the toggle reports what it did and a session nobody armed stays clean.
+ *
+ * The armed loop gets a key of its own, because the two facts are independent: the count moves while the
+ * mode does not. One row for both lost the mode whenever the count took it over, and a client that labels
+ * its own footer badge from the mode's row then had nothing to read. pi draws both rows on its one line.
  */
 const STATUS_KEY = "pstack";
+const LOOP_STATUS_KEY = "pstack-loop";
 
 export const STATUS_ON = "🚀 poteto mode";
 /** What the row says after `/pstack` switched the mode off; nothing is written when nobody switched it. */
 export const MODE_OFF = "· poteto mode off";
 
+/** The workflow the mode turned on, or the note that a switch turned it off. */
 function modeLine(state: SessionState, had: boolean): string | undefined {
 	if (state.mode === "wayfinder") return "🔭 wayfinder mode";
 	if (state.mode === "poteto") return STATUS_ON;
-	if (state.loop) return `pstack: loop ${state.loop.left}/${state.loop.max}`;
 	return had ? MODE_OFF : undefined;
 }
 
-/** The accent colour when the mode is on, the muted one when it is off or a loop count is what is left. */
-function statusLine(ctx: ExtensionContext, state: SessionState, had: boolean): string | undefined {
-	const text = modeLine(state, had);
+/** The counted continuation, while one is armed. Wayfinder pauses it, so that mode shows no count. */
+function loopLine(state: SessionState): string | undefined {
+	if (state.mode === "wayfinder") return undefined;
+	return state.loop ? `pstack: loop ${state.loop.left}/${state.loop.max}` : undefined;
+}
+
+/** The accent colour when the mode is on, the muted one when it is off. */
+function painted(ctx: ExtensionContext, state: SessionState, text: string | undefined): string | undefined {
 	if (text === undefined) return undefined;
 	const colour = ctx.ui?.theme?.fg;
 	try {
@@ -167,6 +176,12 @@ function statusLine(ctx: ExtensionContext, state: SessionState, had: boolean): s
 	} catch {
 		return text;
 	}
+}
+
+/** Both rows. `had` is the `off` note's gate: it reports a switch, never a session's start. */
+function publish(ctx: ExtensionContext, state: SessionState, had: boolean): void {
+	ctx.ui?.setStatus?.(STATUS_KEY, painted(ctx, state, modeLine(state, had)));
+	ctx.ui?.setStatus?.(LOOP_STATUS_KEY, painted(ctx, state, loopLine(state)));
 }
 
 export default async function pstack(pi: ExtensionAPI): Promise<void> {
@@ -199,7 +214,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 		if (state.mode === mode) return;
 		state.mode = mode;
 		target.appendEntry?.(MODE_ENTRY, modeData(mode));
-		ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
+		publish(ctx, state, true);
 	}
 
 	async function handleCommand(target: ExtensionAPI, args: string, ctx: ExtensionContext): Promise<void> {
@@ -239,7 +254,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (!verb.on) {
 				state.loop = undefined;
 				target.appendEntry?.("pstack-loop", { max: 0, left: 0, goal: "" });
-				ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
+				publish(ctx, state, true);
 				notify("pstack loop off.");
 				return;
 			}
@@ -250,7 +265,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			const max = verb.max ?? DEFAULT_MAX;
 			state.loop = { max, left: max, goal: state.goal ?? "" };
 			target.appendEntry?.("pstack-loop", { ...state.loop });
-			ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
+			publish(ctx, state, true);
 			notify(`pstack loop on: at most ${max} continuation(s) when a turn ends with work left.`);
 			return;
 		}
@@ -348,9 +363,9 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 				target.appendEntry?.(MODE_ENTRY, modeData(state.mode));
 			}
 			registerAliases(key, skillsDir, () => state.mode);
-			const row = statusLine(ctx, state, false);
-			if (row !== undefined || event.type === "session_tree") {
-				ctx.ui?.setStatus?.(STATUS_KEY, row);
+			const said = modeLine(state, false) ?? loopLine(state);
+			if (said !== undefined || event.type === "session_tree") {
+				publish(ctx, state, false);
 			}
 		}
 		target.on("session_start", restore);
@@ -397,12 +412,12 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (!next) {
 				state.loop = undefined;
 				target.appendEntry?.("pstack-loop", { max: 0, left: 0, goal: "" });
-				ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, false));
+				publish(ctx, state, false);
 				return undefined;
 			}
 			state.loop = { ...state.loop, left: next.left };
 			target.appendEntry?.("pstack-loop", { ...state.loop });
-			ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, false));
+			publish(ctx, state, false);
 			const entries = Array.isArray(event?.entries) ? [...event.entries] : [];
 			entries.push({ type: "custom_message", customType: LOOP_MESSAGE, content: next.content, display: false });
 			return { entries, continue: true };
@@ -423,6 +438,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (reason === "new" || reason === "resume" || reason === "quit") {
 				try {
 					ctx.ui?.setStatus?.(STATUS_KEY, undefined);
+					ctx.ui?.setStatus?.(LOOP_STATUS_KEY, undefined);
 				} catch {
 					/* a session on its way out does not need our hygiene */
 				}

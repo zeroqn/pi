@@ -76,6 +76,13 @@ function context(file: string | undefined) {
 	};
 }
 
+/** The last text each status key was given. The extension writes the workflow's row, then the loop's. */
+function rows(sink: Array<{ key: string; text: string | undefined }>): Record<string, string | undefined> {
+	const out: Record<string, string | undefined> = {};
+	for (const { key, text } of sink) out[key] = text;
+	return out;
+}
+
 let sessionCounter = 0;
 function freshSession(): string {
 	sessionCounter += 1;
@@ -102,7 +109,8 @@ describe("the footer row", () => {
 		await entry(pi);
 		const { ctx, painted, sink } = context(file);
 		pi.handlers.session_start?.({}, ctx);
-		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+		expect(rows(sink)["pstack"]).toBe("<accent>🚀 poteto mode</accent>");
+		expect(rows(sink)["pstack-loop"]).toBeUndefined();
 		expect(painted.at(-1)).toBe("accent");
 	});
 
@@ -121,12 +129,12 @@ describe("the footer row", () => {
 		const { ctx, painted, sink } = context(file);
 		pi.handlers.session_start?.({}, ctx);
 		await pi.commands.pstack("", ctx);
-		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<muted>· poteto mode off</muted>" });
+		expect(rows(sink)["pstack"]).toBe("<muted>· poteto mode off</muted>");
 		expect(painted.at(-1)).toBe("muted");
 		// The verb lands in the transcript, so a resume can rebuild it.
 		expect(pi.entries.filter((e) => e.type === "pstack-mode").at(-1)?.data).toEqual({ on: false });
 		await pi.commands.pstack("", ctx);
-		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+		expect(rows(sink)["pstack"]).toBe("<accent>🚀 poteto mode</accent>");
 		expect(pi.entries.filter((e) => e.type === "pstack-mode").at(-1)?.data).toEqual({ on: true });
 	});
 
@@ -138,7 +146,10 @@ describe("the footer row", () => {
 			pi.handlers.session_start?.({}, ctx);
 			await pi.commands.pstack("", ctx);
 			pi.handlers.session_shutdown?.({ reason }, ctx);
-			expect(sink.at(-1)).toEqual({ key: "pstack", text: undefined });
+			expect(sink.slice(-2)).toEqual([
+				{ key: "pstack", text: undefined },
+				{ key: "pstack-loop", text: undefined },
+			]);
 		}
 		// `/reload` clears every extension status itself, so a row written here would be the stale one that
 		// survives the reload it outlived.
@@ -147,21 +158,24 @@ describe("the footer row", () => {
 		const { ctx, sink } = context(file);
 		pi.handlers.session_start?.({}, ctx);
 		await pi.commands.pstack("", ctx);
-		const armed = sink.at(-1);
+		const armed = sink.slice(-2);
 		pi.handlers.session_shutdown?.({ reason: "reload" }, ctx);
-		expect(sink.at(-1)).toEqual(armed);
+		expect(sink.slice(-2)).toEqual(armed);
 	});
 
-	test("keeps the loop count on its own row while the mode is off", async () => {
+	test("gives the loop count its own key, so the mode's row survives it", async () => {
 		const file = freshSession();
 		await entry(pi);
 		const { ctx, sink } = context(file);
 		pi.handlers.session_start?.({}, ctx);
 		await pi.commands.pstack("off", ctx);
 		await pi.commands.pstack("loop on 3", ctx);
-		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<muted>pstack: loop 3/3</muted>" });
+		expect(rows(sink)["pstack-loop"]).toBe("<muted>pstack: loop 3/3</muted>");
+		expect(rows(sink)["pstack"]).toBe("<muted>· poteto mode off</muted>");
 		await pi.commands.pstack("", ctx);
-		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<accent>🚀 poteto mode</accent>" });
+		// The mode comes back on, and the count stays where it was: two rows, two facts.
+		expect(rows(sink)["pstack"]).toBe("<accent>🚀 poteto mode</accent>");
+		expect(rows(sink)["pstack-loop"]).toBe("<accent>pstack: loop 3/3</accent>");
 	});
 
 	test("writes the settle boundary's row and continuation from the ctx the handler is handed", async () => {
@@ -177,7 +191,9 @@ describe("the footer row", () => {
 			continue?: boolean;
 			entries?: Array<{ customType?: string }>;
 		};
-		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<muted>pstack: loop 1/2</muted>" });
+		expect(rows(sink)["pstack-loop"]).toBe("<muted>pstack: loop 1/2</muted>");
+		// The boundary passes `had: false`, so the off note is not restated there.
+		expect(rows(sink)["pstack"]).toBeUndefined();
 		expect(result.continue).toBe(true);
 		expect(result.entries?.at(-1)?.customType).toBe("pstack-loop");
 	});
@@ -212,7 +228,7 @@ describe("Wayfinder mode", () => {
 			expect(prompt(pi, ctx, text)).toContain("poteto mode is on");
 		}
 		pi.handlers.input({ text: "/skill:wayfinder a new project", source: "rpc" }, ctx);
-		expect(sink.at(-1)?.text).toContain("wayfinder mode");
+		expect(rows(sink)["pstack"]).toContain("wayfinder mode");
 		expect(prompt(pi, ctx)).toContain('skill("matt-pi")');
 		expect(prompt(pi, ctx)).not.toContain("poteto mode is on");
 		expect(pi.handlers.agent_before_settle({}, ctx)).toBeUndefined();
@@ -225,7 +241,7 @@ describe("Wayfinder mode", () => {
 		await pi.commands.pstack("on", resumed);
 		expect(prompt(pi, resumed)).toContain("poteto mode is on");
 		expect(pi.handlers.agent_before_settle({}, resumed)).toMatchObject({ continue: true });
-		expect(sink.at(-1)?.text).toContain("poteto mode");
+		expect(rows(sink)["pstack"]).toContain("poteto mode");
 	});
 
 	test("a cell enters on a successful Wayfinder read, not on listing, and only its prototype route changes", async () => {
@@ -238,11 +254,11 @@ describe("Wayfinder mode", () => {
 		await fns.skills_host();
 		const original = await fns.skill_host("prototype");
 		expect(original.content).toContain("LOGIC.md");
-		expect(sink.at(-1)?.text).toContain("poteto mode");
+		expect(rows(sink)["pstack"]).toContain("poteto mode");
 		const wayfinder = await fns.skill_host("wayfinder");
 		expect(wayfinder.content).toContain("Chart the map");
 		expect(wayfinder.content).toContain("matt-pi");
-		expect(sink.at(-1)?.text).toContain("wayfinder mode");
+		expect(rows(sink)["pstack"]).toContain("wayfinder mode");
 		const playbook = await fns.skill_host("pstack-prototype");
 		expect(playbook.content).toContain("isolated scratch dir");
 		expect(await fns.skill_host("prototype")).toEqual(playbook);
