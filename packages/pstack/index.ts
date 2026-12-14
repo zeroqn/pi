@@ -19,8 +19,6 @@
  */
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { Api, Model } from "@earendil-works/pi-ai";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	API_VERSION as HOST_API_VERSION,
@@ -37,6 +35,7 @@ import {
 	setRoleFromString,
 } from "./src/command.ts";
 import { RUNGS, type Budget, type Levels, type PstackConfig, type Rung, loadConfig, saveConfig } from "./src/config.ts";
+import { type ModelLike, offeredRungs } from "./src/levels.ts";
 import { readAlias, registerAliases } from "./src/aliases.ts";
 import { DEFAULT_MAX, continuation } from "./src/loop.ts";
 import { ADAPTER_SKILL, SECTION, sectionText } from "./src/section.ts";
@@ -74,20 +73,18 @@ function resolves(ctx: ExtensionContext, provider: string, id: string): boolean 
 }
 
 /**
- * The rungs each model offers, from pi's own predicate (`getSupportedThinkingLevels`), filtered to pstack's
- * ladder. `undefined` when this session's registry has no such model, which is the section's own
- * `unavailable` case, not a level complaint.
+ * The rungs each model offers, from this session's registry. `undefined` when the registry has no such
+ * model, which is the section's own `unavailable` case, not a level complaint.
  */
 function levelsOf(ctx: ExtensionContext): Levels {
 	return (provider, id) => {
-		let model: Model<Api> | undefined;
+		let model: ModelLike | undefined;
 		try {
 			model = ctx.modelRegistry?.find?.(provider, id);
 		} catch {
 			return undefined;
 		}
-		if (!model) return undefined;
-		return RUNGS.filter((rung) => getSupportedThinkingLevels(model).includes(rung));
+		return offeredRungs(model);
 	};
 }
 

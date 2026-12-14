@@ -15,6 +15,7 @@ import {
 	stripJsonc,
 } from "../src/config.ts";
 import { aliasEntries, descriptionOf, readAlias, stripFrontmatter } from "../src/aliases.ts";
+import { offeredRungs } from "../src/levels.ts";
 import { continuation, parseMax } from "../src/loop.ts";
 import { ADAPTER_SKILL, SECTION, sectionText } from "../src/section.ts";
 import { applyVisibility } from "../src/visibility.ts";
@@ -85,6 +86,35 @@ describe("the budget", () => {
 		// Nothing offered at or below the target: the target stands, and the section names the mismatch.
 		expect(shift("max", "medium", [])).toBe("xhigh");
 		expect(shift("max", "medium")).toBe("xhigh");
+	});
+});
+
+describe("the rungs a model offers", () => {
+	// The maps below are the shapes in `~/.pi/agent/models.json`, one per rule pi applies.
+	test("offers everything a model maps, and hides what is null", () => {
+		expect(
+			offeredRungs({ reasoning: true, thinkingLevelMap: { xhigh: null, low: null, high: "high", max: "max" } }),
+		).toEqual(["max", "high", "medium"]);
+	});
+
+	test("treats xhigh and max as opt-in", () => {
+		// deepseek-flash: both top rungs named, and `low` and `medium` hidden.
+		expect(
+			offeredRungs({
+				reasoning: true,
+				thinkingLevelMap: { minimal: null, low: null, medium: null, high: "high", xhigh: "max", max: "max" },
+			}),
+		).toEqual(["max", "xhigh", "high"]);
+		// glm-5.3 names xhigh but not max, so max is not offered.
+		expect(
+			offeredRungs({ reasoning: true, thinkingLevelMap: { off: "low", low: "low", high: "high", xhigh: "max" } }),
+		).toEqual(["xhigh", "high", "medium", "low"]);
+	});
+
+	test("a non-reasoning model offers no rung, and an unknown model says so", () => {
+		expect(offeredRungs({ reasoning: false })).toEqual([]);
+		expect(offeredRungs(undefined)).toBeUndefined();
+		expect(offeredRungs(null)).toBeUndefined();
 	});
 });
 
