@@ -69,9 +69,14 @@ describe("the budget", () => {
 
 	test("steps past a rung the model hides, never up to one above it", () => {
 		expect(shift("max", "large", kimi)).toBe("max");
-		expect(shift("max", "medium", kimi)).toBe("high");
+		// A `medium` target straddles the gap: `max` and `high` are both one rung away, so the higher one
+		// stands — the budget asked for a step kimi cannot take.
+		expect(shift("max", "medium", kimi)).toBe("max");
 		expect(shift("max", "small", kimi)).toBe("high");
 		expect(shift("xhigh", "large", kimi)).toBe("high");
+		// The case this rule was written for: `arena runners` keeps kimi at `high` under `medium`.
+		expect(shift("high", "medium", kimi)).toBe("high");
+		expect(shift("high", "small", kimi)).toBe("low");
 	});
 
 	test("falls back to the base's own rung when the model has a gap below it", () => {
@@ -453,7 +458,11 @@ describe("writing roles", () => {
 	test("derives a level down to the nearest rung the model offers", () => {
 		const config = { roles: { "arena cross-judge pool": { models: ["deepseek/kimi-k3.1-pro:max"], base: ["max"] } } };
 		const kimi = () => ["low", "high", "max"] as const;
+		// `medium` straddles kimi's gap, so the seat stands at `max`; `small` reaches `high`.
 		expect(deriveRoles(config, "medium", kimi).roles?.["arena cross-judge pool"]?.models).toEqual([
+			"deepseek/kimi-k3.1-pro:max",
+		]);
+		expect(deriveRoles(config, "small", kimi).roles?.["arena cross-judge pool"]?.models).toEqual([
 			"deepseek/kimi-k3.1-pro:high",
 		]);
 		expect(deriveRoles(config, "large", kimi).roles?.["arena cross-judge pool"]?.models).toEqual([
@@ -464,9 +473,9 @@ describe("writing roles", () => {
 	test("the scripted form reports the level it actually wrote", () => {
 		const base = { roles: { "arena cross-judge pool": { models: ["deepseek/a:max"], base: ["max"] } } };
 		const kimi = () => ["low", "high", "max"] as const;
-		expect(setRoleFromString(base, "arena cross-judge pool", "deepseek/kimi-k3.1-pro:max", "medium", kimi)).toEqual({
+		expect(setRoleFromString(base, "arena cross-judge pool", "deepseek/kimi-k3.1-pro:max", "small", kimi)).toEqual({
 			ok: true,
-			next: { budget: "medium", roles: { "arena cross-judge pool": { models: ["deepseek/kimi-k3.1-pro:high"], base: ["max"] } } },
+			next: { budget: "small", roles: { "arena cross-judge pool": { models: ["deepseek/kimi-k3.1-pro:high"], base: ["max"] } } },
 			effective: "deepseek/kimi-k3.1-pro:high",
 		});
 	});

@@ -115,7 +115,9 @@ export function isRung(value: unknown): value is Rung {
  * `offered` is what the model actually offers, and it keeps the walk honest. pi clamps a level a model
  * hides to the nearest one it offers, and pi's own clamp searches **upward** first: kimi k3.1 pro hides
  * `xhigh` and offers `max`, so a `budget medium` write of `xhigh` would arrive as `max` — a budget that
- * raises effort. A hidden rung therefore steps down to the next offered one, and never above the base.
+ * raises effort. A hidden rung therefore lands on the offered rung nearest the target, never above the
+ * base, and a gap that straddles the target keeps the higher rung: the budget asked for a step the model
+ * cannot take, so `high` with a `medium` target stays `high` rather than skipping two rungs to `low`.
  */
 export function shift(base: Rung, budget: Budget | undefined, offered?: Offered): Rung {
 	const steps = budget === "medium" ? 1 : budget === "small" ? 2 : 0;
@@ -123,15 +125,22 @@ export function shift(base: Rung, budget: Budget | undefined, offered?: Offered)
 	/** The tuple index is typed as the element type; `at` is bounded by the line above. */
 	const target = RUNGS[at] as Rung;
 	if (!offered || offered.includes(target)) return target;
-	// Down from the target first; then down from the base, because a model with a gap in the middle
-	// (deepseek-flash hides `medium` and `low`) has nowhere lower to land, and pi would clamp the target
-	// back up to the base's own rung anyway. Never above the base, and never a rung the model hides while
-	// it offers one below the base at all.
-	return (
-		RUNGS.slice(at).find((rung) => offered.includes(rung)) ??
-		RUNGS.slice(RUNGS.indexOf(base) + 1).find((rung) => offered.includes(rung)) ??
-		(offered.includes(base) ? base : target)
-	);
+	// The offered rungs at or below the base: a budget may only move a seat down, and the base itself is a
+	// candidate, so a model with no lower rung keeps its own level instead of landing on a hidden one.
+	const floor = RUNGS.indexOf(base);
+	const candidates: number[] = [];
+	for (let index = floor; index < RUNGS.length; index += 1) {
+		if (offered.includes(RUNGS[index] as Rung)) candidates.push(index);
+	}
+	if (candidates.length === 0) return target;
+	let best = candidates[0] as number;
+	for (const index of candidates) {
+		const distance = Math.abs(index - at);
+		const bestDistance = Math.abs(best - at);
+		// Nearest the target, and the higher rung on a tie (a smaller index is the higher effort).
+		if (distance < bestDistance || (distance === bestDistance && index < best)) best = index;
+	}
+	return RUNGS[best] as Rung;
 }
 
 /** A model string's parts: `provider/id[:level]`, or `inherit`. */
