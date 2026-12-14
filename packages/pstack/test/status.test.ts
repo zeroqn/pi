@@ -247,8 +247,7 @@ describe("Wayfinder mode", () => {
 		expect(playbook.content).toContain("isolated scratch dir");
 		expect(await fns.skill_host("prototype")).toEqual(playbook);
 		const input = pi.handlers.input({ text: "/skill:prototype compare both layouts" }, ctx);
-		expect(input).toMatchObject({ action: "transform", text: expect.stringContaining("compare both layouts") });
-		expect((input as { text: string }).text).toContain(playbook.content);
+		expect(input).toEqual({ action: "transform", text: `${playbook.content}\ncompare both layouts` });
 		await pi.commands.pstack("on", ctx);
 		expect(await fns.skill_host("prototype")).toEqual(original);
 	});
