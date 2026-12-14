@@ -2005,6 +2005,48 @@ mod tests {
         );
     }
 
+    /// The badge names the workflow pstack publishes as a status row, and goes back to the build label when
+    /// the row names no mode: a loop count and the `off` note carry other facts, not the mode. Read-only is
+    /// the stricter mode, so its label outranks the workflow's.
+    #[tokio::test]
+    async fn the_badge_names_the_workflow_pstack_says_is_on() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+
+        assert_eq!(app.badge().0.as_ref(), "[BUILD]");
+
+        app.status_bar
+            .set_status("pstack", Some("🚀 poteto mode"));
+        assert_eq!(app.badge().0.as_ref(), "[POTETO]");
+
+        app.status_bar
+            .set_status("pstack", Some("🔭 wayfinder mode"));
+        assert_eq!(app.badge().0.as_ref(), "[WAYFINDER]");
+
+        app.status_bar
+            .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, Some("read-only"));
+        assert_eq!(
+            app.badge().0.as_ref(),
+            "[READ-ONLY]",
+            "the read-only switch outranks the workflow"
+        );
+        app.status_bar
+            .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, None);
+        assert_eq!(app.badge().0.as_ref(), "[WAYFINDER]", "the workflow is back");
+
+        // An armed loop writes its own key, so the count never takes the badge off the mode.
+        app.status_bar
+            .set_status("pstack-loop", Some("pstack: loop 3/5"));
+        assert_eq!(
+            app.badge().0.as_ref(),
+            "[WAYFINDER]",
+            "a count leaves the workflow in the badge"
+        );
+
+        app.status_bar.set_status("pstack", None);
+        assert_eq!(app.badge().0.as_ref(), "[BUILD]", "the workflow's row is gone");
+    }
+
     /// The composer frame carries the level the next call reasons with, which is pi's own editor-border
     /// signal: off is the frame's grey rung, and a raised level paints its own. A shell line and the
     /// read-only switch keep the mode's colour, and a running turn dims the frame whatever the level is.

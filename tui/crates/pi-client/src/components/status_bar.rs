@@ -101,6 +101,22 @@ pub struct StatusBar {
     _branch_watcher: Option<RecommendedWatcher>,
 }
 
+/// The status key pstack publishes its workflow row under (`STATUS_KEY` in pstack's `index.ts`).
+const PSTACK_STATUS_KEY: &str = "pstack";
+/// The badge pstack's row asks for, read from the marker it opens with: `🚀` names poteto mode and
+/// `🔭` names Wayfinder's, while the loop count (`pstack: loop 3/5`) and the `poteto mode off` note
+/// name neither. The marker is what the match reads, because the row arrives through pi's theme with
+/// escape codes wrapped around the text.
+const PSTACK_MARKERS: [(&str, &str); 2] = [("\u{1f680}", "[POTETO]"), ("\u{1f52d}", "[WAYFINDER]")];
+
+/// The footer badge a workflow row asks for, or `None` when it names no mode.
+fn pstack_badge(text: &str) -> Option<&'static str> {
+    PSTACK_MARKERS
+        .iter()
+        .find(|(marker, _)| text.contains(marker))
+        .map(|(_, label)| *label)
+}
+
 impl StatusBar {
     pub fn new(flash_duration: Duration) -> Self {
         let (branch_update_rx, branch_watcher) = watch_branch().unzip();
@@ -217,6 +233,14 @@ impl StatusBar {
         self.statuses.contains_key(key)
     }
 
+    /// The badge pstack's active workflow wants. The badge takes the row that names it, so
+    /// [`Self::status_rows`] stops drawing that row: the mode appears once, in the bar's own slot.
+    pub fn pstack_badge(&self) -> Option<&'static str> {
+        self.statuses
+            .get(PSTACK_STATUS_KEY)
+            .and_then(|text| pstack_badge(text))
+    }
+
     /// How many rows the statuses take at {width}, so the caller sizes the area they are drawn in.
     pub fn status_height(&self, width: u16) -> u16 {
         self.status_rows(width).len() as u16
@@ -241,7 +265,11 @@ impl StatusBar {
         }
         let style = theme::current().status_dim;
         let mut rows: Vec<String> = Vec::new();
-        for text in self.statuses.values() {
+        for (key, text) in &self.statuses {
+            // A workflow's row is not drawn: the badge in the bar carries the mode instead.
+            if key == PSTACK_STATUS_KEY && pstack_badge(text).is_some() {
+                continue;
+            }
             let fits_last = rows
                 .last()
                 .is_some_and(|last| last.width() + 1 + text.width() <= width);
@@ -658,6 +686,9 @@ mod tests {
     const EXPECT_ROOM_BACK: &str = "the path and the model take back the width the message had";
     const EXPECT_KEPT: &str = "a message the bar holds in full is not handed back";
     const EXPECT_WHOLE: &str = "and it is shown whole";
+    /// The key pstack publishes an armed loop's count under (`LOOP_STATUS_KEY` in pstack's `index.ts`).
+    /// The badge ignores it: a count is not a workflow, and pstack writes it while the mode's row stands.
+    const PSTACK_LOOP_STATUS_KEY: &str = "pstack-loop";
     const BAR_WIDTH: u16 = 120;
     const MODEL_ID: &str = "test-model";
     const CONTEXT_SIZE: u32 = 12_000;
@@ -792,6 +823,40 @@ mod tests {
         assert!(
             !bar.contains("auto-scroll paused"),
             "a pinned view says nothing: {bar}"
+        );
+    }
+
+    /// pstack publishes the workflow under its own key and the client says it in the badge instead: that row
+    /// is not drawn. The loop count has a key of its own, so arming one leaves the badge alone and keeps the
+    /// count's row. The mode's row arrives through pi's theme, so its text is wrapped in escape codes and the
+    /// marker is what the match reads.
+    #[test]
+    fn a_workflow_mode_lands_in_the_badge_instead_of_a_row() {
+        let ctx = context(&Status::Idle, None, false, false);
+        let mut bar = StatusBar::new(FLASH_TTL);
+
+        bar.set_status(PSTACK_STATUS_KEY, Some("\u{1b}[38;2;1;2;3m🚀 poteto mode\u{1b}[39m"));
+        assert_eq!(bar.pstack_badge(), Some("[POTETO]"));
+        assert_eq!(draw_rows(&bar, &ctx)[1], "", "the badge carries the mode: no row");
+
+        // An armed loop is a second key, so the count is drawn while the badge still names the mode.
+        bar.set_status(PSTACK_LOOP_STATUS_KEY, Some("pstack: loop 3/5"));
+        assert_eq!(bar.pstack_badge(), Some("[POTETO]"), "a count does not take the mode away");
+        assert_eq!(draw_rows(&bar, &ctx)[1], "pstack: loop 3/5");
+
+        // Wayfinder pauses the loop, so the extension clears the count's row along with it.
+        bar.set_status(PSTACK_STATUS_KEY, Some("🔭 wayfinder mode"));
+        bar.set_status(PSTACK_LOOP_STATUS_KEY, None);
+        assert_eq!(bar.pstack_badge(), Some("[WAYFINDER]"));
+        assert_eq!(draw_rows(&bar, &ctx)[1], "", "the badge is the only place the mode appears");
+
+        bar.set_status(PSTACK_LOOP_STATUS_KEY, Some("pstack: loop 3/5"));
+        bar.set_status(PSTACK_STATUS_KEY, Some("· poteto mode off"));
+        assert_eq!(bar.pstack_badge(), None, "the off note names no mode");
+        assert_eq!(
+            draw_rows(&bar, &ctx)[1],
+            "· poteto mode off pstack: loop 3/5",
+            "the note and the count share the row"
         );
     }
 

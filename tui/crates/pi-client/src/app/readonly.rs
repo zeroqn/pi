@@ -1,14 +1,21 @@
 //! The footer badge and the read-only switch.
 //!
-//! The badge has three labels: `[BASH]` while the box holds a shell line,
-//! `[READ-ONLY]` while the extension says the mode is on, and `[BUILD]` otherwise.
-//! `[PLAN]` went with plan mode, which pi's wire could not express.
+//! The badge has four labels: `[BASH]` while the box holds a shell line,
+//! `[READ-ONLY]` while the extension says the mode is on, `[POTETO]` or
+//! `[WAYFINDER]` while pstack publishes the workflow that is on, and `[BUILD]`
+//! otherwise. `[PLAN]` went with plan mode, which pi's wire could not express.
 //!
 //! Read-only mode is `pi-readonly-mode`'s, not this client's: the switch sends
 //! the extension's `/readonly` command and the badge reads the status line the
 //! extension publishes back. Nothing here keeps its own copy of the answer — a
 //! keypress is a request, and the extension can refuse it (a spawning session
 //! holds this one read-only) or defer it (background shells are still running).
+//!
+//! The workflow label is pstack's the same way: its mode row names the mode and
+//! the badge takes it, so the bar does not draw that row (`StatusBar::status_rows`
+//! is where the row is dropped). A row naming no mode — the loop count, the `off`
+//! note — leaves the badge at `[BUILD]`, because nothing here keeps a copy of the
+//! mode the row no longer states.
 
 use std::borrow::Cow;
 
@@ -57,6 +64,8 @@ impl App {
             "[BASH]".into()
         } else if self.read_only() {
             "[READ-ONLY]".into()
+        } else if let Some(label) = self.status_bar.pstack_badge() {
+            label.into()
         } else {
             "[BUILD]".into()
         };
