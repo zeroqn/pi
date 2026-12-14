@@ -37,7 +37,7 @@ export default function (pi) {
 	});
 }`;
 
-function providerPrompt(order: readonly string[], mode: boolean): string {
+function providerPrompt(order: readonly string[], mode: boolean, task = "check"): string {
 	const home = mkdtempSync(join(tmpdir(), "pstack-payload-"));
 	try {
 		const agent = join(home, "agent");
@@ -55,12 +55,16 @@ function providerPrompt(order: readonly string[], mode: boolean): string {
 		const args = [
 			...prefix, "--offline", "--no-session", "--no-extensions", "--no-context-files", "--no-skills",
 			"--tools", "python", ...(mode ? [] : ["--no-pstack"]),
+			"--skill", join(root, "packages/pstack/ours"),
+			"--skill", join(root, "packages/matt-skills/ours"),
 			"--skill", join(root, "packages/pstack/skills/poteto-mode/SKILL.md"),
 			"--skill", join(root, "packages/pstack/skills/setup-pstack/SKILL.md"),
 			"--skill", join(root, "packages/matt-skills/skills/engineering/tdd/SKILL.md"),
+			"--skill", join(root, "packages/matt-skills/skills/engineering/prototype/SKILL.md"),
+			"--skill", join(root, "packages/matt-skills/skills/engineering/wayfinder/SKILL.md"),
 			"--skill", join(root, "packages/matt-skills/skills/engineering/domain-modeling/SKILL.md"),
 			...order.flatMap((entry) => ["-e", join(root, entry)]),
-			"-e", join(home, "capture.ts"), "--model", "probe/test", "-p", "check",
+			"-e", join(home, "capture.ts"), "--model", "probe/test", "-p", task,
 		];
 		const run = spawnSync(command, args, {
 			cwd: home,
@@ -97,6 +101,16 @@ const expected = {
 };
 
 for (const [position, order] of [["first", entries], ["last", [...entries].reverse()]] as const) {
+	test(`Wayfinder takes over before the first provider request with pstack ${position}`, () => {
+		const prompt = providerPrompt(order, true, "/skill:wayfinder inspect the failed job");
+		expect(prompt).toContain("wayfinder mode is on");
+		expect(prompt).toContain('skill("matt-pi")');
+		expect(prompt).not.toContain("poteto mode is on");
+		expect(prompt).not.toContain("<name>prototype</name>");
+		expect(prompt).not.toContain("<name>poteto-mode</name>");
+		expect(prompt).toContain("<name>pstack-prototype</name>");
+		expect(prompt).toContain("last writer");
+	}, 35_000);
 	for (const mode of [true, false]) {
 		test(`provider sections with pstack ${position} and mode ${mode ? "on" : "off"}`, () => {
 			const prompt = providerPrompt(order, mode);
@@ -108,6 +122,7 @@ for (const [position, order] of [["first", entries], ["last", [...entries].rever
 			const skills = [...prompt.matchAll(/<name>([^<]+)<\/name>/g)].map((match) => match[1]);
 			expect(skills.filter((name) => name === "poteto-mode")).toHaveLength(1);
 			expect(skills).not.toContain("setup-pstack");
+			expect(skills).toContain("prototype");
 			for (const name of ["tdd", "pstack-tdd", "pstack-teach"]) {
 				expect(skills.includes(name), name).toBe(!mode);
 			}

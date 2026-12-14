@@ -24,6 +24,7 @@
 			"packages/pstack/skills",
 			"packages/pstack/ours",
 			"packages/matt-skills/skills",
+			"packages/matt-skills/ours",
 			"!packages/pstack/skills/tdd",
 			"!packages/pstack/skills/teach"
 		]

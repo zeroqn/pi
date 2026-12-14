@@ -8,6 +8,7 @@
  * session cannot resolve, and a budget that no longer matches the stored levels. Each keeps the line it
  * describes and adds the reason.
  */
+import type { Mode } from "./state.ts";
 import { ROLE_NAMES, type PstackConfig, type RoleName, parseModelRef, staleRoles } from "./config.ts";
 
 /** The section tag. Legal under pi's name rule, not `preamble`, and unused by pi and by this repo. */
@@ -21,14 +22,20 @@ export const MODE_LINES = [
 	"poteto mode is on. Read the poteto-mode skill (await skill(\"poteto-mode\")) before starting a task,",
 	"pick its playbook, and open the todo list before the first edit. Re-read pstack-pi before the first",
 	"spawn.",
+	'If the user requests Wayfinder, load await skill("wayfinder") instead and follow its mode instructions.',
 	"pstack's tdd and teach are skill(\"pstack-tdd\") and skill(\"pstack-teach\"). A bare \"tdd\" or \"teach\" also",
 	"resolves, to whichever file pi's rank puts first.",
 ].join("\n");
 
+export const WAYFINDER_LINES = [
+	'wayfinder mode is on. Read await skill("wayfinder-mode") and await skill("matt-pi") before working.',
+	'Use only await skill("pstack-prototype") for prototypes. Return evidence to the decision ticket.',
+	"Wait for human decisions. Stop at handoff. Do not start production work in this mode.",
+].join("\n");
+
 export type SectionInput = {
 	config: PstackConfig;
-	/** True when the mode is on for this session. */
-	mode: boolean;
+	mode: Mode;
 	/** Whether this session can resolve a model reference — false in a host with no registry. */
 	resolves: (ref: { provider: string; id: string }) => boolean;
 	warnings: string[];
@@ -68,7 +75,8 @@ export function sectionText(input: SectionInput): string {
 		`pstack skills are written for Cursor. Before following one, read the ${ADAPTER_SKILL} skill`,
 		`(await skill("${ADAPTER_SKILL}") in a cell, or /skill:${ADAPTER_SKILL}).`,
 	];
-	if (input.mode) lines.push("", MODE_LINES);
+	if (input.mode === "poteto") lines.push("", MODE_LINES);
+	if (input.mode === "wayfinder") lines.push("", WAYFINDER_LINES);
 	const configured = input.config.roles !== undefined && Object.keys(input.config.roles).length > 0;
 	if (!configured) {
 		lines.push("", "roles: unset — run /pstack, and every spawn inherits the session model.");

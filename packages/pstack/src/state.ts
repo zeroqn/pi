@@ -1,5 +1,5 @@
 /**
- * What a session carries: whether the mode is on, and how many loop continuations are left.
+ * What a session carries: the active workflow, and how many loop continuations are left.
  *
  * Both are persisted as session entries, so a resumed session keeps them (ticket *Is pstack a mode*). The
  * entry types are quoted by the tests and by the acceptance bar.
@@ -9,8 +9,10 @@ import type { PstackConfig } from "./config.ts";
 export const MODE_ENTRY = "pstack-mode";
 export const LOOP_ENTRY = "pstack-loop";
 
+export type Mode = "off" | "poteto" | "wayfinder";
+
 export type SessionState = {
-	mode: boolean;
+	mode: Mode;
 	loop: { max: number; left: number; goal: string } | undefined;
 	/** Set once the config has been read for this session. */
 	loaded: boolean;
@@ -36,9 +38,13 @@ const states = new Map<SessionKey, SessionState>();
 export function stateFor(key: SessionKey): SessionState {
 	const existing = states.get(key);
 	if (existing) return existing;
-	const created: SessionState = { mode: true, loop: undefined, loaded: false };
+	const created: SessionState = { mode: "poteto", loop: undefined, loaded: false };
 	states.set(key, created);
 	return created;
+}
+
+export function modeFor(key: SessionKey): Mode | undefined {
+	return states.get(key)?.mode;
 }
 
 export function forget(key: SessionKey): void {
@@ -48,17 +54,22 @@ export function forget(key: SessionKey): void {
 type Entry = { type?: unknown; customType?: unknown; data?: unknown };
 
 /** Rebuild a session's state from its own transcript, after a resume or a fork. */
-export function restoreFrom(key: SessionKey, entries: readonly Entry[]): SessionState {
+export function restoreFrom(key: SessionKey, entries: readonly Entry[], initial: Mode = "poteto"): SessionState {
 	const state = stateFor(key);
+	state.mode = initial;
+	state.loop = undefined;
 	for (const entry of entries) {
 		if (entry.type !== "custom") continue;
 		if (entry.customType === MODE_ENTRY) {
-			const data = entry.data as { on?: unknown } | undefined;
-			if (typeof data?.on === "boolean") state.mode = data.on;
+			const data = entry.data as { on?: unknown; workflow?: unknown } | undefined;
+			if (typeof data?.on === "boolean") {
+				state.mode = !data.on ? "off" : data.workflow === "wayfinder" ? "wayfinder" : "poteto";
+			}
 		}
 		if (entry.customType === LOOP_ENTRY) {
 			const data = entry.data as { max?: unknown; left?: unknown; goal?: unknown } | undefined;
-			if (typeof data?.max === "number" && typeof data.left === "number") {
+			if (data?.left === 0) state.loop = undefined;
+			else if (typeof data?.max === "number" && typeof data.left === "number") {
 				state.loop = {
 					max: data.max,
 					left: data.left,
@@ -70,9 +81,14 @@ export function restoreFrom(key: SessionKey, entries: readonly Entry[]): Session
 	return state;
 }
 
+/** Keep the old on/off entry readable by earlier hosts. */
+export function modeData(mode: Mode) {
+	return mode === "wayfinder" ? { on: true, workflow: mode } : { on: mode === "poteto" };
+}
+
 /** Everything the transcript needs to rebuild this state. */
 export function entriesToPersist(state: SessionState): Array<{ type: string; data: unknown }> {
-	const out: Array<{ type: string; data: unknown }> = [{ type: MODE_ENTRY, data: { on: state.mode } }];
+	const out: Array<{ type: string; data: unknown }> = [{ type: MODE_ENTRY, data: modeData(state.mode) }];
 	if (state.loop) out.push({ type: LOOP_ENTRY, data: { ...state.loop } });
 	return out;
 }

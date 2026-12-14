@@ -123,6 +123,9 @@ Use the mature route when a pstack skill names one of these:
 
 ## The mode
 
-`/pstack on` makes this style apply to every turn; `/pstack off` ends it. The section then carries the
-reminder, and the mode survives a resume. With the mode off, a task wants `/skill:poteto-mode` on the
-message that needs it.
+When pstack is on, `/skill:wayfinder` or `await skill("wayfinder")` enters Wayfinder mode.
+`/pstack wayfinder` selects it directly. Read `wayfinder-mode` and `matt-pi` instead of starting a
+poteto playbook. Use `await skill("pstack-prototype")` for experiments and return to the decision.
+
+`/pstack on` restores poteto mode. `/pstack off` disables automatic mode selection.
+The session remembers the choice on resume. While off, `/skill:poteto-mode` applies to one message.

@@ -1,5 +1,5 @@
 /**
- * `pstack-tdd` and `pstack-teach`: pstack's own tdd and teach, under names no installed skill can take.
+ * pstack skill aliases and the Wayfinder override for prototype tickets.
  *
  * Precedence in pi is ranked (`core/package-manager.ts:262`): a user-local skill (rank 2) and a project
  * skill (rank 3) both outrank this package (rank 4), so any `tdd` or `teach` installed there wins the bare
@@ -16,12 +16,14 @@
  * a provider that cannot resolve a private workspace package must still be able to publish, and the
  * reader must not learn providers by name (`.scratch/skill-bridge`, `src/convention.ts`).
  *
- * **Visibility follows the mode.** The block advertises the two names only while poteto mode is off. The
+ * **Visibility follows the mode.** The block advertises tdd and teach only while pstack is off. The
  * flag is read at `list()` time rather than at registration, so a `/pstack` toggle reaches the very next
  * prompt no matter which extension's `before_agent_start` handler runs first.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Mode } from "./state.ts";
+import { WAYFINDER_LINES } from "./section.ts";
 import { applyVisibility } from "./visibility.ts";
 
 /** Where providers publish. Duplicated by every provider, on purpose. */
@@ -29,10 +31,11 @@ const PROVIDERS_SYMBOL = Symbol.for("pi-skill-bridge:providers");
 const API_VERSION = 1;
 const OWNER = "pstack";
 
-/** The two names this provider publishes, and the upstream skill each reads. */
+/** Only the prototype is a playbook rather than a standalone skill. */
 export const ALIASES = [
 	{ name: "pstack-tdd", upstream: "tdd" },
 	{ name: "pstack-teach", upstream: "teach" },
+	{ name: "pstack-prototype", upstream: "poteto-mode/playbooks/prototype.md" },
 ] as const;
 
 export type AliasName = (typeof ALIASES)[number]["name"];
@@ -77,34 +80,35 @@ export function descriptionOf(content: string, fallback: string): string {
 
 /** Where one alias's file lives, and what it answers. */
 function fileFor(skillsDir: string, upstream: string): string {
-	return join(skillsDir, upstream, "SKILL.md");
+	return upstream.endsWith(".md") ? join(skillsDir, upstream) : join(skillsDir, upstream, "SKILL.md");
 }
 
-/**
- * The entries `list()` answers with. A missing file is dropped rather than advertised.
- *
- * `hidden` is poteto mode: the models are not told the names exist, and `skill("pstack-tdd")` still
- * answers, because a hidden skill is still a resolvable one.
- */
-export function aliasEntries(skillsDir: string, hidden = false): AliasEntry[] {
+/** Hide the bare prototype in the block. The bridge still routes a by-name read to this provider. */
+export function aliasEntries(skillsDir: string, mode: Mode): AliasEntry[] {
 	const out: AliasEntry[] = [];
 	for (const alias of ALIASES) {
 		const file = fileFor(skillsDir, alias.upstream);
 		try {
 			const content = readFileSync(file, "utf8");
-			out.push({
+			const prototype = alias.name === "pstack-prototype";
+			const entry = {
 				name: alias.name,
-				description: descriptionOf(content, `pstack's own copy of ${alias.upstream}.`),
+				description: prototype
+					? "Compare throwaway prototypes and report observations, tradeoffs and a recommendation."
+					: descriptionOf(content, `pstack's own copy of ${alias.upstream}.`),
 				location: file,
 				scope: OWNER,
-				// **Shown while the mode is off**, unlike every other pstack skill: the two names exist
-				// precisely because the bare `tdd` and `teach` are hidden from the block, and a hidden alias
-				// would be reachable only by a model that already knew to ask for it. With the mode on,
-				// pstack's two bodies go quiet as well.
-				disableModelInvocation: hidden,
-			});
+				disableModelInvocation: prototype ? mode !== "wayfinder" : mode !== "off",
+			};
+			out.push(entry);
+			if (prototype && mode === "wayfinder") {
+				out.push({ ...entry, name: "prototype", disableModelInvocation: true });
+			}
 		} catch {
-			/* a port without its tree advertises nothing */
+			// Keep the bare name claimed so a missing playbook cannot silently select Matt's prototype.
+			if (alias.name === "pstack-prototype" && mode === "wayfinder") {
+				out.push({ name: "prototype", description: "", location: file, scope: OWNER, disableModelInvocation: true });
+			}
 		}
 	}
 	return out;
@@ -137,13 +141,39 @@ function slot(): Map<string, SessionProviders> {
  * is what makes it safe to call on every turn: pi's jiti loader re-imports an entry while `globalThis`
  * survives.
  */
-export function registerAliases(sessionKey: string, skillsDir: string, hidden: () => boolean): void {
+export function registerAliases(
+	sessionKey: string,
+	skillsDir: string,
+	mode: () => Mode,
+	wayfinder?: { location: string; enter: () => void },
+): void {
 	const provider = {
 		owner: OWNER,
 		apiVersion: API_VERSION,
-		applyVisibility: (skills: readonly unknown[]) => applyVisibility(skills, hidden()),
-		list: () => aliasEntries(skillsDir, hidden()),
-		read: (name: string) => readAlias(skillsDir, name),
+		applyVisibility: (skills: readonly unknown[]) => applyVisibility(skills, mode()),
+		list() {
+			const entries = aliasEntries(skillsDir, mode());
+			// Use the file pi actually resolved, never a hard-coded checkout or a second bundled copy.
+			if (wayfinder && mode() !== "off") {
+				entries.push({
+					name: "wayfinder",
+					location: wayfinder.location,
+					scope: OWNER,
+					description: "Plan a Wayfinder map",
+					disableModelInvocation: true,
+				});
+			}
+			return entries;
+		},
+		read(name: string) {
+			if (name === "wayfinder" && wayfinder && mode() !== "off") {
+				const body = stripFrontmatter(readFileSync(wayfinder.location, "utf8"));
+				wayfinder.enter();
+				// A cell runs after Pi has already built this turn's system prompt.
+				return { content: `${body}\n\n${WAYFINDER_LINES}`, files: [] };
+			}
+			return readAlias(skillsDir, name === "prototype" && mode() === "wayfinder" ? "pstack-prototype" : name);
+		},
 	};
 	const holders = slot();
 	const existing = holders.get(sessionKey);

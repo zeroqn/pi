@@ -117,7 +117,10 @@ export function createRlm(pi: any, childContext: ChildKernelContext | null) {
 					// the child otherwise has none of (`agent_end` and `session_shutdown`). Code mode is
 					// still never imported (ADR 0001).
 					...rsiChildExtensions(),
-					...childFactories(request),
+					...childFactories({
+						...request,
+						parentSessionKey: request.parentSessionFile ?? sessionKey(sessionCtx),
+					}),
 				],
 			// The ceiling's first operand: this session's *live* surface, read at spawn time and never
 			// read back from a record (ticket 01 §1-2). A grandchild reads its own `pi` here, which is

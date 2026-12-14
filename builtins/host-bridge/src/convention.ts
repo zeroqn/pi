@@ -157,6 +157,8 @@ export type ChildCeiling = {
 };
 
 export type ChildRequest = {
+	/** The spawner's session key, including a session with no transcript file. */
+	parentSessionKey?: string;
 	/** The spawning session's file. Provenance: contributors log it, none routes by it. */
 	parentSessionFile?: string;
 	/** The ceiling the spawner computed for this child, when it computed one. */

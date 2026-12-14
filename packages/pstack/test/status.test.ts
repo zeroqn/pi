@@ -7,8 +7,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-
+import { join, resolve } from "node:path";
+import { contributors, sessionKey } from "../../../builtins/host-bridge/src/convention.ts";
+import { skillHostFns } from "../../../builtins/skill-bridge/src/call.ts";
 
 const agentDir = mkdtempSync(join(tmpdir(), "pstack-status-"));
 process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -50,7 +51,7 @@ function fakePi(): Fake {
 	return fake;
 }
 
-function context(file: string) {
+function context(file: string | undefined) {
 	const painted: string[] = [];
 	const theme = {
 		fg: (name: string, text: string) => {
@@ -179,5 +180,147 @@ describe("the footer row", () => {
 		expect(sink.at(-1)).toEqual({ key: "pstack", text: "<muted>pstack: loop 1/2</muted>" });
 		expect(result.continue).toBe(true);
 		expect(result.entries?.at(-1)?.customType).toBe("pstack-loop");
+	});
+});
+
+const matt = resolve(import.meta.dir, "../../matt-skills/skills/engineering");
+const loaded = ["prototype", "wayfinder"].map((name) => ({
+	name, description: name, scope: "package", location: join(matt, name, "SKILL.md"),
+}));
+
+function prompt(pi: Fake, ctx: unknown, text = "answer") {
+	const sections: Record<string, string> = {};
+	const skills = loaded.map(({ name, location }) => ({ name, filePath: location }));
+	pi.handlers.before_agent_start({ prompt: text, systemPromptOptions: { sections, skills } }, ctx);
+	return sections.pstack;
+}
+
+function transcript(pi: Fake) {
+	return pi.entries.map(({ type, data }) => ({ type: "custom", customType: type, data }));
+}
+
+describe("Wayfinder mode", () => {
+	test("persists across replies and resume, pauses the loop and returns to poteto on explicit handoff", async () => {
+		const { pi, entry } = await mount();
+		const file = freshSession();
+		const { ctx, sink } = context(file);
+		await entry(pi);
+		pi.handlers.session_start({}, ctx);
+		await pi.commands.pstack("loop on 2", ctx);
+		for (const text of ["why /skill:wayfinder?", "/skill:wayfinder-extra"]) {
+			pi.handlers.input({ text }, ctx);
+			expect(prompt(pi, ctx, text)).toContain("poteto mode is on");
+		}
+		pi.handlers.input({ text: "/skill:wayfinder a new project", source: "rpc" }, ctx);
+		expect(sink.at(-1)?.text).toContain("wayfinder mode");
+		expect(prompt(pi, ctx)).toContain('skill("matt-pi")');
+		expect(prompt(pi, ctx)).not.toContain("poteto mode is on");
+		expect(pi.handlers.agent_before_settle({}, ctx)).toBeUndefined();
+		const branch = transcript(pi);
+		pi.handlers.session_shutdown({ reason: "reload" }, ctx);
+		const resumed = { ...ctx, sessionManager: { ...ctx.sessionManager, getBranch: () => branch } };
+		pi.handlers.session_start({ reason: "resume" }, resumed);
+		expect(prompt(pi, resumed)).toContain("wayfinder mode is on");
+		expect(pi.handlers.agent_before_settle({}, resumed)).toBeUndefined();
+		await pi.commands.pstack("on", resumed);
+		expect(prompt(pi, resumed)).toContain("poteto mode is on");
+		expect(pi.handlers.agent_before_settle({}, resumed)).toMatchObject({ continue: true });
+		expect(sink.at(-1)?.text).toContain("poteto mode");
+	});
+
+	test("a cell enters on a successful Wayfinder read, not on listing, and only its prototype route changes", async () => {
+		const { pi, entry } = await mount();
+		const { ctx, sink } = context(freshSession());
+		await entry(pi);
+		pi.handlers.session_start({}, ctx);
+		prompt(pi, ctx);
+		const fns = skillHostFns({ ctx: () => ctx, piLoaded: () => loaded });
+		await fns.skills_host();
+		const original = await fns.skill_host("prototype");
+		expect(original.content).toContain("LOGIC.md");
+		expect(sink.at(-1)?.text).toContain("poteto mode");
+		const wayfinder = await fns.skill_host("wayfinder");
+		expect(wayfinder.content).toContain("Chart the map");
+		expect(wayfinder.content).toContain("matt-pi");
+		expect(sink.at(-1)?.text).toContain("wayfinder mode");
+		const playbook = await fns.skill_host("pstack-prototype");
+		expect(playbook.content).toContain("isolated scratch dir");
+		expect(await fns.skill_host("prototype")).toEqual(playbook);
+		const input = pi.handlers.input({ text: "/skill:prototype compare both layouts" }, ctx);
+		expect(input).toMatchObject({ action: "transform", text: expect.stringContaining("compare both layouts") });
+		expect((input as { text: string }).text).toContain(playbook.content);
+		await pi.commands.pstack("on", ctx);
+		expect(await fns.skill_host("prototype")).toEqual(original);
+	});
+
+	test("off keeps standalone Wayfinder and prototype; explicit Wayfinder only changes this session", async () => {
+		const { pi, entry } = await mount();
+		const { ctx } = context(freshSession());
+		await entry(pi);
+		pi.handlers.session_start({}, ctx);
+		await pi.commands.pstack("off", ctx);
+		pi.handlers.input({ text: "/skill:wayfinder" }, ctx);
+		prompt(pi, ctx);
+		const fns = skillHostFns({ ctx: () => ctx, piLoaded: () => loaded });
+		expect((await fns.skill_host("wayfinder")).content).not.toContain("matt-pi");
+		expect(prompt(pi, ctx)).not.toContain("wayfinder mode is on");
+		expect(pi.handlers.input({ text: "/skill:prototype" }, ctx)).toBeUndefined();
+		await pi.commands.pstack("wayfinder", ctx);
+		expect(prompt(pi, ctx)).toContain("wayfinder mode is on");
+		const other = context(freshSession());
+		pi.handlers.session_start({}, other.ctx);
+		expect(prompt(pi, other.ctx)).toContain("poteto mode is on");
+	});
+
+	test("a failed read leaves poteto active, and a disabled launch ignores Wayfinder", async () => {
+		const { pi, entry } = await mount();
+		const { ctx } = context(freshSession());
+		await entry(pi);
+		pi.handlers.session_start({}, ctx);
+		pi.handlers.before_agent_start({ systemPromptOptions: { skills: [{ name: "wayfinder", filePath: "/missing/SKILL.md" }] } }, ctx);
+		const fns = skillHostFns({ ctx: () => ctx, piLoaded: () => loaded });
+		await expect(fns.skill_host("wayfinder")).rejects.toThrow();
+		expect(prompt(pi, ctx)).toContain("poteto mode is on");
+		pi.flagValues["no-pstack"] = true;
+		pi.handlers.session_start({ reason: "reload" }, ctx);
+		pi.handlers.input({ text: "/skill:wayfinder" }, ctx);
+		expect(prompt(pi, ctx)).not.toContain("wayfinder mode is on");
+		expect((await fns.skill_host("prototype")).content).toContain("LOGIC.md");
+	});
+
+	test("navigation follows the selected branch and reads old on/off entries", async () => {
+		const { pi, entry } = await mount();
+		const { ctx } = context(freshSession());
+		await entry(pi);
+		pi.handlers.session_start({}, ctx);
+		await pi.commands.pstack("wayfinder", ctx);
+		const branch = transcript(pi);
+		const manager = { ...ctx.sessionManager, getBranch: () => branch };
+		for (const on of [false, true]) {
+			branch.push({ type: "custom", customType: "pstack-mode", data: { on } });
+			pi.handlers.session_tree({ type: "session_tree" }, { ...ctx, sessionManager: manager });
+			expect(prompt(pi, ctx).includes("poteto mode is on")).toBe(on);
+			expect(prompt(pi, ctx)).not.toContain("wayfinder mode is on");
+		}
+	});
+
+	test.each([true, false])("a child inherits the workflow but not the loop or later switches, file=%s", async (persisted) => {
+		const { pi, entry } = await mount();
+		const file = persisted ? freshSession() : undefined;
+		const { ctx } = context(file);
+		await entry(pi);
+		pi.handlers.session_start({}, ctx);
+		await pi.commands.pstack("loop on 2", ctx);
+		await pi.commands.pstack("wayfinder", ctx);
+		const registration = contributors().find((c) => c.owner === "pstack")!;
+		const child = fakePi();
+		const target = context(freshSession());
+		registration.childFactories!({ parentSessionFile: file, parentSessionKey: sessionKey(ctx) })[0](child);
+		child.handlers.session_start({}, target.ctx);
+		await pi.commands.pstack("on", ctx);
+		expect(prompt(child, target.ctx)).toContain("wayfinder mode is on");
+		child.handlers.input({ text: "/skill:poteto-mode approved" }, target.ctx);
+		expect(prompt(child, target.ctx)).toContain("poteto mode is on");
+		expect(child.handlers.agent_before_settle({}, target.ctx)).toBeUndefined();
 	});
 });

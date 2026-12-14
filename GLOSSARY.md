@@ -543,9 +543,8 @@ _Avoid_: visibility, reach (say *reach* for the route a call takes)
 **Port package**:
 A package in `packages/` that carries somebody else's tree — their skills, playbooks and assets,
 verbatim — beside the entry that adapts it, plus whatever delta this repository adds. `packages/pstack`
-is the first. `packages/matt-skills` is the bare case: a tree with no adapter and no delta, shipped as
-the copy. It is not a **vendored member**: that exists to satisfy a bare specifier, and this exists to
-ship content.
+is the first. `packages/matt-skills` carries the Wayfinder adapter beside its upstream skills.
+A **vendored member** satisfies a bare specifier. A port package ships content.
 _Avoid_: fork (that is a git remote), vendored package (that is a member), plugin
 
 **Upstream checkout**:
@@ -587,10 +586,14 @@ count runs out. It is not a kernel facility — a cell cannot request a turn —
 _Avoid_: loop (that is Cursor's `/loop` command), autopilot, wake mechanism
 
 **pstack mode** (lowercase p):
-The port's session flag, `/pstack on|off`, which writes three routing lines into the `pstack` section
-each turn and persists as a session entry. It restricts nothing, unlike read-only mode, and it is not
-pi's `ctx.mode` — that word means `tui`, `rpc` or `print`.
-_Avoid_: mode (alone, which means pi's execution mode), custom mode, poteto-mode (that is the skill)
+The session's choice of poteto mode, Wayfinder mode or off. This choice guides the agent but does
+not restrict its tools or change pi's `ctx.mode`.
+_Avoid_: custom mode, plan mode
+
+**Wayfinder mode**:
+The pstack workflow for decisions before implementation. The agent researches facts and tests ideas
+with disposable prototypes while the human decides product questions.
+_Avoid_: explore mode
 
 **Upstream stamp**:
 A port package's `upstream.json` — the repo, version, **tree hash** and file count a **sync** wrote. The

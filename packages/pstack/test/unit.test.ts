@@ -92,7 +92,7 @@ describe("stale levels", () => {
 });
 
 describe("the section", () => {
-	const unset = sectionText({ config: {}, mode: false, resolves: () => true, warnings: [] });
+	const unset = sectionText({ config: {}, mode: "off", resolves: () => true, warnings: [] });
 
 	test("always names the adapter skill, never a path", () => {
 		expect(unset).toContain(ADAPTER_SKILL);
@@ -105,7 +105,7 @@ describe("the section", () => {
 	});
 
 	test("adds the mode reminder when the mode is on", () => {
-		const on = sectionText({ config: {}, mode: true, resolves: () => true, warnings: [] });
+		const on = sectionText({ config: {}, mode: "poteto", resolves: () => true, warnings: [] });
 		expect(on).toContain("poteto mode is on");
 		expect(on.length).toBeGreaterThan(unset.length);
 	});
@@ -113,7 +113,7 @@ describe("the section", () => {
 	test("prints every role, the base and the budget", () => {
 		const text = sectionText({
 			config: { budget: "medium", roles: { "bug-fix": { models: ["deepseek/x:high"], base: ["xhigh"] } } },
-			mode: false,
+			mode: "off",
 			resolves: () => true,
 			warnings: [],
 		});
@@ -124,7 +124,7 @@ describe("the section", () => {
 	test("names an unresolvable model and keeps the line", () => {
 		const text = sectionText({
 			config: { roles: { "bug-fix": { models: ["deepseek/gone:xhigh"], base: ["xhigh"] } } },
-			mode: false,
+			mode: "off",
 			resolves: () => false,
 			warnings: [],
 		});
@@ -134,7 +134,7 @@ describe("the section", () => {
 	test("prints the stale-budget line once", () => {
 		const text = sectionText({
 			config: { budget: "small", roles: { "bug-fix": { models: ["deepseek/x:xhigh"], base: ["xhigh"] } } },
-			mode: false,
+			mode: "off",
 			resolves: () => true,
 			warnings: [],
 		});
@@ -155,7 +155,7 @@ describe("visibility", () => {
 
 	test("mode off: shows poteto-mode, hides setup-pstack, and leaves tdd and teach as they arrive", () => {
 		const skills = fresh();
-		const changed = applyVisibility(skills, false);
+		const changed = applyVisibility(skills, "off");
 		expect(changed.sort()).toEqual(["poteto-mode", "setup-pstack"]);
 		expect(skills).toEqual([
 			{ name: "poteto-mode", disableModelInvocation: false },
@@ -169,7 +169,7 @@ describe("visibility", () => {
 
 	test("mode on: hides tdd and teach as well", () => {
 		const skills = fresh();
-		const changed = applyVisibility(skills, true);
+		const changed = applyVisibility(skills, "poteto");
 		expect(changed.sort()).toEqual(["poteto-mode", "setup-pstack", "tdd"]);
 		expect(skills[2]).toEqual({ name: "tdd", disableModelInvocation: true });
 		expect(skills[3]).toEqual({ name: "teach", disableModelInvocation: true });
@@ -177,8 +177,8 @@ describe("visibility", () => {
 
 	test("switching the mode off restores the flag each entry arrived with", () => {
 		const once = [{ name: "tdd", disableModelInvocation: false }, { name: "teach", disableModelInvocation: true }];
-		expect(applyVisibility(once, true)).toEqual(["tdd"]);
-		expect(applyVisibility(once, false)).toEqual(["tdd"]);
+		expect(applyVisibility(once, "poteto")).toEqual(["tdd"]);
+		expect(applyVisibility(once, "off")).toEqual(["tdd"]);
 		expect(once).toEqual([
 			{ name: "tdd", disableModelInvocation: false },
 			{ name: "teach", disableModelInvocation: true },
@@ -187,8 +187,8 @@ describe("visibility", () => {
 
 	test("is idempotent", () => {
 		const once = [{ name: "poteto-mode", disableModelInvocation: false }];
-		expect(applyVisibility(once, true)).toEqual([]);
-		expect(applyVisibility(once, true)).toEqual([]);
+		expect(applyVisibility(once, "poteto")).toEqual([]);
+		expect(applyVisibility(once, "poteto")).toEqual([]);
 	});
 });
 
@@ -196,14 +196,14 @@ describe("the shadowed-skill aliases", () => {
 	const skillsDir = resolve(new URL("../skills", import.meta.url).pathname);
 
 	test("lists exactly the two names, shown while the mode is off", () => {
-		const entries = aliasEntries(skillsDir);
+		const entries = aliasEntries(skillsDir, "off").filter((entry) => !entry.disableModelInvocation);
 		expect(entries.map((entry) => entry.name)).toEqual(["pstack-tdd", "pstack-teach"]);
 		expect(entries.every((entry) => entry.disableModelInvocation === false)).toBe(true);
 		expect(entries.every((entry) => entry.location.endsWith("/SKILL.md"))).toBe(true);
 	});
 
 	test("hides both names while poteto mode is on, and keeps the bodies readable", () => {
-		const entries = aliasEntries(skillsDir, true);
+		const entries = aliasEntries(skillsDir, "poteto");
 		expect(entries.every((entry) => entry.disableModelInvocation === true)).toBe(true);
 		expect(readAlias(skillsDir, "pstack-tdd")?.content).toContain("# TDD Bug");
 	});
@@ -214,6 +214,13 @@ describe("the shadowed-skill aliases", () => {
 		expect(content.startsWith("---")).toBe(false);
 		const upstream = readFileSync(resolve(skillsDir, "tdd/SKILL.md"), "utf8");
 		expect(content).toBe(stripFrontmatter(upstream));
+	});
+
+	test("pstack-prototype reads the playbook, not Matt's skill or a copy", () => {
+		const playbook = readFileSync(resolve(skillsDir, "poteto-mode/playbooks/prototype.md"), "utf8");
+		expect(readAlias(skillsDir, "pstack-prototype")?.content).toBe(playbook);
+		expect(aliasEntries(skillsDir, "wayfinder").filter((e) => !e.disableModelInvocation).map((e) => e.name))
+			.toEqual(["pstack-prototype"]);
 	});
 
 	test("refuses a name it does not own", () => {

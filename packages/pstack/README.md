@@ -12,6 +12,7 @@ tickets — and the bar the port must meet is `.scratch/pstack/acceptance.md`.
 | path | what it is |
 | --- | --- |
 | `skills/` | upstream's 60 skills, 22 playbooks and their assets, **byte-identical** to `./pstack/plugins/pstack/skills` |
+| `ours/wayfinder-mode/` | instructions for decisions, experiments and the handoff to poteto mode |
 | `ours/pstack-pi/` | the adapter: tools, subagent form, roles, paths, and the ten features pi skips |
 | `ours/pstack-poteto-agent/`, `ours/pstack-comment-sicko/` | pstack's two agent definitions, as skills, so a spawn can carry a body without a path |
 | `index.ts` | the entry: the `pstack` section, `/pstack`, `--no-pstack`, the visibility flip, the loop guard |
@@ -25,7 +26,7 @@ ships a skill of each name, pi keeps the first of a collision and warns about it
 the bare names here. These two files stay on disk, which is what `pstack-tdd` and `pstack-teach` read,
 so nothing is lost: the aliases still answer, and poteto mode hides all four names from the block.
 
-The `poteto-mode` skill stays visible whether pstack mode is on or off. The skill bridge applies
+Wayfinder mode hides `poteto-mode` and Matt's `prototype` from the skills block. The skill bridge applies
 pstack's visibility rules before it renders the skills block, even when it loads first.
 
 ## Setup
@@ -38,7 +39,9 @@ has no pstack — and no Magic Context either.
 
 ```
 /skill:poteto-mode <task>     one message's worth of pstack's rules, then forgotten
-/pstack                       toggle poteto mode for this session (like /readonly)
+/pstack                       toggle pstack for this session (like /readonly)
+/pstack wayfinder             discuss a decision without starting a build
+/skill:wayfinder <idea>       chart a new map or work an existing one
 /pstack on | off              say which, rather than toggling
 /pstack roles                 pick a role's model — a dialog, so it needs a UI
 /pstack roles <role>          what that role holds now
@@ -66,6 +69,22 @@ Roles live in `<agentDir>/extension-configs/pstack/pstack.jsonc` and reach the *
 roles, a pi model reference each (`provider/id:level`), four levels (`xhigh`, `high`, `medium`, `low`) and
 the `inherit` alias. The budget is applied when `/pstack` writes, so a hand-edited budget is reported
 rather than obeyed.
+
+## Wayfinder mode
+
+Start with `/skill:wayfinder <idea or map>` or `/pstack wayfinder`. The footer shows `🔭 wayfinder mode`.
+A successful `await skill("wayfinder")` also enters this mode when pstack is on. The cell receives the
+instructions immediately. Pi updates the prompt section on the next request from the user.
+`/pstack off` and `--no-pstack` prevent automatic entry.
+
+The [workflow](ours/wayfinder-mode/SKILL.md) and [map adapter](../matt-skills/ours/matt-pi/SKILL.md)
+keep human decisions separate from research. The workflow survives a resume. Children inherit the workflow,
+not the loop. Wayfinder pauses an armed loop without spending its count. Use `/pstack loop off` to cancel it.
+
+`await skill("pstack-prototype")` reads the upstream [Prototype playbook](skills/poteto-mode/playbooks/prototype.md).
+In Wayfinder mode, `/skill:prototype` and `await skill("prototype")` use that playbook too.
+Return to poteto mode with `/pstack on` or `/skill:poteto-mode <approved task>`.
+Outside Wayfinder mode, `prototype` still names Matt's skill. These are instructions, not a write guard.
 
 ## Sync
 

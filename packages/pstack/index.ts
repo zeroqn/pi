@@ -1,18 +1,18 @@
 /**
  * pstack on pi — the entry.
  *
- * One package holds four things the map decided: the upstream tree verbatim (`skills/`), the three hidden
+ * One package holds four things the map decided: the upstream tree verbatim (`skills/`), the hidden
  * skills that make it usable here (`ours/`), this entry, and the sync that keeps the first byte-identical.
  *
  * What the entry does, and nothing else:
  *
- *  - flips the block's visibility for two named skills, never editing a file (ticket *Block cost and
+ *  - adjusts skill visibility for this workflow without editing a file (ticket *Block cost and
  *    explicit-only skills*);
  *  - writes the `pstack` section each turn — the adapter pointer, the mode reminder, the nine roles —
  *    by mutating `systemPromptOptions.sections`, so no forced prompt drops anyone else's section;
  *  - carries `/pstack` (picker, mode, loop, budget) and the `--no-pstack` launch flag;
  *  - arms the counted continuation at `agent_before_settle`;
- *  - gives a spawned child the same two handlers through a host-bridge `childFactories` contribution, and
+ *  - gives a spawned child the same handlers through a host-bridge `childFactories` contribution, and
  *    no prompt text of its own (the handler writes it in the child too, so returning it would double).
  *
  * It adds **no kernel name**: no host function, no prelude line, no pi tool.
@@ -22,6 +22,7 @@ import { join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	API_VERSION as HOST_API_VERSION,
+	type ChildRequest,
 	registerContributor,
 	sessionKey as hostSessionKey,
 } from "../../builtins/host-bridge/src/convention.ts";
@@ -34,11 +35,15 @@ import {
 	setRoleFromString,
 } from "./src/command.ts";
 import { type Budget, type PstackConfig, loadConfig, saveConfig } from "./src/config.ts";
-import { registerAliases } from "./src/aliases.ts";
+import { readAlias, registerAliases } from "./src/aliases.ts";
 import { DEFAULT_MAX, continuation } from "./src/loop.ts";
 import { ADAPTER_SKILL, SECTION, sectionText } from "./src/section.ts";
 import {
 	type SessionState,
+	type Mode,
+	MODE_ENTRY,
+	modeData,
+	modeFor,
 	entriesToPersist,
 	forget,
 	restoreFrom,
@@ -50,22 +55,6 @@ import { applyVisibility } from "./src/visibility.ts";
 const OWNER = "pstack";
 const LOOP_MESSAGE = "pstack-loop";
 
-type Surface = ExtensionAPI & {
-	getFlag?: (name: string) => unknown;
-	appendEntry?: (customType: string, data?: unknown) => void;
-};
-
-type SessionsContext = {
-	sessionManager?: { getEntries?: () => unknown[] };
-	modelRegistry?: { find?: (provider: string, id: string) => unknown; getAvailable?: () => unknown[] };
-	ui?: {
-		notify?: (text: string, level?: string) => void;
-		select?: (title: string, options: string[]) => Promise<string | undefined>;
-		setStatus?: (key: string, text: string | undefined) => void;
-		theme?: { fg?: (name: string, text: string) => string };
-	};
-};
-
 /** pi's agent directory, honouring the variable pi itself honours. */
 function agentDir(): string {
 	const override = process.env["PI_CODING_AGENT_DIR"]?.trim();
@@ -74,7 +63,7 @@ function agentDir(): string {
 }
 
 /** Whether a model reference resolves in this session's registry. */
-function resolves(ctx: SessionsContext, provider: string, id: string): boolean {
+function resolves(ctx: ExtensionContext, provider: string, id: string): boolean {
 	try {
 		return ctx.modelRegistry?.find?.(provider, id) !== undefined;
 	} catch {
@@ -83,7 +72,7 @@ function resolves(ctx: SessionsContext, provider: string, id: string): boolean {
 }
 
 /** The registry's models as `provider/id`, for the picker. */
-function availableModels(ctx: SessionsContext): string[] {
+function availableModels(ctx: ExtensionContext): string[] {
 	let listed: unknown[] = [];
 	try {
 		listed = (ctx.modelRegistry?.getAvailable?.() as unknown[]) ?? [];
@@ -104,9 +93,8 @@ function availableModels(ctx: SessionsContext): string[] {
  * `systemPrompt` replaces the whole prompt and drops every section another extension wrote.
  */
 function writeSection(
-	pi: Surface,
 	event: { systemPromptOptions?: { sections?: unknown; skills?: unknown } },
-	ctx: SessionsContext,
+	ctx: ExtensionContext,
 	state: SessionState,
 ): void {
 	applyVisibility(
@@ -145,25 +133,25 @@ export const STATUS_ON = "🚀 poteto mode";
 export const MODE_OFF = "· poteto mode off";
 
 function modeLine(state: SessionState, had: boolean): string | undefined {
-	if (state.mode) return STATUS_ON;
+	if (state.mode === "wayfinder") return "🔭 wayfinder mode";
+	if (state.mode === "poteto") return STATUS_ON;
 	if (state.loop) return `pstack: loop ${state.loop.left}/${state.loop.max}`;
 	return had ? MODE_OFF : undefined;
 }
 
 /** The accent colour when the mode is on, the muted one when it is off or a loop count is what is left. */
-function statusLine(ctx: SessionsContext, state: SessionState, had: boolean): string | undefined {
+function statusLine(ctx: ExtensionContext, state: SessionState, had: boolean): string | undefined {
 	const text = modeLine(state, had);
 	if (text === undefined) return undefined;
 	const colour = ctx.ui?.theme?.fg;
 	try {
-		return colour === undefined ? text : colour(state.mode ? "accent" : "muted", text);
+		return colour === undefined ? text : colour(state.mode !== "off" ? "accent" : "muted", text);
 	} catch {
 		return text;
 	}
 }
 
 export default async function pstack(pi: ExtensionAPI): Promise<void> {
-	const surface = pi as Surface;
 	const moduleDir = resolve(new URL(".", import.meta.url).pathname);
 	const packageDir = existsSync(join(moduleDir, "skills")) ? moduleDir : resolve(moduleDir, "..");
 
@@ -174,22 +162,32 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 		// The prompt text is written by the handler this registration installs in the child too, so the
 		// composition root must not write it as well.
 		session: () => ({}),
-		childFactories: () => [(childPi: unknown) => install(childPi as Surface, join(packageDir, "skills"))],
+		childFactories: ({ parentSessionFile, parentSessionKey }: ChildRequest) => {
+			const key = parentSessionFile ? resolve(parentSessionFile) : parentSessionKey;
+			const inherited = key ? modeFor(key) : undefined;
+			return [(childPi: unknown) => install(childPi as ExtensionAPI, join(packageDir, "skills"), inherited)];
+		},
 	});
 
-	surface.registerFlag?.("no-pstack", {
+	pi.registerFlag?.("no-pstack", {
 		description: "Start with pstack's poteto mode off",
 		type: "boolean",
 		default: false,
 	} as never);
 
-	install(surface, join(packageDir, "skills"));
+	install(pi, join(packageDir, "skills"));
 
-	async function handleCommand(args: string, rawCtx: unknown): Promise<void> {
-		const ctx = rawCtx as SessionsContext;
-		const key = sessionKey({ sessionManager: (rawCtx as SessionsContext).sessionManager } as never);
+	function switchMode(target: ExtensionAPI, ctx: ExtensionContext, state: SessionState, mode: Mode) {
+		if (state.mode === mode) return;
+		state.mode = mode;
+		target.appendEntry?.(MODE_ENTRY, modeData(mode));
+		ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
+	}
+
+	async function handleCommand(target: ExtensionAPI, args: string, ctx: ExtensionContext): Promise<void> {
+		const key = sessionKey(ctx);
 		const state = stateFor(key);
-		const notify = (text: string, level = "info"): void => {
+		const notify = (text: string, level: "info" | "warning" = "info"): void => {
 			try {
 				ctx.ui?.notify?.(text, level);
 			} catch {
@@ -207,11 +205,14 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			notify(`pstack: ${loaded.path}\n${JSON.stringify(loaded.config, null, 2)}`);
 			return;
 		}
+		if (verb.kind === "wayfinder") {
+			switchMode(target, ctx, state, "wayfinder");
+			notify("Wayfinder mode on. Use /pstack on to return to poteto mode.");
+			return;
+		}
 		if (verb.kind === "toggle" || verb.kind === "mode") {
-			const on = verb.kind === "toggle" ? !state.mode : verb.on;
-			state.mode = on;
-			surface.appendEntry?.("pstack-mode", { on });
-			ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
+			const on = verb.kind === "toggle" ? state.mode === "off" : verb.on;
+			switchMode(target, ctx, state, on ? "poteto" : "off");
 			notify(on ? "pstack mode on: poteto style applies to every turn." : "pstack mode off.");
 			return;
 		}
@@ -219,14 +220,18 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (verb.problem) notify(`pstack: ${verb.problem}`, "warning");
 			if (!verb.on) {
 				state.loop = undefined;
-				surface.appendEntry?.("pstack-loop", { max: 0, left: 0, goal: "" });
+				target.appendEntry?.("pstack-loop", { max: 0, left: 0, goal: "" });
 				ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
 				notify("pstack loop off.");
 				return;
 			}
+			if (state.mode === "wayfinder") {
+				notify("Wayfinder mode pauses the loop. Use /pstack on before arming it.", "warning");
+				return;
+			}
 			const max = verb.max ?? DEFAULT_MAX;
 			state.loop = { max, left: max, goal: state.goal ?? "" };
-			surface.appendEntry?.("pstack-loop", { ...state.loop });
+			target.appendEntry?.("pstack-loop", { ...state.loop });
 			ctx.ui?.setStatus?.(STATUS_KEY, statusLine(ctx, state, true));
 			notify(`pstack loop on: at most ${max} continuation(s) when a turn ends with work left.`);
 			return;
@@ -306,46 +311,62 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 		notify(`pstack: ${role} -> ${model}:${level} (base). Written to ${file}; it reaches the next session.`);
 	}
 
-	/** The two handlers, installed on this session and on any child a contributor composes. */
-	function install(target: Surface, skillsDir: string): void {
-		target.on("session_start", (_event: unknown, rawCtx: ExtensionContext) => {
-			const ctx = rawCtx as unknown as SessionsContext;
+	function install(target: ExtensionAPI, skillsDir: string, inherited?: Mode): void {
+		function restore(event: { type: string }, ctx: ExtensionContext) {
 			const key = sessionKey(ctx);
-			const state = stateFor(key);
-			const entries = (ctx.sessionManager?.getEntries?.() ?? []) as Array<{ type?: unknown; customType?: unknown; data?: unknown }>;
-			restoreFrom(key, entries);
-			registerAliases(key, skillsDir, () => stateFor(key).mode === true);
-			const flag = target.getFlag?.("no-pstack");
-			if (flag === true) state.mode = false;
-			// The mode is on unless a `/pstack off` entry or a `--no-pstack` launch said otherwise, so the row
-			// follows the mode: a session in it gets one, a session out of it leaves none, because an off row
-			// at session start is chrome.
+			const manager = ctx.sessionManager;
+			const entries = manager.getBranch?.() ?? manager.getEntries();
+			const state = restoreFrom(key, entries, inherited);
+			if (target.getFlag?.("no-pstack") === true) state.mode = "off";
+			if (inherited && !entries.some((e) => e?.type === "custom" && e.customType === MODE_ENTRY)) {
+				target.appendEntry?.(MODE_ENTRY, modeData(state.mode));
+			}
+			registerAliases(key, skillsDir, () => state.mode);
 			const row = statusLine(ctx, state, false);
-			if (row !== undefined) ctx.ui?.setStatus?.(STATUS_KEY, row);
-			return undefined;
+			if (row !== undefined || event.type === "session_tree") {
+				ctx.ui?.setStatus?.(STATUS_KEY, row);
+			}
+		}
+		target.on("session_start", restore);
+		target.on("session_tree", restore);
+
+		target.on("input", (event, ctx) => {
+			const state = stateFor(sessionKey(ctx));
+			if (event.source === "extension") return;
+			const [command] = event.text.split(/\s+/, 1);
+			if (state.mode === "off" && command !== "/skill:pstack-prototype") return;
+			if (command === "/skill:wayfinder") switchMode(target, ctx, state, "wayfinder");
+			if (command === "/skill:poteto-mode") switchMode(target, ctx, state, "poteto");
+			// Provider aliases do not participate in Pi's file-based slash expansion.
+			if (command === "/skill:pstack-prototype" || (state.mode === "wayfinder" && command === "/skill:prototype")) {
+				const playbook = readAlias(skillsDir, "pstack-prototype");
+				if (!playbook) {
+					ctx.ui.notify("pstack's Prototype playbook is missing.", "error");
+					return { action: "handled" };
+				}
+				return { action: "transform", text: `${playbook.content}\n${event.text.slice(command.length).trim()}` };
+			}
 		});
 
-		target.on("before_agent_start", (event: unknown, rawCtx: ExtensionContext) => {
-			const ctx = rawCtx as unknown as SessionsContext;
+		target.on("before_agent_start", (event, ctx) => {
 			const key = sessionKey(ctx);
 			const state = stateFor(key);
-			const prompt = (event as { prompt?: unknown }).prompt;
-			if (typeof prompt === "string" && prompt.trim().length > 0) state.goal = prompt.trim().slice(0, 400);
-			// Re-registered each turn on purpose: the provider slot is keyed by session and replaced, and
-			// a `/reload` or a resumed session must find the names again. The mode is read at `list()`
-			// time, so this registration is the same object whichever handler runs first.
-			registerAliases(key, skillsDir, () => stateFor(key).mode === true);
-			writeSection(target, event as never, ctx, state);
-			return undefined;
+			const prompt = "prompt" in event ? event.prompt : undefined;
+			if (prompt?.trim() && state.mode !== "wayfinder") state.goal = prompt.trim().slice(0, 400);
+			const wayfinder = event.systemPromptOptions?.skills?.find((s) => s.name === "wayfinder");
+			registerAliases(key, skillsDir, () => state.mode, wayfinder && {
+				location: wayfinder.filePath,
+				enter: () => switchMode(target, ctx, state, "wayfinder"),
+			});
+			writeSection(event, ctx, state);
 		});
 
-		target.on("agent_before_settle", (event: any, rawCtx: ExtensionContext) => {
+		target.on("agent_before_settle", (event: any, ctx: ExtensionContext) => {
 			// The boundary event carries a context *preview* (entries and messages), not the extension
 			// context: the session key and `ctx.ui` are the second handler argument.
-			const ctx = rawCtx as unknown as SessionsContext;
-			const key = sessionKey(ctx as never);
+			const key = sessionKey(ctx);
 			const state = stateFor(key);
-			if (!state.loop) return undefined;
+			if (state.mode === "wayfinder" || !state.loop) return undefined;
 			const next = continuation(state.loop);
 			if (!next) {
 				state.loop = undefined;
@@ -361,8 +382,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			return { entries, continue: true };
 		});
 
-		target.on("session_shutdown", (event: unknown, rawCtx: ExtensionContext) => {
-			const ctx = rawCtx as unknown as SessionsContext;
+		target.on("session_shutdown", (event: unknown, ctx: ExtensionContext) => {
 			const key = sessionKey(ctx);
 			try {
 				forget(key);
@@ -385,9 +405,9 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 		});
 
 		target.registerCommand?.("pstack", {
-			description: "pstack: pick role models, toggle the mode, arm the loop",
-			handler: async (args: string, ctx: unknown) => handleCommand(args, ctx),
-		} as never);
+			description: "pstack: select poteto or Wayfinder mode, set roles, or arm the loop",
+			handler: (args, ctx) => handleCommand(target, args, ctx),
+		});
 	}
 }
 

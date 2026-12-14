@@ -1,8 +1,8 @@
 /**
  * `/pstack` — one command, three verbs plus two operations the schema needs.
  *
- *   /pstack                      the role picker
- *   /pstack on | off             the mode (ticket *Is pstack a mode*)
+ *   /pstack                      toggle pstack
+ *   /pstack on | wayfinder | off select a session workflow or disable it
  *   /pstack loop on [max] | off  the counted continuation (ticket *The tool substitution table*)
  *   /pstack budget large|medium|small
  *                                re-derive every role's level from its base, at write time
@@ -33,6 +33,7 @@ export type Verb =
 	/** `/pstack roles <role>` — say what that role holds now. */
 	| { kind: "roles-show"; role: RoleName }
 	| { kind: "mode"; on: boolean }
+	| { kind: "wayfinder" }
 	| { kind: "loop"; on: boolean; max?: number; problem?: string }
 	| { kind: "budget"; budget: Budget }
 	| { kind: "show" }
@@ -60,6 +61,7 @@ export function parseCommand(args: string): Verb {
 		if (isRoleName(name)) return { kind: "roles-set", role: name, model };
 		return { kind: "unknown", text: `${first} ${rest.join(" ")}`.trim() };
 	}
+	if (first === "wayfinder" && rest.length === 0) return { kind: "wayfinder" };
 	if (first === "on" && rest.length === 0) return { kind: "mode", on: true };
 	if (first === "off" && rest.length === 0) return { kind: "mode", on: false };
 	if (first === "show" && rest.length === 0) return { kind: "show" };
@@ -86,11 +88,11 @@ export function parseCommand(args: string): Verb {
 /** The help text, one line per verb. */
 export function helpText(): string {
 	return [
-		"/pstack — toggle poteto mode for this session",
+		"/pstack — toggle pstack for this session",
 		"/pstack roles — pick a model per role (a dialog)",
 		"/pstack roles <role> — what that role holds now",
 		"/pstack roles <role> <provider/id:level> — write it, no dialog",
-		"/pstack on | off — poteto mode for this session",
+		"/pstack on | wayfinder | off — use poteto mode, plan with Wayfinder, or disable pstack",
 		"/pstack loop on [max] | off — keep working until the count runs out",
 		`/pstack budget ${BUDGETS.join("|")} — lower every role and re-derive its level`,
 		"/pstack show — the config path and the roles as they stand",
