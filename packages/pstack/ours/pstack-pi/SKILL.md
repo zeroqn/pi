@@ -61,6 +61,11 @@ The `pstack` system-prompt section lists every role with its model, its base lev
 moved it. Read the role from there; do not invent a model. When a line says `unavailable, inherits the
 session model`, omit `model=` for that role and say so in your reply.
 
+pstack's file takes five levels: `max`, `xhigh`, `high`, `medium`, `low`. Upstream's setup skill caps a
+role at `xhigh`, so a `:max` role is a deliberate local extension, not a mistake to correct. pi gives
+`max` its own provider effort, and a model may hide `xhigh` altogether, so name the level the model can
+actually reach.
+
 The operator's switch is `/pstack`: bare, it toggles poteto mode for the session. `/pstack roles` opens
 the picker, `/pstack roles <role> <provider/id:level>` writes one role without a dialog, and
 `/pstack show` prints the file. Every one of them writes

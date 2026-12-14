@@ -48,7 +48,10 @@ describe("the model reference", () => {
 });
 
 describe("the budget", () => {
-	test("moves a base down the four rungs", () => {
+	test("moves a base down the five rungs", () => {
+		expect(shift("max", "large")).toBe("max");
+		expect(shift("max", "medium")).toBe("xhigh");
+		expect(shift("max", "small")).toBe("high");
 		expect(shift("xhigh", "large")).toBe("xhigh");
 		expect(shift("xhigh", "medium")).toBe("high");
 		expect(shift("xhigh", "small")).toBe("medium");
@@ -84,6 +87,18 @@ describe("stale levels", () => {
 
 	test("names a role whose stored level disagrees with the budget", () => {
 		expect(staleRoles(config)).toEqual(["perf-issue"]);
+	});
+
+	test("agrees with a max role whose base is max", () => {
+		expect(
+			staleRoles({ budget: "large", roles: { "arena cross-judge pool": { models: ["deepseek/a:max"], base: ["max"] } } }),
+		).toEqual([]);
+	});
+
+	test("names a max role whose base was left lower, so the budget would drop it", () => {
+		expect(
+			staleRoles({ budget: "large", roles: { "arena cross-judge pool": { models: ["deepseek/a:max"], base: ["high"] } } }),
+		).toEqual(["arena cross-judge pool"]);
 	});
 
 	test("says nothing when every role agrees", () => {
@@ -129,6 +144,28 @@ describe("the section", () => {
 			warnings: [],
 		});
 		expect(text).toContain("deepseek/gone:xhigh (unavailable, inherits the session model");
+	});
+
+	test("prints a max seat with its base and no level complaint", () => {
+		const text = sectionText({
+			config: { budget: "large", roles: { "arena cross-judge pool": { models: ["deepseek/a:max"], base: ["max"] } } },
+			mode: "off",
+			resolves: () => true,
+			warnings: [],
+		});
+		expect(text).toContain("arena cross-judge pool=deepseek/a:max (base max, budget large)");
+		expect(text).not.toContain("not one of");
+		expect(text).not.toContain("budget changed since /pstack");
+	});
+
+	test("still names a level pstack does not know", () => {
+		const text = sectionText({
+			config: { roles: { "bug-fix": { models: ["deepseek/a:ultra"], base: ["xhigh"] } } },
+			mode: "off",
+			resolves: () => true,
+			warnings: [],
+		});
+		expect(text).toContain('level "ultra" is not one of max/xhigh/high/medium/low');
 	});
 
 	test("prints the stale-budget line once", () => {
@@ -316,12 +353,17 @@ describe("writing roles", () => {
 		expect(next.roles?.["bug-fix"]?.base).toEqual(["xhigh"]);
 	});
 
-	test("the scripted form requires a level from the four rungs", () => {
+	test("the scripted form requires a level from the five rungs", () => {
 		const base = { roles: { "bug-fix": { models: ["deepseek/a:xhigh"], base: ["xhigh"] } } };
 		expect(setRoleFromString(base, "bug-fix", "deepseek/b", "large").ok).toBe(false);
 		expect(setRoleFromString(base, "bug-fix", "deepseek/b:max", "large")).toEqual({
+			ok: true,
+			next: { budget: "large", roles: { "bug-fix": { models: ["deepseek/b:max"], base: ["max"] } } },
+			effective: "deepseek/b:max",
+		});
+		expect(setRoleFromString(base, "bug-fix", "deepseek/b:ultra", "large")).toEqual({
 			ok: false,
-			problem: 'level "max" is not one of xhigh, high, medium, low',
+			problem: 'level "ultra" is not one of max, xhigh, high, medium, low',
 		});
 		const ok = setRoleFromString(base, "bug-fix", "deepseek/b:high", "medium");
 		expect(ok.ok).toBe(true);

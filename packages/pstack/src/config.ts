@@ -29,8 +29,14 @@ export const ROLE_NAMES = [
 
 export type RoleName = (typeof ROLE_NAMES)[number];
 
-/** pstack's four rungs. `max`, `off` and `minimal` are pi levels this schema refuses. */
-export const RUNGS = ["xhigh", "high", "medium", "low"] as const;
+/**
+ * pstack's five rungs, best first: the order `shift` walks, and the list the picker offers. pi's ladder
+ * also carries `off` and `minimal`, which this schema refuses. `max` is its own rung and not a synonym
+ * for `xhigh`: a model may map the two to different provider efforts (`deepseek/gpt-6.3-astra` maps
+ * `xhigh` to `xhigh` and `max` to `max`), and `xhigh` may be hidden outright (kimi k3.1 pro maps it to
+ * `null`, leaving `low`, `high` and `max`).
+ */
+export const RUNGS = ["max", "xhigh", "high", "medium", "low"] as const;
 
 export type Rung = (typeof RUNGS)[number];
 

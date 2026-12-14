@@ -9,7 +9,7 @@
  * describes and adds the reason.
  */
 import type { Mode } from "./state.ts";
-import { ROLE_NAMES, type PstackConfig, type RoleName, parseModelRef, staleRoles } from "./config.ts";
+import { ROLE_NAMES, RUNGS, type PstackConfig, type RoleName, isRung, parseModelRef, staleRoles } from "./config.ts";
 
 /** The section tag. Legal under pi's name rule, not `preamble`, and unused by pi and by this repo. */
 export const SECTION = "pstack";
@@ -57,8 +57,8 @@ function roleLine(name: RoleName, config: PstackConfig, resolves: SectionInput["
 		}
 		const clause: string[] = [];
 		if (!resolves(ref)) clause.push("unavailable, inherits the session model");
-		if (ref.level !== undefined && !["xhigh", "high", "medium", "low"].includes(ref.level)) {
-			clause.push(`level "${ref.level}" is not one of xhigh/high/medium/low`);
+		if (ref.level !== undefined && !isRung(ref.level)) {
+			clause.push(`level "${ref.level}" is not one of ${RUNGS.join("/")}`);
 		}
 		const base = role.base?.[index];
 		if (base !== undefined && base !== "inherit" && ref.level !== undefined) {

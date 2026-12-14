@@ -34,7 +34,7 @@ import {
 	setRole,
 	setRoleFromString,
 } from "./src/command.ts";
-import { type Budget, type PstackConfig, loadConfig, saveConfig } from "./src/config.ts";
+import { RUNGS, type Budget, type PstackConfig, loadConfig, saveConfig } from "./src/config.ts";
 import { readAlias, registerAliases } from "./src/aliases.ts";
 import { DEFAULT_MAX, continuation } from "./src/loop.ts";
 import { ADAPTER_SKILL, SECTION, sectionText } from "./src/section.ts";
@@ -295,12 +295,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			notify("pstack: nothing changed.");
 			return;
 		}
-		const level = await ctx.ui?.select?.(`pstack: level for ${role} (base; the budget may lower it)`, [
-			"xhigh",
-			"high",
-			"medium",
-			"low",
-		]);
+		const level = await ctx.ui?.select?.(`pstack: level for ${role} (base; the budget may lower it)`, [...RUNGS]);
 		if (level === undefined || !isLevel(level)) {
 			notify("pstack: nothing changed.");
 			return;

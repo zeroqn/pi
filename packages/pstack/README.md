@@ -66,8 +66,8 @@ row (`pstack: loop 2/3`) so the count is visible while the mode is off.
 argument form and every other verb need no UI.
 
 Roles live in `<agentDir>/extension-configs/pstack/pstack.jsonc` and reach the **next** session. Nine
-roles, a pi model reference each (`provider/id:level`), four levels (`xhigh`, `high`, `medium`, `low`) and
-the `inherit` alias. The budget is applied when `/pstack` writes, so a hand-edited budget is reported
+roles, a pi model reference each (`provider/id:level`), five levels (`max`, `xhigh`, `high`, `medium`,
+`low`) and the `inherit` alias. The budget is applied when `/pstack` writes, so a hand-edited budget is reported
 rather than obeyed.
 
 ## Wayfinder mode
