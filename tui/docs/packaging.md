@@ -33,7 +33,7 @@ must neither wait for it nor drag a half-finished client into a pi version.
 
 | Stream | Tag | Assets per platform | Manifest |
 |---|---|---|---|
-| the agent | `pi-v<pi version>` | `pi-aot-<pi>-<platform>.tar.gz` (the host and its assets), `bun-aot-<pin>-<platform>.zip` (the engine it was compiled with) | `nix/manifest.nix` |
+| the agent | `pi-v<pi version>` or `pi-v<pi version>-r<N>` | `pi-aot-<pi>-<platform>.tar.gz` (the host and its assets), `bun-aot-<pin>-<platform>.zip` (the engine it was compiled with) | `nix/manifest.nix` |
 | the client | `tui-v<client version>` | `pi-tui-<client>-<platform>.tar.gz` (`rpi` and the `pi` wrapper) | `nix/manifest-tui.nix` |
 
 The agent's host is pi's `v1.10.0` plus `nix/pi-channel.patch`, the one delta this repository takes on
@@ -45,7 +45,7 @@ or neither does.
 `tui-release.yml` runs on **dispatch only** — the client is under heavy development, so nothing is built on
 a push. A dispatch builds `x86_64-linux` and runs the client's `cargo test`; it publishes
 `tui-v<version>` (from `tui/Cargo.toml`) when `publish` is checked. `aot-release.yml` publishes the agent
-when pi's own release version changes, on a daily schedule.
+on a push to `release/aot`.
 
 Both streams build `x86_64-linux` alone. An `aarch64-linux` leg was added to each and removed again
 (2026-11-26): it failed on `ubuntu-24.04-arm`, and no arm64 artifact has ever been published, so nothing
@@ -94,15 +94,30 @@ A release is a **push to a release branch**, and the workflow writes nothing bac
 
 | branch | workflow | publishes |
 |---|---|---|
-| `release/aot` | `aot-release.yml` | `pi-v<version>`, where the version is the pi revision `tui/flake.lock` pins |
+| `release/aot` | `aot-release.yml` | The pi version from `tui/flake.lock` and its build revision from `tui/nix/aot-revisions.json` |
 | `release/tui` | `tui-release.yml` | `tui-v<version>`, from `tui/Cargo.toml` |
 
 A `workflow_dispatch` on either is the report path: it builds, gates and attests, and uploads nothing unless
-`publish` is checked. A tag that already carries assets is not rebuilt: the run builds, gates, and says it did
-not publish, so a second push can never replace bytes a downstream lock names.
+`publish` is checked. If the tag already has assets, the workflow still builds and runs the gates.
+It does not replace those assets.
+
+**To release new builtins without changing pi**, increment the entry for that pi version in
+`nix/aot-revisions.json`. For example, `{"1.10.0": 1}` selects `pi-v1.10.0-r1`. Set it to `2` for
+`pi-v1.10.0-r2`. A missing entry or zero selects the original tag, so `1.11.0` starts at `pi-v1.11.0`.
+The workflow uses the same lookup for a manual `pi_ref`. Check the tag before you push:
+
+```sh
+# From tui/
+nix/aot-release.sh --tag-for 1.10.0
+bash nix/test-aot-tag.sh
+```
+
+Only the release tag and the download URLs carry the revision. The executable, asset names and
+`piAot.version` still use the upstream pi version. After publication, verify the `records` artifact
+against both downloads before updating the pins below.
 
 **The repository decides, the workflow only builds.** The pi version is the locked `pi-src` revision, the Bun
-is `nix/bun-pin.nix`, the tag follows from the version, and no step of either workflow re-pins anything. That
+is `nix/bun-pin.nix`, and neither workflow selects a new version. That
 is the fix for a month of releases that could fail for reasons outside the commit: a workflow that re-pins
 races upstream's `canary` (its assets are replaced several times a day — three hashes on 2026-12-08 alone),
 and a bot commit on `main` records numbers nobody read.

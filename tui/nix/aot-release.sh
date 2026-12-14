@@ -2,6 +2,7 @@
 # Builds this platform's AOT release artifacts: pi, compiled ahead of time, and the Bun that compiled it.
 #
 # Usage: aot-release.sh [--pi DIR] [--stage DIR] [--from DIR] [--no-plugins] [--no-patch]
+#        aot-release.sh --tag-for VERSION   print the release tag without building
 #   --pi DIR      the pi tree the host is built from (default: $PI_REPO, else ../pi)
 #   --stage DIR   where the artifacts are written (default: $ROOT/results/release)
 #   --from DIR    package this AOT build instead of compiling (a previous aot-host output)
@@ -13,7 +14,7 @@
 #   MANIFEST_OUT  write this platform's entry for nix/manifest.nix to that file
 #   PI_TUI_EXTENSIONS  the extensions checkout the host's plugins come from (default: this one)
 #
-# Two artifacts, one release stream (tag `pi-v<pi version>`), because both follow pi's releases:
+# The revision belongs to the release tag, not to the filenames or the version pi reports:
 #   pi-aot-<pi version>-<platform>.tar.gz    pi, its assets, and LICENSE. The compiled-in extensions are in
 #                                            the executable; `packages/` extensions load from disk as usual
 #   bun-aot-<pin version>-<platform>.zip      the Bun archive that host was compiled with, hash-checked
@@ -23,6 +24,24 @@
 # On a NixOS host the tarball's interpreter is not there: install it through the flake (`packages.pi-prebuilt`),
 # which patches it, rather than unpacking the tarball by hand.
 set -euo pipefail
+
+die() { echo "aot-release: $*" >&2; exit 1; }
+# In nix develop this script runs from the store, not from the source tree.
+ROOT="${PI_TUI_SRC:-$PWD}"
+
+if [ "${1:-}" = --tag-for ]; then
+	[ "$#" = 2 ] || die "--tag-for expects one pi version"
+	[[ $2 =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || die "invalid pi version: $2"
+	revision="$(jq -cs --arg version "$2" '
+		if length != 1 or (.[0] | type) != "object" then error("expected a version map")
+		elif (.[0] | has($version)) then .[0][$version] else 0 end
+	' "$ROOT/nix/aot-revisions.json")"
+	[[ $revision =~ ^(0|[1-9][0-9]*)$ ]] || die "invalid AOT revision for pi $2: $revision"
+	tag="pi-v$2"
+	if [ "$revision" != 0 ]; then tag+="-r$revision"; fi
+	echo "$tag"
+	exit 0
+fi
 
 PI_DIR="${PI_REPO:-}"
 STAGE=""
@@ -43,10 +62,6 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-die() { echo "aot-release: $*" >&2; exit 1; }
-# The source tree, not the store: inside `nix develop` this script runs from $out/bin. The dev shell's
-# working directory is the flake's, so $PWD is the tree; PI_TUI_SRC names one elsewhere.
-ROOT="${PI_TUI_SRC:-$PWD}"
 [ -f "$ROOT/Cargo.toml" ] || die "no flake tree at $ROOT (run from extensions/tui, or set PI_TUI_SRC)"
 case "$(uname -s)-$(uname -m)" in
 Linux-x86_64) PLATFORM=x86_64-linux ;;

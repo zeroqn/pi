@@ -83,9 +83,9 @@ scripted callers go through a shell of their own — `nix develop --command bash
 `nix develop --command ./target/release/rpi …` runs the client as nix's own child process, where its
 terminal reader gets no usable input and it exits after its first frame.
 
-The builtins in `nix/aot-plugins.txt` exist in the two hosts alone — `.#pi` (what this shell runs as `pi`
-and `pi-dev`, and what `just pi` links at `./result-pi`) and the tree lane's `results/pi/pi`. A `pi-prebuilt` from `nix/manifest.nix` carries none until a release
-is dispatched, because the plugin compile landed after the current pin was published.
+The shell host `.#pi` and the checkout host `results/pi/pi` compile the builtins in `nix/aot-plugins.txt`.
+`pi-prebuilt` carries the builtins from the release that `nix/manifest.nix` selects. A new build revision
+can update them without changing `pi --version`.
 
 The shell also exports what Magic Context's local embeddings need — `LD_LIBRARY_PATH` carrying the shim and
 `ONNXRUNTIME_LIB_PATH` naming the nixpkgs ONNX Runtime it forwards to — and `.#pi-prebuilt`'s `bin/pi` exports
@@ -101,9 +101,9 @@ binding they load is vendored for `linux/x64` alone (`packages/onnxruntime-node`
 plugin's own chunk, on the shell's Bun and inside the host's own process.
 
 Released builds skip all of that: `packages.pi-prebuilt` and `packages.bun-aot` come from the agent's stream
-(`nix/manifest.nix`, tag `pi-v<pi version>`), and `packages.rpi-prebuilt` from the client's own stream
-(`nix/manifest-tui.nix`, tag `tui-v<client version>`). `nix/bun-pin.nix` pins the Bun canary the host is
-compiled with. See `docs/packaging.md`.
+(`nix/manifest.nix`, tag `pi-v<pi version>` or `pi-v<pi version>-r<N>`). `packages.rpi-prebuilt` comes
+from the client's own stream (`nix/manifest-tui.nix`, tag `tui-v<client version>`). `nix/bun-pin.nix`
+pins the Bun canary the host is compiled with. See `docs/packaging.md`.
 
 ```sh
 cargo build --release                             # -> target/release/rpi, this directory

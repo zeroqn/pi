@@ -3,11 +3,9 @@ name: aot-release
 # Releases the AOT pi host on a push to `release/aot`: the workflow turns that commit into bytes, gates,
 # attestations and a release page, and writes nothing back to the repository.
 #
-# Why a branch and not a schedule: a release has to be reproducible from a commit. The repository decides
-# the pi version (the `pi-src` revision `tui/flake.lock` pins), the Bun (`tui/nix/bun-pin.nix`) and the tag
-# (`pi-v<version>`); this workflow only reads them. No banch of it re-pins, and none of it commits — the
-# pin and `nix/manifest.nix` are the dev's, written from the page after the run reports every hash
-# (artefact `records`, and the same text in the run summary).
+# The commit pins pi in `tui/flake.lock` and Bun in `tui/nix/bun-pin.nix`. A rebuild of the same pi
+# version gets a new tag from `tui/nix/aot-revisions.json`. The developer checks the release assets
+# against the `records` artifact before committing the new manifest and Bun pin.
 #
 # A `bun-pin` bump is a local act: `tui/nix/bun-pin-update.sh --publish` downloads upstream's canary, hashes
 # it, uploads it as an asset of the `bun-pin` release and points `nix/bun-pin.nix` at that asset. The URL
@@ -66,6 +64,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check the release tag rules
+        run: bash nix/test-aot-tag.sh
+
       - name: The pi revision this commit pins
         id: pi
         env:
@@ -92,9 +93,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_PUBLISH: ${{ inputs.publish }}
           VERSION: ${{ steps.pi.outputs.version }}
+          PI_REF: ${{ steps.pi.outputs.ref }}
         run: |
           set -eu
-          tag="pi-v$VERSION"
+          tag="$(nix/aot-release.sh --tag-for "$VERSION")"
           publish=false
           if [ "$EVENT" = push ] || [ "$INPUT_PUBLISH" = true ]; then publish=true; fi
           bun_version="$(sed -n 's/^  version = "\(.*\)";$/\1/p' nix/bun-pin.nix)"
@@ -117,7 +119,7 @@ jobs:
           {
             echo "### aot-release"
             echo "- commit: ${GITHUB_SHA}"
-            echo "- pi: $VERSION at ${{ steps.pi.outputs.ref }}"
+            echo "- pi: $VERSION at $PI_REF"
             echo "- Bun: $bun_version (nix/bun-pin.nix)"
             echo "- tag: $tag"
             echo "- publish: $publish"
@@ -322,10 +324,11 @@ jobs:
             echo 'nix/bun-pin.nix carries a bun-pin/v1 predicate attestation: the upstream archive hashes'
             echo 'this release was compiled with. That is the pin a downstream build checks.'
           } > "$notes"
-          gh release create "$TAG" --title "$TAG" --notes-file "$notes" ||
-            echo "release $TAG already exists"
+          # A retry may fill an empty release. Never replace an asset, even if another run won the race.
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$notes" ||
+            [ "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 0 ]
           find "$RUNNER_TEMP/artifacts" \( -name '*.tar.gz' -o -name '*.zip' \) -print0 |
-            xargs -0 gh release upload "$TAG" --clobber
+            xargs -0 gh release upload "$TAG"
 
       - name: The records this release's numbers make
         # Nothing here is committed: the dev writes both files from this run and a page that has been read.
