@@ -54,7 +54,7 @@
  *   {@link pruneProviders} as hygiene for the sessions that never reach a shutdown hook — a child.
  */
 import * as fs from "node:fs";
-import { resolve } from "node:path";
+export { sessionKey } from "../../host-bridge/src/convention.ts";
 
 /** Where providers register. Duplicated as a literal by every provider, on purpose (see above). */
 export const PROVIDERS_SYMBOL = Symbol.for("pi-skill-bridge:providers");
@@ -92,6 +92,8 @@ export type MaybePromise<T> = T | Promise<T>;
 export type SkillProvider = {
 	owner: string;
 	apiVersion: number;
+	/** Adjust only disableModelInvocation on the bridge's display copies, never the lookup list. */
+	applyVisibility?: (skills: readonly SkillEntry[]) => void;
 	list: () => MaybePromise<readonly SkillEntry[]>;
 	read: (name: string) => MaybePromise<SkillContent | undefined>;
 };
@@ -128,46 +130,6 @@ function providersIn(key: string): SessionProviders {
 }
 
 /**
- * The session key, taken from `ctx.sessionManager` and never from the `ctx` object: pi hands out a
- * fresh context per call, so ctx identity is not stable across two handlers in one bind. An
- * unpersisted session keys on the session manager's identity instead.
- *
- * A provider and this package must both use *this* function — they are the two halves of one fact,
- * and a second derivation would silently stop matching.
- */
-export function sessionKey(ctx: unknown): string {
-	const anyCtx = ctx as
-		| { sessionManager?: { getSessionFile?: () => string | undefined } }
-		| null
-		| undefined;
-	let file: string | undefined;
-	try {
-		file = anyCtx?.sessionManager?.getSessionFile?.();
-	} catch {
-		file = undefined;
-	}
-	if (typeof file === "string" && file.length > 0) return resolve(file);
-	const anchor: object =
-		(anyCtx?.sessionManager as object | undefined) ?? (ctx as object | undefined) ?? {};
-	const keys = unpersistedKeys();
-	let key = keys.get(anchor);
-	if (key === undefined) {
-		nextUnpersisted += 1;
-		key = `unpersisted#${nextUnpersisted}`;
-		keys.set(anchor, key);
-	}
-	return key;
-}
-
-let nextUnpersisted = 0;
-let unpersistedStore: WeakMap<object, string> | undefined;
-
-function unpersistedKeys(): WeakMap<object, string> {
-	if (!unpersistedStore) unpersistedStore = new WeakMap();
-	return unpersistedStore;
-}
-
-/**
  * Why this value cannot be a provider, or `undefined` when it can. One function, used at
  * registration and again at read time: a literal written straight into the slot never passed
  * registration.
@@ -180,6 +142,9 @@ export function refusalFor(value: unknown): string | undefined {
 	}
 	if (provider.apiVersion !== API_VERSION) {
 		return `apiVersion ${String(provider.apiVersion)} is not ${API_VERSION}`;
+	}
+	if (provider.applyVisibility !== undefined && typeof provider.applyVisibility !== "function") {
+		return "invalid applyVisibility()";
 	}
 	if (typeof provider.list !== "function") return "no list()";
 	if (typeof provider.read !== "function") return "no read(name)";
@@ -265,11 +230,13 @@ function entryOf(value: unknown): SkillEntry | undefined {
  */
 export async function listings(
 	providers: readonly SkillProvider[],
+	display?: readonly SkillEntry[],
 ): Promise<ProviderListing[]> {
 	const answers: ProviderListing[] = [];
 	for (const provider of providers) {
 		let raw: unknown;
 		try {
+			if (display) provider.applyVisibility?.(display);
 			raw = await provider.list();
 		} catch (error) {
 			answers.push({ owner: provider.owner, problem: errorText(error) });
@@ -347,6 +314,4 @@ function errorText(error: unknown): string {
 /** Test seam: forget every provider this process holds. */
 export function __resetSkillBridgeForTests(): void {
 	slot().clear();
-	nextUnpersisted = 0;
-	unpersistedStore = undefined;
 }

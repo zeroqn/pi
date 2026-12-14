@@ -31,10 +31,11 @@ import {
 import"./index-40jz300z.js";
 import {
   encodePiHydrationOperation,
+  endPiPageReadTransaction,
   projectPiPassTag,
   PI_FALLBACK_ROW_COLUMNS,
   PI_FALLBACK_ROW_PREDICATE
-} from "./index-y33c0r5k.js";
+} from "./index-ncqh3mht.js";
 import"./index-cmv3ywnn.js";
 import {
   serveWorkerJobs
@@ -145,7 +146,7 @@ serveWorkerJobs(async (request, port) => {
         rows = cursor ? cursor.tag_number === null ? nextNullPage.all(request.sessionId, cursor.id) : nextPage.all(request.sessionId, cursor.tag_number, cursor.id) : firstPage.all(request.sessionId);
         connection.exec("COMMIT");
       } catch (error) {
-        connection.exec("ROLLBACK");
+        endPiPageReadTransaction(connection);
         throw error;
       } finally {
         maxReadTransactionMs = Math.max(maxReadTransactionMs, performance.now() - started);

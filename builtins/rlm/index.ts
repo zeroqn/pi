@@ -310,14 +310,14 @@ export function createRlm(pi: any, childContext: ChildKernelContext | null) {
 	 * kernel's own preflight problems land there too, which is why the human notice is raised here
 	 * rather than in `session_start`.
 	 *
-	 * It writes into `systemPromptOptions.sections` when the host has them, so it never forces a prompt
-	 * that would drop another contributor's section; a host without sections gets the appended form. That
-	 * matters because `before_agent_start` handlers chain — a handler that replaced the prompt wholesale
-	 * would silently drop the seam's text and skill-bridge's block, which is what forced prompts did.
+	 * It writes into `systemPromptOptions.sections`, never a replacement prompt, because it must not
+	 * drop another contributor's section. That matters because `before_agent_start` handlers chain — a
+	 * handler that replaced the prompt wholesale would silently drop the seam's text and skill-bridge's
+	 * block, which is what forced prompts did. A host without sections is left alone.
 	 */
 	/**
-	 * The section tag the "code mode is unavailable" notice is written under when pi has structured
-	 * sections. `code_mode_unavailable` is legal (`/^[a-z][a-z0-9_-]*$/`), so there is no throw path.
+	 * The section tag the "code mode is unavailable" notice is written under.
+	 * `code_mode_unavailable` is legal (`/^[a-z][a-z0-9_-]*$/`), so there is no throw path.
 	 */
 	const CODE_MODE_UNAVAILABLE_SECTION = "code_mode_unavailable";
 
@@ -344,16 +344,14 @@ export function createRlm(pi: any, childContext: ChildKernelContext | null) {
 			// exist. One line, and the paused case is a session with no UI.
 			syncStatusTick(ctx);
 			if (record.mounted || toldModel) return undefined;
+			// A section and never a replacement prompt. A host without sections is left alone rather than
+			// told by force, and the once-per-session token is not spent on a notice nobody received.
+			const sections = event?.systemPromptOptions?.sections;
+			if (!sections || typeof sections !== "object") return undefined;
 			toldModel = true;
 			const why = record.problems[0] ?? "the kernel could not be mounted";
 			const text = `## Code mode is unavailable\n${why}\nThere is no \`python\` tool in this session.\n`;
-			// A structured host gets the notice as a section; an older host keeps the appended form.
-			const sections = event?.systemPromptOptions?.sections;
-			if (sections && typeof sections === "object") {
-				sections[CODE_MODE_UNAVAILABLE_SECTION] = text.trim();
-				return undefined;
-			}
-			return { systemPrompt: `${event.systemPrompt}\n\n${text}` };
+			sections[CODE_MODE_UNAVAILABLE_SECTION] = text.trim();
 		} catch {
 			// A prompt we cannot build must never take a turn down.
 			return undefined;

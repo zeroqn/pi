@@ -126,7 +126,11 @@ describe("sessionKey", () => {
 		const unpersisted = { sessionManager: { getSessionId: () => "u-3" } };
 		const keys = createSessionKeys();
 		expect(sessionKey(persisted)).toBe(keys.of(persisted));
-		expect(sessionKey(unpersisted)).toBe(keys.of(unpersisted));
+		// Another extension can see a manager before code mode mounts a kernel for it.
+		const other = { sessionManager: {} };
+		const otherKey = sessionKey(other);
+		expect(keys.of(unpersisted)).toBe(sessionKey(unpersisted));
+		expect(keys.of(other)).toBe(otherKey);
 	});
 });
 

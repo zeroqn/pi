@@ -129,9 +129,6 @@ function writeSection(
 	const sections = event.systemPromptOptions?.sections;
 	if (sections && typeof sections === "object") {
 		(sections as Record<string, string>)[SECTION] = text;
-	} else {
-		// A host without structured sections: the flag `append` keeps this from being a replacement.
-		return;
 	}
 }
 

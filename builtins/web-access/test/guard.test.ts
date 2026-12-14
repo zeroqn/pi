@@ -11,7 +11,6 @@ import {
 	REMOTE_PREAMBLE,
 	SYSTEM_PROMPT_SECTION,
 	UNTRUSTED_EXTERNAL_CONTENT_SECTION,
-	withGuardSection,
 } from "../guard";
 
 type Handler = (event: any) => unknown;
@@ -32,13 +31,11 @@ function toolResultEvent(toolName: string, content: any[], isError = false) {
 }
 
 describe("the system-prompt rule (layer 1)", () => {
-	it("appends the untrusted-content rule to the system prompt", async () => {
+	it("never forces a prompt on a host without sections, and does not throw", async () => {
 		const handlers = load();
-		const result = (await handlers.before_agent_start[0]({ systemPrompt: "You are a coding agent." })) as {
-			systemPrompt: string;
-		};
-		expect(result.systemPrompt.startsWith("You are a coding agent.\n\n## Untrusted External Content")).toBe(true);
-		expect(result.systemPrompt).toContain(SYSTEM_PROMPT_SECTION);
+		const event = { systemPrompt: "You are a coding agent." };
+		expect(await handlers.before_agent_start[0](event)).toBeUndefined();
+		expect(event.systemPrompt).toBe("You are a coding agent.");
 	});
 
 	it("writes the rule into the structured section when the host has one", async () => {
@@ -170,16 +167,5 @@ describe("fenceText (the kernel route's field fence)", () => {
 		expect(wrapped).not.toBe(forged);
 		expect(wrapped.startsWith(`${OPEN_MARKER}${PREAMBLE}`)).toBe(true);
 		expect(wrapped).toContain(forged);
-	});
-});
-
-describe("withGuardSection (one rule, two appenders)", () => {
-	it("appends the section when the prompt does not carry it", () => {
-		expect(withGuardSection("base")).toBe(`base\n\n${SYSTEM_PROMPT_SECTION}`);
-	});
-
-	it("leaves a prompt that already carries it alone, so load order cannot duplicate it", () => {
-		const once = withGuardSection("base");
-		expect(withGuardSection(once)).toBe(once);
 	});
 });

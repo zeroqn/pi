@@ -25,6 +25,9 @@ ships a skill of each name, pi keeps the first of a collision and warns about it
 the bare names here. These two files stay on disk, which is what `pstack-tdd` and `pstack-teach` read,
 so nothing is lost: the aliases still answer, and poteto mode hides all four names from the block.
 
+The `poteto-mode` skill stays visible whether pstack mode is on or off. The skill bridge applies
+pstack's visibility rules before it renders the skills block, even when it loads first.
+
 ## Setup
 
 The port loads from the **installed package**, exactly as Magic Context does: run

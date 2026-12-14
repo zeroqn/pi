@@ -3,22 +3,22 @@ import {
   tagRevisionCountSql,
   tagRevisionKey,
   TAG_INSERT_CONFLICT_ROWS
-} from "./index-jhmz9tgv.js";
+} from "./index-zghwww7w.js";
 import {
   getTagsBySession2,
   getTagsByNumbers2
-} from "./index-agrhq374.js";
+} from "./index-wgqt0hne.js";
 import {
   inRootAsyncContext2,
   getSqliteDatabasePath2,
   withSqliteTurnDeadline2
-} from "./index-jv46qfsq.js";
+} from "./index-g4gysp81.js";
 import {
   createFailClosedBlockingError
-} from "./index-3bb24eb6.js";
+} from "./index-d9pcb883.js";
 import {
   reuseWorker
-} from "./index-m3gn3wpr.js";
+} from "./index-nwba42wf.js";
 import {
   createWorkerShutdown
 } from "./index-x2n261wp.js";
@@ -34,6 +34,7 @@ var PI_CONTEXT_BUDGET = {
   completionReserveMs: 2000,
   searchMs: 3000
 };
+var PI_LATE_LKG_RECOVERY = "request saved; too late to hand over";
 
 class PiContextDeadlineError extends Error {
 }
@@ -435,6 +436,11 @@ function startPiTagSnapshotWorker(request, options = {}) {
 }
 
 // src/tag-snapshot-pi.ts
+function endPiPageReadTransaction(connection) {
+  try {
+    connection.exec("ROLLBACK");
+  } catch {}
+}
 function createPiTagSnapshotReader(db) {
   const existing = readers.get(db);
   if (existing)
@@ -1140,4 +1146,4 @@ function ensurePiTagSnapshotReady(db, sessionId, budget, projection) {
   })();
 }
 
-export { PI_CONTEXT_BUDGET, PiContextDeadlineError, PiHistorianJoinDeadlineError, PiContextSupersededError, PiContextBudget, encodePiHydrationOperation, PiTagHydrationError, projectPiPassTag, PI_FALLBACK_ROW_COLUMNS, PI_FALLBACK_ROW_PREDICATE, getPiPassTagSnapshotView, getPiActiveTagSnapshotView, readPiFallbackTagRows, prewarmPiTagSnapshot, cancelPiTagSnapshotSession, drainPiTagSnapshotSession, assertPiTagSnapshotReady, ensurePiTagSnapshotReady };
+export { PI_CONTEXT_BUDGET, PI_LATE_LKG_RECOVERY, PiContextDeadlineError, PiHistorianJoinDeadlineError, PiContextSupersededError, PiContextBudget, encodePiHydrationOperation, PiTagHydrationError, endPiPageReadTransaction, projectPiPassTag, PI_FALLBACK_ROW_COLUMNS, PI_FALLBACK_ROW_PREDICATE, getPiPassTagSnapshotView, getPiActiveTagSnapshotView, readPiFallbackTagRows, prewarmPiTagSnapshot, cancelPiTagSnapshotSession, drainPiTagSnapshotSession, assertPiTagSnapshotReady, ensurePiTagSnapshotReady };

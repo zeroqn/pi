@@ -27,9 +27,9 @@
  * - **`session(input)` answers for one session**: what to contribute to this kernel, and what system
  *   prompt text this session needs (written once, deduped — a child loads no ambient extension, so the
  *   contributor's own entry is not there to write it). `systemPromptSection` names the section tag the
- *   text is written under when pi has structured sections, and defaults to this registration's `key`;
- *   a child loads no ambient extension there either. `null` means "I serve no such session", which is a
- *   normal answer rather than a failure.
+ *   text is written under, and defaults to this registration's `key`; the tag must be one pi accepts,
+ *   or that text is dropped with a problem naming the owner. `null`
+ *   means "I serve no such session", which is a normal answer rather than a failure.
  * - **The contribution is code mode's shape, not a wider one.** This package must not widen the
  *   publisher's contract (map Notes, standing preference 2); what registration adds is the *when*
  *   (per session, root and child) and the prompt text, not new kernel fields.
@@ -48,7 +48,7 @@
  */
 import { resolve } from "node:path";
 
-import type { KernelContribution, KernelHandle } from "./client";
+import type { KernelContribution, KernelHandle } from "./client.js";
 
 /** Where contributors publish. */
 export const CONTRIBUTORS_SYMBOL = Symbol.for("pi-host-bridge:contributors");
@@ -100,11 +100,10 @@ export type ContributorAnswer = {
 	/** Written once into this session's system prompt; host-bridge dedupes by name and text. */
 	systemPrompt?: string;
 	/**
-	 * The section tag {@link systemPrompt} is written under when pi has structured sections.
+	 * The section tag {@link systemPrompt} is written under.
 	 *
-	 * Defaults to the registration's `key`. A tag must match `/^[a-z][a-z0-9_-]*$/` and must not be
-	 * `"preamble"`; an illegal one falls back to the appended form for that text rather than failing
-	 * the turn (`compose.ts` validates every name before writing it).
+	 * Defaults to the registration's `key`. Names must match `/^[a-z][a-z0-9_-]*$/` except `preamble`.
+	 * An invalid name records a problem and drops only this text, not the kernel contribution.
 	 */
 	systemPromptSection?: string;
 	/**
@@ -249,8 +248,8 @@ export type SessionRecord = {
 	 *
 	 * It rides in the record rather than in the entry's closure because a `/reload` re-imports the
 	 * entry: the instance that writes the text on `before_agent_start` is regularly *not* the instance
-	 * that composed the session, and the record is the one thing both can see. The pair shape keeps
-	 * the composition root's section writes and its appended fallback the same data.
+	 * that composed the session, and the record is the one thing both can see. Only valid section names
+	 * enter the record.
 	 */
 	promptTexts: { name: string; text: string }[];
 	/** Why the session has no kernel, or why a contribution did not land. */
@@ -422,11 +421,10 @@ export function sessionKey(ctx: unknown): string {
 	// copy of this function this one replaces threw here; `test/convention.test.ts` pins the fix.)
 	const anchor: object = readableManager(anyCtx) ?? (isObject(ctx) ? ctx : {});
 	const keys = unpersistedKeys();
-	let key = keys.get(anchor);
+	let key = keys.byManager.get(anchor);
 	if (key === undefined) {
-		nextUnpersisted += 1;
-		key = `unpersisted#${nextUnpersisted}`;
-		keys.set(anchor, key);
+		key = `unpersisted#${++keys.next}`;
+		keys.byManager.set(anchor, key);
 	}
 	return key;
 }
@@ -445,12 +443,9 @@ function readableManager(ctx: { sessionManager?: unknown } | null | undefined): 
 	}
 }
 
-let nextUnpersisted = 0;
-let unpersistedStore: WeakMap<object, string> | undefined;
-
-function unpersistedKeys(): WeakMap<object, string> {
-	if (!unpersistedStore) unpersistedStore = new WeakMap();
-	return unpersistedStore;
+// Separate extension loads must agree even if they encounter managers in different orders.
+function unpersistedKeys() {
+	return slot(Symbol.for("pi:unpersisted-session-keys"), () => ({ byManager: new WeakMap<object, string>(), next: 0 }));
 }
 
 /** Absolute, so two spellings of one session file cannot become two sessions. */
@@ -466,8 +461,8 @@ function absolute(file: string): string {
  * Normalise the prompt-text pairs: drop blank text, and keep each `{name, text}` once.
  *
  * Deduped by the pair rather than by name, because two contributors may legitimately write the same
- * tag with different words — the last one then wins in the sections map, and both are appended in the
- * fallback — while a reader must not see one contributor's text twice.
+ * tag with different words — the last one then wins in the sections map — while a reader must not see
+ * one contributor's text twice.
  */
 function dedupePromptTexts(
 	entries: readonly { name: string; text: string }[],
@@ -584,6 +579,7 @@ export function __resetHostBridgeForTests(): void {
 	sessionsSlot().clear();
 	liveWorkHooksSlot().clear();
 	detectorSlot().current = undefined;
-	nextUnpersisted = 0;
-	unpersistedStore = undefined;
+	const keys = unpersistedKeys();
+	keys.byManager = new WeakMap();
+	keys.next = 0;
 }

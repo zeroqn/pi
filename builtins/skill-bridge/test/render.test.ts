@@ -192,90 +192,41 @@ describe("the block", () => {
 	});
 });
 
-describe("the before_agent_start result", () => {
-	const codeMode = (skills: unknown[]) => ({
-		systemPrompt: "base prompt",
-		systemPromptOptions: { selectedTools: ["python"], skills },
+describe("the skills section", () => {
+	const skills = [humanSkill("tdd")];
+	const input = { mounted: true, contributed: true, answers: [], loaded: skills };
+
+	it("leaves sections alone without a kernel, with a native reader, or with nothing to show", async () => {
+		for (const options of [
+			{ mounted: false, selectedTools: ["python"], skills },
+			{ mounted: true, selectedTools: ["read", "bash"], skills },
+			{ mounted: true, selectedTools: ["python"], skills: [] },
+		]) {
+			const sections = { skills: "native" };
+			const event = { systemPrompt: "base", systemPromptOptions: { selectedTools: options.selectedTools, sections } };
+			const result = await beforeAgentStartResult(event, { ...input, mounted: options.mounted, loaded: options.skills });
+			expect(result).toBeUndefined();
+			expect(sections.skills).toBe("native");
+		}
 	});
 
-	it("returns undefined without a mounted kernel, because neither sentence would be true", async () => {
-		const result = await beforeAgentStartResult(codeMode([humanSkill("tdd")]), {
-			mounted: false,
-			contributed: false,
-			answers: [],
-		});
+	it("writes both tiers once beside other extensions' sections", async () => {
+		const sections: Record<string, string> = { magic_context: "other" };
+		const event = { systemPrompt: "base", systemPromptOptions: { selectedTools: ["python"], skills, sections } };
+		const result = await beforeAgentStartResult(event, { ...input, answers: [learnedAnswer("monty-kernel-integration")] });
 		expect(result).toBeUndefined();
-	});
-
-	it("returns undefined in a session pi renders itself", async () => {
-		const result = await beforeAgentStartResult(
-			{ systemPrompt: "base", systemPromptOptions: { selectedTools: ["read", "bash"], skills: [humanSkill("tdd")] } },
-			{ mounted: true, contributed: true, answers: [] },
-		);
-		expect(result).toBeUndefined();
-	});
-
-	it("returns undefined in code-mode with nothing to show, so pi's prompt is untouched", async () => {
-		expect(
-			await beforeAgentStartResult(codeMode([]), { mounted: true, contributed: true, answers: [] }),
-		).toBeUndefined();
-	});
-
-	it("appends both tiers to pi's prompt", async () => {
-		const result = await beforeAgentStartResult(codeMode([humanSkill("tdd")]), {
-			mounted: true,
-			contributed: true,
-			answers: [learnedAnswer("monty-kernel-integration")],
-		});
-		expect(result?.systemPrompt.startsWith("base prompt")).toBe(true);
-		expect(result?.systemPrompt).toContain("<name>tdd</name>");
-		expect(result?.systemPrompt).toContain("<name>monty-kernel-integration</name>");
-	});
-
-	it("appends to whatever the prompt already holds", async () => {
-		// The chaining invariant: another handler may have appended before this one, so the block is
-		// added to `event.systemPrompt` rather than replacing it.
-		const result = await beforeAgentStartResult(
-			{ systemPrompt: "base\n\n## Code mode is unavailable\nno kernel", systemPromptOptions: { selectedTools: ["python"], skills: [humanSkill("tdd")] } },
-			{ mounted: true, contributed: true, answers: [] },
-		);
-		expect(result?.systemPrompt.startsWith("base\n\n## Code mode is unavailable")).toBe(true);
-		expect(result?.systemPrompt).toContain("<available_skills>");
-	});
-
-	it("tolerates an event with no options at all", async () => {
-		expect(
-			await beforeAgentStartResult({ systemPrompt: "base" }, { mounted: true, contributed: true, answers: [] }),
-		).toBeUndefined();
-	});
-
-	it("writes the block into pi's own `skills` section when the host has sections", async () => {
-		const sections: Record<string, string> = {};
-		const result = await beforeAgentStartResult(
-			{
-				systemPrompt: "base prompt",
-				systemPromptOptions: { selectedTools: ["python"], skills: [humanSkill("tdd")], sections },
-			},
-			{ mounted: true, contributed: true, answers: [] },
-		);
-		// No forced prompt: every other section (Magic Context's included) still reaches the provider.
-		expect(result).toBeUndefined();
-		// `skills` is pi's own name for this content, and pi renders it as `formatSkillsForPrompt(...).trim()`
-		// — so the leading blank lines the appended form carries are gone.
-		expect(sections.skills?.startsWith("The following skills")).toBe(true);
-		expect(sections.skills?.startsWith("\n")).toBe(false);
-		expect(sections.skills?.endsWith("</available_skills>")).toBe(true);
+		expect(sections.magic_context).toBe("other");
+		expect(sections.skills).toStartWith("The following skills");
+		expect(sections.skills).toEndWith("</available_skills>");
 		expect(sections.skills).toContain("<name>tdd</name>");
+		expect(sections.skills).toContain("<name>monty-kernel-integration</name>");
 		expect(sections.skills).toContain("await skill(name)");
 	});
 
-	it("keeps the appended form when the host has no sections (Oh My Pi / pi < 0.87)", async () => {
-		// A `sections`-less options object, exactly as an older host emits: the fallback must still fire.
-		const result = await beforeAgentStartResult(
-			{ systemPrompt: "base prompt", systemPromptOptions: { selectedTools: ["python"], skills: [humanSkill("tdd")] } },
-			{ mounted: true, contributed: true, answers: [] },
-		);
-		expect(result?.systemPrompt.startsWith("base prompt\n\n")).toBe(true);
-		expect(result?.systemPrompt).toContain("<name>tdd</name>");
+	it("never forces a prompt on hosts without sections", async () => {
+		expect(await beforeAgentStartResult({ systemPrompt: "base" }, input)).toBeUndefined();
+		const event = { systemPrompt: "base", systemPromptOptions: { selectedTools: ["python"], skills } };
+		expect(await beforeAgentStartResult(event, input)).toBeUndefined();
+		expect(event.systemPrompt).toBe("base");
 	});
 });

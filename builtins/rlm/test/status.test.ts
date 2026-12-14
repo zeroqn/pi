@@ -64,7 +64,9 @@ function fakePi() {
 		appendEntry: () => {},
 		sendMessage: () => {},
 		async emit(name: string, event: any, ctx: any) {
-			for (const handler of handlers.get(name) ?? []) await handler(event, ctx);
+			const results = [];
+			for (const handler of handlers.get(name) ?? []) results.push(await handler(event, ctx));
+			return results;
 		},
 	};
 }
@@ -279,21 +281,23 @@ describe("the footer line", () => {
 		}
 	});
 
-	it("writes the code-mode-unavailable notice into a section, forcing no prompt", async () => {
-		// Ordered before the test below on purpose: `toldModel` is a module-level once-per-process flag
-		// (there is no reset seam), and this is the branch that reads it.
+	it("writes the unavailable notice once, only when sections are available", async () => {
 		const statuses: Array<[string, string]> = [];
 		const ctx = fakeCtx(statuses, "/tmp/rlm-status-section.jsonl");
 		record("/tmp/rlm-status-section.jsonl", false, ["monty did not load"]);
 
 		const pi = fakePi();
 		createRlm(pi, null);
+		expect(await pi.emit("before_agent_start", { systemPrompt: "BASE" }, ctx)).toEqual([undefined]);
 		const sections: Record<string, string> = {};
-		await pi.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: { sections } }, ctx);
+		expect(await pi.emit("before_agent_start", { systemPromptOptions: { sections } }, ctx)).toEqual([undefined]);
 
 		expect(sections.code_mode_unavailable).toContain("## Code mode is unavailable");
 		expect(sections.code_mode_unavailable).toContain("monty did not load");
 		expect(sections.code_mode_unavailable?.endsWith("session.")).toBe(true);
+		const next = {};
+		await pi.emit("before_agent_start", { systemPromptOptions: { sections: next } }, ctx);
+		expect(next).toEqual({});
 	});
 
 	it("says so when there is no kernel, and nothing at all when there is no record", async () => {

@@ -13,6 +13,13 @@ row to guess.
 Deeper detail: `.scratch/pstack/` in this repository holds the map, the fourteen decisions and the
 acceptance bar.
 
+## Composition with local instructions
+
+Use pstack for the workflow. Follow local instructions for scope, engineering constraints, and writing style.
+A playbook does not expand the request or authorize external actions.
+If a step conflicts with an explicit local constraint, adapt the step to preserve the constraint.
+Apply `unslop` within the local writing rules.
+
 ## Tools
 
 | Cursor | pi |

@@ -4,8 +4,6 @@
  * Both are persisted as session entries, so a resumed session keeps them (ticket *Is pstack a mode*). The
  * entry types are quoted by the tests and by the acceptance bar.
  */
-import { resolve } from "node:path";
-
 import type { PstackConfig } from "./config.ts";
 
 export const MODE_ENTRY = "pstack-mode";
@@ -26,28 +24,7 @@ export type SessionState = {
 
 export type SessionKey = string;
 
-/** The session's identity: its file, or a stable per-process stand-in for an unpersisted session. */
-const unpersisted = new WeakMap<object, string>();
-let nextUnpersisted = 0;
-
-export function sessionKey(ctx: unknown): SessionKey {
-	const manager = (ctx as { sessionManager?: { getSessionFile?: () => string | undefined } } | null)?.sessionManager;
-	let file: string | undefined;
-	try {
-		file = manager?.getSessionFile?.();
-	} catch {
-		file = undefined;
-	}
-	if (typeof file === "string" && file.length > 0) return resolve(file);
-	const anchor = (manager ?? ctx ?? {}) as object;
-	let key = unpersisted.get(anchor);
-	if (key === undefined) {
-		nextUnpersisted += 1;
-		key = `pstack-unpersisted#${nextUnpersisted}`;
-		unpersisted.set(anchor, key);
-	}
-	return key;
-}
+export { sessionKey } from "../../../builtins/host-bridge/src/convention.ts";
 
 const states = new Map<SessionKey, SessionState>();
 

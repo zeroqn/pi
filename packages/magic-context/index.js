@@ -955,7 +955,7 @@ import {
   drainPiTagSnapshotSession,
   assertPiTagSnapshotReady,
   ensurePiTagSnapshotReady
-} from "./index-y33c0r5k.js";
+} from "./index-ncqh3mht.js";
 import"./index-prkwjjfw.js";
 import"./index-8jp3xcrk.js";
 import"./index-gkx6z583.js";
@@ -62936,12 +62936,14 @@ async function startPiMagicContextRuntime(pi, database, dbPath, allowHomeProject
       const promptSurfaceModel = ctx.model;
       const promptSurfaceModelKey = typeof promptSurfaceModel?.provider === "string" && promptSurfaceModel.provider.length > 0 && typeof promptSurfaceModel.id === "string" && promptSurfaceModel.id.length > 0 ? canonicalPiModelKey(promptSurfaceModel.provider, promptSurfaceModel.id) : undefined;
       const promptSurface = sessionId ? promptSurfaceGuidanceEpochs.resolve(sessionId, effectiveConfig.prompt_surface, promptSurfaceModelKey) : promptSurfaceRuntime.resolveGuidance(effectiveConfig.prompt_surface, promptSurfaceModelKey);
+      const promptOptions = event.systemPromptOptions;
+      const hostSections = promptOptions?.sections;
       const block = buildMagicContextBlock({
         db,
         cwd: currentProject.projectDir,
         sessionId,
         memoryEnabled: effectiveConfig.memory.enabled,
-        includeGuidance: true,
+        includeGuidance: Boolean(hostSections),
         protectedTags: effectiveConfig.protected_tags,
         ctxReduceCallable: piCtxReduceCallable(pi, compactionOff, sessionId ? { db, sessionId } : undefined),
         todoListCallable: isTodoListDisciplineNeeded({
@@ -62960,16 +62962,10 @@ async function startPiMagicContextRuntime(pi, database, dbPath, allowHomeProject
         existingSystemPrompt: event.systemPrompt
       });
       const composedPrompt = composeMagicContextSystemPrompt(event.systemPrompt, block);
-      const promptOptions = event.systemPromptOptions;
-      const hostSections = promptOptions?.sections;
-      if (block && hostSections) {
+      if (block && hostSections)
         hostSections.magic_context = block;
-      }
-      if (!sessionId) {
-        if (block && !hostSections)
-          return { systemPrompt: composedPrompt };
+      if (!sessionId)
         return;
-      }
       const result = processSystemPromptForCache({
         db,
         sessionId,
@@ -62983,10 +62979,6 @@ async function startPiMagicContextRuntime(pi, database, dbPath, allowHomeProject
       if (isCacheBusting) {
         clearSystemPromptRefresh(sessionId);
       }
-      if (hostSections) {
-        return;
-      }
-      return { systemPrompt: result.systemPrompt };
     } catch (error) {
       warn("failed to build magic-context block:", error);
       return;

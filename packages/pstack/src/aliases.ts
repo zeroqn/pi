@@ -22,6 +22,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { applyVisibility } from "./visibility.ts";
 
 /** Where providers publish. Duplicated by every provider, on purpose. */
 const PROVIDERS_SYMBOL = Symbol.for("pi-skill-bridge:providers");
@@ -140,6 +141,7 @@ export function registerAliases(sessionKey: string, skillsDir: string, hidden: (
 	const provider = {
 		owner: OWNER,
 		apiVersion: API_VERSION,
+		applyVisibility: (skills: readonly unknown[]) => applyVisibility(skills, hidden()),
 		list: () => aliasEntries(skillsDir, hidden()),
 		read: (name: string) => readAlias(skillsDir, name),
 	};

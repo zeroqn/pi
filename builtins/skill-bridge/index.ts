@@ -223,13 +223,13 @@ export function installSkillBlock(pi: ExtensionSurface): void {
 
 		let answers: ProviderListing[] = [];
 		try {
-			answers = await listings(providersFor(key));
+			answers = await listings(providersFor(key), loaded);
 		} catch {
 			// A provider registry that cannot be read is a session with no providers, not a prompt that
 			// fails to build.
 			answers = [];
 		}
-		return beforeAgentStartResult(event, { mounted, contributed, answers });
+		return beforeAgentStartResult(event, { mounted, contributed, answers, loaded });
 	});
 
 	pi.on("session_shutdown", async (_event: unknown, ctx: unknown) => {

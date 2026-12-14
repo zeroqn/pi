@@ -4,20 +4,8 @@
  * pi renders its `<available_skills>` block only when `read` or `bash` is active — the gate is a name
  * check on the active tool set — and a code-mode surface is `["python"]`. So a code-mode session is
  * told about *no* skills at all: not a store's, and not the ones pi had already loaded. This module
- * builds the block the bridge appends instead.
- *
- * Two things measured against pi 0.85.1 shape it:
- *
- *   - `buildSystemPrompt` is **not** exported (only `formatSkillsForPrompt` is), so there is no
- *     faithful way to rebuild pi's prompt with `read` added. The block is appended to
- *     `event.systemPrompt` instead, rendered by pi's own formatter so it cannot drift from the Agent
- *     Skills standard.
- *   - `event.systemPromptOptions.skills` already carries everything pi loaded, which pi also refuses
- *     to render here. The block therefore carries **both tiers**, composed by `./convention`
- *     (`composeSkills`: pi's entries first, then each provider's, first-wins by name).
- *
- * With nothing to show the function returns `undefined`, so pi's prompt is left exactly as it was —
- * which is what makes "an empty store is byte-identical" true rather than aspirational.
+ * writes the `skills` section instead. It uses pi's formatter on both tiers: pi's loaded skills
+ * plus the providers' entries, first-wins by name. An empty block leaves the prompt untouched.
  *
  * The caller decides *whether* to render (a kernel was mounted, and the surface is code-mode); this
  * module decides *what*. That split is what keeps the sentence honest: it tells the model to call
@@ -145,7 +133,7 @@ function toPromptSkill(entry: SkillEntry): PromptSkill {
 }
 
 /**
- * The block to append, or `undefined` when there is nothing to say.
+ * The skills block, or `undefined` when there is nothing to say.
  *
  * pi's formatter writes its own read-tool sentence; when the contribution was accepted the sentence
  * is replaced with the call form that exists, and when it was not it is left alone, because then
@@ -168,37 +156,17 @@ export async function blockFor(input: {
 	return input.contributed ? rendered.replace(PI_BASH_SENTENCE, SENTENCE) : rendered;
 }
 
-/**
- * The `before_agent_start` result, or `undefined` to leave pi's prompt untouched.
- *
- * `mounted` is the caller's answer to "is there a kernel at all": with no kernel there is no `bash`
- * either, so neither sentence would be true and the block is not rendered. `contributed` is the
- * narrower fact — the call form is in that kernel — and it decides only which sentence is written.
- * Returning `undefined` in every other session is deliberate: the bridge must not alter a prompt it
- * has nothing to add to.
- *
- * When pi offers structured sections the block goes into {@link SKILLS_SECTION} — pi's own name for
- * this content — and `undefined` is returned so no forced prompt replaces the whole prompt (the move
- * that lets Magic Context's own section reach the provider). The leading `\n\n` the appended form
- * needs is dropped, matching pi's own `formatSkillsForPrompt(...).trim()`. A host without sections
- * keeps the appended form unchanged.
- */
+/** Only code-mode sessions need this section. Never replace the prompt on a host without sections. */
 export async function beforeAgentStartResult(
 	event: PromptEventLike,
-	input: { mounted: boolean; contributed: boolean; answers: readonly ProviderListing[] },
-): Promise<{ systemPrompt: string } | undefined> {
-	if (!input.mounted) return undefined;
-	if (!isCodeMode(eventTools(event))) return undefined;
+	input: { mounted: boolean; contributed: boolean; answers: readonly ProviderListing[]; loaded: readonly SkillEntry[] },
+): Promise<void> {
+	const sections = event.systemPromptOptions?.sections;
+	if (!sections || typeof sections !== "object" || !input.mounted || !isCodeMode(eventTools(event))) return;
 	const block = await blockFor({
-		piLoaded: eventSkills(event),
+		piLoaded: input.loaded,
 		answers: input.answers,
 		contributed: input.contributed,
 	});
-	if (!block) return undefined;
-	const sections = event.systemPromptOptions?.sections;
-	if (sections && typeof sections === "object") {
-		(sections as Record<string, string>)[SKILLS_SECTION] = block.trim();
-		return undefined;
-	}
-	return { systemPrompt: `${event.systemPrompt}${block}` };
+	if (block) (sections as Record<string, string>)[SKILLS_SECTION] = block.trim();
 }

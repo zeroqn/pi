@@ -114,25 +114,13 @@ export function fenceText(text: string): string {
  */
 export const UNTRUSTED_EXTERNAL_CONTENT_SECTION = "untrusted_external_content";
 
-/**
- * Append the rule to a system prompt unless it already carries it.
- *
- * The fallback for a host without structured sections: `installGuard` writes
- * {@link UNTRUSTED_EXTERNAL_CONTENT_SECTION} into `systemPromptOptions.sections` when pi offers them,
- * and only reaches for this when it does not. Kept byte-identical to the text the section carries.
- */
-export function withGuardSection(systemPrompt: string): string {
-	return systemPrompt.includes(SYSTEM_PROMPT_SECTION)
-		? systemPrompt
-		: `${systemPrompt}\n\n${SYSTEM_PROMPT_SECTION}`;
-}
-
 type TextPart = { type: "text"; text: string };
 type ContentPart = { type: string; [key: string]: unknown };
 type ToolResultEvent = { toolName: string; content: ContentPart[] };
 type BeforeAgentStartEvent = {
 	systemPrompt: string;
-	/** Absent on hosts older than the structured-section API (pi < 0.87 / Oh My Pi). */
+	/** Absent on hosts older than the structured-section API (pi < 0.87 / Oh My Pi); such a host is
+	 *  simply not told the rule, because writing it would mean replacing the prompt. */
 	systemPromptOptions?: { sections?: Record<string, string> };
 };
 
@@ -149,16 +137,13 @@ export type GuardPi = {
  */
 export function installGuard(pi: GuardPi): void {
 	// Layer 1: the system-prompt rule, rebuilt fresh each run (the runner starts from the base prompt
-	// every run, so this never accumulates). A structured host gets the rule as a section — writing it
-	// here is what keeps every other section (Magic Context's included) on the wire — and a host
-	// without sections keeps the appended form, which is what pi < 0.87 / Oh My Pi see.
+	// every run, so this never accumulates). It is written as a **section** and never as a replacement
+	// prompt: a returned `systemPrompt` drops every other extension's section from the request (Magic
+	// Context's included), so a host without sections is left alone rather than told the rule by force.
 	pi.on("before_agent_start", async (event) => {
 		const sections = event.systemPromptOptions?.sections;
-		if (sections && typeof sections === "object") {
-			sections[UNTRUSTED_EXTERNAL_CONTENT_SECTION] = SYSTEM_PROMPT_SECTION.trim();
-			return undefined;
-		}
-		return { systemPrompt: withGuardSection(event.systemPrompt) };
+		if (!sections || typeof sections !== "object") return;
+		sections[UNTRUSTED_EXTERNAL_CONTENT_SECTION] = SYSTEM_PROMPT_SECTION.trim();
 	});
 
 	// Layer 2: fence guarded pi-tool results. Returns a partial patch; details, isError and usage

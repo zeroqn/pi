@@ -539,19 +539,20 @@ export type Mounter = {
  * manager's identity instead, so it stays shareable in-process without a second kernel.
  */
 export function createSessionKeys(): SessionKeys {
-	const unpersisted = new WeakMap<object, string>();
-	let next = 0;
+	// Host bridge can see a manager before this mounter does, in a different module instance.
+	const slot = Symbol.for("pi:unpersisted-session-keys");
+	const shared = globalThis as Record<symbol, { byManager: WeakMap<object, string>; next: number }>;
+	const keys = (shared[slot] ??= { byManager: new WeakMap(), next: 0 });
 	return {
 		of(ctx: unknown) {
 			const anyCtx = ctx as { sessionManager?: { getSessionFile?: () => string | undefined } } | null;
 			const file = anyCtx?.sessionManager?.getSessionFile?.();
 			if (file) return resolve(file);
 			const anchor: object = (anyCtx?.sessionManager as object) ?? (ctx as object) ?? {};
-			let key = unpersisted.get(anchor);
+			let key = keys.byManager.get(anchor);
 			if (!key) {
-				next += 1;
-				key = `unpersisted#${next}`;
-				unpersisted.set(anchor, key);
+				key = `unpersisted#${++keys.next}`;
+				keys.byManager.set(anchor, key);
 			}
 			return key;
 		},

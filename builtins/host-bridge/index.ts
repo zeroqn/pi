@@ -25,7 +25,6 @@ export {
 	type ComposeOutcome,
 	type ChildCeiling,
 	type ChildRequest,
-	appendPromptTexts,
 	childFactories,
 	composeSession,
 	installHandlers,

@@ -280,6 +280,20 @@ function load({
 
 const toggleOn = (h) => h.commands.readonly.handler("", h.ctx);
 
+/**
+ * The prompt one turn contributes, read the way pi exposes it: a section on `systemPromptOptions`,
+ * never a returned `systemPrompt` — a returned one drops every other extension's section.
+ */
+const promptSection = async (h) => {
+	const sections = {};
+	const result = await h.handlers.before_agent_start[0](
+		{ systemPrompt: "BASE", systemPromptOptions: { sections } },
+		h.ctx,
+	);
+	assert.equal(result, undefined, "the prompt is a section, never a forced prompt");
+	return sections.read_only_mode ?? "";
+};
+
 test("registers the command, flag and shortcut", () => {
 	const h = load();
 	assert.ok(h.commands.readonly, "expected a /readonly command");
@@ -340,10 +354,9 @@ test("injects the read-only prompt only while enabled", async () => {
 	const before = h.handlers.before_agent_start[0];
 	assert.equal(await before({ systemPrompt: "BASE" }), undefined);
 	await toggleOn(h);
-	const result = await before({ systemPrompt: "BASE" }, h.ctx);
-	assert.match(result.systemPrompt, /^BASE/);
-	assert.match(result.systemPrompt, /## Read-only mode \(active\)/);
-	assert.match(result.systemPrompt, /cite file paths with line numbers/);
+	const prompt = await promptSection(h);
+	assert.match(prompt, /^## Read-only mode \(active\)/);
+	assert.match(prompt, /cite file paths with line numbers/);
 });
 
 test("--readonly starts gated, and a resumed session restores the mode", async () => {
@@ -523,7 +536,7 @@ test("the prompt describes the cell only where there is a governed kernel to des
 	// No kernel: the prompt is the tool-and-shell one, which is all that is true there.
 	const bare = load();
 	await toggleOn(bare);
-	const plain = (await bare.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, bare.ctx)).systemPrompt;
+	const plain = await promptSection(bare);
 	assert.match(plain, /## Read-only mode \(active\)/);
 	assert.doesNotMatch(plain, /mounted read-only/);
 
@@ -531,7 +544,7 @@ test("the prompt describes the cell only where there is a governed kernel to des
 	const { h, guard } = await cellLane();
 	assert.ok(guard, "expected the guard to have been contributed");
 	await toggleOn(h);
-	const withCell = (await h.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, h.ctx)).systemPrompt;
+	const withCell = await promptSection(h);
 	assert.match(withCell, /your Python runs in one kernel whose workspace is mounted read-only/);
 	assert.match(withCell, /raise `PermissionError` there/);
 	assert.match(withCell, /declared exception, not a licence/);
@@ -544,7 +557,7 @@ test("the prompt describes the cell only where there is a governed kernel to des
 	assert.equal(await h.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, h.ctx), undefined);
 });
 
-test("writes the prompt as the `read_only_mode` section when the host has sections", async () => {
+test("writes the prompt as the `read_only_mode` section, forcing no prompt", async () => {
 	const { h, guard } = await cellLane();
 	assert.ok(guard, "expected the guard to have been contributed");
 	await toggleOn(h);
@@ -561,17 +574,18 @@ test("writes the prompt as the `read_only_mode` section when the host has sectio
 	await h.commands.readonly.handler("", h.ctx);
 });
 
-test("keeps the appended form when the host has no sections (Oh My Pi / pi < 0.87)", async () => {
+test("a host with no sections is left alone, not told by force", async () => {
 	const h = load();
 	await toggleOn(h);
-	const result = await h.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, h.ctx);
-	assert.match(result.systemPrompt, /^BASE\n\n## Read-only mode \(active\)/);
+	const event = { systemPrompt: "BASE" };
+	assert.equal(await h.handlers.before_agent_start[0](event, h.ctx), undefined);
+	assert.equal(event.systemPrompt, "BASE");
 });
 
 test("a session whose kernel cannot be governed is not told it is", async () => {
 	const { h } = await cellLane({ handleApiVersion: 1 });
 	await toggleOn(h);
-	const prompt = (await h.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, h.ctx)).systemPrompt;
+	const prompt = await promptSection(h);
 	assert.doesNotMatch(prompt, /mounted read-only/, "the mount half would be a lie here");
 	// The floor is what tells the truth instead: the tool is refused, and the refusal says why.
 	assert.match((await h.handlers.tool_call[0]({ toolName: "python", input: {} })).reason, /cannot be enforced inside a cell/);
@@ -890,7 +904,7 @@ test("answering no keeps the mode off until the shells finish, and the status sa
 	await h.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, h.ctx);
 	assert.equal(h.statuses.get("readonly-mode"), "🔒 read-only");
 	assert.ok(!h.tools().includes("edit"));
-	const prompt = (await h.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, h.ctx))?.systemPrompt ?? "";
+	const prompt = await promptSection(h);
 	assert.match(prompt, /## Read-only mode \(active\)/);
 });
 
@@ -960,7 +974,7 @@ test("a guarded kernel is not mistaken for an unguarded one", async () => {
 		problems: [],
 	});
 	await toggleOn(h);
-	const prompt = (await h.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, h.ctx)).systemPrompt;
+	const prompt = await promptSection(h);
 	assert.match(prompt, /mounted read-only/);
 	assert.equal(h.notifications.filter((n) => /not enforced in this session/.test(n)).length, 0);
 	assert.equal(h.appended.filter((entry) => entry.type === "readonly-mode-unguarded").length, 0);

@@ -111,9 +111,11 @@ mode, a PDF with no text, an empty body) is not — nothing can fence bytes — 
 the file holds. That byte spill is the one place the class in (1) is the *whole* defense.
 
 The rule also reaches a **spawned child**, and there is one thing that carries it there: the
-registration above hands `WEB_SYSTEM_PROMPT` to the seam, which appends it once per session, deduped
-by text against this extension's own entry (that entry still appends it in a session where the
-composition did not run — a read/bash session, where the pi-level `web_search` tool is also live).
+registration above hands `WEB_SYSTEM_PROMPT` to the seam, which writes it once per session under the
+`untrusted_external_content` section tag — the same tag this extension's own entry writes in a session
+where the composition did not run (a read/bash session, where the pi-level `web_search` tool is also
+live). Both appenders meet by key, and neither returns a `systemPrompt`: a forced prompt drops every
+other extension's section from the request, so the rule only ever travels as a section.
 
 ## The SSRF guard
 

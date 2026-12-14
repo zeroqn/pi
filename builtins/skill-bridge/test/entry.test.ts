@@ -228,23 +228,6 @@ describe("the composition", () => {
 });
 
 describe("before_agent_start", () => {
-	it("renders both tiers with the call-form sentence once the contribution landed", async () => {
-		const h = harness();
-		await h.compose();
-		h.loaded.skills = [humanSkill("tdd", skillFile("tdd"))];
-		registerProvider({ sessionKey: sessionKey(h.ctx), provider: rsiProvider() });
-
-		const result = (await h.fire("before_agent_start", {
-			systemPrompt: "base",
-			systemPromptOptions: { selectedTools: ["python"], skills: h.loaded.skills },
-		})) as { systemPrompt: string };
-
-		expect(result.systemPrompt.startsWith("base")).toBe(true);
-		expect(result.systemPrompt).toContain("<name>tdd</name>");
-		expect(result.systemPrompt).toContain("<name>learned-one</name>");
-		expect(result.systemPrompt).toContain("await skill(name)");
-	});
-
 	it("writes the block as the `skills` section when the host has sections, forcing nothing", async () => {
 		const h = harness();
 		await h.compose();
@@ -272,22 +255,26 @@ describe("before_agent_start", () => {
 			}),
 		});
 		await h.compose();
-		const result = (await h.fire("before_agent_start", {
+		const sections: Record<string, string> = {};
+		const result = await h.fire("before_agent_start", {
 			systemPrompt: "base",
-			systemPromptOptions: { selectedTools: ["python"], skills: [humanSkill("tdd", skillFile("tdd"))] },
-		})) as { systemPrompt: string };
-		expect(result.systemPrompt).toContain("Use bash to load a skill's file");
-		expect(result.systemPrompt).not.toContain("await skill(name)");
+			systemPromptOptions: { selectedTools: ["python"], skills: [humanSkill("tdd", skillFile("tdd"))], sections },
+		});
+		expect(result).toBeUndefined();
+		expect(sections.skills).toContain("Use bash to load a skill's file");
+		expect(sections.skills).not.toContain("await skill(name)");
 	});
 
 	it("renders nothing when no kernel was mounted", async () => {
 		const h = harness({ withCodeMode: false });
 		await h.compose();
+		const sections = {};
 		const result = await h.fire("before_agent_start", {
 			systemPrompt: "base",
-			systemPromptOptions: { selectedTools: ["python"], skills: [humanSkill("tdd", skillFile("tdd"))] },
+			systemPromptOptions: { selectedTools: ["python"], skills: [humanSkill("tdd", skillFile("tdd"))], sections },
 		});
 		expect(result).toBeUndefined();
+		expect(sections).toEqual({});
 	});
 });
 
