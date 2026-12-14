@@ -29,8 +29,10 @@
  * One shared daemon for the whole machine, and an index that builds itself when it is missing, are both
  * defaults rather than commands: `session_start` ensures the daemon (`src/cli.ts::ensureServer`), and a
  * search in an unindexed workspace starts the build and says so (`src/host.ts`), so a session that never
- * runs a `/` command still gets the warm path. `ZVEC_GREP_PI_SERVER=0` and `ZVEC_GREP_PI_AUTOINDEX=0`
- * put either back under human control.
+ * runs a `/` command still gets the warm path. Both wait until the session can answer: the daemon check and
+ * the footer row's `zg --status` run after `session_start` returns, because pi's rpc mode answers nothing
+ * while a `session_start` handler is still running, and that scan costs 1.1 s over this repository's 22,054
+ * files. `ZVEC_GREP_PI_SERVER=0` and `ZVEC_GREP_PI_AUTOINDEX=0` put either back under human control.
  *
  * Optional configuration:
  *   ZVEC_GREP_BIN        Path to the zg binary (default: "zg")
@@ -54,7 +56,7 @@
  * own jiti instance, so the factory may never run in the process that composes a session, while the
  * process-global slot host-bridge reads is written either way.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -236,12 +238,30 @@ function status(text: string): string {
 	return `zg: ${text}`;
 }
 
+/**
+ * How long the footer line waits before it is computed. Zero is enough: a macrotask runs only after
+ * `session_start` has returned, which is when pi's rpc mode attaches its input and can answer.
+ */
+const STATUS_DEFER_MS = 0;
+
+/** The deferred footer line's lifetime: a session that shuts down cancels it. */
+interface DeferredStatus {
+	cancelled: boolean;
+	timer?: ReturnType<typeof setTimeout>;
+}
+
 export default function zvecGrepExtension(pi: ExtensionAPI) {
 	// pi's executor is what the commands run through — a user-invoked command can be cancelled with the
 	// session. The host functions cannot use it: a contributor is handed no `pi` (host-bridge's
 	// `SessionInput`), so `src/cli.ts` spawns for itself, which is what `pi.exec` does anyway.
 	const piExec: Exec = (command, args, options) => pi.exec(command, args, options);
 	const cli = createZgCli({ exec: piExec });
+	/**
+	 * The deferred footer lines this process has in flight, so `session_shutdown` can cancel them. A set
+	 * rather than one slot: an in-process child session starts while its parent's row may still be
+	 * pending, and each task writes to its own session's UI.
+	 */
+	const deferredStatuses = new Set<DeferredStatus>();
 
 	pi.registerCommand("zg-enable", {
 		description:
@@ -470,28 +490,59 @@ export default function zvecGrepExtension(pi: ExtensionAPI) {
 		},
 	});
 
-	pi.on("session_start", async (_event, ctx) => {
-		if (!statusEnabled()) return;
+	/**
+	 * The footer line's work, kept off the `session_start` path.
+	 *
+	 * `zg --status` is a full workspace scan — **1.1 s** over this repository's 22,054 files — and the
+	 * `zg --version` style probe and the `--server status` check add ~40 ms on top. A footer row is not
+	 * worth that inside `session_start`: pi's rpc mode answers its first command only after every
+	 * `session_start` handler has returned (`agent-session.ts::bindExtensions` awaits the emit, and
+	 * `rpc-mode.ts` attaches stdin afterwards), so an awaited scan here delays the host's whole first
+	 * answer. The handler therefore returns at once, and the row lands after the session can answer.
+	 */
+	const reportStatus = async (ctx: ExtensionContext, task: DeferredStatus): Promise<void> => {
+		if (task.cancelled) return;
 		try {
 			const style = await cli.style(ctx.cwd);
+			if (task.cancelled) return;
 			// One daemon per machine, reused by every session that resolves the same home. Starting it
 			// here rather than inside the first search keeps that first search as cheap as every other
 			// one: the engine and the workspace's model are already warm when it arrives.
 			const server = serverEnabled() ? await ensureServer(cli, style, ctx.cwd) : undefined;
+			if (task.cancelled) return;
 			const cliArgs = style === "legacy" ? ["status"] : ["--status"];
 			const targetRoot = configuredWorkspaceRoot(ctx.cwd) ?? ctx.cwd;
 			const result = await cli.run(cliArgs, {
 				cwd: targetRoot,
 				timeout: STATUS_TIMEOUT_MS,
 			});
+			if (task.cancelled) return;
 			const indexLine = result.code === 0 ? "index ready" : "no index — run /zg-index";
 			ctx.ui.setStatus("zvec-grep", status(`${indexLine} · ${serverLine(server)}`));
 		} catch {
 			// zg is not installed or not on PATH; the host functions surface the error when used.
+		} finally {
+			deferredStatuses.delete(task);
 		}
+	};
+
+	pi.on("session_start", async (_event, ctx) => {
+		if (!statusEnabled()) return;
+		const task: DeferredStatus = { cancelled: false };
+		deferredStatuses.add(task);
+		// A macrotask runs only after the emit has returned, which is the moment the gate opens.
+		task.timer = setTimeout(() => {
+			void reportStatus(ctx, task);
+		}, STATUS_DEFER_MS);
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
+		// A row computed after the session is gone would be a `setStatus` nobody is left to clear.
+		for (const task of deferredStatuses) {
+			task.cancelled = true;
+			if (task.timer !== undefined) clearTimeout(task.timer);
+		}
+		deferredStatuses.clear();
 		ctx.ui.setStatus("zvec-grep", undefined);
 	});
 }
