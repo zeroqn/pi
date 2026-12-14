@@ -58,8 +58,11 @@ the mode.
 
 The footer carries the mode, the way `/readonly` carries its lock: `🚀 poteto mode` in the accent colour while
 poteto mode is on, `· poteto mode off` in the muted colour once `/pstack` turned it off, and nothing at
-all for a session started with `--no-pstack` or resumed with the mode off. An armed loop keeps its own
-row (`pstack: loop 2/3`) so the count is visible while the mode is off.
+all for a session started with `--no-pstack` or resumed with the mode off. An armed loop publishes its
+count under a key of its own (`pstack-loop`, `pstack: loop 2/3`), because the count and the mode change
+independently: arming a loop leaves the mode's row in place, and Wayfinder, which pauses the loop, shows no
+count. A client that labels its own footer badge from the mode's row can read `pstack` and leave the
+count's row alone, which is what `rpi` does.
 
 `/pstack roles` with no argument opens a `select` dialog. An RPC client must answer the
 `extension_ui_request` (or the command waits forever, which is pi's contract for dialog methods); the
