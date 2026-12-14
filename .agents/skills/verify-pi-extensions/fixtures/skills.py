@@ -1,0 +1,5 @@
+listed = await skills()
+print("MARKER skills listed:", [entry["name"] for entry in listed])
+loaded = await skill("verify-fixture")
+print("MARKER skill content:", loaded["content"].strip().splitlines()[-1])
+print("MARKER skill files:", loaded["files"])
