@@ -69,7 +69,7 @@
       # in nixpkgs, so it is one fixed output. `nix build .#pi` reports the hash while this is a fake one.
       # Re-derive it whenever `bun.lock` moves: a fixed output is identified by the hash it declares, so a
       # stale one quietly keeps handing the build the previous tree.
-      bunDepsHash = "sha256-j42ae2QeS7uDh6Ivg3LRNNr09Jtmyr2ZTbRdeb7zWy8=";
+      bunDepsHash = "sha256-QkLxToefcnzaNoupENZvsIkMhyuNn5/i4J7b9bIaOeo=";
 
       # The AOT host this flake compiles: pi from the `pi-src` input, this tree's extensions compiled in by
       # `nix/aot-host.sh --plugins`. A working pi checkout is a one-line override:
