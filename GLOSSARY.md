@@ -567,10 +567,11 @@ _Avoid_: agent, seat (a seat is one entry in a list role), model slot
 
 **Budget**:
 The one knob that lowers every role's level — `large`, `medium`, `small`, moving 0, 1 or 2 rungs down
-the five-rung ladder `max > xhigh > high > medium > low`. A rung the model's own map hides is skipped
-downward, never upward, because pi clamps a hidden level to the nearest one it offers and its clamp
-searches upward first. It is applied when `/pstack` writes the config, not when a session reads it, so a
-hand-edited budget is caught rather than obeyed.
+the five-rung ladder `max > xhigh > high > medium > low`. A level the model's own map hides is never
+written: the seat lands on the offered rung nearest the target, never above its base, because pi clamps a
+hidden level to the nearest one it offers and its clamp searches upward first. A gap that straddles the
+target keeps the higher rung. It is applied when `/pstack` writes the config, not when a session reads it,
+so a hand-edited budget is caught rather than obeyed.
 _Avoid_: effort, thinking level (that is a role's own level, not the budget), tier
 
 **Agent definition**:

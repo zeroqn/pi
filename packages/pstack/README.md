@@ -73,8 +73,10 @@ rather than obeyed.
 A write asks the session's registry which levels the model offers, and steps past a rung it hides. pi clamps
 a hidden level to the nearest one it offers, and pi's clamp searches **upward** first: kimi k3.1 pro hides
 `xhigh`, so a `budget medium` write of `xhigh` would arrive as `max` — a budget that raises effort. pstack
-therefore writes the nearest offered rung below the target, and never one above the base. The section names
-any seat whose stored level the model does not offer, because a hand edit can still write one.
+therefore writes the offered rung nearest the target, never one above the base; when a gap straddles the
+target the higher rung stands, so kimi's `high` under a `medium` budget stays `high` rather than skipping
+two rungs to `low`. The section names any seat whose stored level the model does not offer, because a hand
+edit can still write one.
 
 ## Wayfinder mode
 
