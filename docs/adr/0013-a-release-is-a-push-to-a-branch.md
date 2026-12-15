@@ -16,17 +16,19 @@ client), and both workflows only build, gate, attest and upload:
   them runs `git commit`.
 - **The pin always names a durable copy, and the workflow may make it one.** The pin's hash is the
   repository's decision; the URL is staging. `bun-pin-durable.sh` runs before the build:
-  - `auto` (the default, and what a push runs) uses a released archive whose bytes match the pin. If there
-    is none, it downloads the pin's own URL, requires the hash to match, uploads those verified bytes to the
-    `bun-pin` release under a name derived from their own sha256, and rewrites the runner's pin.
-  - `release` uses only the first branch; it never uploads and fails when the pin's hash is not on the page.
-  - `upstream` always downloads and publishes the pin's URL, even when a released copy exists.
+  - `upstream` (the default, and what a push runs) downloads the pin's own URL, requires the hash to match,
+    uploads those verified bytes to the `bun-pin` release under a name derived from their own sha256, and
+    rewrites the runner's pin. If upstream is unreachable or no longer serves the pin's bytes, it falls back
+    to a released archive whose full sha256 equals the pin.
+  - `auto` reuses a released archive whose bytes match the pin first, then falls through to `upstream`.
+  - `release` uses a matching released archive only; it never downloads upstream and never uploads.
   - `adopt` is the legacy behavior: the newest released `bun-aot-*.zip` for this platform, whatever its hash.
 
-  A bump whose upstream bytes moved between the commit and the run fails at the hash check, so a build never
-  ships bytes other than the pin's. A report run (`publish` unchecked, or a tag that already carries assets)
-  passes `--no-upload`: it verifies the pin's own URL and leaves the pin alone. `bun-pin-update.sh --publish`
-  remains a local pre-publish. CI commits the rewrite never; `records` carries the pin the dev commits.
+  A build never ships bytes other than the pin's: the upstream path and the fallback both check the full
+  sha256. A report run (`publish` unchecked, or a tag that already carries assets) passes `--no-upload`: it
+  adopts a matching released copy, or verifies the pin's own URL and leaves the pin alone.
+  `bun-pin-update.sh --publish` remains a local pre-publish. CI commits the rewrite never; `records` carries
+  the pin the dev commits.
 - **The records belong to the dev.** The publish job emits `nix/manifest.nix` / `nix/manifest-tui.nix` and a
   `from-entries` pin into its run summary and a `records` artefact; a human hashes the published assets,
   commits them and marks the pin verified. `#pi-prebuilt` and `#rpi-prebuilt` then resolve the page.
@@ -37,9 +39,9 @@ client), and both workflows only build, gate, attest and upload:
 
 **What it costs.** One human step remains: the manifest commit after reading the page. A release still
 ships the Bun the pin names, but the pin's bytes can become durable during the run, so a new canary no longer
-lags a release behind its adoption. A bump whose upstream archive moved before the run fails at the hash
-check and must be re-pinned. A forgotten manifest commit leaves `.#pi-prebuilt` behind the page until it
-lands.
+lags a release behind its adoption. A bump whose upstream archive moved before the run falls back to a
+released copy with the pin's hash; when none exists, the bump must be re-pinned. A forgotten manifest commit
+leaves `.#pi-prebuilt` behind the page until it lands.
 
 **Alternatives.** *Scheduled release on pi's own releases* — a pi release would release itself, which is
 exactly the outside-the-commit behaviour that failed. *Keep the re-pin, with `--stage`* — the store copy

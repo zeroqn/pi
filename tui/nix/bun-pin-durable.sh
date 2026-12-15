@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Makes the archive nix/bun-pin.nix names downloadable for as long as a build needs it.
 #
-# Usage: bun-pin-durable.sh [--mode auto|release|upstream|adopt] [--no-upload] [--platform SYSTEM]
+# Usage: bun-pin-durable.sh [--mode upstream|auto|release|adopt] [--no-upload] [--platform SYSTEM]
 #        bun-pin-durable.sh [--repo OWNER/REPO] [--tag TAG]
 #
 # The pin's hash is the decision; the URL is staging. This step settles where the bytes live:
 #
-#   auto      (default, and what a push to `release/aot` runs) use an asset of this repository's releases
-#             whose bytes match the pin's hash. If there is none, download the pin's own URL, require its
-#             hash to equal the pin's, upload it to the `bun-pin` release, and rewrite the pin to that asset.
+#   upstream  (default, and what a push to `release/aot` runs) download the pin's own URL, require its hash to
+#             equal the pin's, upload it to the `bun-pin` release, and rewrite the pin to that asset. If upstream
+#             is unreachable or no longer serves the pin's bytes, reuse a released asset whose sha256 equals
+#             the pin; fail when neither exists.
+#   auto      use an asset of this repository's releases whose bytes match the pin's hash first. If there is
+#             none, fall through to the upstream path above.
 #   release   use such a released asset only. No upload; fail when the pin's hash is not on the release page.
-#   upstream  download the pin's own URL and publish it, even when a released copy exists.
 #   adopt     the previous behaviour: take the newest released `bun-aot-*.zip` for this platform, whatever
 #             its hash; with none, verify the pin's URL and leave the pin as it is. Legacy: it can build
 #             bytes the pin does not name.
@@ -31,7 +33,7 @@ PIN="$ROOT/nix/bun-pin.nix"
 PLATFORM=""
 REPO="${BUN_PIN_REPO:-zeroqn/pi}"
 TAG="${BUN_PIN_TAG:-bun-pin}"
-MODE=auto
+MODE=upstream
 UPLOAD=1
 
 while [ $# -gt 0 ]; do
@@ -41,7 +43,7 @@ while [ $# -gt 0 ]; do
 	--platform) PLATFORM="$2"; shift ;;
 	--repo) REPO="$2"; shift ;;
 	--tag) TAG="$2"; shift ;;
-	-h | --help) sed -n '2,26p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,28p' "$0"; exit 0 ;;
 	*) echo "bun-pin-durable: unknown option $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -163,6 +165,19 @@ find_released() {
 	return 1
 }
 
+# Upstream moved or is unreachable: the pin's bytes may still live on this repository's release page. A
+# released copy is only used when its full sha256 equals the pin's, so the fallback cannot build other bytes.
+try_release_fallback() {
+	local reason="$1"
+	echo "==> $reason; looking for a released copy with the pin's hash" >&2
+	if find_released; then
+		echo "==> falling back to the released copy $found_url" >&2
+		rewrite_pin "$found_url" "$hash" "$(asset_version "$found_url")"
+		exit 0
+	fi
+	die "$reason; no released copy with that hash exists either — run nix/bun-pin-update.sh --publish and push again"
+}
+
 case "$MODE" in
 adopt)
 	found_url="$(released_assets | head -1 || true)"
@@ -197,10 +212,13 @@ esac
 # verifies that; a publishing run uploads those bytes under a name derived from their hash, so a later upload
 # can never replace an archive an older pin points at.
 echo "==> downloading the pin's own URL $url"
-curl -fsSL -o "$body" "$url" || die "cannot download $url"
+if ! curl -fsSL -o "$body" "$url"; then
+	try_release_fallback "$PLATFORM: cannot download $url"
+fi
 actual="$(nix hash file --sri "$body")"
-[ "$actual" = "$hash" ] ||
-	die "$PLATFORM: the pin names $hash and $url serves $actual — upstream replaced the archive since the bump; run nix/bun-pin-update.sh --publish and push again"
+if [ "$actual" != "$hash" ]; then
+	try_release_fallback "$PLATFORM: the pin names $hash and $url serves $actual — upstream replaced the archive since the bump"
+fi
 if [ "$UPLOAD" = 0 ]; then
 	echo "==> uploads are off; leaving the pin as it is for this run"
 	exit 0

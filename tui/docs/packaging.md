@@ -128,19 +128,22 @@ nobody read.
 **The pin always names a durable copy, and one step settles where.** The pin's hash is the decision; the URL
 is staging. `bun-pin-durable.sh` runs before the build and has four modes:
 
-- `auto` — the default, and what a push to `release/aot` runs. If a released `bun-aot-*` archive already
-  carries the pin's bytes, the pin is pointed at it. Otherwise the pin's own URL is downloaded, **its hash
-  must equal the pin's**, and those verified bytes are uploaded to this repository's `bun-pin` release under
-  a name derived from their own sha256, then written back into the pin **in the runner only**.
-- `release` — only the first branch; fail if the pin's hash is not on the release page. No upload.
-- `upstream` — always download the pin's URL and publish it, even when a released copy exists.
+- `upstream` — the default, and what a push to `release/aot` runs. The pin's own URL is downloaded, **its
+  hash must equal the pin's**, and those verified bytes are uploaded to this repository's `bun-pin` release
+  under a name derived from their own sha256, then written back into the pin **in the runner only**. If
+  upstream is unreachable or no longer serves the pin's bytes, the step reuses a released `bun-aot-*` archive
+  whose sha256 equals the pin; if there is none, the run fails.
+- `auto` — reuse a released archive whose bytes match the pin first; otherwise the upstream path above.
+- `release` — released copies only; fail if the pin's hash is not on the release page. No download from
+  upstream, no upload.
 - `adopt` — the previous behaviour: the newest released `bun-aot-*.zip` for this platform, whatever its hash.
   Legacy; it can build bytes the pin does not name.
 
-A `workflow_dispatch` picks the mode; a push always uses `auto`. A report run — `publish` unchecked, or a
-tag that already carries assets — adds `--no-upload`: it verifies the pin's own URL and leaves the pin
-alone. A moved upstream archive fails at the hash check, so a build never uses bytes other than the pin's.
-The `bun-pin` copy may be uploaded before the host gates: it is a source the build consumes, not a release
+A `workflow_dispatch` picks the mode; a push uses `upstream`. To force the release page when upstream is
+broken without editing `nix/bun-pin.nix`, pick `release` (or change the workflow's `BUN_MODE` fallback to
+`release`). A report run — `publish` unchecked, or a tag that already carries assets — adds `--no-upload`:
+it still adopts a matching released copy, or verifies the pin's own URL and leaves the pin alone. The
+`bun-pin` copy may be uploaded before the host gates: it is a source the build consumes, not a release
 artifact. `bun-pin-update.sh --publish` still exists for a local pre-publish, but the workflow can now make
 the pin durable on its own.
 
@@ -149,8 +152,8 @@ CI never commits the rewrite; the run's `records` carries the pin a dev commits.
 ```sh
 nix/bun-pin-update.sh --check         # exit 0 current, 10 moved; plain bash, no `nix develop`
 nix/bun-pin-update.sh                 # bump the hash from what upstream serves now
-nix/bun-pin-durable.sh --mode auto --platform x86_64-linux   # what the build job runs by default
-nix/bun-pin-durable.sh --mode release --platform x86_64-linux # reuse only, no upload
+nix/bun-pin-durable.sh --mode upstream --platform x86_64-linux # what the build job runs by default
+nix/bun-pin-durable.sh --mode release --platform x86_64-linux  # reuse only, no upstream
 nix/bun-pin-update.sh --publish       # pre-publish a canary locally (needs `gh`)
 nix/bun-pin-update.sh --stage         # a local dry run: the pin names a store copy, true on this machine only
 ```
@@ -175,7 +178,8 @@ extensions' installed `node_modules` tree. It changes when `bun.lock` moves, and
 measured 2026-12-15, canary-20261215 produced a different tree from canary-20261208 with the same `bun.lock`.
 A `hash mismatch in fixed-output derivation` naming `pi-tui-extension-deps` is that stale hash; put the
 error's `got:` value into `bunDepsHash` and rebuild. A mismatch naming `bun-aot` is the different case: the
-pin's URL moved, so run `nix/bun-pin-update.sh` (local) or the workflow's `auto` mode (a release) and retry.
+pin's URL moved. The workflow's `upstream` mode falls back to a released copy with the pin's hash; when none
+exists, re-run `nix/bun-pin-update.sh` (local) and push again.
 
 ### Nothing publishes unless every gate passes
 

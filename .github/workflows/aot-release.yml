@@ -7,13 +7,15 @@ name: aot-release
 # version gets a new tag from `tui/nix/aot-revisions.json`. The developer checks the release assets
 # against the `records` artifact before committing the new manifest and Bun pin.
 #
-# The pin's hash is the decision. `bun-pin-durable.sh` settles where its bytes live: `auto` (the default,
-# and what a push runs) reuses a released archive whose bytes match the pin, or downloads the pin's own URL,
-# requires the hash to match, publishes it to the `bun-pin` release, and builds from that copy. A dispatch
-# can choose `release` (reuse only), `upstream` (always publish), or the legacy `adopt` (newest released
-# copy). The URL is staging, so this workflow can make it durable without a local `bun-pin-update.sh
-# --publish`; upstream's `canary` assets are replaced several times a day (measured 2026-12-08: three hashes
-# in one morning), so a hash that no longer matches is a clear failure, never a build from other bytes.
+# The pin's hash is the decision. `bun-pin-durable.sh` settles where its bytes live: `upstream` (the default,
+# and what a push runs) downloads the pin's own URL, requires the hash to match, publishes it to the
+# `bun-pin` release, and builds from that copy. When upstream no longer serves the pin's bytes, it falls
+# back to a released `bun-aot-*` archive whose sha256 equals the pin. A dispatch can choose `auto` (reuse a
+# matching released copy first), `release` (reuse only, never download upstream), or the legacy `adopt`
+# (newest released copy). The URL is staging, so this workflow can make it durable without a local
+# `bun-pin-update.sh --publish`; upstream's `canary` assets are replaced several times a day (measured
+# 2026-12-08: three hashes in one morning), so a hash that no longer matches falls back to the pin's own
+# released copy, never to other bytes.
 #
 # `workflow_dispatch` is the report path: it builds and gates without uploading unless `publish` is checked.
 #
@@ -31,7 +33,7 @@ name: aot-release
 
 env:
   # A push has no inputs; dispatch can pick another mode. `inputs` is empty on a push.
-  BUN_MODE: ${{ inputs.bun_mode || 'auto' }}
+  BUN_MODE: ${{ inputs.bun_mode || 'upstream' }}
 
 on:
   push:
@@ -46,14 +48,14 @@ on:
         type: boolean
         default: false
       bun_mode:
-        description: 'Bun source: auto = reuse a released copy matching the pin hash, else download the pin URL and publish it; release = reuse only; upstream = always publish; adopt = newest released copy (legacy)'
+        description: 'Bun source: upstream (default) = download the pin URL and publish it, falling back to a released copy with the pin hash if upstream moved; auto = reuse a matching released copy first; release = reuse only; adopt = newest released copy (legacy)'
         type: choice
         options:
+          - upstream
           - auto
           - release
-          - upstream
           - adopt
-        default: auto
+        default: upstream
 
 concurrency:
   # One release at a time per ref. A branch push is the release act, so a newer one waits.
@@ -164,14 +166,14 @@ jobs:
             experimental-features = nix-command flakes
 
       - name: Where the pinned Bun's bytes come from
-        # The hash is the repository's decision and this step never changes it. The mode decides the URL:
-        # `auto` reuses a released archive whose bytes match the pin, or downloads the pin's own URL, checks
-        # the hash (upstream's canary is replaced without notice, so a stale bump fails here rather than
-        # building from other bytes), publishes it to the `bun-pin` release, and rewrites the pin in this
-        # runner. `release` never uploads; `upstream` always publishes; `adopt` takes the newest released
-        # copy. A run that will not publish the pi release passes `--no-upload`, so a report run verifies the
-        # pin's URL and leaves it alone. CI commits nothing: the run's `records` artefact holds the pin a dev
-        # commits.
+        # The hash is the repository's decision and this step never changes it. `upstream` (the default)
+        # downloads the pin's own URL, checks the hash (upstream's canary is replaced without notice, so a
+        # stale bump falls back rather than building other bytes), publishes it to the `bun-pin` release, and
+        # rewrites the pin in this runner; when upstream moved, it reuses a released copy whose full sha256
+        # equals the pin. `auto` reuses such a released copy first. `release` never downloads or uploads;
+        # `adopt` takes the newest released copy. A run that will not publish the pi release passes
+        # `--no-upload`: it still adopts a matching released copy, or verifies the pin's URL and leaves it
+        # alone. CI commits nothing: the run's `records` artefact holds the pin a dev commits.
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
