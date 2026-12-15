@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Scroll the transcript and price it: C-13's measure, on a replay with no live host.
 
-The client is fed a recorded transcript (a `get_messages` response with `--messages` pairs), then the
+The client is fed a recorded transcript through `PI_TUI_REPLAY` (a `get_messages` response with
+`--messages` pairs plus the handshake answers), then the
 transcript is scrolled with the page keys. Reports bytes per press, bytes per scrolled row and whether
 the screen returns to where it started — ticket 03 D1's "landing on the last row re-arms follow".
 
@@ -20,17 +21,20 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from harness import Tty  # noqa: E402
+from vt100 import Screen  # noqa: E402
 
 FRAME = b"\x1b[?2026h"
-ANSI = re.compile(rb"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[=>78]")
 
 
-def screen(buf):
-	return " ".join(ANSI.sub(b" ", buf).decode("utf-8", "replace").split())
+def screen(tty, cols, rows):
+	sc = Screen(cols, rows)
+	sc.feed(tty.buf)
+	return "\n".join("".join(cells).rstrip() for cells in sc.grid)
+
 
 
 def transcript(messages):
-	"""A replay that attaches history: the client asks for it once, and paints the response."""
+	"""The handshake responses a replay needs, with {messages} question/answer pairs in get_messages."""
 	items = []
 	for index in range(messages):
 		items.append({"role": "user", "content": f"question {index} about the viewport"})
@@ -38,10 +42,31 @@ def transcript(messages):
 		body.append("")
 		body.append(f"detail {index} " + ("filler text for wrapping " * 4).strip())
 		items.append({"role": "assistant", "content": [{"type": "text", "text": "\n".join(body)}]})
-	return {
-		"type": "response", "command": "get_messages", "success": True,
-		"data": {"messages": items},
-	}
+	return "\n".join(handshake_lines(items)) + "\n"
+
+
+MODEL = {
+	"id": "fake-model", "name": "fake-model", "api": "openai-completions", "provider": "fake",
+	"reasoning": False, "input": ["text"], "contextWindow": 200000, "maxTokens": 8192,
+	"cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+}
+
+
+def handshake_lines(messages):
+	"""The four responses the driver's handshake asks for, so a replay paints without startup warnings."""
+	return [
+		json.dumps({"type": "noop"}),
+		json.dumps({"id": "c1", "type": "response", "command": "get_state", "success": True,
+		            "data": {"model": MODEL, "thinkingLevel": "off", "isStreaming": False,
+		             "isCompacting": False, "sessionId": "01a50000",
+		             "messageCount": len(messages), "pendingMessageCount": 0}}),
+		json.dumps({"id": "c2", "type": "response", "command": "get_available_models", "success": True,
+		            "data": {"models": [MODEL]}}),
+		json.dumps({"id": "c3", "type": "response", "command": "get_messages", "success": True,
+		            "data": {"messages": messages}}),
+		json.dumps({"id": "c4", "type": "response", "command": "get_commands", "success": True,
+		            "data": {"commands": []}}),
+	]
 
 
 def main():
@@ -55,8 +80,13 @@ def main():
 
 	with tempfile.TemporaryDirectory() as scratch:
 		fixture = Path(scratch) / "replay.jsonl"
-		fixture.write_text(json.dumps(transcript(a.messages)) + "\n", encoding="utf-8")
-		tty = Tty([a.binary, "--replay", str(fixture), "--pace-ms", "0"], os.environ.copy(), str(HERE), cols=a.cols, rows=a.rows)
+		fixture.write_text(transcript(a.messages), encoding="utf-8")
+		env = os.environ.copy()
+		env["PI_TUI_REPLAY"] = str(fixture)
+		env["PI_TUI_REPLAY_PACE_MS"] = "80"
+		env["PI_CODING_AGENT_DIR"] = str(Path(scratch) / "agent")
+		env["XDG_STATE_HOME"] = str(Path(scratch) / "state")
+		tty = Tty([str(Path(a.binary).resolve())], env, str(HERE), cols=a.cols, rows=a.rows)
 		try:
 			deadline = time.perf_counter() + 20
 			while time.perf_counter() < deadline and FRAME not in tty.buf:
@@ -68,7 +98,7 @@ def main():
 			if not tty.wait_for(f"question {a.messages - 1}", 0, time.perf_counter() + 20):
 				sys.exit(f"the history never painted: {screen(tty.buf)[:300]!r}")
 			tty.settle(0.5, time.perf_counter() + 3)
-			before = screen(tty.buf)
+			before = screen(tty, a.cols, a.rows)
 
 			presses = []
 			for _ in range(a.page):
@@ -81,7 +111,7 @@ def main():
 						break
 				presses.append(len(tty.buf) - start)
 			tty.settle(0.2, time.perf_counter() + 2)
-			scrolled = screen(tty.buf)
+			scrolled = screen(tty, a.cols, a.rows)
 			if scrolled == before:
 				sys.exit("PageUp painted the same screen: the viewport did not move")
 
@@ -116,11 +146,11 @@ def main():
 	print(f"budget (C-13)   <= 300 B per scrolled row, <= 300 B x rows moved + 64 B per frame")
 	print(f"screen moved    {scrolled[:60]!r} …")
 	import difflib
-	bar = b"\xe2\x96\x88" in tty.buf or b"\xe2\x94\x82" in tty.buf
+	bar = b"\xe2\x96\x90" in tty.buf
 	print(f"scrollbar       {'drawn' if bar else 'MISSING'} (ticket 03 D4: the bar overlays the last column)")
 	print(f"pinned at tail  {settled_bytes} bytes for one further page-down (< 200: follow re-armed)")
-	print(f"first screen    {before[:60]!r} …")
-	print(f"scrolled screen {scrolled[:60]!r} …")
+	print(f"first screen    {before[:200]!r} …")
+	print(f"scrolled screen {scrolled[:200]!r} …")
 
 
 if __name__ == "__main__":

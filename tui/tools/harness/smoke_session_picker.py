@@ -74,6 +74,18 @@ def wait_for(tty, needle, patience=PATIENCE):
     return False, "\n".join(rows)
 
 
+def wait_until(tty, predicate, patience=PATIENCE):
+    """Until {predicate(screen)} holds on the VT100 grid, and the screen then."""
+    end = time.perf_counter() + patience
+    screen = ""
+    while time.perf_counter() < end:
+        drain(tty, quiet=0.1, limit=0.2)
+        screen = "\n".join(rows_of(tty))
+        if predicate(screen):
+            return True, screen
+    return False, screen
+
+
 def line_with(text, needle):
     """The screen row holding {needle}, or the whole screen when nothing does."""
     for row in text.splitlines():
@@ -178,8 +190,8 @@ def main():
             )
             check(
                 "the border lists the keys",
-                "Tab" in screen and "sort" in screen and "delete" in screen,
-                line_with(screen, "Tab"),
+                "tab scope" in screen and "sort" in screen and "delete" in screen,
+                line_with(screen, "tab scope"),
             )
             # The whole-file scan answers the row's count and its text: two messages, written a moment
             # ago, so the row reads `… 2 now`.
@@ -205,14 +217,18 @@ def main():
             tty.send(b"\x0e")  # Ctrl+N
             ok, screen = wait_for(tty, "Named")
             check("Ctrl+N asks for named sessions only", ok, line_with(screen, "Resume Session"))
+            ok, screen = wait_until(
+                tty,
+                lambda text: "named over there" in text and "the current project session" not in text,
+            )
             check(
                 "and keeps the one row that has a name",
-                "named over there" in screen and "the current project session" not in screen,
-                line_with(screen, "named over there"),
+                ok,
+                screen if not ok else line_with(screen, "named over there"),
             )
 
             tty.send(b"\x10")  # Ctrl+P
-            ok, screen = wait_for(tty, "jsonl")
+            ok, screen = wait_until(tty, lambda text: "path (on)" in text and "sessions/" in text)
             check("Ctrl+P puts the file path in the row", ok, line_with(screen, "named over there"))
 
             tty.send(b"\t")  # back to this folder
@@ -222,11 +238,11 @@ def main():
 
             # Ctrl+D asks before it removes anything, and Esc answers nothing.
             tty.send(b"\x04")
-            ok, screen = wait_for(tty, 'Delete "')
+            ok, screen = wait_for(tty, "Delete session?")
             check("Ctrl+D asks before it deletes", ok, line_with(screen, "Delete"))
             tty.send(b"\x1b")  # Esc
             drain(tty)
-            check("the question closes on Esc", "Delete \"" not in "\n".join(rows_of(tty)))
+            check("the question closes on Esc", "Delete session?" not in "\n".join(rows_of(tty)))
             check("nothing was removed", here.exists() and there.exists())
 
             # The row a tab resumes is the row it will not delete: Enter opens it, `/resume` lists it again as
@@ -252,6 +268,7 @@ def main():
             if args.keep:
                 print(f"kept {home}")
             shutil.rmtree(home, ignore_errors=True)
+            shutil.rmtree(root, ignore_errors=True)
 
     failed = [name for name, ok in CHECKS if not ok]
     print(f"\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed")

@@ -228,7 +228,10 @@ def pi_env(home: Path, extra: dict | None = None) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BUN_", "NODE_", "PI_"))}
     env = {k: v for k, v in env.items() if not k.startswith("PIG_")}
     env.update({"PI_CODING_AGENT_DIR": str(home), "PI_OFFLINE": "1", "PI_SKIP_VERSION_CHECK": "1", "PI_TELEMETRY": "0",
-                "TERM": "xterm-256color"})
+                "TERM": "xterm-256color",
+                # The client's own session store and logs follow XDG; keep them inside the throwaway
+                # home too, or a probe reads and writes the caller's real ~/.local/state/pi sessions.
+                "XDG_STATE_HOME": str(home / "state")})
     # (PiG, the Go port, reads its own names for the same settings.)
     env.update({"PIG_HOME": str(home), "PIG_CODING_AGENT_DIR": str(home), "PIG_OFFLINE": "1"})
     env.update(extra or {})

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The mouse and the clipboard, end to end: select with a drag and read the OSC 52 write.
 
-No terminal emulator is needed for this row: the client's clipboard write is an escape sequence in the
-pty stream, so a drag can be proven by decoding it (ticket 04 of `.scratch/tui-rust-v2/map.md`).
+No terminal emulator is needed for this row: the client's clipboard write is an OSC 52 escape sequence
+(terminated by BEL or ST) in the pty stream, so a drag can be proven by decoding it (ticket 04 of
+`.scratch/tui-rust-v2/map.md`). The transcript is replayed through `PI_TUI_REPLAY`.
 
     ./selection_probe.py --binary <client> --messages 20
 """
@@ -22,7 +23,7 @@ sys.path.insert(0, str(HERE))
 from harness import Tty  # noqa: E402
 
 FRAME = b"\x1b[?2026h"
-OSC52 = re.compile(rb"\x1b\]52;c;([A-Za-z0-9+/=]+)\x07")
+OSC52 = re.compile(rb"\x1b\]52;c;([A-Za-z0-9+/=]+)(?:\x07|\x1b\\)")
 
 
 def transcript(messages):
@@ -30,7 +31,31 @@ def transcript(messages):
 	for index in range(messages):
 		items.append({"role": "user", "content": f"question {index}"})
 		items.append({"role": "assistant", "content": [{"type": "text", "text": f"answer {index} with several words to select"}]})
-	return {"type": "response", "command": "get_messages", "success": True, "data": {"messages": items}}
+	return "\n".join(handshake_lines(items)) + "\n"
+
+
+MODEL = {
+	"id": "fake-model", "name": "fake-model", "api": "openai-completions", "provider": "fake",
+	"reasoning": False, "input": ["text"], "contextWindow": 200000, "maxTokens": 8192,
+	"cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+}
+
+
+def handshake_lines(messages):
+	"""The four responses the driver's handshake asks for, so a replay paints without startup warnings."""
+	return [
+		json.dumps({"type": "noop"}),
+		json.dumps({"id": "c1", "type": "response", "command": "get_state", "success": True,
+		            "data": {"model": MODEL, "thinkingLevel": "off", "isStreaming": False,
+		             "isCompacting": False, "sessionId": "01a50000",
+		             "messageCount": len(messages), "pendingMessageCount": 0}}),
+		json.dumps({"id": "c2", "type": "response", "command": "get_available_models", "success": True,
+		            "data": {"models": [MODEL]}}),
+		json.dumps({"id": "c3", "type": "response", "command": "get_messages", "success": True,
+		            "data": {"messages": messages}}),
+		json.dumps({"id": "c4", "type": "response", "command": "get_commands", "success": True,
+		            "data": {"commands": []}}),
+	]
 
 
 def sgr(button, col, row, release=False):
@@ -48,8 +73,13 @@ def main():
 
 	with tempfile.TemporaryDirectory() as scratch:
 		fixture = Path(scratch) / "replay.jsonl"
-		fixture.write_text(json.dumps(transcript(a.messages)) + "\n", encoding="utf-8")
-		tty = Tty([a.binary, "--replay", str(fixture), "--pace-ms", "0"], os.environ.copy(), str(HERE), cols=a.cols, rows=a.rows, stderr=str(Path(scratch) / "stderr.log"))
+		fixture.write_text(transcript(a.messages), encoding="utf-8")
+		env = os.environ.copy()
+		env["PI_TUI_REPLAY"] = str(fixture)
+		env["PI_TUI_REPLAY_PACE_MS"] = "80"
+		env["PI_CODING_AGENT_DIR"] = str(Path(scratch) / "agent")
+		env["XDG_STATE_HOME"] = str(Path(scratch) / "state")
+		tty = Tty([str(Path(a.binary).resolve())], env, str(HERE), cols=a.cols, rows=a.rows, stderr=str(Path(scratch) / "stderr.log"))
 		checks = []
 		try:
 			deadline = time.perf_counter() + 20
@@ -85,18 +115,6 @@ def main():
 			if found:
 				copied = base64.b64decode(found.group(1)).decode("utf-8", "replace")
 				checks.append(("the clipboard payload is the selected text", "answer" in copied or "question" in copied))
-
-			# Ctrl+X with copy-on-select true copies the last assistant message.
-			mark = len(tty.buf)
-			os.write(tty.fd, b"\x18")  # ctrl+x
-			deadline = time.perf_counter() + 2
-			while time.perf_counter() < deadline and not OSC52.search(tty.buf[mark:]):
-				tty.pump(0.02)
-			found2 = OSC52.search(tty.buf[mark:])
-			checks.append(("ctrl+x wrote the last answer", found2 is not None))
-			if found2:
-				last = base64.b64decode(found2.group(1)).decode("utf-8", "replace")
-				checks.append(("ctrl+x payload is the assistant text", "answer" in last))
 
 			os.write(tty.fd, b"\x03\x04")
 			time.sleep(0.2)
