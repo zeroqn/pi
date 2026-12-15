@@ -6,7 +6,8 @@
 # plugins, compile, copy the assets and patch the interpreter through one file, so the two cannot drift.
 #
 # The one hash to write is `bunDepsHash`: the extensions workspace installs with Bun (`bun.lock`), and nixpkgs
-# has no lock importer for it. Set it from the first build's error (`nix build .#pi`).
+# has no lock importer for it. Set it from the first build's error (`nix build .#pi`). It moves when `bun.lock`
+# moves and when the pinned Bun changes: the install tree is a function of both.
 {
   lib,
   stdenv,
@@ -89,7 +90,7 @@ let
 
   # The extensions' Bun dependencies, one fixed output: `bun install` needs the registry, which only a fixed
   # output may reach. Only the `node_modules` trees are installed, so an edit to a plugin's source leaves the
-  # hash alone; a change to `bun.lock` does not.
+  # hash alone; a change to `bun.lock` does not, and neither does a change to the pinned Bun.
   extensionDeps = stdenvNoCC.mkDerivation {
     pname = "pi-tui-extension-deps";
     inherit (packageJson) version;

@@ -170,8 +170,12 @@ its etag, so a check that trusted the etag passed a stale pin straight into a bu
 (about 78 MB) and hashes it. That also means `--check` needs no dev shell, which matters because the shell
 itself builds `bun-aot` and cannot start while the pin is stale.
 
-If `nix develop` fails with a hash mismatch, the pin's URL moved: run `nix/bun-pin-update.sh` (local) or
-`--publish` (a release) and retry.
+**A Bun bump also moves the dependency hash.** `tui/flake.nix`'s `bunDepsHash` is the fixed output of the
+extensions' installed `node_modules` tree. It changes when `bun.lock` moves, and when the pinned Bun changes:
+measured 2026-12-15, canary-20261215 produced a different tree from canary-20261208 with the same `bun.lock`.
+A `hash mismatch in fixed-output derivation` naming `pi-tui-extension-deps` is that stale hash; put the
+error's `got:` value into `bunDepsHash` and rebuild. A mismatch naming `bun-aot` is the different case: the
+pin's URL moved, so run `nix/bun-pin-update.sh` (local) or the workflow's `auto` mode (a release) and retry.
 
 ### Nothing publishes unless every gate passes
 
