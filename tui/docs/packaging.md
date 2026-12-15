@@ -36,11 +36,13 @@ must neither wait for it nor drag a half-finished client into a pi version.
 | the agent | `pi-v<pi version>` or `pi-v<pi version>-r<N>` | `pi-aot-<pi>-<platform>.tar.gz` (the host and its assets), `bun-aot-<pin>-<platform>.zip` (the engine it was compiled with) | `nix/manifest.nix` |
 | the client | `tui-v<client version>` | `pi-tui-<client>-<platform>.tar.gz` (`rpi` and the `pi` wrapper) | `nix/manifest-tui.nix` |
 
-The agent's host is pi's `v1.10.0` plus `nix/pi-channel.patch`, the one delta this repository takes on
-upstream (`../docs/adr/0012-we-carry-a-patch-on-upstream-pi-for-the-extension-ui-channel.md`). The patch
-adds the generic extension-UI request rpc mode lacks (`custom_request`), which the client's questionnaire
-window rides. A `pi-src` bump rebases that patch in the same change: the pin and the patch move together,
-or neither does.
+The agent's host is pi's `v1.10.0` plus `nix/pi-channel.patch`, the one behavioural delta this repository
+takes on upstream (`../docs/adr/0012-we-carry-a-patch-on-upstream-pi-for-the-extension-ui-channel.md`). The
+patch adds the generic extension-UI request rpc mode lacks (`custom_request`), which the client's
+questionnaire window rides. A `pi-src` bump rebases that patch in the same change: the pin and the patch
+move together, or neither does. A second, build-only patch (`nix/pi-aot-tsconfig.patch`, § The host) is not
+a behaviour change: it keeps Bun's AOT type check on the type program pi's own build uses, and both
+pipelines apply it.
 
 `tui-release.yml` runs on **dispatch only** — the client is under heavy development, so nothing is built on
 a push. A dispatch builds `x86_64-linux` and runs the client's `cargo test`; it publishes
@@ -211,7 +213,7 @@ in oven-sh/WebKit) is reachable as `bun build --compile --aot`:
 nix develop && aot-host          # == nix/aot-host.sh: pi's dist, then the compile
 ```
 
-Three facts decide the shape of it, all measured:
+Four facts decide the shape of it, all measured:
 
 - **Canary only.** Released Bun 1.4.5 (2026-11-19) has no `--aot` and no AOT strings in its binary; the
   canary has the full flag set (`--aot`, `--explain`, `--aot-harden`, `--aot-order`, `--aot-allow-code-from-disk`,
@@ -222,6 +224,14 @@ Three facts decide the shape of it, all measured:
   load from disk and the code-mode kernel mounts.
 - **The output carries `/lib64/ld-linux-x86-64.so.2`** whatever Bun's own interpreter is, so a NixOS host
   needs `patchelf --set-interpreter`/`--set-rpath`; `aot-host` copies the runtime's own patched values.
+- **Bun 1.5.0's `--aot` implies `--check`, and that type check reads pi's root `tsconfig.json`.** The
+  wildcard `declare module "*.json"` in `packages/ai/src/providers/data-json.d.ts` then types every
+  generated model catalog as `unknown`, and its `ModelGroups` constraint fails. pi's own build never sees
+  it — every `tsconfig.build.json` excludes `src/**/*.d.ts` — but the root program the AOT check resolves
+  pi's sources through does. `nix/pi-aot-tsconfig.patch` adds that one file to the root `exclude`;
+  `nix/pi-local.nix` and `aot-release.sh` apply it, and `aot-host` does the same for a dev checkout (it
+  refuses only when the patch is not beside it) rather than printing the same 273 type errors. It changes
+  no runtime code.
 
 **The executable and what it reads beside itself are one artifact.** pi's version is a run-time read of
 `dirname(execPath)/package.json` (`packages/coding-agent/src/config.ts:417-607`), and a missing file is
@@ -229,8 +239,9 @@ swallowed: the binary prints `0.0.0` instead of failing. `package.json`, `theme/
 `export-html/`, `docs/`, `examples/`, the photon wasm and the native prebuilts therefore stay in the
 executable's own directory, and `aot-host` refuses to finish if `--version` disagrees with the sidecar it
 staged. `PI_PACKAGE_DIR` is pi's own escape hatch for moving that directory; a compiled-in version would
-need a pi patch, and the one delta this package does take (`nix/pi-channel.patch`) touches rpc mode only,
-so the version stays a run-time read.
+need a pi patch, and the one behavioural delta this package takes (`nix/pi-channel.patch`) touches rpc mode
+only, so the version stays a run-time read. (`nix/pi-aot-tsconfig.patch` changes a type-check exclusion,
+not code.)
 
 Measured on pi 1.6.0, same tree, warm `pi --version`:
 

@@ -8,7 +8,8 @@
 #   --from DIR    package this AOT build instead of compiling (a previous aot-host output)
 #   --no-plugins  build a host without this checkout's extensions (the default compiles them in)
 #   --no-patch    build a host without `nix/pi-channel.patch` (no extension-UI channel; the questionnaire
-#                 falls back to walked dialogs). The default applies it, once, to whatever tree is built.
+#                 falls back to walked dialogs). The default applies it, once, to whatever tree is built. The
+#                 AOT type-check exclusion (`nix/pi-aot-tsconfig.patch`) is applied either way.
 # Environment:
 #   RELEASE_URL   where the assets will be served from (default: the OWNER/REPO placeholder)
 #   MANIFEST_OUT  write this platform's entry for nix/manifest.nix to that file
@@ -106,6 +107,22 @@ else
 			die "the host tree still has no extension-UI channel; refusing to build a host that cannot ask"
 	else
 		echo "==> --no-patch: building a host without the extension-UI channel"
+	fi
+
+	# The AOT type-check exclusion: Bun 1.5.0's `--aot` implies `--check`, and that check reads pi's root
+	# `tsconfig.json`. The wildcard `*.json` declaration in `packages/ai/src/providers/data-json.d.ts` then
+	# makes every generated model catalog `unknown` and the `ModelGroups` constraint fails. Applied even with
+	# `--no-patch`: it changes no runtime code, and the unpatched control host must still compile.
+	AOT_TSCONFIG="$PI_DIR/tsconfig.json"
+	AOT_TSCONFIG_PATCH="$ROOT/nix/pi-aot-tsconfig.patch"
+	if [ -f "$AOT_TSCONFIG" ] && [ -f "$AOT_TSCONFIG_PATCH" ]; then
+		if grep -q 'data-json.d.ts' "$AOT_TSCONFIG"; then
+			echo "==> the AOT type-check exclusion is already in $PI_DIR"
+		else
+			echo "==> applying $(basename "$AOT_TSCONFIG_PATCH") to $PI_DIR"
+			(cd "$PI_DIR" && patch -p1 --forward --batch <"$AOT_TSCONFIG_PATCH") ||
+				die "$(basename "$AOT_TSCONFIG_PATCH") does not apply to $PI_DIR; rebase it (docs/packaging.md)"
+		fi
 	fi
 
 	HOST_DIR="$STAGE/host"

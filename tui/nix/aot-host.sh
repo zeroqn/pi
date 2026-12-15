@@ -55,6 +55,27 @@ done
 die() { echo "aot-host: $*" >&2; exit 1; }
 [ -n "$PI_DIR" ] || PI_DIR="$(cd "$PWD/../../pi" 2>/dev/null && pwd || true)"
 [ -f "$PI_DIR/packages/coding-agent/package.json" ] || die "no pi tree at '$PI_DIR' (pass --pi DIR or set PI_REPO)"
+# Bun 1.5.0's `--aot` implies `--check`, and that check reads pi's root `tsconfig.json`: the wildcard
+# `*.json` declaration in `packages/ai/src/providers/data-json.d.ts` makes every generated model catalog
+# `unknown`, so the `ModelGroups` constraint fails. The nix build and `aot-release.sh` apply
+# `nix/pi-aot-tsconfig.patch` before this script runs; a checkout built here (the dev lane) is patched
+# once, in place, because the tree script carries the patch beside it.
+if [ -f "$PI_DIR/packages/ai/src/providers/data-json.d.ts" ] &&
+	! grep -q 'data-json.d.ts' "$PI_DIR/tsconfig.json" 2>/dev/null; then
+	AOT_TSCONFIG_PATCH="$HERE/pi-aot-tsconfig.patch"
+	[ -f "$AOT_TSCONFIG_PATCH" ] ||
+		die "$PI_DIR does not exclude packages/ai/src/providers/data-json.d.ts from its tsconfig, which Bun's --aot type check needs; apply extensions/tui/nix/pi-aot-tsconfig.patch to it (patch -p1)"
+	echo "==> applying $(basename "$AOT_TSCONFIG_PATCH") to $PI_DIR"
+	# A checkout (the dev lane) is a git work tree, and `git apply` is there whether or not `patch` is on
+	# PATH; the sandbox's copy is not, and its stdenv always carries `patch`.
+	if [ -d "$PI_DIR/.git" ]; then
+		git -C "$PI_DIR" apply "$AOT_TSCONFIG_PATCH" ||
+			die "$(basename "$AOT_TSCONFIG_PATCH") does not apply to $PI_DIR; rebase it (docs/packaging.md)"
+	else
+		(cd "$PI_DIR" && patch -p1 --forward --batch <"$AOT_TSCONFIG_PATCH") ||
+			die "$(basename "$AOT_TSCONFIG_PATCH") does not apply to $PI_DIR; rebase it (docs/packaging.md)"
+	fi
+fi
 command -v npm >/dev/null 2>&1 || die "npm is required"
 "$BUN" --version >/dev/null 2>&1 || die "'$BUN' does not run (set PI_TUI_RUNTIME)"
 # The AOT compiler is in Bun's canary builds only: a released Bun fails here, so say which one is in use.
