@@ -5,19 +5,19 @@
 # file alone, so each archive records where it lives: this release's asset after a release, or `upstream`
 # (written by nix/bun-pin-update.sh) before one exists.
 {
-  version = "canary-20261208";
+  version = "canary-20261215";
   upstream = "https://github.com/oven-sh/bun/releases/download/canary";
 
   archives = {
     x86_64-linux = {
       asset = "bun-linux-x64.zip";
-      url = "https://github.com/zeroqn/pi/releases/download/pi-v1.10.0/bun-aot-canary-20261208-x86_64-linux.zip";
-      hash = "sha256-RpVVYFgZzGnCTw+oRHGwGWJGzUlnc/zNDH4xA1qNWK4=";
+      url = "https://github.com/oven-sh/bun/releases/download/canary/bun-linux-x64.zip";
+      hash = "sha256-ZPtwx9zltal99OV+PfOO6Bgm0pfOCNB/XUAPujAO9pY=";
       etag = "Mon, 07 Dec 2026 23:38:58 GMT";
-      lastModified = "Tue, 08 Dec 2026 06:07:16 GMT";
+      lastModified = "Tue, 15 Dec 2026 09:25:49 GMT";
     };
   };
 
   # Filled by the release workflow: the run that compiled pi with this pin and passed the gate.
-  verified = { run = "gh-pi-v1.10.0"; pi = "1.10.0"; };
+  verified = { run = "unverified"; pi = ""; };
 }
