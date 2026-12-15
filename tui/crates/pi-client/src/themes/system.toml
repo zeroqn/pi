@@ -86,9 +86,11 @@
 background = "default"
 foreground = "default"
 comment    = "light-gray"
-mode_build = "cyan"
-mode_plan  = "magenta"
-mode_bash  = "green"
+mode_build     = "cyan"
+mode_plan      = "magenta"
+mode_bash      = "green"
+mode_poteto    = "red"
+mode_wayfinder = "blue"
 
 # The composer frame, one colour per rung of pi's thinking ladder: off, minimal,
 # low, medium, high, xhigh, max. ANSI has no hues to spare, so the ramp steps

@@ -103,11 +103,16 @@ pub struct StatusBar {
 
 /// The status key pstack publishes its workflow row under (`STATUS_KEY` in pstack's `index.ts`).
 const PSTACK_STATUS_KEY: &str = "pstack";
+pub(crate) const POTETO_BADGE: &str = "[POTETO]";
+pub(crate) const WAYFINDER_BADGE: &str = "[WAYFINDER]";
 /// The badge pstack's row asks for, read from the marker it opens with: `🚀` names poteto mode and
 /// `🔭` names Wayfinder's, while the loop count (`pstack: loop 3/5`) and the `poteto mode off` note
 /// name neither. The marker is what the match reads, because the row arrives through pi's theme with
 /// escape codes wrapped around the text.
-const PSTACK_MARKERS: [(&str, &str); 2] = [("\u{1f680}", "[POTETO]"), ("\u{1f52d}", "[WAYFINDER]")];
+const PSTACK_MARKERS: [(&str, &str); 2] = [
+    ("\u{1f680}", POTETO_BADGE),
+    ("\u{1f52d}", WAYFINDER_BADGE),
+];
 
 /// The footer badge a workflow row asks for, or `None` when it names no mode.
 fn pstack_badge(text: &str) -> Option<&'static str> {

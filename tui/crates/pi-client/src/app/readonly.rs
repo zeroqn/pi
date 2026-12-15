@@ -19,6 +19,7 @@
 
 use std::borrow::Cow;
 
+use crate::components::status_bar::{POTETO_BADGE, WAYFINDER_BADGE};
 use crate::components::Action;
 use crate::theme;
 use ratatui::style::{Color, Modifier, Style};
@@ -76,12 +77,17 @@ impl App {
     }
 
     pub(super) fn effective_mode_color(&self) -> Color {
+        let theme = theme::current();
         if self.is_bash_input() {
-            theme::current().mode_bash
+            theme.mode_bash
         } else if self.read_only() {
-            theme::current().mode_read_only
+            theme.mode_read_only
         } else {
-            theme::current().mode_build
+            match self.status_bar.pstack_badge() {
+                Some(POTETO_BADGE) => theme.mode_poteto,
+                Some(WAYFINDER_BADGE) => theme.mode_wayfinder,
+                _ => theme.mode_build,
+            }
         }
     }
 

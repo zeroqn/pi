@@ -2012,16 +2012,20 @@ mod tests {
     async fn the_badge_names_the_workflow_pstack_says_is_on() {
         let dir = tempfile::tempdir().expect("a scratch dir");
         let mut app = app(StateDir::from_path(dir.path().to_path_buf()));
+        let theme = crate::theme::current();
 
         assert_eq!(app.badge().0.as_ref(), "[BUILD]");
 
         app.status_bar
             .set_status("pstack", Some("🚀 poteto mode"));
         assert_eq!(app.badge().0.as_ref(), "[POTETO]");
+        assert_eq!(app.badge().1.fg, Some(theme.mode_poteto));
 
         app.status_bar
             .set_status("pstack", Some("🔭 wayfinder mode"));
         assert_eq!(app.badge().0.as_ref(), "[WAYFINDER]");
+        assert_eq!(app.badge().1.fg, Some(theme.mode_wayfinder));
+        assert_ne!(theme.mode_poteto, theme.mode_wayfinder);
 
         app.status_bar
             .set_status(crate::app::readonly::READ_ONLY_STATUS_KEY, Some("read-only"));

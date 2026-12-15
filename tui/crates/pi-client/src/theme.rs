@@ -707,6 +707,8 @@ pub struct Theme {
     pub mode_build: Color,
     pub mode_read_only: Color,
     pub mode_bash: Color,
+    pub mode_poteto: Color,
+    pub mode_wayfinder: Color,
     /// The composer frame's colour on each rung of pi's thinking ladder, in
     /// [`ThinkingConfig::LADDER`]'s order: off, minimal, low, medium, high, xhigh, max. The frame is the
     /// composer's own signal, as pi's editor border is, so a glance says what the next call reasons with.
@@ -1046,6 +1048,16 @@ impl Theme {
             Color::Reset
         };
 
+        let palette_color = |key: &str, seeds: &[&str]| -> Color {
+            if let Some(c) = palette.get(key) {
+                return *c;
+            }
+            seeds
+                .iter()
+                .find_map(|seed| palette.get(*seed).copied())
+                .unwrap_or(Color::Reset)
+        };
+
         let derived_style = |ui_key: &str, scopes: &[&str], mods: Modifier| -> Style {
             if let Some(d) = ui.get(ui_key) {
                 return resolve_style(d, &palette);
@@ -1223,6 +1235,8 @@ impl Theme {
             mode_build: derived_color("mode_build", &["keyword.storage.type", "keyword"]),
             mode_read_only: derived_color("mode_read_only", &["keyword", "keyword.storage.type"]),
             mode_bash: derived_color("mode_bash", &["function.builtin", "function"]),
+            mode_poteto: palette_color("mode_poteto", &["purple", "pink"]),
+            mode_wayfinder: palette_color("mode_wayfinder", &["blue", "gold", "orange", "cyan"]),
             thinking_ramp: thinking_border,
             status_notice: style("status_notice"),
             status_retry_error: style("status_retry_error"),
@@ -1349,6 +1363,13 @@ mod tests {
         let t = dracula();
         assert_eq!(t.mode_build, Color::Rgb(0x8b, 0xe9, 0xfd));
         assert_eq!(t.mode_read_only, Color::Rgb(0xff, 0x79, 0xc6));
+        assert_eq!(t.mode_poteto, Color::Rgb(0xbd, 0x93, 0xf9));
+        assert_eq!(
+            t.mode_wayfinder,
+            Color::Rgb(0xff, 0xb8, 0x6c),
+            "dracula has no blue, so the wayfinder badge falls back to orange"
+        );
+        assert_ne!(t.mode_poteto, t.mode_wayfinder);
         // The frame's ramp off dracula's own palette names. It carries no `blue`, so minimal and medium
         // share purple; the rest step grey → teal → pink → red → orange.
         assert_eq!(t.thinking_ramp[0], Color::Rgb(0x62, 0x72, 0xa4));
@@ -1380,6 +1401,8 @@ mod tests {
             "light-gray is ANSI 8"
         );
         assert_eq!(t.thinking_border(ThinkingConfig::Effort(Effort::Max)), Color::LightRed);
+        assert_eq!(t.mode_poteto, Color::Red);
+        assert_eq!(t.mode_wayfinder, Color::Blue);
     }
 
     #[test]
@@ -1677,9 +1700,13 @@ thinking_max = "#112233"
 foreground = "#f8f8f2"
 background = "#282a36"
 mode_build = "#112233"
+mode_poteto = "#445566"
+mode_wayfinder = "#778899"
 "##;
         let theme = Theme::from_toml(toml).unwrap();
         assert_eq!(theme.mode_build, Color::Rgb(0x11, 0x22, 0x33));
+        assert_eq!(theme.mode_poteto, Color::Rgb(0x44, 0x55, 0x66));
+        assert_eq!(theme.mode_wayfinder, Color::Rgb(0x77, 0x88, 0x99));
     }
 
     #[test]
