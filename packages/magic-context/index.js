@@ -180,7 +180,7 @@ import {
   createTodowriteTool,
   syncCtxMemoryToolEnabled,
   registerMagicContextTools
-} from "./index-g563qyjk.js";
+} from "./index-jmsjeahs.js";
 import {
   setHarness2,
   getHarness2,
@@ -211,7 +211,7 @@ import {
   ensureStorageDirectorySync,
   writeStorageFileSync,
   writeStorageFileAtomicSync
-} from "./index-fdtxzpcr.js";
+} from "./index-6axsaksd.js";
 import {
   canonicalModelIdentity,
   piModelRefToCanonical,
@@ -252,13 +252,13 @@ import {
   isTransientSqliteError2,
   SqliteAcquisitionBusyError2,
   withAsyncPrivilegedWriter2
-} from "./index-g4gysp81.js";
+} from "./index-3xffdsbn.js";
 import {
   EMBEDDING_WORKER_STOP_MAX_MS,
   getCachedLocalEmbeddingPooling,
   resolveLocalEmbeddingWorkerRuntime,
   getLoadedLocalEmbeddingRuntimes
-} from "./index-m983pnt6.js";
+} from "./index-z4bhw6b8.js";
 import {
   pruneMissingProjectIdentities,
   setHomeProjectPermission,
@@ -271,7 +271,7 @@ import {
   resolveProjectIdentityForSession,
   beginBootQuietPeriod,
   scheduleAfterBootQuiet
-} from "./index-w60m06xv.js";
+} from "./index-mhc35099.js";
 import {
   detectThinkingBindingMismatch,
   detectLatestTurnThinkingMismatch,
@@ -493,7 +493,7 @@ import {
   setSessionWorkMetrics,
   getSessionWorkMetrics,
   resolveEpochFloorForPass
-} from "./index-wgqt0hne.js";
+} from "./index-32bvwzax.js";
 import {
   textMentionsRecentCommit,
   hasMeaningfulUserText2,
@@ -506,7 +506,7 @@ import {
   estimateTokens,
   estimateFixedPromptTokens,
   normalizeText
-} from "./index-phrr9kny.js";
+} from "./index-72kc5vmj.js";
 import {
   stableStringify,
   BoundedSessionMap,
@@ -514,7 +514,7 @@ import {
   observeTemporalDecisions,
   freezeTemporalDecisions,
   tagIdentityRevisionKey
-} from "./index-zghwww7w.js";
+} from "./index-ysa1r32p.js";
 import {
   LkgRecoveryFenceError,
   clearLkgFenceProcessState,
@@ -656,7 +656,7 @@ import {
   getSourceContents,
   recordSubagentInvocation,
   getLatestHistorianInvocationId
-} from "./index-47s9kzt3.js";
+} from "./index-4mytttf1.js";
 import {
   resolveOpenCodeDbPath,
   assertOpenCodeStoreGeneration,
@@ -668,13 +668,13 @@ import {
 import"./index-8sqebjzk.js";
 import {
   reuseWorker
-} from "./index-nwba42wf.js";
+} from "./index-hd5t8m45.js";
 import {
   createWorkerShutdown
 } from "./index-x2n261wp.js";
 import {
   RAW_SUMMARY_TEXT_MAX_CHARS2
-} from "./index-rada968n.js";
+} from "./index-nz9t31vx.js";
 import {
   askAnswerLines,
   removeUnsupportedCommitHashes,
@@ -727,12 +727,12 @@ import {
   getRawSessionTagKeysThrough2,
   getLegacyProtectedTailStartOrdinal2,
   readSessionChunk2
-} from "./index-be9nckb2.js";
-import"./index-pts43gxa.js";
+} from "./index-xs9tva4y.js";
+import"./index-5s2rhme2.js";
 import {
   formatSynapseLaneDescriptor
-} from "./index-eknm95y4.js";
-import"./index-9je0prqb.js";
+} from "./index-2nzw4tzt.js";
+import"./index-3b2qzrwe.js";
 import {
   buildCanonicalChunkTextFromFts2,
   buildCompartmentSummaryFallbackText2,
@@ -742,7 +742,7 @@ import {
   replaceCompartmentChunkEmbeddings2,
   deleteChunkEmbedBackoffForSession2,
   chunkWindowSourceKey2
-} from "./index-r9n8m7m6.js";
+} from "./index-6sz6w4k1.js";
 import {
   recordSessionProjectIdentity,
   GIT_SWEEP_LEASE_RENEWAL_MS,
@@ -751,7 +751,7 @@ import {
   markGitSweepSuccessAndRelease,
   parkGitSweepNonIndexable,
   releaseGitSweepLease
-} from "./index-7wt5twre.js";
+} from "./index-54yyyrks.js";
 import {
   embedPauseBySession,
   embedRunStateBySession,
@@ -761,13 +761,13 @@ import {
   autoEmbedRetryAfterBySession,
   invalidateAutoEmbedSession,
   getEmbedDrainUiStatus
-} from "./index-e1bdtc0t.js";
+} from "./index-h9n1zy7y.js";
 import {
   clearCompressionDepth,
   clearCompressionDepthRange,
   cleanSearchText,
   matchedSearchSnippet
-} from "./index-8d65ad61.js";
+} from "./index-65g06k2a.js";
 import {
   getErrorMessage,
   describeError,
@@ -785,7 +785,7 @@ import {
   openCurrentDatabase2,
   openDatabaseAsync2,
   closeDatabase2
-} from "./index-21g2kh8g.js";
+} from "./index-v7ym8bc3.js";
 import {
   rememberV1HiddenRun
 } from "./index-6x556c2q.js";
@@ -800,7 +800,7 @@ import {
   expandWorkspaceIdentitySetWithAliases,
   sourceNameForMemory,
   computeWorkspaceEpochFingerprint
-} from "./index-14ap5sgs.js";
+} from "./index-dkpdz275.js";
 import {
   getNotes,
   addNote,
@@ -820,7 +820,7 @@ import {
   createPrimer,
   updatePrimerSupport,
   updatePrimerAnswer
-} from "./index-7p9cbeqr.js";
+} from "./index-rjkqxxes.js";
 import {
   setEmbeddingSessionBusy2,
   isEmbeddingHostBusy2
@@ -846,7 +846,7 @@ import {
   archiveMemory2,
   getMemoryCount2,
   getMemoryCountsByStatus2
-} from "./index-15pjbegg.js";
+} from "./index-m7xwr9sv.js";
 import {
   invalidateMemory2
 } from "./index-fh60yzxp.js";
@@ -874,7 +874,7 @@ import {
   HISTORIAN_CACHE_TAIL_ENV2,
   HISTORIAN_MAX_OUTPUT_TOKENS_ENV2,
   SUBAGENT_OUTPUT_CEILING_ENV2
-} from "./index-cm4tcqqp.js";
+} from "./index-swwwrm9r.js";
 import {
   describeShadowBackfillWriteRefusal2,
   contentSha2562,
@@ -893,7 +893,7 @@ import {
   embedSessionCompartmentChunks2,
   getEmbeddingCoverageStatus2,
   getAutoEmbeddingSessionCoverage2
-} from "./index-gjffyta1.js";
+} from "./index-409kt8h3.js";
 import {
   USER_FACING_FAILURES,
   renderUserFacingFailure,
@@ -928,9 +928,9 @@ import {
   scheduleClearAndReindex,
   clearSessionTracking,
   createAutoSearchDiagnostics
-} from "./index-y27rmx9n.js";
-import"./index-4st397h6.js";
-import"./index-hs0bva4h.js";
+} from "./index-k4tnxsh2.js";
+import"./index-bmgrnb9p.js";
+import"./index-nvrb7gt4.js";
 import {
   lines,
   asyncLines,
@@ -938,7 +938,7 @@ import {
   asyncSessionHeaders,
   loadDefaultPiSessionApi,
   defaultPiSessionHeaders2
-} from "./index-qvvj5apm.js";
+} from "./index-6xxjd3q1.js";
 import {
   PI_CONTEXT_BUDGET,
   PI_LATE_LKG_RECOVERY,
@@ -955,14 +955,14 @@ import {
   drainPiTagSnapshotSession,
   assertPiTagSnapshotReady,
   ensurePiTagSnapshotReady
-} from "./index-ncqh3mht.js";
+} from "./index-rsf995tm.js";
 import"./index-prkwjjfw.js";
-import"./index-8jp3xcrk.js";
-import"./index-gkx6z583.js";
-import"./index-qjpebrsw.js";
+import"./index-5mm9sdcy.js";
+import"./index-er4sz9eq.js";
+import"./index-b674cvme.js";
 import {
   __toESM
-} from "./index-8pcrajnf.js";
+} from "./index-22jkk6wg.js";
 import {
   retreatPastHostUnservedRows
 } from "./index-by1bzjcd.js";
@@ -14125,7 +14125,7 @@ function getAsyncModule() {
     if (beforeModuleLoad)
       await beforeModuleLoad();
     const [{ default: singlefileAsyncifyVariant }, { newQuickJSAsyncWASMModuleFromVariant }] = await importPluginModule(() => Promise.all([
-      import("./index-848bf1st.js").then((m)=>__toESM(m.default,1)),
+      import("./index-jnhzwwgg.js").then((m)=>__toESM(m.default,1)),
       import("./index-b7p25tm0.js")
     ]));
     const module = await newQuickJSAsyncWASMModuleFromVariant(singlefileAsyncifyVariant);
@@ -47095,6 +47095,17 @@ var ENTRY_TYPE = "magic-context-turn-refused";
 var RETRY_MESSAGE = "Magic Context could not safely prepare this turn; send your message again.";
 var PI_OMP_CAPTURE_REFUSAL = "Magic Context does not send OMP's auto-learn capture: it carries the raw, unmanaged conversation.";
 var MAX_UNSENDABLE_NONCES_PER_SESSION = 32;
+var AUTO_RETRY_CUSTOM_TYPE = "magic-context-auto-retry";
+var AUTO_RETRY_PROMPT = `<system-reminder>
+` + "Magic Context did not send the previous request because context preparation failed. " + `Continue the task from where you left off; do not repeat work that already completed.
+` + "</system-reminder>";
+var piAutoRetryDelaysMs = [
+  1500,
+  5000,
+  1e4,
+  20000,
+  30000
+];
 var receiptMaps = new Set;
 function clearPiContextReceipt(sessionId) {
   for (const receipts of receiptMaps)
@@ -47147,6 +47158,9 @@ function finishPiServedRequest(sessionId, ctx, messages, compactionOff) {
       compactionOff: compactionOff()
     });
   } catch {}
+}
+function isRetryableRefusal(error) {
+  return error instanceof PiContextDeadlineError || error instanceof PiStorageBusyError;
 }
 function messageKey(message) {
   if (!message || typeof message !== "object")
@@ -47286,6 +47300,15 @@ function registerPiGuardedContext(pi, handler, options = {}) {
       lifecycle.set(key, counts);
     }
     return counts;
+  };
+  const autoRetries = new Map;
+  const cancelAutoRetry = (key) => {
+    const state = autoRetries.get(key);
+    if (!state)
+      return;
+    if (state.timer !== undefined)
+      clearTimeout(state.timer);
+    autoRetries.delete(key);
   };
   const fenceEnabled = resolvePiHarnessKind() === "omp";
   const ompVersion = fenceEnabled ? resolveOmpHostVersion() : undefined;
@@ -47542,6 +47565,50 @@ function registerPiGuardedContext(pi, handler, options = {}) {
       const operation = operations.get(operationKey(ctx));
       return operation?.refused ? piRefusedPayload(operation.refusalMessage ?? RETRY_MESSAGE) : undefined;
     });
+    pi.on("before_agent_start", (event, ctx) => {
+      const messageType = event.messageType;
+      if (messageType !== undefined && messageType !== "user")
+        return;
+      cancelAutoRetry(operationKey(ctx));
+    });
+    pi.on("agent_settled", (event, ctx) => {
+      const key = operationKey(ctx);
+      const state = autoRetries.get(key);
+      if (!state?.pending)
+        return;
+      state.pending = false;
+      const aborted = event.aborted;
+      if (aborted === false)
+        return;
+      const delay = piAutoRetryDelaysMs[state.attempts];
+      if (delay === undefined) {
+        cancelAutoRetry(key);
+        return;
+      }
+      state.timer = setTimeout(() => {
+        state.timer = undefined;
+        try {
+          if (!ctx.isIdle())
+            return;
+          state.attempts += 1;
+          log2(`[magic-context][pi] automatic continuation ${state.attempts}/${piAutoRetryDelaysMs.length} after a refused turn`);
+          pi.sendMessage({
+            customType: AUTO_RETRY_CUSTOM_TYPE,
+            content: AUTO_RETRY_PROMPT,
+            display: false
+          }, { triggerTurn: true });
+        } catch (error) {
+          log2("[magic-context][pi] automatic continuation failed", error);
+        }
+      }, delay);
+    });
+    pi.on("session_shutdown", () => {
+      for (const state of autoRetries.values()) {
+        if (state.timer !== undefined)
+          clearTimeout(state.timer);
+      }
+      autoRetries.clear();
+    });
   }
   if (legacyTui) {
     const { Text } = legacyTui;
@@ -47667,6 +47734,16 @@ function registerPiGuardedContext(pi, handler, options = {}) {
       }
       active.refused = true;
       active.refusalMessage = refuse(ctx, budget, error, isOwned);
+      if (isRetryableRefusal(error)) {
+        const key = operationKey(ctx);
+        const state = autoRetries.get(key) ?? {
+          attempts: 0,
+          pending: false,
+          timer: undefined
+        };
+        state.pending = true;
+        autoRetries.set(key, state);
+      }
       return { messages: event.messages };
     } finally {
       if (!fenceEnabled || budget.sideTurn)

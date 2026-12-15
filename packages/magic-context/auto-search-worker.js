@@ -28,16 +28,16 @@ serveWorkerJobs(async (initial, port) => {
     { applyContextJournalMode },
     { log }
   ] = await Promise.all([
-    import("./embedding-backfill-m518s0jc.js"),
+    import("./embedding-backfill-ewrgwe07.js"),
     import("./embedding-cache-6y3x8ws8.js"),
-    import("./storage-memory-s81h5p9n.js"),
-    import("./project-embedding-registry-n5sjzxrx.js"),
-    import("./search-9nhamtq1.js"),
-    import("./compartment-chunk-embedding-0v5bj714.js"),
+    import("./storage-memory-77dbm63v.js"),
+    import("./project-embedding-registry-h4kgfj6m.js"),
+    import("./search-3z38f20c.js"),
+    import("./compartment-chunk-embedding-jqnerdcp.js"),
     import("./embedding-activity-ew6dshfd.js"),
     import("./harness-9872e0ym.js"),
-    import("./sqlite-fjzbneqw.js"),
-    import("./storage-db-nbqdrr2b.js"),
+    import("./sqlite-552phktc.js"),
+    import("./storage-db-ydaq9qac.js"),
     import("./logger-ehxsbz9s.js")
   ]);
   setHarness(input.harness);

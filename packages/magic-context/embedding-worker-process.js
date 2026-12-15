@@ -4,7 +4,7 @@ import {
 } from "./index-8a1v6dpg.js";
 import {
   inRootAsyncContext2
-} from "./index-g4gysp81.js";
+} from "./index-3xffdsbn.js";
 
 // ../plugin/src/features/magic-context/memory/embedding-worker-process.ts
 import { Worker } from "node:worker_threads";

@@ -6,8 +6,8 @@ import {
 serveWorkerJobs(async (input, port) => {
   port.postMessage({ kind: "accepted" });
   const [{ Database }, { scanMarkerCandidateSnapshot }] = await Promise.all([
-    import("./sqlite-fjzbneqw.js"),
-    import("./compaction-marker-candidates-kfdm7gfc.js")
+    import("./sqlite-552phktc.js"),
+    import("./compaction-marker-candidates-wzhttzem.js")
   ]);
   let db;
   let reply;

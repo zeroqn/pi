@@ -1,6 +1,6 @@
 import {
   TOKEN_BUDGET_TOOL_REFUSAL
-} from "./index-be9nckb2.js";
+} from "./index-xs9tva4y.js";
 import {
   setHarness2
 } from "./index-0h2mkab2.js";
@@ -9,25 +9,25 @@ import {
 } from "./index-8a1v6dpg.js";
 import {
   setStoragePrivatePermissionEnforcement
-} from "./index-fdtxzpcr.js";
+} from "./index-6axsaksd.js";
 import {
   resolveProjectIdentityForSession
-} from "./index-w60m06xv.js";
-import"./index-g4gysp81.js";
+} from "./index-mhc35099.js";
+import"./index-3xffdsbn.js";
 import {
   openDatabase2
-} from "./index-21g2kh8g.js";
+} from "./index-v7ym8bc3.js";
 import"./index-d9pcb883.js";
 import"./index-8sqebjzk.js";
-import"./index-nwba42wf.js";
+import"./index-hd5t8m45.js";
 import"./index-x2n261wp.js";
-import"./index-rada968n.js";
-import"./index-9je0prqb.js";
-import"./index-14ap5sgs.js";
-import"./index-zghwww7w.js";
+import"./index-nz9t31vx.js";
+import"./index-3b2qzrwe.js";
+import"./index-dkpdz275.js";
+import"./index-ysa1r32p.js";
 import"./index-135e8hvg.js";
 import"./index-n0zjvs3h.js";
-import"./index-phrr9kny.js";
+import"./index-72kc5vmj.js";
 import"./index-9y26fa9e.js";
 import {
   loadPiConfig,
@@ -35,29 +35,29 @@ import {
   resolvePiHarnessKind,
   reportSubagentStartupError,
   registerMagicContextTools
-} from "./index-g563qyjk.js";
+} from "./index-jmsjeahs.js";
 import"./index-40jz300z.js";
-import"./index-eknm95y4.js";
-import"./index-r9n8m7m6.js";
-import"./index-m983pnt6.js";
-import"./index-gjffyta1.js";
-import"./index-e1bdtc0t.js";
+import"./index-2nzw4tzt.js";
+import"./index-6sz6w4k1.js";
+import"./index-z4bhw6b8.js";
+import"./index-409kt8h3.js";
+import"./index-h9n1zy7y.js";
 import"./index-9p40dgkm.js";
-import"./index-7wt5twre.js";
+import"./index-54yyyrks.js";
 import"./index-fh60yzxp.js";
-import"./index-y27rmx9n.js";
-import"./index-47s9kzt3.js";
-import"./index-8d65ad61.js";
-import"./index-wgqt0hne.js";
+import"./index-k4tnxsh2.js";
+import"./index-4mytttf1.js";
+import"./index-65g06k2a.js";
+import"./index-32bvwzax.js";
 import"./index-6x556c2q.js";
-import"./index-pts43gxa.js";
-import"./index-7p9cbeqr.js";
-import"./index-8jp3xcrk.js";
-import"./index-gkx6z583.js";
-import"./index-qjpebrsw.js";
-import"./index-4st397h6.js";
-import"./index-15pjbegg.js";
-import"./index-hs0bva4h.js";
+import"./index-5s2rhme2.js";
+import"./index-rjkqxxes.js";
+import"./index-5mm9sdcy.js";
+import"./index-er4sz9eq.js";
+import"./index-b674cvme.js";
+import"./index-bmgrnb9p.js";
+import"./index-m7xwr9sv.js";
+import"./index-nvrb7gt4.js";
 import"./index-cmv3ywnn.js";
 
 // src/subagent-entry.ts
