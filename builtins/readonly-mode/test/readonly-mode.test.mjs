@@ -446,6 +446,10 @@ test("the shell lane is checkReadOnlyCommand's, verbatim — and only while the 
 	const bash = (command) => guard.before({ name: "bash_host", args: [command] });
 
 	assert.ok(allowed(bash("rm -rf /")), "the guard does nothing while the mode is off");
+	assert.ok(
+		allowed(guard.before({ name: "bash_host", args: ["ls", null, true] })),
+		"a writable session can still start a background shell",
+	);
 
 	await toggleOn(h);
 	assert.equal(bash("rm -rf /").allow, false);
@@ -454,6 +458,18 @@ test("the shell lane is checkReadOnlyCommand's, verbatim — and only while the 
 	assert.ok(allowed(bash("git log --oneline")));
 	// Code mode's calling shape: a trailing kwargs object is where a named call lands.
 	assert.match(guard.before({ name: "bash_host", args: [{ command: "rm -rf /" }] }).reason, /allowlist/);
+
+	// A read-only cell cannot start a background shell, even for an allowlisted command.
+	const background = guard.before({ name: "bash_host", args: ["ls", null, true] });
+	assert.equal(background.allow, false);
+	assert.match(background.reason, /background shell/);
+	const namedBackground = guard.before({
+		name: "bash_host",
+		args: [{ command: "ls", background: true }],
+	});
+	assert.equal(namedBackground.allow, false);
+	assert.match(namedBackground.reason, /background shell/);
+	assert.ok(allowed(guard.before({ name: "bash_host", args: ["ls", null, false] })));
 });
 
 test("code mode's own reads are not the policy's business", async () => {

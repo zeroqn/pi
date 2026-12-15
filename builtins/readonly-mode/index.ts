@@ -225,6 +225,16 @@ function commandOf(args: unknown[]): string {
 	return typeof value === "string" ? value : "";
 }
 
+/** Whether a `bash_host` call asked for a background shell, in code mode's calling shape. */
+function backgroundOf(args: unknown[]): boolean {
+	const kwargs = kwargsOf(args);
+	const positional = kwargs ? args.slice(0, -1) : args;
+	const value =
+		positional[2] !== undefined && positional[2] !== null ? positional[2] : kwargs?.["background"];
+	// code mode's host starts a background shell only for the boolean true.
+	return value === true;
+}
+
 /**
  * The refusal an unlisted capability gets. It names the *fix*, because the fix is a hand edit to the
  * list above — and in a read-only session that is a better answer than the `NameError` the tool
@@ -404,6 +414,13 @@ export default function readonlyModeExtension(pi: ExtensionAPI): void {
 				}
 				if (BASE_HOST_CALLS.has(call.name)) {
 					if (call.name !== "bash_host") return undefined;
+					if (backgroundOf(call.args)) {
+						return {
+							allow: false,
+							reason:
+								"read-only mode: background shell commands are not allowed; run a foreground read-only command instead",
+						};
+					}
 					const verdict = checkReadOnlyCommand(commandOf(call.args));
 					return verdict.ok ? undefined : { allow: false, reason: `read-only mode: ${verdict.reason}` };
 				}
