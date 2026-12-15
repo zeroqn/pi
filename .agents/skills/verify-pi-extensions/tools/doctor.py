@@ -22,8 +22,9 @@ TUI = REPO / "tui"
 
 # A string only this repository's builtins carry: the host marks its sessions with the owner key.
 BUILTIN_MARKER = b"pi-ask-user-question"
-# `builtins/<name>/index.ts` (or `.js`, for the generated pi-fff) is what `nix/aot-plugins.txt` compiles in.
-SOURCE_GLOBS = ("builtins/*/index.ts", "builtins/*/ask-user-question.ts", "nix/aot-plugins.txt")
+# Every non-test source under builtins/ can feed the compiled host, plus the manifest that selects entries.
+# Tests, node_modules and scratch directories are excluded so a test edit does not claim a stale host.
+SOURCE_DIRS = {"node_modules", "test", "tests", "__tests__", "scripts"}
 
 results = []
 
@@ -32,9 +33,23 @@ def check(name, ok, detail, warn_only=False):
     results.append((name, ok, detail, warn_only))
 
 
+def source_files():
+    paths = [TUI / "nix" / "aot-plugins.txt"]
+    builtins = REPO / "builtins"
+    if builtins.is_dir():
+        for root, dirs, files in os.walk(builtins):
+            dirs[:] = [name for name in dirs if name not in SOURCE_DIRS and not name.startswith(".")]
+            for name in files:
+                if not name.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs")):
+                    continue
+                if ".test." in name or ".spec." in name:
+                    continue
+                paths.append(Path(root) / name)
+    return [path for path in paths if path.is_file()]
+
+
 def newest_source():
-    paths = [path for pattern in SOURCE_GLOBS for path in TUI.parent.glob(pattern)]
-    paths = [path for path in paths if path.is_file()]
+    paths = source_files()
     if not paths:
         return None, None
     newest = max(paths, key=lambda path: path.stat().st_mtime)
@@ -119,7 +134,7 @@ def main():
             monty_version = str(error)
     check("monty worker for the kernel", bool(monty_version) and "Error" not in monty_version,
           f"{monty} ({monty_version})" if monty_version else
-          "MONTY_BIN is unset or the file is missing: every cell will report the kernel is not running")
+          "MONTY_BIN is unset or the file is missing: the shell's pinned kernel worker is unavailable")
 
     check("zg for the zvec features", which("zg") is not None, str(which("zg") or "not on PATH"), warn_only=True)
 

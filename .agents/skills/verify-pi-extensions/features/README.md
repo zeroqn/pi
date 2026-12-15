@@ -51,7 +51,8 @@ H2 sections in this order: `Sub-features`, `How to get to it (user POV)`, `Drivi
 ## Not yet seeded
 
 These have a surface a user can reach but no feature file yet: `web_search`/`fetch_content`
-(`web-access`), `zvec_grep_search`/`zvec_grep_rg` (`zvec-grep`), `btw` and `advisor` (side thread and
-escalation), `rsi`'s learned store, `tree-nav` and the client's tree picker, `mcp-lazy`, and
-`magic-context` (the one extension loaded from disk). Add one file per feature when a run drives it; the
-probes listed in `../SKILL.md` are the starting points.
+(`web-access`), `zvec_grep_search`/`zvec_grep_rg` (`zvec-grep`), the FFF index lanes
+(`fff-search`/`pi-fff`), `btw` and `advisor` (side thread and escalation), `rsi`'s learned store,
+`tree-nav` and the client's tree picker, `mcp-lazy`, `magic-context`, and `pstack` (the two extensions
+listed in `package.json`'s `pi.extensions` and loaded from disk). Add one file per feature when a run
+drives it; the probes listed in `../SKILL.md` are the starting points.

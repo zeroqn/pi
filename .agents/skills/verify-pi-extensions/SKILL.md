@@ -71,9 +71,9 @@ It prints PASS/FAIL/WARN per line and exits 1 on any FAIL. What each line means:
 | --- | --- |
 | host binary | neither `tui/results/pi/pi` nor `tui/result-pi/bin/pi` exists and there is no `pi` on PATH |
 | host carries this repository's builtins | a stock pi: it has no `python` tool, so pass `--host` or run `just pi-dev` |
-| host is newer than its sources | WARN: a `builtins/` source is newer than the host, so run `just pi-dev` before believing a result |
+| host is newer than its sources | WARN: a non-test `builtins/` source or `tui/nix/aot-plugins.txt` is newer than the host, so run `just pi-dev` before believing a result |
 | client for the visual features | WARN: no `rpi` — the pty features are unavailable, the cell features are not |
-| monty worker for the kernel | `MONTY_BIN` unset or missing: every cell reports the kernel is not running |
+| monty worker for the kernel | `MONTY_BIN` unset or missing: the shell's pinned kernel worker is unavailable; a set-but-missing or mismatched worker makes preflight report the kernel is not running |
 | `zg` for the zvec features | WARN: `zvec_grep_search` will build no index |
 | this skill is discovered from here | WARN: the session did not start inside `extensions/`, so pi never sees the project skill |
 | evidence directory is writable | `.scratch/verify` cannot be created |
