@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 # Makes the archive nix/bun-pin.nix names downloadable for as long as a build needs it.
 #
-# Usage: bun-pin-durable.sh [--platform SYSTEM] [--repo OWNER/REPO] [--tag TAG]
+# Usage: bun-pin-durable.sh [--mode auto|release|upstream|adopt] [--no-upload] [--platform SYSTEM]
+#        bun-pin-durable.sh [--repo OWNER/REPO] [--tag TAG]
 #
-# The hash in the pin is the decision — a dev takes it with `bun-pin-update.sh`, and a workflow never changes
-# it. The URL is staging, and this is the one step that settles it:
+# The pin's hash is the decision; the URL is staging. This step settles where the bytes live:
 #
-#   * the pin already names an asset of this repository's releases -> nothing to do;
-#   * otherwise the archive is downloaded from the pin's URL, its hash must equal the pin's (upstream's
-#     `canary` assets are replaced without notice, so a bump made minutes ago can already be stale — that is
-#     a clear failure, not a silent build from other bytes), and then it is uploaded under a name derived
-#     from its own bytes and the pin's `url` is rewritten to that asset.
+#   auto      (default, and what a push to `release/aot` runs) use an asset of this repository's releases
+#             whose bytes match the pin's hash. If there is none, download the pin's own URL, require its
+#             hash to equal the pin's, upload it to the `bun-pin` release, and rewrite the pin to that asset.
+#   release   use such a released asset only. No upload; fail when the pin's hash is not on the release page.
+#   upstream  download the pin's own URL and publish it, even when a released copy exists.
+#   adopt     the previous behaviour: take the newest released `bun-aot-*.zip` for this platform, whatever
+#             its hash; with none, verify the pin's URL and leave the pin as it is. Legacy: it can build
+#             bytes the pin does not name.
+#
+# `--no-upload` (a report run) never publishes: it verifies the pin's own URL and leaves the pin as it is
+# when no released copy matches, so the build uses the upstream URL for that run. A push to `release/aot`
+# allows the upload unless the tag already carries assets; a `workflow_dispatch` only when `publish` is
+# checked.
 #
 # The rewrite is a working-tree edit: CI never commits, and the run's `records` artefact carries the pin the
 # dev commits (which is what makes the *next* build's URL durable without this step).
@@ -23,19 +31,27 @@ PIN="$ROOT/nix/bun-pin.nix"
 PLATFORM=""
 REPO="${BUN_PIN_REPO:-zeroqn/pi}"
 TAG="${BUN_PIN_TAG:-bun-pin}"
+MODE=auto
+UPLOAD=1
 
 while [ $# -gt 0 ]; do
 	case "$1" in
+	--mode) MODE="$2"; shift ;;
+	--no-upload) UPLOAD=0 ;;
 	--platform) PLATFORM="$2"; shift ;;
 	--repo) REPO="$2"; shift ;;
 	--tag) TAG="$2"; shift ;;
-	-h | --help) sed -n '2,18p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,26p' "$0"; exit 0 ;;
 	*) echo "bun-pin-durable: unknown option $1" >&2; exit 2 ;;
 	esac
 	shift
 done
 
 die() { echo "bun-pin-durable: $*" >&2; exit 1; }
+case "$MODE" in
+auto | release | upstream | adopt) ;;
+*) die "unknown mode '$MODE': use auto, release, upstream or adopt" ;;
+esac
 [ -f "$PIN" ] || die "no $PIN (run from extensions/tui, or set PI_TUI_SRC)"
 if [ -z "$PLATFORM" ]; then
 	case "$(uname -s)-$(uname -m)" in
@@ -74,51 +90,44 @@ case "$url" in
 	;;
 esac
 
-# The pin names something that can move (upstream's canary, or a store copy). Under this repository's rule the
-# pin always names a durable copy, so what it names is replaced by the newest release that carries this
-# platform's `bun-aot-*.zip`. A new canary is adopted by a human (`bun-pin-update.sh --publish`), never by a
-# workflow: the bytes upstream serves change several times a day, and a build must not depend on which minute
-# it runs in.
-command -v gh >/dev/null 2>&1 || die "needs gh (gh api) to find the released copy"
-adopt="$(gh api "repos/$REPO/releases" --paginate --jq '
-	[.[] | select(.draft == false)][]
-	| .assets[]
-	| select(.name | startswith("bun-aot-"))
-	| select(.name | contains("'"$PLATFORM"'"))
-	| .browser_download_url' | head -1)"
-
-if [ -z "$adopt" ]; then
-	# The first release ever: there is no copy of ours to adopt, so this once the pin's own URL must serve the
-	# bytes it names, and a moved canary is a clear failure rather than a build from other bytes.
-	tmp="$(mktemp -d)"
-	trap 'rm -rf "$tmp"' EXIT
-	body="$tmp/$asset"
-	echo "==> no released copy to adopt; downloading the pin's own URL $url"
-	curl -fsSL -o "$body" "$url" || die "cannot download $url"
-	actual="$(nix hash file --sri "$body")"
-	[ "$actual" = "$hash" ] ||
-		die "$PLATFORM: the pin names $hash and $url serves $actual — upstream replaced the archive since the bump; run nix/bun-pin-update.sh --publish and push again"
-	echo "==> $PLATFORM is the first copy; leaving the pin as it is"
-	exit 0
-fi
-
+command -v gh >/dev/null 2>&1 || die "needs gh (gh api and gh release upload)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 body="$tmp/$asset"
-echo "==> adopting the released copy $adopt"
-curl -fsSL -o "$body" "$adopt" || die "cannot download $adopt"
-hash="$(nix hash file --sri "$body")"
-# `bun-aot-<version>-<platform>-<hex>-<asset>` or `bun-aot-<version>-<platform>-<asset>`: the version is the
-# second field of the asset's own name.
-version="$(basename "$adopt" | sed -nE 's/^bun-aot-(canary-[0-9]+)-.*/\1/p')"
 
-python3 - "$PIN" "$PLATFORM" "$adopt" "$hash" "$version" <<'PY'
+# Every released `bun-aot-*` archive for this platform, newest release first. The name carries the first
+# eight hex digits of the archive's sha256 and the canary date, which is what lets a pin find its own bytes.
+released_assets() {
+	gh api "repos/$REPO/releases" --paginate --jq '
+		[.[] | select(.draft == false)][] | .assets[]
+		| select(.name | startswith("bun-aot-"))
+		| select(.name | contains("'"$PLATFORM"'"))
+		| .browser_download_url'
+}
+
+# The first eight hex digits of a sha256 SRI, as the released asset names spell it.
+hex8() {
+	python3 - "$1" <<'PY'
+import base64, sys
+print(base64.b64decode(sys.argv[1].split("-", 1)[1]).hex()[:8])
+PY
+}
+
+# `bun-aot-<version>-<platform>-<hex>-<asset>` or `bun-aot-<version>-<platform>-<asset>`: the version is the
+# second field of the asset's own name. Empty when the name carries none.
+asset_version() {
+	basename "$1" | sed -nE 's/^bun-aot-(canary-[0-9]+)-.*/\1/p'
+}
+
+rewrite_pin() {
+	local new_url="$1" new_hash="$2" new_version="${3:-}"
+	python3 - "$PIN" "$PLATFORM" "$new_url" "$new_hash" "$new_version" <<'PY'
 import re, sys
-path, platform, url, digest, version = sys.argv[1:]
+path, platform, url, digest, version = sys.argv[1:6]
 text = open(path).read()
-head = re.compile(r'^\(  version = "\)(.*)(";)$', re.M)
+head = re.compile(r'^(  version = ")(.*)(";)$', re.M)
 block = re.compile(
-    r'    %s = \{\n'
+    r'    %s = {\n'
     r'      asset = "(.+)";\n'
     r'      url = ".*";\n'
     r'      hash = ".*";\n' % re.escape(platform)
@@ -136,3 +145,74 @@ text = block.sub(
 open(path, "w").write(text)
 print("==> %s now names %s (%s, uncommitted)" % (path, url, version or "the pin's version"), file=sys.stderr)
 PY
+}
+
+# Find a released archive whose bytes are exactly the pin's. The eight-hex filter is a candidate list; the
+# full hash is what decides.
+find_released() {
+	local want found
+	want="$(hex8 "$hash")"
+	while IFS= read -r found; do
+		[ -n "$found" ] || continue
+		curl -fsSL -o "$body" "$found" 2>/dev/null || continue
+		if [ "$(nix hash file --sri "$body")" = "$hash" ]; then
+			found_url="$found"
+			return 0
+		fi
+	done < <(released_assets | grep -F "$want" || true)
+	return 1
+}
+
+case "$MODE" in
+adopt)
+	found_url="$(released_assets | head -1 || true)"
+	if [ -z "$found_url" ]; then
+		# The first release ever: there is no copy of ours to adopt, so this once the pin's own URL must serve
+		# the bytes it names, and a moved canary is a clear failure rather than a build from other bytes.
+		echo "==> no released copy to adopt; downloading the pin's own URL $url"
+		curl -fsSL -o "$body" "$url" || die "cannot download $url"
+		actual="$(nix hash file --sri "$body")"
+		[ "$actual" = "$hash" ] ||
+			die "$PLATFORM: the pin names $hash and $url serves $actual — upstream replaced the archive since the bump; run nix/bun-pin-update.sh --publish and push again"
+		echo "==> $PLATFORM is the first copy; leaving the pin as it is"
+		exit 0
+	fi
+	echo "==> adopting the newest released copy $found_url"
+	curl -fsSL -o "$body" "$found_url" || die "cannot download $found_url"
+	new_hash="$(nix hash file --sri "$body")"
+	rewrite_pin "$found_url" "$new_hash" "$(asset_version "$found_url")"
+	exit 0
+	;;
+auto | release)
+	if find_released; then
+		rewrite_pin "$found_url" "$hash" "$(asset_version "$found_url")"
+		exit 0
+	fi
+	[ "$MODE" = auto ] ||
+		die "$PLATFORM: the pin's hash $hash is not on https://github.com/$REPO/releases; release mode does not upload. Use --mode upstream, or run nix/bun-pin-update.sh --publish."
+	;;
+esac
+
+# auto with no exact copy, or upstream: the pin's own URL must serve the bytes it names. A report run only
+# verifies that; a publishing run uploads those bytes under a name derived from their hash, so a later upload
+# can never replace an archive an older pin points at.
+echo "==> downloading the pin's own URL $url"
+curl -fsSL -o "$body" "$url" || die "cannot download $url"
+actual="$(nix hash file --sri "$body")"
+[ "$actual" = "$hash" ] ||
+	die "$PLATFORM: the pin names $hash and $url serves $actual — upstream replaced the archive since the bump; run nix/bun-pin-update.sh --publish and push again"
+if [ "$UPLOAD" = 0 ]; then
+	echo "==> uploads are off; leaving the pin as it is for this run"
+	exit 0
+fi
+hex="$(nix hash file --type sha256 --base16 "$body")"
+stamp="$(date -u +%Y%m%d)"
+name="bun-aot-$stamp-$PLATFORM-${hex:0:8}-$asset"
+gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 ||
+	gh release create "$TAG" --repo "$REPO" --title "Bun pins" \
+		--notes "The Bun archives that nix/bun-pin.nix names. Each asset is named after its own bytes, so an upload never replaces one an older pin points at. Written by bun-pin-update.sh --publish and bun-pin-durable.sh --mode auto|upstream."
+cp "$body" "$tmp/$name"
+gh release upload "$TAG" "$tmp/$name" --repo "$REPO" --clobber
+published="https://github.com/$REPO/releases/download/$TAG/$name"
+echo "==> published $name"
+rewrite_pin "$published" "$hash" ""

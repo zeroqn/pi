@@ -119,30 +119,39 @@ Only the release tag and the download URLs carry the revision. The executable, a
 against both downloads before updating the pins below.
 
 **The repository decides, the workflow only builds.** The pi version is the locked `pi-src` revision, the Bun
-is `nix/bun-pin.nix`, and neither workflow selects a new version. That
-is the fix for a month of releases that could fail for reasons outside the commit: a workflow that re-pins
-races upstream's `canary` (its assets are replaced several times a day — three hashes on 2026-12-08 alone),
-and a bot commit on `main` records numbers nobody read.
+is `nix/bun-pin.nix`, and neither workflow selects a new version or a new hash. The workflow can make the
+pinned bytes durable, but it never chooses different bytes. That is the fix for a month of releases that
+could fail for reasons outside the commit: a workflow that re-pins races upstream's `canary` (its assets are
+replaced several times a day — three hashes on 2026-12-08 alone), and a bot commit on `main` records numbers
+nobody read.
 
-**The pin always names a durable copy.** Adopting a new canary is a human act: `bun-pin-update.sh --publish`
-uploads it as an asset of this repository's `bun-pin` release, named after its own sha256 so a later upload
-can never replace an archive an older pin points at. The build job's first step, `bun-pin-durable.sh`, only
-settles *where* the bytes live:
+**The pin always names a durable copy, and one step settles where.** The pin's hash is the decision; the URL
+is staging. `bun-pin-durable.sh` runs before the build and has four modes:
 
-- the pin already names an asset of this repository's releases → nothing to do;
-- the pin names something that moves (upstream's `canary`, a store copy) → that name is replaced with the
-  newest release that carries this platform's `bun-aot-*.zip`, which is downloaded and written back into the
-  pin **in the runner only**. A run therefore never fails because upstream replaced an archive between a bump
-  and the build; a new Bun reaches a release one step later than it was adopted;
-- neither exists, on the first release ever → the pin's own URL must serve the bytes its hash names.
+- `auto` — the default, and what a push to `release/aot` runs. If a released `bun-aot-*` archive already
+  carries the pin's bytes, the pin is pointed at it. Otherwise the pin's own URL is downloaded, **its hash
+  must equal the pin's**, and those verified bytes are uploaded to this repository's `bun-pin` release under
+  a name derived from their own sha256, then written back into the pin **in the runner only**.
+- `release` — only the first branch; fail if the pin's hash is not on the release page. No upload.
+- `upstream` — always download the pin's URL and publish it, even when a released copy exists.
+- `adopt` — the previous behaviour: the newest released `bun-aot-*.zip` for this platform, whatever its hash.
+  Legacy; it can build bytes the pin does not name.
+
+A `workflow_dispatch` picks the mode; a push always uses `auto`. A report run — `publish` unchecked, or a
+tag that already carries assets — adds `--no-upload`: it verifies the pin's own URL and leaves the pin
+alone. A moved upstream archive fails at the hash check, so a build never uses bytes other than the pin's.
+The `bun-pin` copy may be uploaded before the host gates: it is a source the build consumes, not a release
+artifact. `bun-pin-update.sh --publish` still exists for a local pre-publish, but the workflow can now make
+the pin durable on its own.
 
 CI never commits the rewrite; the run's `records` carries the pin a dev commits.
 
 ```sh
 nix/bun-pin-update.sh --check         # exit 0 current, 10 moved; plain bash, no `nix develop`
 nix/bun-pin-update.sh                 # bump the hash from what upstream serves now
-nix/bun-pin-durable.sh --platform x86_64-linux   # what the build job runs: adopt a released copy and rewrite
-nix/bun-pin-update.sh --publish       # adopt a new canary and upload it as a durable asset (needs `gh`)
+nix/bun-pin-durable.sh --mode auto --platform x86_64-linux   # what the build job runs by default
+nix/bun-pin-durable.sh --mode release --platform x86_64-linux # reuse only, no upload
+nix/bun-pin-update.sh --publish       # pre-publish a canary locally (needs `gh`)
 nix/bun-pin-update.sh --stage         # a local dry run: the pin names a store copy, true on this machine only
 ```
 

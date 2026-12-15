@@ -7,23 +7,31 @@ name: aot-release
 # version gets a new tag from `tui/nix/aot-revisions.json`. The developer checks the release assets
 # against the `records` artifact before committing the new manifest and Bun pin.
 #
-# A `bun-pin` bump is a local act: `tui/nix/bun-pin-update.sh --publish` downloads upstream's canary, hashes
-# it, uploads it as an asset of the `bun-pin` release and points `nix/bun-pin.nix` at that asset. The URL
-# then names bytes that stay downloadable, which is what lets this workflow build from the pin days later —
-# upstream's `canary` assets are replaced several times a day (measured 2026-12-08: three hashes in one
-# morning), so a pin naming that URL is only true for seconds.
+# The pin's hash is the decision. `bun-pin-durable.sh` settles where its bytes live: `auto` (the default,
+# and what a push runs) reuses a released archive whose bytes match the pin, or downloads the pin's own URL,
+# requires the hash to match, publishes it to the `bun-pin` release, and builds from that copy. A dispatch
+# can choose `release` (reuse only), `upstream` (always publish), or the legacy `adopt` (newest released
+# copy). The URL is staging, so this workflow can make it durable without a local `bun-pin-update.sh
+# --publish`; upstream's `canary` assets are replaced several times a day (measured 2026-12-08: three hashes
+# in one morning), so a hash that no longer matches is a clear failure, never a build from other bytes.
 #
 # `workflow_dispatch` is the report path: it builds and gates without uploading unless `publish` is checked.
 #
-# What must pass before anything uploads: `nix/aot-smoke.sh` (the executable reports its version and answers
-# `get_state`), `tools/harness/smoke_host.py` (the client drives one turn), and
+# What must pass before the pi release uploads: `nix/aot-smoke.sh` (the executable reports its version and
+# answers `get_state`), `tools/harness/smoke_host.py` (the client drives one turn), and
 # `tools/harness/smoke_questionnaire.py` (a cell asks, and the client draws pi's window over the channel
-# `nix/pi-channel.patch` adds). The host carries that patch — ADR 0012 — and the release notes say so.
+# `nix/pi-channel.patch` adds). The host carries that patch — ADR 0012 — and the release notes say so. The
+# pinned Bun archive may reach the separate `bun-pin` release before these gates: that copy is a source the
+# build consumes, named after its own hash, never a host artifact.
 #
 # Attestation: the artifacts this workflow builds get a GitHub build-provenance attestation, and the pin
 # file gets a custom-predicate attestation recording which upstream Bun bytes the release was compiled with.
 #
 # `--aot` cannot cross-compile, so every platform builds on its own runner. Only x86_64-linux ships today.
+
+env:
+  # A push has no inputs; dispatch can pick another mode. `inputs` is empty on a push.
+  BUN_MODE: ${{ inputs.bun_mode || 'auto' }}
 
 on:
   push:
@@ -37,6 +45,15 @@ on:
         description: 'upload to the release page (a push to release/aot always does)'
         type: boolean
         default: false
+      bun_mode:
+        description: 'Bun source: auto = reuse a released copy matching the pin hash, else download the pin URL and publish it; release = reuse only; upstream = always publish; adopt = newest released copy (legacy)'
+        type: choice
+        options:
+          - auto
+          - release
+          - upstream
+          - adopt
+        default: auto
 
 concurrency:
   # One release at a time per ref. A branch push is the release act, so a newer one waits.
@@ -123,6 +140,7 @@ jobs:
             echo "- Bun: $bun_version (nix/bun-pin.nix)"
             echo "- tag: $tag"
             echo "- publish: $publish"
+            echo "- Bun source: $BUN_MODE"
           } >> "$GITHUB_STEP_SUMMARY"
 
   build:
@@ -145,19 +163,26 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: The pinned Bun is downloadable
-        # The hash is the repository's decision and this step never changes it. The URL is staging: a pin that
-        # already names one of this repo's release assets is left alone, and otherwise the archive is
-        # downloaded from the pin's URL, checked against the pin's hash (upstream's canary is replaced without
-        # notice, so a stale bump fails here rather than building from other bytes), uploaded as an asset
-        # whose name carries its own sha256, and the pin's URL is rewritten in this runner. CI commits nothing:
-        # the run's `records` artefact holds the pin a dev commits.
+      - name: Where the pinned Bun's bytes come from
+        # The hash is the repository's decision and this step never changes it. The mode decides the URL:
+        # `auto` reuses a released archive whose bytes match the pin, or downloads the pin's own URL, checks
+        # the hash (upstream's canary is replaced without notice, so a stale bump fails here rather than
+        # building from other bytes), publishes it to the `bun-pin` release, and rewrites the pin in this
+        # runner. `release` never uploads; `upstream` always publishes; `adopt` takes the newest released
+        # copy. A run that will not publish the pi release passes `--no-upload`, so a report run verifies the
+        # pin's URL and leaves it alone. CI commits nothing: the run's `records` artefact holds the pin a dev
+        # commits.
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          BUN_UPLOAD: ${{ needs.watch.outputs.publish }}
         run: |
           set -eu
-          ./nix/bun-pin-durable.sh --platform "${{ matrix.platform }}" --repo "$REPO"
+          if [ "$BUN_UPLOAD" = true ]; then
+            ./nix/bun-pin-durable.sh --mode "$BUN_MODE" --platform "${{ matrix.platform }}" --repo "$REPO"
+          else
+            ./nix/bun-pin-durable.sh --mode "$BUN_MODE" --no-upload --platform "${{ matrix.platform }}" --repo "$REPO"
+          fi
 
       - name: Check out pi
         env:

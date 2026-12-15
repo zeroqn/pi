@@ -5,9 +5,10 @@
 #   --check             do not write: exit 0 when the pin matches the bytes its URL serves, 10 when not
 #   --stage             write the pin to a copy in the Nix store (`file://`) instead of a URL, so a build
 #                       cannot be raced by bytes that move under it (CI's local dry run)
-#   --publish           upload the archive as an asset of the pin release and point the pin at it. This is
-#                       the bump a release needs: the URL then names bytes that stay downloadable, and no
-#                       workflow ever re-pins (default repo: $BUN_PIN_REPO, else zeroqn/pi)
+#   --publish           upload the archive as an asset of the pin release and point the pin at it. A local
+#                       pre-publish: `bun-pin-durable.sh --mode auto` does the same in CI for the hash the pin
+#                       already carries, and no workflow ever chooses a different hash (default repo:
+#                       $BUN_PIN_REPO, else zeroqn/pi)
 #   --platform SYSTEM   which archive to check (default: this machine's)
 #
 # Environment: BUN_PIN_REPO (owner/repo), BUN_PIN_TAG (default `bun-pin`), GH (gh binary).
