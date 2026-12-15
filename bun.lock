@@ -200,7 +200,7 @@
     },
     "packages/magic-context": {
       "name": "pi-magic-context-prebuilt",
-      "version": "0.49.123",
+      "version": "0.49.143",
       "dependencies": {
         "@cortexkit/subc-client": "0.4.1",
         "@jitl/quickjs-singlefile-cjs-release-asyncify": "0.32.0",

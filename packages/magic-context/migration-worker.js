@@ -2,33 +2,33 @@ import"./index-0h2mkab2.js";
 import {
   setLogLineForwarder2,
   log2
-} from "./index-8a1v6dpg.js";
+} from "./index-70z4rh9k.js";
 import {
   Database2
-} from "./index-3xffdsbn.js";
+} from "./index-wgycedrj.js";
 import"./index-135e8hvg.js";
 import {
   runMigrationsWithRetry
-} from "./index-dkpdz275.js";
-import"./index-ysa1r32p.js";
+} from "./index-h24vb78r.js";
+import"./index-yztr7672.js";
+import"./index-427jm5wb.js";
 import"./index-n0zjvs3h.js";
-import"./index-6axsaksd.js";
-import"./index-mhc35099.js";
+import"./index-76n1gvtq.js";
+import"./index-8zsv1bkh.js";
+import"./index-9r2s0xqh.js";
 import {
   setSqlitePragmaConfig2,
   initializeDatabase2
-} from "./index-v7ym8bc3.js";
-import"./index-d9pcb883.js";
+} from "./index-h3xx4qer.js";
+import"./index-qkhcb8y0.js";
 import"./index-8sqebjzk.js";
-import"./index-hd5t8m45.js";
-import"./index-x2n261wp.js";
-import"./index-nz9t31vx.js";
-import"./index-3b2qzrwe.js";
-import"./index-72kc5vmj.js";
+import"./index-h940bz1d.js";
+import"./index-xts8b178.js";
+import"./index-t97z2f0z.js";
+import"./index-jgjtxten.js";
 import {
   closeQuietly
 } from "./index-nrzkqte4.js";
-import"./index-cmv3ywnn.js";
 import {
   serveWorkerJobs
 } from "./index-nypgv96r.js";
@@ -45,7 +45,7 @@ serveWorkerJobs(async (data, port) => {
     let db;
     try {
       db = new Database2(data.dbPath);
-      initializeDatabase2(db, data.busyTimeoutMs, data.dbPath);
+      initializeDatabase2(db, data.busyTimeoutMs, undefined, data.dbPath);
       await runMigrationsWithRetry(db, {
         sleep: async (delayMs) => {
           post({ type: "lock-wait", waiting: true });

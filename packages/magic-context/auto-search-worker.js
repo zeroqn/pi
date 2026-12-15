@@ -1,6 +1,7 @@
+import"./index-wgycedrj.js";
 import {
   exitOnWorkerClose
-} from "./index-x2n261wp.js";
+} from "./index-xts8b178.js";
 import {
   serveWorkerJobs
 } from "./index-nypgv96r.js";
@@ -28,17 +29,17 @@ serveWorkerJobs(async (initial, port) => {
     { applyContextJournalMode },
     { log }
   ] = await Promise.all([
-    import("./embedding-backfill-ewrgwe07.js"),
+    import("./embedding-backfill-ydnsb8s6.js"),
     import("./embedding-cache-6y3x8ws8.js"),
-    import("./storage-memory-77dbm63v.js"),
-    import("./project-embedding-registry-h4kgfj6m.js"),
-    import("./search-3z38f20c.js"),
-    import("./compartment-chunk-embedding-jqnerdcp.js"),
+    import("./storage-memory-txs7xhxr.js"),
+    import("./project-embedding-registry-7ta5fktf.js"),
+    import("./search-c2csy5ex.js"),
+    import("./compartment-chunk-embedding-ffx770tn.js"),
     import("./embedding-activity-ew6dshfd.js"),
     import("./harness-9872e0ym.js"),
-    import("./sqlite-552phktc.js"),
-    import("./storage-db-ydaq9qac.js"),
-    import("./logger-ehxsbz9s.js")
+    import("./sqlite-h5t9ptdr.js"),
+    import("./storage-db-9fv1mjrt.js"),
+    import("./logger-29kd1t8t.js")
   ]);
   setHarness(input.harness);
   registerSqliteDiagnosticSink(log, getHarness);
@@ -69,7 +70,15 @@ serveWorkerJobs(async (initial, port) => {
   if (persistent && input.job === "search")
     keepWorkerMemoryEmbeddings(db);
   if (input.job === "backfill")
-    applyContextJournalMode(db, input.path);
+    applyContextJournalMode(db, input.path, false, input.platform ?? process.platform);
+  let backfillCheckpointFullfsync;
+  if (input.job === "backfill") {
+    const { applyCheckpointFullfsyncPragma } = await import("./sqlite-context-pragmas-dw3mestt.js");
+    applyCheckpointFullfsyncPragma(db, false, input.platform ?? process.platform);
+    backfillCheckpointFullfsync = db.prepare("PRAGMA checkpoint_fullfsync").get().checkpoint_fullfsync;
+  }
+  if (persistent && input.job === "search")
+    keepWorkerMemoryEmbeddings(db);
   const { closePort } = exitOnWorkerClose(port, () => db.close());
   const CHUNK_POOL_MAINTENANCE_INTERVAL_MS = 5000;
   let maintenanceTimer;
@@ -132,7 +141,11 @@ serveWorkerJobs(async (initial, port) => {
             });
           }
         }
-        post({ kind: "result", results: [] });
+        post({
+          kind: "result",
+          results: [],
+          checkpointFullfsync: backfillCheckpointFullfsync
+        });
       } else if (input.job === "messages") {
         if (!input.messageRequest)
           throw new Error("message search job carries no request");
