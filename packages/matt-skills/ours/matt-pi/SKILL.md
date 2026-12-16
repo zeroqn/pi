@@ -34,4 +34,6 @@ and `Claimed by:`, then record the answer under `## Answer` and set `Status: res
 - `task`: do only the prerequisite that unlocks a decision.
 
 Link each resolved answer from `Decisions so far`. Keep unresolved choices open. Stop after one
-non-research ticket per session. A closed map is a handoff, not permission to implement.
+non-research ticket per session. Only the lead hands off the map. Follow the Wayfinder mode
+instructions for the final command and wait. Children return their findings to the lead.
+Closing the map does not start implementation.

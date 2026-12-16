@@ -26,5 +26,10 @@ Capture observations, tradeoffs, a recommendation and the artifact path. State w
 If the playbook is unavailable, report the gap. If there is no decision, return to the map.
 
 The playbook's Feature and architect handoffs stop here. Bring the evidence back to the ticket.
-Wait for human feedback on prototype tickets. Keep production code unchanged until the user approves
-implementation and switches to poteto mode with `/pstack on` or `/skill:poteto-mode`.
+Wait for human feedback on prototype tickets.
+
+## Handoff
+
+Only the lead hands off an approved map. End the reply with the command in the Wayfinder mode
+instructions. Use the actual map path. Wait for the user to send the command. Leave production
+code unchanged. Children return their findings to the lead.

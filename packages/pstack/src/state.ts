@@ -13,6 +13,7 @@ export type Mode = "off" | "poteto" | "wayfinder";
 
 export type SessionState = {
 	mode: Mode;
+	child: boolean;
 	loop: { max: number; left: number; goal: string } | undefined;
 	/** Set once the config has been read for this session. */
 	loaded: boolean;
@@ -38,7 +39,7 @@ const states = new Map<SessionKey, SessionState>();
 export function stateFor(key: SessionKey): SessionState {
 	const existing = states.get(key);
 	if (existing) return existing;
-	const created: SessionState = { mode: "poteto", loop: undefined, loaded: false };
+	const created: SessionState = { mode: "poteto", child: false, loop: undefined, loaded: false };
 	states.set(key, created);
 	return created;
 }

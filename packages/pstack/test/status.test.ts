@@ -5,11 +5,18 @@
  * `session_shutdown` is how a `/reload` and a session switch both arrive.
  */
 import { beforeEach, describe, expect, test } from "bun:test";
+import { loadSkills } from "@earendil-works/pi-coding-agent";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { contributors, sessionKey } from "../../../builtins/host-bridge/src/convention.ts";
+import {
+	__clearChildDetectorForTests,
+	contributors,
+	sessionKey,
+	setChildDetector,
+} from "../../../builtins/host-bridge/src/convention.ts";
 import { skillHostFns } from "../../../builtins/skill-bridge/src/call.ts";
+import { pi as manifest } from "../../../package.json";
 
 const agentDir = mkdtempSync(join(tmpdir(), "pstack-status-"));
 process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -216,6 +223,91 @@ function transcript(pi: Fake) {
 }
 
 describe("Wayfinder mode", () => {
+	test("the handoff command switches to poteto and routes the first turn to the map workflow", async () => {
+		const { pi, entry } = await mount();
+		const { ctx } = context(freshSession());
+		await entry(pi);
+		pi.handlers.session_start({}, ctx);
+		await pi.commands.pstack("wayfinder", ctx);
+		const map = ".scratch/receipt/map.md";
+		pi.handlers.input({ text: `Explain ${map}`, source: "rpc" }, ctx);
+		const lead = prompt(pi, ctx, `Explain ${map}`);
+		expect(lead).toContain("wayfinder mode is on");
+		expect(lead).toContain("/skill:poteto-mode implement <map-path>");
+		const text = `/skill:poteto-mode implement ${map}`;
+		expect(pi.handlers.input({ text, source: "extension" }, ctx)).toBeUndefined();
+		expect(prompt(pi, ctx)).toContain("wayfinder mode is on");
+		expect(pi.handlers.input({ text, source: "rpc" }, ctx)).toEqual({
+			action: "transform", text: `/skill:wayfinder-implement implement ${map}`,
+		});
+		const first = prompt(pi, ctx, text);
+		expect(first).toContain("poteto mode is on");
+		expect(first).not.toContain("wayfinder mode is on");
+		expect(first).toContain('skill("wayfinder-implement")');
+		await pi.commands.pstack("off", ctx);
+		expect(pi.handlers.input({ text, source: "rpc" }, ctx)).toBeUndefined();
+		expect(prompt(pi, ctx, text)).not.toContain("wayfinder-implement");
+	});
+
+	test("only an explicit implement request for map.md changes skill expansion", async () => {
+		const { pi, entry } = await mount();
+		const { ctx } = context(freshSession());
+		await entry(pi);
+		pi.handlers.session_start({}, ctx);
+		for (const path of [
+			"map.md",
+			"docs/map.md",
+			".scratch/O'Brien/map.md",
+			'".scratch/my project/map.md"',
+			"'./another project/map.md'",
+		]) {
+			const text = `/skill:poteto-mode implement ${path}`;
+			expect(pi.handlers.input({ text }, ctx)).toEqual({
+				action: "transform", text: `/skill:wayfinder-implement implement ${path}`,
+			});
+		}
+		for (const request of [
+			"explain map.md",
+			"implement roadmap.md",
+			"implement spec.md",
+			"implement a/map.md?",
+			"implement a/map.md and more",
+			"implement the docs viewer, not .scratch/receipt/map.md",
+			"implement a word counter for docs/map.md",
+			"implement",
+			"implement docs/one/map.md docs/two/map.md",
+			"implement docs/viewer for docs/map.md",
+			'implement "a/map.md" "b/map.md"',
+			"implement map.md map.md",
+			'implement "a/map.md" extra',
+			"implement \"a/map.md",
+			"implement 'a/map.md",
+			"implement a/map.md\nand more",
+			"implement map.md\n",
+		]) {
+			const text = `/skill:poteto-mode ${request}`;
+			expect(pi.handlers.input({ text }, ctx), request).toBeUndefined();
+		}
+	});
+
+	test("the shared adapters leave handoff to the lead and the workflow resolves by name", async () => {
+		const { ctx } = context(freshSession());
+		const local = loadSkills({
+			cwd: resolve(import.meta.dir, "../../.."),
+			agentDir,
+			includeDefaults: false,
+			skillPaths: manifest.skills.filter((path) => path.endsWith("/ours")),
+		}).skills.map(({ name, description, filePath }) => ({ name, description, location: filePath, scope: "package" }));
+		const { skill_host } = skillHostFns({ ctx: () => ctx, piLoaded: () => local });
+		for (const name of ["wayfinder-mode", "matt-pi"]) {
+			expect((await skill_host(name)).content, name).not.toContain("/skill:poteto-mode implement");
+		}
+		const { content } = await skill_host("wayfinder-implement");
+		for (const step of ["spec.md", "acceptance.md", 'skill("arena")', 'skill("interrogate")']) {
+			expect(content).toContain(step);
+		}
+	});
+
 	test("persists across replies and resume, pauses the loop and returns to poteto on explicit handoff", async () => {
 		const { pi, entry } = await mount();
 		const file = freshSession();
@@ -258,6 +350,7 @@ describe("Wayfinder mode", () => {
 		const wayfinder = await fns.skill_host("wayfinder");
 		expect(wayfinder.content).toContain("Chart the map");
 		expect(wayfinder.content).toContain("matt-pi");
+		expect(wayfinder.content).toContain("/skill:poteto-mode implement <map-path>");
 		expect(rows(sink)["pstack"]).toContain("wayfinder mode");
 		const playbook = await fns.skill_host("pstack-prototype");
 		expect(playbook.content).toContain("isolated scratch dir");
@@ -319,6 +412,20 @@ describe("Wayfinder mode", () => {
 		}
 	});
 
+	test("a resumed child keeps poteto mode without the lead's map workflow", async () => {
+		const { pi, entry } = await mount();
+		const { ctx } = context(freshSession());
+		await entry(pi);
+		setChildDetector((session) => session === ctx);
+		try {
+			pi.handlers.session_start({ reason: "resume" }, ctx);
+			expect(prompt(pi, ctx)).toContain("poteto mode is on");
+			expect(prompt(pi, ctx)).not.toContain("wayfinder-implement");
+		} finally {
+			__clearChildDetectorForTests();
+		}
+	});
+
 	test.each([true, false])("a child inherits the workflow but not the loop or later switches, file=%s", async (persisted) => {
 		const { pi, entry } = await mount();
 		const file = persisted ? freshSession() : undefined;
@@ -333,9 +440,16 @@ describe("Wayfinder mode", () => {
 		registration.childFactories!({ parentSessionFile: file, parentSessionKey: sessionKey(ctx) })[0](child);
 		child.handlers.session_start({}, target.ctx);
 		await pi.commands.pstack("on", ctx);
-		expect(prompt(child, target.ctx)).toContain("wayfinder mode is on");
-		child.handlers.input({ text: "/skill:poteto-mode approved" }, target.ctx);
+		const childWayfinder = prompt(child, target.ctx);
+		expect(childWayfinder).toContain("wayfinder mode is on");
+		expect(childWayfinder).not.toContain("/skill:poteto-mode implement");
+		const childFns = skillHostFns({ ctx: () => target.ctx, piLoaded: () => loaded });
+		const { content } = await childFns.skill_host("wayfinder");
+		expect(content).toContain("wayfinder mode is on");
+		expect(content).not.toContain("/skill:poteto-mode implement");
+		expect(child.handlers.input({ text: "/skill:poteto-mode implement map.md" }, target.ctx)).toBeUndefined();
 		expect(prompt(child, target.ctx)).toContain("poteto mode is on");
+		expect(prompt(child, target.ctx)).not.toContain("wayfinder-implement");
 		expect(child.handlers.agent_before_settle({}, target.ctx)).toBeUndefined();
 	});
 });

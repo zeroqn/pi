@@ -28,25 +28,39 @@ export const SECTION = "pstack";
 /** The hidden skill that maps Cursor names onto pi. Named, never pathed: the port's path differs. */
 export const ADAPTER_SKILL = "pstack-pi";
 
-/** The mode's lines (ticket *Is pstack a mode*, extended by *Explicit pstack names for the shadowed skills*). */
 export const MODE_LINES = [
-	"poteto mode is on. Read the poteto-mode skill (await skill(\"poteto-mode\")) before starting a task,",
-	"pick its playbook, and open the todo list before the first edit. Re-read pstack-pi before the first",
-	"spawn.",
-	'If the user requests Wayfinder, load await skill("wayfinder") instead and follow its mode instructions.',
+	'poteto mode is on. Read the poteto-mode skill (await skill("poteto-mode")) before starting a task.',
+	"Open the todo list before the first edit. Re-read pstack-pi before the first spawn.",
 	"pstack's tdd and teach are skill(\"pstack-tdd\") and skill(\"pstack-teach\"). A bare \"tdd\" or \"teach\" also",
 	"resolves, to whichever file pi's rank puts first.",
 ].join("\n");
 
-export const WAYFINDER_LINES = [
+const LEAD_ROUTES = [
+	"For /skill:poteto-mode implement <map-path> or another request to implement an approved Wayfinder map,",
+	'follow `await skill("wayfinder-implement")` before choosing a playbook. A map question is not a build request.',
+	'For Wayfinder planning, use `await skill("wayfinder")` instead. Otherwise pick the matching poteto playbook.',
+].join("\n");
+
+const WAYFINDER_LINES = [
 	'wayfinder mode is on. Read await skill("wayfinder-mode") and await skill("matt-pi") before working.',
 	'Use only await skill("pstack-prototype") for prototypes. Return evidence to the decision ticket.',
-	"Wait for human decisions. Stop at handoff. Do not start production work in this mode.",
+	"Wait for human decisions. Planning approval is not permission to implement. Leave production code unchanged.",
 ].join("\n");
+
+export const HANDOFF = [
+	"Handing off an approved map ends planning. Do not start implementation or write production files.",
+	"End the handoff reply with `/skill:poteto-mode implement <map-path>` using the actual map path.",
+	"Quote the path when it contains spaces. Stop and wait for the user to send the command.",
+].join("\n");
+
+export function wayfinderLines(child = false): string {
+	return `${WAYFINDER_LINES}\n${child ? "Report your assigned findings to the lead. The lead owns the handoff." : HANDOFF}`;
+}
 
 export type SectionInput = {
 	config: PstackConfig;
 	mode: Mode;
+	child?: boolean;
 	/** Whether this session can resolve a model reference — false in a host with no registry. */
 	resolves: (ref: { provider: string; id: string }) => boolean;
 	/** The rungs each model offers, when the session's registry knows them. */
@@ -99,8 +113,10 @@ export function sectionText(input: SectionInput): string {
 		`pstack skills are written for Cursor. Before following one, read the ${ADAPTER_SKILL} skill`,
 		`(await skill("${ADAPTER_SKILL}") in a cell, or /skill:${ADAPTER_SKILL}).`,
 	];
-	if (input.mode === "poteto") lines.push("", MODE_LINES);
-	if (input.mode === "wayfinder") lines.push("", WAYFINDER_LINES);
+	if (input.mode === "poteto") {
+		lines.push("", MODE_LINES, input.child ? "Follow your assigned brief. The lead owns the map handoff." : LEAD_ROUTES);
+	}
+	if (input.mode === "wayfinder") lines.push("", wayfinderLines(input.child));
 	const configured = input.config.roles !== undefined && Object.keys(input.config.roles).length > 0;
 	if (!configured) {
 		lines.push("", "roles: unset — run /pstack, and every spawn inherits the session model.");

@@ -61,6 +61,9 @@ The `pstack` system-prompt section lists every role with its model, its base lev
 moved it. Read the role from there; do not invent a model. When a line says `unavailable, inherits the
 session model`, omit `model=` for that role and say so in your reply.
 
+For Arena's cross-judge, distinguish the model vendor from the provider that routes the request.
+For example, a single provider can serve both GPT and Kimi models.
+
 pstack's file takes five levels: `max`, `xhigh`, `high`, `medium`, `low`. Upstream's setup skill caps a
 role at `xhigh`, so a `:max` role is a deliberate local extension, not a mistake to correct. pi gives
 `max` its own provider effort, and a model may hide `xhigh` altogether, so name the level the model can
@@ -132,5 +135,10 @@ When pstack is on, `/skill:wayfinder` or `await skill("wayfinder")` enters Wayfi
 `/pstack wayfinder` selects it directly. Read `wayfinder-mode` and `matt-pi` instead of starting a
 poteto playbook. Use `await skill("pstack-prototype")` for experiments and return to the decision.
 
-`/pstack on` restores poteto mode. `/pstack off` disables automatic mode selection.
-The session remembers the choice on resume. While off, `/skill:poteto-mode` applies to one message.
+From Wayfinder, `/skill:poteto-mode implement <map-path>` returns to poteto and starts implementation.
+For an approved map, the lead follows `await skill("wayfinder-implement")` before selecting a playbook.
+Children follow only their assigned briefs. Reading `wayfinder` would switch back to planning.
+
+`/pstack on` restores poteto mode without starting work. `/pstack off` disables automatic mode selection.
+The session remembers the choice on resume. While off, `/skill:poteto-mode` applies to one message
+without automatic map routing.

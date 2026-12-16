@@ -37,7 +37,7 @@ export default function (pi) {
 	});
 }`;
 
-function providerPrompt(order: readonly string[], mode: boolean, task = "check"): string {
+function providerPrompt(order: readonly string[], mode: boolean, task = "check") {
 	const home = mkdtempSync(join(tmpdir(), "pstack-payload-"));
 	try {
 		const agent = join(home, "agent");
@@ -81,11 +81,14 @@ function providerPrompt(order: readonly string[], mode: boolean, task = "check")
 		});
 		if (run.error) throw run.error;
 		if (run.status !== 0) throw new Error(`Pi exited ${run.status ?? run.signal}: ${run.stderr}`);
-		const messages: { role: string; content: string }[] = JSON.parse(readFileSync(join(home, "messages.json"), "utf8"));
-		return messages
-			.filter((m) => m.role === "system" || m.role === "developer")
-			.map((m) => m.content)
+		const messages: { role: string; content: string | { text: string }[] }[] = JSON.parse(
+			readFileSync(join(home, "messages.json"), "utf8"),
+		);
+		const text = (...roles: string[]) => messages
+			.filter((m) => roles.includes(m.role))
+			.map(({ content }) => typeof content === "string" ? content : content.map((part) => part.text).join("\n"))
 			.join("\n");
+		return { system: text("system", "developer"), user: text("user") };
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
@@ -102,26 +105,42 @@ const expected = {
 
 for (const [position, order] of [["first", entries], ["last", [...entries].reverse()]] as const) {
 	test(`Wayfinder takes over before the first provider request with pstack ${position}`, () => {
-		const prompt = providerPrompt(order, true, "/skill:wayfinder inspect the failed job");
+		const { system: prompt, user } = providerPrompt(order, true, "/skill:wayfinder inspect the failed job");
+		expect(user).toContain('<skill name="wayfinder"');
+		expect(user).toContain("</skill>\n\ninspect the failed job");
+		expect(user).toContain("/skill:poteto-mode implement <map-path>");
 		expect(prompt).toContain("wayfinder mode is on");
 		expect(prompt).toContain('skill("matt-pi")');
 		expect(prompt).not.toContain("poteto mode is on");
 		expect(prompt).not.toContain("<name>prototype</name>");
 		expect(prompt).not.toContain("<name>poteto-mode</name>");
 		expect(prompt).toContain("<name>pstack-prototype</name>");
+		expect(prompt).toContain("/skill:poteto-mode implement <map-path>");
+		expect(prompt).not.toContain('skill("wayfinder-implement")');
 		expect(prompt).toContain("last writer");
+	}, 35_000);
+	test(`the map command expands the workflow on the first request with pstack ${position}`, () => {
+		const request = "implement .scratch/receipt/map.md";
+		const { system, user } = providerPrompt(order, true, `/skill:poteto-mode ${request}`);
+		expect(system).toContain("poteto mode is on");
+		expect(user).toContain('<skill name="wayfinder-implement"');
+		expect(user).toContain('skill("arena")');
+		expect(user).toContain('skill("interrogate")');
+		expect(user).toContain(`</skill>\n\n${request}`);
 	}, 35_000);
 	for (const mode of [true, false]) {
 		test(`provider sections with pstack ${position} and mode ${mode ? "on" : "off"}`, () => {
-			const prompt = providerPrompt(order, mode);
+			const { system: prompt } = providerPrompt(order, mode);
 			for (const [name, marker] of Object.entries(expected)) {
 				const sections = [...prompt.matchAll(new RegExp(`^<${name}>\\n(.*?)\\n</${name}>$`, "gms"))];
 				expect(sections.length, `<${name}> count`).toBe(1);
 				expect(sections[0][1]).toContain(marker);
 			}
+			expect(prompt.includes('skill("wayfinder-implement")')).toBe(mode);
 			const skills = [...prompt.matchAll(/<name>([^<]+)<\/name>/g)].map((match) => match[1]);
 			expect(skills.filter((name) => name === "poteto-mode")).toHaveLength(1);
 			expect(skills).not.toContain("setup-pstack");
+			expect(skills).not.toContain("wayfinder-implement");
 			expect(skills).toContain("prototype");
 			for (const name of ["tdd", "pstack-tdd", "pstack-teach"]) {
 				expect(skills.includes(name), name).toBe(!mode);

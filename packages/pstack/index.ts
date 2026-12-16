@@ -23,6 +23,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import {
 	API_VERSION as HOST_API_VERSION,
 	type ChildRequest,
+	detectsChild,
 	registerContributor,
 	sessionKey as hostSessionKey,
 } from "../../builtins/host-bridge/src/convention.ts";
@@ -38,7 +39,7 @@ import { RUNGS, type Budget, type Levels, type PstackConfig, type Rung, loadConf
 import { type ModelLike, offeredRungs } from "./src/levels.ts";
 import { readAlias, registerAliases } from "./src/aliases.ts";
 import { DEFAULT_MAX, continuation } from "./src/loop.ts";
-import { ADAPTER_SKILL, SECTION, sectionText } from "./src/section.ts";
+import { ADAPTER_SKILL, HANDOFF, SECTION, sectionText } from "./src/section.ts";
 import {
 	type SessionState,
 	type Mode,
@@ -55,6 +56,13 @@ import { applyVisibility } from "./src/visibility.ts";
 
 const OWNER = "pstack";
 const LOOP_MESSAGE = "pstack-loop";
+
+function isMapImplementRequest(request: string): boolean {
+	const match = /^implement[ \t]+(?:"([^"]+)"|'([^']+)'|([^\s"']\S*))$/.exec(request);
+	if (!match) return false;
+	const path = match[1] ?? match[2] ?? match[3];
+	return /(?:^|[\\/])map\.md$/.test(path);
+}
 
 /** pi's agent directory, honouring the variable pi itself honours. */
 function agentDir(): string {
@@ -127,6 +135,7 @@ function writeSection(
 	const config: PstackConfig = state.config ?? {};
 	const text = sectionText({
 		config,
+		child: state.child,
 		mode: state.mode,
 		resolves: (ref) => resolves(ctx, ref.provider, ref.id),
 		offers: levelsOf(ctx),
@@ -358,6 +367,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			const manager = ctx.sessionManager;
 			const entries = manager.getBranch?.() ?? manager.getEntries();
 			const state = restoreFrom(key, entries, inherited);
+			state.child = target !== pi || detectsChild(ctx);
 			if (target.getFlag?.("no-pstack") === true) state.mode = "off";
 			if (inherited && !entries.some((e) => e?.type === "custom" && e.customType === MODE_ENTRY)) {
 				target.appendEntry?.(MODE_ENTRY, modeData(state.mode));
@@ -376,8 +386,20 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (event.source === "extension") return;
 			const [command] = event.text.split(/\s+/, 1);
 			if (state.mode === "off" && command !== "/skill:pstack-prototype") return;
-			if (command === "/skill:wayfinder") switchMode(target, ctx, state, "wayfinder");
-			if (command === "/skill:poteto-mode") switchMode(target, ctx, state, "poteto");
+			if (command === "/skill:wayfinder") {
+				switchMode(target, ctx, state, "wayfinder");
+				if (!state.child) {
+					const request = event.text.slice(command.length).trim();
+					return { action: "transform", text: `${command} ${request}\n\n${HANDOFF}` };
+				}
+			}
+			if (command === "/skill:poteto-mode") {
+				switchMode(target, ctx, state, "poteto");
+				const request = event.text.slice(command.length).trim();
+				if (!state.child && !/[\r\n]/.test(event.text) && isMapImplementRequest(request)) {
+					return { action: "transform", text: `/skill:wayfinder-implement ${request}` };
+				}
+			}
 			// Provider aliases do not participate in Pi's file-based slash expansion.
 			if (command === "/skill:pstack-prototype" || (state.mode === "wayfinder" && command === "/skill:prototype")) {
 				const playbook = readAlias(skillsDir, "pstack-prototype");
@@ -396,6 +418,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			if (prompt?.trim() && state.mode !== "wayfinder") state.goal = prompt.trim().slice(0, 400);
 			const wayfinder = event.systemPromptOptions?.skills?.find((s) => s.name === "wayfinder");
 			registerAliases(key, skillsDir, () => state.mode, wayfinder && {
+				child: state.child,
 				location: wayfinder.filePath,
 				enter: () => switchMode(target, ctx, state, "wayfinder"),
 			});

@@ -13,6 +13,7 @@ tickets — and the bar the port must meet is `.scratch/pstack/acceptance.md`.
 | --- | --- |
 | `skills/` | upstream's 60 skills, 22 playbooks and their assets, **byte-identical** to `./pstack/plugins/pstack/skills` |
 | `ours/wayfinder-mode/` | instructions for decisions, experiments and the handoff to poteto mode |
+| `ours/wayfinder-implement/` | the lead's workflow for implementing an approved map |
 | `ours/pstack-pi/` | the adapter: tools, subagent form, roles, paths, and the ten features pi skips |
 | `ours/pstack-poteto-agent/`, `ours/pstack-comment-sicko/` | pstack's two agent definitions, as skills, so a spawn can carry a body without a path |
 | `index.ts` | the entry: the `pstack` section, `/pstack`, `--no-pstack`, the visibility flip, the loop guard |
@@ -38,7 +39,7 @@ has no pstack — and no Magic Context either.
 ## Use
 
 ```
-/skill:poteto-mode <task>     one message's worth of pstack's rules, then forgotten
+/skill:poteto-mode <task>     enter poteto from Wayfinder; one message only if pstack is off
 /pstack                       toggle pstack for this session (like /readonly)
 /pstack wayfinder             discuss a decision without starting a build
 /skill:wayfinder <idea>       chart a new map or work an existing one
@@ -94,8 +95,19 @@ not the loop. Wayfinder pauses an armed loop without spending its count. Use `/p
 
 `await skill("pstack-prototype")` reads the upstream [Prototype playbook](skills/poteto-mode/playbooks/prototype.md).
 In Wayfinder mode, `/skill:prototype` and `await skill("prototype")` use that playbook too.
-Return to poteto mode with `/pstack on` or `/skill:poteto-mode <approved task>`.
 Outside Wayfinder mode, `prototype` still names Matt's skill. These are instructions, not a write guard.
+
+When planning ends, Wayfinder gives you a command with the actual map path. For example:
+
+```text
+/skill:poteto-mode implement .scratch/receipts/map.md
+```
+
+Quote the map path if it contains spaces. Send the command to return to poteto mode.
+Pi expands the [map workflow](ours/wayfinder-implement/SKILL.md) in the same turn.
+The lead runs Arena for acceptance checks and delegates implementation. Only competing approaches need
+a second Arena. The lead requires independent verification and Interrogate before reporting completion.
+To return to poteto without starting work, use `/pstack on`.
 
 ## Sync
 

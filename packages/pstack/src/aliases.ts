@@ -23,7 +23,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Mode } from "./state.ts";
-import { WAYFINDER_LINES } from "./section.ts";
+import { wayfinderLines } from "./section.ts";
 import { applyVisibility } from "./visibility.ts";
 
 /** Where providers publish. Duplicated by every provider, on purpose. */
@@ -145,7 +145,7 @@ export function registerAliases(
 	sessionKey: string,
 	skillsDir: string,
 	mode: () => Mode,
-	wayfinder?: { location: string; enter: () => void },
+	wayfinder?: { location: string; child: boolean; enter: () => void },
 ): void {
 	const provider = {
 		owner: OWNER,
@@ -170,7 +170,7 @@ export function registerAliases(
 				const body = stripFrontmatter(readFileSync(wayfinder.location, "utf8"));
 				wayfinder.enter();
 				// A cell runs after Pi has already built this turn's system prompt.
-				return { content: `${body}\n\n${WAYFINDER_LINES}`, files: [] };
+				return { content: `${body}\n\n${wayfinderLines(wayfinder.child)}`, files: [] };
 			}
 			return readAlias(skillsDir, name === "prototype" && mode() === "wayfinder" ? "pstack-prototype" : name);
 		},
