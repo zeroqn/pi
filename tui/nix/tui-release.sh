@@ -50,11 +50,10 @@ fi
 if [ -n "$FROM" ]; then
 	RPI_BIN="$FROM"
 else
-	echo "==> rpi $CLIENT_VERSION (cargo build --release)"
-	# The crate is `pi-client` and its binary is `rpi`; `-p pi-tui` matched nothing and every release died here.
-	(cd "$ROOT" && cargo build --release --quiet -p pi-client)
-	RPI_BIN="$(cd "$ROOT" && cargo metadata --format-version 1 --no-deps --quiet |
-		python3 -c 'import json,sys;print(json.load(sys.stdin)["target_directory"])')/release/rpi"
+	# The flake's client is static on Linux; build through it so a release never carries the build
+	# machine's glibc or interpreter path. The crate is `pi-client` and its binary is `rpi`.
+	echo "==> rpi $CLIENT_VERSION (nix build .#rpi)"
+	RPI_BIN="$(cd "$ROOT" && nix build --no-link --print-out-paths .#rpi)/bin/rpi"
 fi
 [ -x "$RPI_BIN" ] || die "no rpi at $RPI_BIN"
 

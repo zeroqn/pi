@@ -40,9 +40,15 @@
       # so the build cannot ask git and the flake answers for it: the short revision, with `-dirty` when the
       # tree this flake was read from is modified. A flake that is not a git checkout has neither, and the
       # stamp is left out rather than guessed.
+      # The client is linked statically on Linux (the pkgsStatic musl stdenv), so an installed `rpi`
+      # carries no interpreter or libc path from this machine. Darwin has no static libc, so it stays
+      # dynamic.
       clientFor =
         system:
-        (pkgsFor system).callPackage ./nix/package.nix {
+        let
+          pkgs = pkgsFor system;
+        in
+        (if pkgs.stdenv.hostPlatform.isLinux then pkgs.pkgsStatic else pkgs).callPackage ./nix/package.nix {
           inherit src;
           commit = self.dirtyShortRev or self.shortRev or null;
         };

@@ -35,7 +35,8 @@ let
     # is unpacked by hand rather than by `unpackPhase`, which wants one directory.
     dontUnpack = true;
     nativeBuildInputs = [ autoPatchelfHook ];
-    # glibc for the executable, libgcc_s for the Rust client, libxcb for the X11 helper among pi's assets.
+    # glibc and libgcc_s for the AOT executable, libxcb for the X11 helper among pi's assets. The Rust
+    # client is static, so autoPatchelfHook leaves it untouched.
     buildInputs = [
       glibc
       stdenv.cc.cc.lib
