@@ -33,6 +33,7 @@ Apply `unslop` within the local writing rules.
 | resuming a delegate | `await rlm.send(text, child)`; a fresh child with the earlier report pasted in is the default |
 | `Grep`, `Glob` | `await grep(...)`, `await find(...)`, or `bash` with `rg` |
 | running a pstack skill by name | `await skill("<name>")` in a cell, or `/skill:<name>` typed by the human |
+| `/deslop` from `cursor-team-kit` | this package ships it as the `deslop` skill: `await skill("deslop")` or `/skill:deslop` |
 
 ## The spawn recipe
 
@@ -88,7 +89,7 @@ running one.
 
 ## What is skipped, and how to say so
 
-Ten features have no host here. For each, put one line in your reply — `Skipped on pi: <step>. <reason>.`
+The features below have no host here. For each, put one line in your reply — `Skipped on pi: <step>. <reason>.`
 — then go to the next step. Do not stop, do not ask, do not retry.
 
 | Cursor | why it is skipped |
@@ -99,7 +100,7 @@ Ten features have no host here. For each, put one line in your reply — `Skippe
 | Cursor cloud agents, `environment: "cloud"` | no cloud runner. `git worktree` is the nearest thing: create one, name its absolute path in the child's brief, and let the child `cd` there. |
 | `/loop` | replaced by the mode's own loop: `/pstack loop on [max]`. |
 | custom modes | `/pstack on` is the nearest thing: a session flag plus three routing lines. |
-| `/deslop`, `control-ui`, `control-cli` | they ship in `cursor-team-kit`, which is not ported. |
+| `control-ui`, `control-cli` | they ship in `cursor-team-kit`, which is not ported. |
 | `/bug`-style forge automation | no forge CLI. |
 | transcript paths under `~/.cursor` | `ctx_search`, or the pi session files. |
 | `beforeSubmitPrompt` and other Cursor hooks | pi's own events; nothing in a skill depends on them. |

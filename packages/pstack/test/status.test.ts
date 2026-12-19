@@ -308,6 +308,19 @@ describe("Wayfinder mode", () => {
 		}
 	});
 
+	test("ships deslop so poteto mode's pre-commit step resolves", async () => {
+		const { ctx } = context(freshSession());
+		const local = loadSkills({
+			cwd: resolve(import.meta.dir, "../../.."),
+			agentDir,
+			includeDefaults: false,
+			skillPaths: manifest.skills.filter((path) => path.endsWith("/ours")),
+		}).skills.map(({ name, description, filePath }) => ({ name, description, location: filePath, scope: "package" }));
+		expect(local.map(({ name }) => name)).toContain("deslop");
+		const { skill_host } = skillHostFns({ ctx: () => ctx, piLoaded: () => local });
+		expect((await skill_host("deslop")).content).toContain("Remove AI code slop");
+	});
+
 	test("persists across replies and resume, pauses the loop and returns to poteto on explicit handoff", async () => {
 		const { pi, entry } = await mount();
 		const file = freshSession();

@@ -12,9 +12,10 @@ tickets — and the bar the port must meet is `.scratch/pstack/acceptance.md`.
 | path | what it is |
 | --- | --- |
 | `skills/` | upstream's 60 skills, 22 playbooks and their assets, **byte-identical** to `./pstack/plugins/pstack/skills` |
+| `ours/deslop/` | `cursor-team-kit`'s `deslop` skill, so poteto mode's pre-commit step runs on pi |
 | `ours/wayfinder-mode/` | instructions for decisions, experiments and the handoff to poteto mode |
 | `ours/wayfinder-implement/` | the lead's workflow for implementing an approved map |
-| `ours/pstack-pi/` | the adapter: tools, subagent form, roles, paths, and the ten features pi skips |
+| `ours/pstack-pi/` | the adapter: tools, subagent form, roles, paths, and the features pi skips |
 | `ours/pstack-poteto-agent/`, `ours/pstack-comment-sicko/` | pstack's two agent definitions, as skills, so a spawn can carry a body without a path |
 | `index.ts` | the entry: the `pstack` section, `/pstack`, `--no-pstack`, the visibility flip, the loop guard |
 
