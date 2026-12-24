@@ -8,6 +8,7 @@ import todo, {
 import {
 	formatTodoRefusal,
 	formatTodoResult,
+	memoryTodos,
 	readBranchTodos,
 	runWrite,
 	validateTodos,
@@ -160,6 +161,35 @@ describe("todo writes and persistence", () => {
 		expect(readBranchTodos(ctx).map((todo) => todo.content)).toEqual(["prior task"]);
 	});
 
+	test("refused write leaves memoryTodos and branch entries unchanged", () => {
+		const { ctx, branch, writes } = makeCtx({ id: "sess-refusal-memory" });
+		const prior = [{ content: "kept task", status: "pending" as const }];
+		expect(runWrite({ todos: prior }, ctx).isError).toBe(false);
+		expect(memoryTodos("sess-refusal-memory").map((todo) => todo.content)).toEqual(["kept task"]);
+		const beforeBranch = JSON.stringify(branch);
+		const refused = runWrite({ todos: [{ content: "bad status", status: "done" }] }, ctx);
+		expect(refused.isError).toBe(true);
+		expect(writes.length).toBe(1);
+		expect(JSON.stringify(branch)).toBe(beforeBranch);
+		expect(memoryTodos("sess-refusal-memory").map((todo) => todo.content)).toEqual(["kept task"]);
+	});
+
+	test("unknown top-level parameters are refused with no state change", () => {
+		const { ctx, branch, writes } = makeCtx({ id: "sess-unknown-key" });
+		const prior = [{ content: "stay in list", status: "in_progress" as const }];
+		expect(runWrite({ todos: prior }, ctx).isError).toBe(false);
+		const beforeBranch = JSON.stringify(branch);
+		const refused = runWrite({ todos: [], bad_arg: true }, ctx);
+		expect(refused.isError).toBe(true);
+		expect(textOf(refused)).toMatch(/NOT updated/i);
+		expect(textOf(refused)).toContain("bad_arg");
+		expect(writes.length).toBe(1);
+		expect(JSON.stringify(branch)).toBe(beforeBranch);
+		expect(memoryTodos("sess-unknown-key").map((todo) => todo.content)).toEqual(["stay in list"]);
+		expect(runWrite(null, ctx).isError).toBe(true);
+		expect(runWrite([{ content: "x", status: "pending" }], ctx).isError).toBe(true);
+	});
+
 	test("sessions stay isolated", () => {
 		const a = makeCtx({ id: "sess-iso-a" });
 		const b = makeCtx({ id: "sess-iso-b" });
@@ -257,6 +287,25 @@ describe("todo extension wiring and bridge publication", () => {
 		expect(session.getBranchCalls()).toBeGreaterThan(callsBefore);
 		expect(session.writes.length).toBe(writesBefore);
 		expect(readBranchTodos(session.ctx).map((todo) => todo.content)).toEqual(["saved item"]);
+	});
+
+	test("session_tree refreshes memoryTodos to the switched branch without writing", async () => {
+		const saved: Entry[] = [
+			{ type: "custom", id: "c1", parentId: null, timestamp: "t1", customType: "todo-list", data: { todos: [{ content: "saved item", status: "pending" }] } },
+		];
+		const switched: Entry[] = [
+			{ type: "custom", id: "c2", parentId: null, timestamp: "t2", customType: "todo-list", data: { todos: [{ content: "switched item", status: "in_progress" }] } },
+		];
+		const session = makeCtx({ id: "sess-tree-refresh", branch: JSON.parse(JSON.stringify(saved)) });
+		const harness = makeHarness();
+		todo(harness.pi);
+		await harness.handlers.session_start[0]({}, session.ctx);
+		expect(memoryTodos("sess-tree-refresh").map((todo) => todo.content)).toEqual(["saved item"]);
+		session.branch.splice(0, session.branch.length, ...JSON.parse(JSON.stringify(switched)));
+		const writesBefore = session.writes.length;
+		await harness.handlers.session_tree[0]({}, session.ctx);
+		expect(memoryTodos("sess-tree-refresh").map((todo) => todo.content)).toEqual(["switched item"]);
+		expect(session.writes.length).toBe(writesBefore);
 	});
 
 	test("before_agent_start writes sections.todo and returns undefined", async () => {

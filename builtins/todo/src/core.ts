@@ -132,9 +132,16 @@ export function readBranchTodos(ctx: unknown): TodoItem[] {
 
 /** The one write path: validate, append a `todo-list` custom entry, remember and acknowledge. */
 export function runWrite(params: unknown, ctx: unknown): TodoResult {
-	const record = params && typeof params === "object" && !Array.isArray(params)
-		? (params as { todos?: unknown })
-		: {};
+	if (!params || typeof params !== "object" || Array.isArray(params)) {
+		return formatTodoRefusal("parameters must be an object with a todos array");
+	}
+	const unknownKeys = Object.keys(params as Record<string, unknown>).filter((key) => key !== "todos");
+	if (unknownKeys.length > 0) {
+		return formatTodoRefusal(
+			`unknown parameter${unknownKeys.length === 1 ? "" : "s"} ${unknownKeys.map((key) => JSON.stringify(key)).join(", ")}; todowrite only accepts todos`,
+		);
+	}
+	const record = params as { todos?: unknown };
 	const todos = record.todos;
 	const invalid = validateTodos(todos);
 	if (invalid !== null) return formatTodoRefusal(invalid);

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -254,9 +254,9 @@ beforeAll(() => {
 		makeHeader("sess-top-scratch", cwd),
 		{ type: "message", id: "ts1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "top scratch NEEDLE-TOP-SCRATCH" } },
 	]);
-	writeJsonl(join(sessionsRoot, "not-a-workspace-dir", "decoy.jsonl"), [
+	writeJsonl(join(sessionsRoot, "junk.jsonl"), [
 		makeHeader("sess-junk-dir", cwd),
-		{ type: "message", id: "jd1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "junk dir NEEDLE-JUNK-DIR" } },
+		{ type: "message", id: "jd1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "junk file NEEDLE-JUNK-DIR" } },
 	]);
 	writeJsonl(join(dirForCwd, "decoy-header.jsonl"), [
 		{ type: "not-a-session", id: "sess-not-session-cwd", cwd: resolve(cwd), timestamp: iso(-1000) },
@@ -728,8 +728,8 @@ describe("session_search search mode", () => {
 		expect(snippetLine).not.toContain("END-LONG");
 	});
 
-	test("search stops opening candidate files once limit hits are collected", async () => {
-		const iso = makeIsolatedAgent("search-early-stop");
+	test("returns the newest hits by entry timestamp even when an older-timestamp file has newer mtime", async () => {
+		const iso = makeIsolatedAgent("search-newest-timestamp");
 		const newestPath = join(iso.dir, "newest-mtime.jsonl");
 		const olderPath = join(iso.dir, "older-mtime.jsonl");
 		const now = new Date();
@@ -744,9 +744,127 @@ describe("session_search search mode", () => {
 			messageRow("entry-b", "EARLY-STOP_TOKEN in older mtime file", null, "2026-12-24T00:00:01.000Z"),
 		]);
 		setMtime(olderPath, older);
-		const text = textOf(await runSearch({ query: "EARLY-STOP_TOKEN", limit: 1 }, iso.ctx(), iso.deps()));
-		expect(text).toContain("(entry entry-a)");
-		expect(text).not.toContain("(entry entry-b)");
+		const one = textOf(await runSearch({ query: "EARLY-STOP_TOKEN", limit: 1 }, iso.ctx(), iso.deps()));
+		expect(one).toContain("(entry entry-b)");
+		expect(one).not.toContain("(entry entry-a)");
+		const two = textOf(await runSearch({ query: "EARLY-STOP_TOKEN", limit: 2 }, iso.ctx(), iso.deps()));
+		expect(two).toContain("(entry entry-b)");
+		expect(two).toContain("(entry entry-a)");
+		expect(two.indexOf("(entry entry-b)")).toBeLessThan(two.indexOf("(entry entry-a)"));
+	});
+
+	test("literal rg return code 1 still JS-verifies every candidate", async () => {
+		const zeroMatchRg = async (): Promise<RgResult> => ({ code: 1, stdout: "", stderr: "", enoent: false });
+		const { deps } = makeDeps(zeroMatchRg);
+		const result = await runSearch({ query: "NEEDLE-USER" }, fakeCtx, deps);
+		expect(result.isError).toBe(false);
+		expect(textOf(result)).toContain("(entry u1)");
+		const thinking = textOf(await runSearch({ query: "NEEDLE-THINKING" }, fakeCtx, makeDeps(zeroMatchRg).deps));
+		expect(thinking).toContain("(entry a1)");
+	});
+
+	test("default real rg literal search verifies escaped JSON and Unicode-folded thinking", async () => {
+		const iso = makeIsolatedAgent("rg-priority-escaped");
+		const deps: SearchDeps = { env: { ...process.env, PI_CODING_AGENT_DIR: iso.agent }, now: () => Date.now() };
+		const header = {
+			type: "session",
+			version: 3,
+			id: "sess-escaped-han",
+			timestamp: "2026-12-20T00:00:00.000Z",
+			cwd: resolve(iso.work),
+		};
+		const writeRaw = (name: string, objects: unknown[], transform: (line: string) => string) => {
+			const path = join(iso.dir, name);
+			writeFileSync(path, objects.map((object) => transform(JSON.stringify(object))).join("\n") + "\n");
+		};
+		writeRaw(
+			"escaped-han.jsonl",
+			[
+				header,
+				{
+					type: "message",
+					id: "han-thinking",
+					parentId: null,
+					timestamp: "2026-12-20T00:00:01.000Z",
+					message: { role: "assistant", content: [{ type: "thinking", thinking: "历史回顾 notes" }] },
+				},
+			],
+			(line) => line.replace(/[^\x00-\x7f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`),
+		);
+		writeRaw(
+			"escaped-slash.jsonl",
+			[
+				{ ...header, id: "sess-escaped-slash" },
+				messageRow("slash-entry", "docs/api/search endpoint", null, "2026-12-20T00:00:01.000Z"),
+			],
+			(line) => line.replaceAll("/", "\\/"),
+		);
+		writeJsonl(join(iso.dir, "unicode-thinking.jsonl"), [
+			{ ...header, id: "sess-unicode-thinking" },
+			{
+				type: "message",
+				id: "unicode-thinking",
+				parentId: null,
+				timestamp: "2026-12-20T00:00:01.000Z",
+				message: { role: "assistant", content: [{ type: "thinking", thinking: "İstanbul notları" }] },
+			},
+		]);
+		const ctx = iso.ctx();
+		const han = await runSearch({ query: "历史回顾" }, ctx, deps);
+		expect(han.isError).toBe(false);
+		expect(textOf(han)).toContain("(entry han-thinking)");
+		const slash = await runSearch({ query: "docs/api/search" }, ctx, deps);
+		expect(slash.isError).toBe(false);
+		expect(textOf(slash)).toContain("(entry slash-entry)");
+		const dotted = await runSearch({ query: "i\u0307stanbul" }, ctx, deps);
+		expect(dotted.isError).toBe(false);
+		expect(textOf(dotted)).toContain("(entry unicode-thinking)");
+	});
+
+	test("cwd all and UUID read include a custom session-dir subdirectory while excluding .scratch dirs", async () => {
+		const iso = makeIsolatedAgent("custom-session-dir");
+		const researchDir = join(iso.sessions, "research");
+		mkdirSync(researchDir, { recursive: true });
+		writeJsonl(join(researchDir, "s1.jsonl"), [
+			makeHeader("sess-research", "/research-proj"),
+			messageRow("r1", "RESEARCH-CUSTOM-DIR", null, "2026-12-20T00:00:01.000Z"),
+		]);
+		writeJsonl(join(iso.sessions, "other.jsonl.scratch", "copy.jsonl"), [
+			makeHeader("sess-scratch-dir", "/research-proj"),
+			messageRow("sc1", "SCRATCH-DIR-DECOY", null, "2026-12-20T00:00:01.000Z"),
+		]);
+		const ctx = iso.ctx();
+		const deps = iso.deps();
+		const search = await runSearch({ query: "RESEARCH-CUSTOM-DIR", cwd: "all" }, ctx, deps);
+		expect(search.isError).toBe(false);
+		expect(textOf(search)).toContain("(entry r1)");
+		const read = await runSearch({ mode: "read", session: "sess-research", entry_id: "r1" }, ctx, deps);
+		expect(read.isError).toBe(false);
+		expect(textOf(read)).toContain("RESEARCH-CUSTOM-DIR");
+		const decoy = await runSearch({ query: "SCRATCH-DIR-DECOY", cwd: "all" }, ctx, deps);
+		expect(decoy.isError).toBe(false);
+		expect(textOf(decoy)).toMatch(/0\s+hits/i);
+		expect(textOf(decoy)).not.toContain("SCRATCH-DIR-DECOY");
+	});
+
+	test("unreadable workspace directory returns isError true with the filesystem reason", async () => {
+		if (typeof process.getuid === "function" && process.getuid() === 0) return;
+		const iso = makeIsolatedAgent("permission-eacces");
+		writeJsonl(join(iso.dir, "valid.jsonl"), [
+			makeHeader("sess-perm", iso.work),
+			messageRow("p1", "PERMISSION-TOKEN", null, "2026-12-20T00:00:01.000Z"),
+		]);
+		chmodSync(iso.dir, 0o000);
+		try {
+			const result = await runSearch({ query: "PERMISSION-TOKEN" }, iso.ctx(), iso.deps());
+			expect(result.isError).toBe(true);
+			expect(textOf(result)).toMatch(/EACCES|permission|denied/i);
+		} finally {
+			chmodSync(iso.dir, 0o700);
+		}
+		const missing = await runSearch({ query: "PERMISSION-TOKEN", cwd: join(iso.root, "no-such-workspace") }, iso.ctx(), iso.deps());
+		expect(missing.isError).toBe(false);
+		expect(textOf(missing)).toMatch(/0\s+hits/i);
 	});
 
 	test("zero-hit response still notes partial coverage when the file cap cut the scan", async () => {
@@ -918,6 +1036,23 @@ describe("session_search read mode", () => {
 		const text = textOf(result);
 		expect(text).toContain("NEWER_BRANCH_MARKER");
 		expect(text).not.toContain("OLDER_BRANCH_MARKER");
+		expect(text).toMatch(/\+\d+ branch/);
+	});
+
+	test("branch note is emitted when the chosen continuation is a custom leaf", async () => {
+		const iso = makeIsolatedAgent("read-branch-custom-leaf");
+		const ts = (n: number) => new Date(Date.parse("2026-12-20T00:00:00Z") + n * 1000).toISOString();
+		writeJsonl(join(iso.dir, "leaf.jsonl"), [
+			{ type: "session", version: 3, id: "sess-branch-leaf", timestamp: ts(1), cwd: resolve(iso.work) },
+			messageRow("anchor", "ANCHOR_MARKER", null, ts(1)),
+			messageRow("older", "OLDER_LEAF_MARKER", "anchor", ts(2), "assistant"),
+			{ type: "custom", customType: "todo-list", data: { todos: [] }, id: "metadata-leaf", parentId: "anchor", timestamp: ts(3) },
+		]);
+		const result = await runSearch({ mode: "read", session: "sess-branch-leaf", entry_id: "anchor", after: 1 }, iso.ctx(), iso.deps());
+		expect(result.isError).toBe(false);
+		const text = textOf(result);
+		expect(text).toContain("ANCHOR_MARKER");
+		expect(text).not.toContain("OLDER_LEAF_MARKER");
 		expect(text).toMatch(/\+\d+ branch/);
 	});
 

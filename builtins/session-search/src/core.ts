@@ -128,21 +128,21 @@ function parseHeaderLine(line: string | null): JsonRecord | null {
 	}
 }
 
-function listWorkspaceDirs(sessionsRoot: string): string[] {
+function readDirEntries(dir: string) {
 	try {
-		return readdirSync(sessionsRoot, { withFileTypes: true })
-			.filter(
-				(entry) =>
-					entry.isDirectory() &&
-					entry.name.startsWith("--") &&
-					entry.name.endsWith("--") &&
-					entry.name.length >= 4,
-			)
-			.map((entry) => join(sessionsRoot, entry.name))
-			.sort();
-	} catch {
-		return [];
+		return readdirSync(dir, { withFileTypes: true });
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | null)?.code;
+		if (code === "ENOENT" || code === "ENOTDIR") return [];
+		throw error;
 	}
+}
+
+function listWorkspaceDirs(sessionsRoot: string): string[] {
+	return readDirEntries(sessionsRoot)
+		.filter((entry) => entry.isDirectory() && !entry.name.endsWith(".scratch"))
+		.map((entry) => join(sessionsRoot, entry.name))
+		.sort();
 }
 
 function hasScratchSegment(file: string, sessionsRoot: string): boolean {
@@ -155,19 +155,15 @@ function hasScratchSegment(file: string, sessionsRoot: string): boolean {
 }
 
 function listSessionFileNames(dir: string): string[] {
-	try {
-		return readdirSync(dir, { withFileTypes: true })
-			.filter(
-				(entry) =>
-					entry.isFile() &&
-					entry.name.endsWith(".jsonl") &&
-					!entry.name.endsWith(".rlm-journal.jsonl"),
-			)
-			.map((entry) => entry.name)
-			.sort();
-	} catch {
-		return [];
-	}
+	return readDirEntries(dir)
+		.filter(
+			(entry) =>
+				entry.isFile() &&
+				entry.name.endsWith(".jsonl") &&
+				!entry.name.endsWith(".rlm-journal.jsonl"),
+		)
+		.map((entry) => entry.name)
+		.sort();
 }
 
 function buildCandidates(options: {
@@ -264,8 +260,9 @@ function longestVerbatimRun(token: string): string {
 }
 
 /**
- * One sound `rg -F` shortlist pattern per query token, or `null` when a token has no
- * JSON-verbatim run (so a raw-JSONL rg filter could miss a decoded match).
+ * One sound `rg -F` pattern per query token, or `null` when a token has no
+ * JSON-verbatim run. `rg` only orders candidates by priority; it never excludes a file
+ * from decoded JS verification.
  */
 function literalShortlistPatterns(query: string): string[] | null {
 	const tokens = query.split(/\s+/).filter((token) => token.length > 0);
@@ -279,49 +276,41 @@ function literalShortlistPatterns(query: string): string[] | null {
 	return patterns;
 }
 
-async function rgShortlist(options: {
+async function rgPriorityOrder(options: {
 	candidates: SessionFileInfo[];
 	query: string;
 	useRegex: boolean;
 	env: Record<string, string | undefined>;
 	runRg: (args: string[], env: Record<string, string | undefined>) => Promise<RgResult>;
-}): Promise<string[]> {
+}): Promise<SessionFileInfo[]> {
 	const { candidates, query, useRegex, env, runRg } = options;
-	if (candidates.length === 0) return [];
-	const candidatePaths = candidates.map((candidate) => candidate.path);
-	const patterns = useRegex ? null : literalShortlistPatterns(query);
-	if (patterns === null) return candidatePaths;
+	const sorted = [...candidates].sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
+	if (sorted.length === 0 || useRegex) return sorted;
+	const patterns = literalShortlistPatterns(query);
+	if (patterns === null) return sorted;
+	const candidatePaths = sorted.map((candidate) => candidate.path);
 	const candidateSet = new Set(candidatePaths);
 	const baseArgs = ["-l", "-i", "-F"];
 	for (const pattern of patterns) baseArgs.push("-e", pattern);
-	const shortlisted = new Set<string>();
-	let missing = false;
+	const matched = new Set<string>();
 	for (let offset = 0; offset < candidatePaths.length; offset += RG_BATCH_SIZE) {
 		const batch = candidatePaths.slice(offset, offset + RG_BATCH_SIZE);
 		const result = await runRg([...baseArgs, "--", ...batch], env);
-		if (result.enoent) {
-			missing = true;
-			break;
-		}
-		if (result.code === 0) {
-			for (const line of result.stdout.split(/\r?\n/)) {
-				const trimmed = line.trim();
-				if (!trimmed) continue;
-				if (candidateSet.has(trimmed)) shortlisted.add(trimmed);
-				else {
-					const resolved = resolve(trimmed);
-					if (candidateSet.has(resolved)) shortlisted.add(resolved);
-				}
+		if (result.enoent) return sorted;
+		if (result.code !== 0) continue;
+		for (const line of result.stdout.split(/\r?\n/)) {
+			const trimmed = line.trim();
+			if (!trimmed) continue;
+			if (candidateSet.has(trimmed)) matched.add(trimmed);
+			else {
+				const resolved = resolve(trimmed);
+				if (candidateSet.has(resolved)) matched.add(resolved);
 			}
-		} else if (result.code === 1) {
-			continue;
-		} else {
-			// rg failed for this batch (not merely "no matches"); fall back to verifying the batch in JS.
-			for (const path of batch) shortlisted.add(path);
 		}
 	}
-	if (missing) return candidatePaths;
-	return [...shortlisted];
+	const rgMatched = sorted.filter((candidate) => matched.has(candidate.path));
+	const remaining = sorted.filter((candidate) => !matched.has(candidate.path));
+	return [...rgMatched, ...remaining];
 }
 
 function safeJson(value: unknown): string {
@@ -436,12 +425,17 @@ function collectHits(options: {
 	limit: number;
 }): { hits: SearchHit[]; capCut: boolean } {
 	const { files, normalizedLiteral, regex, includeTools, limit } = options;
-	const sorted = [...files].sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
-	const scanFiles = sorted.slice(0, MAX_CANDIDATE_FILES);
 	const seenIds = new Set<string>();
 	const collected: SearchHit[] = [];
-	let reachedLimit = false;
-	for (const candidate of scanFiles) {
+	let scanned = 0;
+	let capCut = false;
+	for (let index = 0; index < files.length; index++) {
+		if (scanned >= MAX_CANDIDATE_FILES) {
+			capCut = true;
+			break;
+		}
+		const candidate = files[index];
+		scanned++;
 		const document = parseSessionDocument(candidate.path);
 		for (const entry of document.entries) {
 			if (entry.type !== "message") continue;
@@ -464,13 +458,15 @@ function collectHits(options: {
 			});
 			seenIds.add(entryId);
 		}
-		if (collected.length >= limit) {
-			reachedLimit = true;
-			break;
+		if (collected.length >= limit && index + 1 < files.length) {
+			const newest = [...collected].sort(
+				(a, b) => timestampMs(b.timestamp) - timestampMs(a.timestamp) || a.entryId.localeCompare(b.entryId),
+			);
+			const cutoff = timestampMs(newest[limit - 1].timestamp);
+			if (files[index + 1].mtimeMs <= cutoff) break;
 		}
 	}
 	collected.sort((a, b) => timestampMs(b.timestamp) - timestampMs(a.timestamp) || a.entryId.localeCompare(b.entryId));
-	const capCut = !reachedLimit && sorted.length > scanFiles.length;
 	return { hits: collected.slice(0, limit), capCut };
 }
 
@@ -814,6 +810,9 @@ function runRead(params: JsonRecord, sessionsRoot: string, currentFile: string |
 		if (block !== undefined) blocks.push(block);
 	}
 	let text = `${headerLine}\n\n${blocks.join("\n\n")}`;
+	if (pendingBranchNote) {
+		text += `\n\n(${pendingBranchNote} from the session tree not shown on the chosen branch)`;
+	}
 	if (truncated) {
 		text += `\n\n… [truncated at 30000 characters; adjust entry_id, before or after to read more]`;
 	}
@@ -879,17 +878,15 @@ async function runSearchMode(
 		nowMs,
 		currentFile,
 	});
-	const shortlistedPaths = await rgShortlist({
+	const ordered = await rgPriorityOrder({
 		candidates,
 		query: useRegex ? rawQuery : normalizedQuery,
 		useRegex,
 		env: deps.env,
 		runRg: deps.spawnRg,
 	});
-	const shortlistedSet = new Set(shortlistedPaths);
-	const shortlisted = candidates.filter((candidate) => shortlistedSet.has(candidate.path));
 	const { hits, capCut } = collectHits({
-		files: shortlisted,
+		files: ordered,
 		normalizedLiteral: normalizedQuery.toLowerCase(),
 		regex,
 		includeTools,
@@ -897,7 +894,7 @@ async function runSearchMode(
 	});
 	const daysLabel = days > 0 ? `${days} days` : "unlimited (all ages)";
 	const capNote = capCut
-		? `\nScan stopped at ${MAX_CANDIDATE_FILES} of ${shortlisted.length} matching files; refine the query for complete coverage.`
+		? `\nScan stopped at ${MAX_CANDIDATE_FILES} of ${ordered.length} matching files; refine the query for complete coverage.`
 		: "";
 	if (hits.length === 0) {
 		return ok(
