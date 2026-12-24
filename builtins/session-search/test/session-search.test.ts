@@ -1056,6 +1056,83 @@ describe("session_search search mode", () => {
 		expect(dottedSnippet.trim().length).toBeLessThanOrEqual(330);
 	});
 
+	test("combined decomposed dotted I and Greek final sigma literal queries match on folded text", async () => {
+		const iso = makeIsolatedAgent("unicode-combined-r4");
+		writeJsonl(join(iso.dir, "combined.jsonl"), [
+			{ type: "session", version: 3, id: "sess-unicode-combined", timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+			{
+				type: "message",
+				id: "combo-1",
+				parentId: null,
+				timestamp: "2026-12-20T00:00:01.000Z",
+				message: { role: "user", content: [{ type: "text", text: "İ ΦΩΣ" }] },
+			},
+			{
+				type: "message",
+				id: "combo-2",
+				parentId: "combo-1",
+				timestamp: "2026-12-20T00:00:02.000Z",
+				message: { role: "assistant", content: [{ type: "thinking", thinking: "İstanbul ΑΘΗΝΑΙΟΣ" }] },
+			},
+		]);
+		const combined = await runSearch({ query: "i\u0307 ΦΩΣ" }, iso.ctx(), iso.deps());
+		expect(combined.isError).toBe(false);
+		const combinedText = textOf(combined);
+		expect(combinedText).toContain("(entry combo-1)");
+		const combinedSnippet = combinedText.split("\n").find((line) => line.startsWith("  ")) ?? "";
+		expect(combinedSnippet).toContain("İ ΦΩΣ");
+
+		const raw = "İstanbul ΑΘΗΝΑΙΟΣ";
+		const lowered = await runSearch({ query: raw.toLowerCase() }, iso.ctx(), iso.deps());
+		expect(lowered.isError).toBe(false);
+		expect(textOf(lowered)).toContain("(entry combo-2)");
+	});
+
+	test("literal matching returns the first occurrence for snippet placement", async () => {
+		const iso = makeIsolatedAgent("unicode-first-match-r4");
+		const text = "FIRST: İzmir " + "bridge ".repeat(120) + "SECOND: i\u0307zmir";
+		writeJsonl(join(iso.dir, "first.jsonl"), [
+			{ type: "session", version: 3, id: "sess-first-match", timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+			{
+				type: "message",
+				id: "first-1",
+				parentId: null,
+				timestamp: "2026-12-20T00:00:01.000Z",
+				message: { role: "user", content: [{ type: "text", text }] },
+			},
+		]);
+		const result = await runSearch({ query: "i\u0307zmir" }, iso.ctx(), iso.deps());
+		expect(result.isError).toBe(false);
+		const out = textOf(result);
+		expect(out).toContain("(entry first-1)");
+		const snippet = out.split("\n").find((line) => line.startsWith("  ")) ?? "";
+		expect(snippet).toContain("FIRST: İzmir");
+		expect(snippet).not.toContain("SECOND:");
+	});
+
+	test("literal match snippet keeps original offsets when folded text expands earlier characters", async () => {
+		const iso = makeIsolatedAgent("unicode-offset-guard-r4");
+		const text =
+			"QUIETMARK " + "İ".repeat(120) + "İstanbul" + " then the text continues " + "tail ".repeat(60);
+		writeJsonl(join(iso.dir, "offset.jsonl"), [
+			{ type: "session", version: 3, id: "sess-offset-guard", timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+			{
+				type: "message",
+				id: "offset-1",
+				parentId: null,
+				timestamp: "2026-12-20T00:00:01.000Z",
+				message: { role: "user", content: [{ type: "text", text }] },
+			},
+		]);
+		const result = await runSearch({ query: "i\u0307stanbul" }, iso.ctx(), iso.deps());
+		expect(result.isError).toBe(false);
+		const out = textOf(result);
+		expect(out).toContain("(entry offset-1)");
+		const snippet = out.split("\n").find((line) => line.startsWith("  ")) ?? "";
+		expect(snippet).toContain("QUIETMARK");
+		expect(snippet).toContain("İstanbul");
+	});
+
 	test("rg priority is consumed before the 400-file cap so the oldest matching file is found", async () => {
 		const iso = makeIsolatedAgent("priority-consumption");
 		const now = Date.now();
@@ -1299,6 +1376,35 @@ describe("session_search read mode", () => {
 		expect(text).toContain("TURN_19_");
 		expect(text).toContain("[truncated at");
 		expect(text.length).toBeLessThanOrEqual(32000);
+	});
+
+	test("read mode refuses ..archive scratch files by path and UUID while sibling reads still work", async () => {
+		const iso = makeIsolatedAgent("read-dotdot-scratch-r4");
+		const ts = (n: number) => new Date(Date.parse("2026-12-20T00:00:00Z") + n * 1000).toISOString();
+		const ddRoot = join(iso.sessions, "..archive");
+		const ddFile = join(ddRoot, "sample.jsonl.scratch", "copy.jsonl");
+		writeJsonl(ddFile, [
+			{ type: "session", version: 3, id: "sess-dotdot-scratch", timestamp: ts(0), cwd: resolve(iso.work) },
+			messageRow("dd1", "DOTDOT_SCRATCH_DECOY_R4", null, ts(1)),
+		]);
+		try {
+			const byPath = await runSearch({ mode: "read", session: ddFile, entry_id: "dd1" }, iso.ctx(), iso.deps());
+			expect(byPath.isError).toBe(true);
+			expect(textOf(byPath)).not.toContain("DOTDOT_SCRATCH_DECOY_R4");
+			const byUuid = await runSearch({ mode: "read", session: "sess-dotdot-scratch", entry_id: "dd1" }, iso.ctx(), iso.deps());
+			expect(byUuid.isError).toBe(true);
+			expect(textOf(byUuid)).not.toContain("DOTDOT_SCRATCH_DECOY_R4");
+
+			writeJsonl(join(iso.dir, "sibling.jsonl"), [
+				{ type: "session", version: 3, id: "sess-sibling-r4", timestamp: ts(0), cwd: resolve(iso.work) },
+				messageRow("sib1", "SIBLING_OK_R4", null, ts(1)),
+			]);
+			const sibling = await runSearch({ mode: "read", session: "sess-sibling-r4", entry_id: "sib1" }, iso.ctx(), iso.deps());
+			expect(sibling.isError).toBe(false);
+			expect(textOf(sibling)).toContain("SIBLING_OK_R4");
+		} finally {
+			rmSync(ddRoot, { recursive: true, force: true });
+		}
 	});
 });
 

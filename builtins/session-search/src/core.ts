@@ -96,10 +96,6 @@ function normalizeWhitespace(value: string): string {
 	return value.replace(/\s+/g, " ").trim();
 }
 
-function escapeRegExp(value: string): string {
-	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function isMissingFsError(error: unknown): boolean {
 	const code = (error as NodeJS.ErrnoException | null)?.code;
 	return code === "ENOENT" || code === "ENOTDIR";
@@ -157,7 +153,7 @@ function listWorkspaceDirs(sessionsRoot: string): string[] {
 
 function hasScratchSegment(file: string, sessionsRoot: string): boolean {
 	const rel = relative(resolve(sessionsRoot), resolve(file));
-	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
+	if (!rel || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) return false;
 	return rel
 		.split(/[\\/]/)
 		.slice(0, -1)
@@ -369,34 +365,40 @@ function searchableText(entry: JsonRecord, includeTools: boolean): string {
 	return pieces.join("\n");
 }
 
-function findLiteralLowerIndexed(
+function foldCase(s: string): string {
+	return s.toLowerCase().replace(/\u03c2/g, "\u03c3");
+}
+
+function findLiteralMatch(
 	text: string,
-	queryLower: string,
+	queryFolded: string,
 ): { index: number; length: number } | null {
-	let lower = "";
-	const starts: number[] = [];
-	const ends: number[] = [];
+	const folded = foldCase(text);
+	const index = folded.indexOf(queryFolded);
+	if (index < 0) return null;
+	const matchEnd = index + queryFolded.length;
+	let idx = 0;
 	let pos = 0;
+	let start = -1;
+	let end = -1;
 	for (const ch of text) {
-		const folded = ch.toLowerCase();
-		for (let k = 0; k < folded.length; k++) {
-			starts.push(pos);
-			ends.push(pos + ch.length);
+		const fl = foldCase(ch).length;
+		if (start < 0 && idx <= index && index < idx + fl) start = pos;
+		if (end < 0 && idx < matchEnd && matchEnd <= idx + fl) {
+			end = pos + ch.length;
+			break;
 		}
-		lower += folded;
+		idx += fl;
 		pos += ch.length;
 	}
-	const index = lower.indexOf(queryLower);
-	if (index < 0) return null;
-	const start = starts[index];
-	const end = ends[index + queryLower.length - 1];
+	if (start < 0) return null;
+	if (end < 0) end = text.length;
 	return { index: start, length: Math.max(1, end - start) };
 }
 
 function findMatch(
 	text: string,
-	literalLower: string,
-	literalRegexIU: RegExp | null,
+	queryFolded: string,
 	regex: RegExp | null,
 ): { index: number; length: number } | null {
 	if (regex) {
@@ -404,11 +406,7 @@ function findMatch(
 		if (!match) return null;
 		return { index: match.index, length: Math.max(1, match[0].length) };
 	}
-	if (literalRegexIU) {
-		const match = literalRegexIU.exec(text);
-		if (match) return { index: match.index, length: Math.max(1, match[0].length) };
-	}
-	return findLiteralLowerIndexed(text, literalLower);
+	return findLiteralMatch(text, queryFolded);
 }
 
 function makeSnippet(text: string, index: number, matchLength: number): string {
@@ -458,13 +456,12 @@ function parseSessionDocument(file: string): { header: JsonRecord | null; entrie
 
 function collectHits(options: {
 	files: SessionFileInfo[];
-	normalizedLiteral: string;
-	literalRegexIU: RegExp | null;
+	queryFolded: string;
 	regex: RegExp | null;
 	includeTools: boolean;
 	limit: number;
 }): { hits: SearchHit[]; capCut: boolean } {
-	const { files, normalizedLiteral, literalRegexIU, regex, includeTools, limit } = options;
+	const { files, queryFolded, regex, includeTools, limit } = options;
 	const suffixMaxMtime: number[] = new Array(files.length);
 	let runningMax = -Infinity;
 	for (let i = files.length - 1; i >= 0; i--) {
@@ -491,7 +488,7 @@ function collectHits(options: {
 			const role = typeof message.role === "string" ? message.role : "";
 			const text = normalizeWhitespace(searchableText(entry, includeTools));
 			if (!text) continue;
-			const match = findMatch(text, normalizedLiteral, literalRegexIU, regex);
+			const match = findMatch(text, queryFolded, regex);
 			if (!match) continue;
 			const timestamp = typeof entry.timestamp === "string" ? entry.timestamp : "";
 			collected.push({
@@ -897,14 +894,7 @@ async function runSearchMode(
 	if (!useRegex && normalizedQuery.length === 0) {
 		return fail("session_search: query is required in search mode and must be a non-empty string.");
 	}
-	let literalRegexIU: RegExp | null = null;
-	if (!useRegex) {
-		try {
-			literalRegexIU = new RegExp(escapeRegExp(normalizedQuery), "iu");
-		} catch {
-			literalRegexIU = null;
-		}
-	}
+	const queryFolded = useRegex ? "" : foldCase(normalizedQuery);
 	const daysParsed = parseNumberParam(params, "days", DEFAULT_DAYS, { truncate: false });
 	if ("error" in daysParsed) return fail(`session_search: ${daysParsed.error}.`);
 	const days = daysParsed.value;
@@ -942,8 +932,7 @@ async function runSearchMode(
 	});
 	const { hits, capCut } = collectHits({
 		files: ordered,
-		normalizedLiteral: normalizedQuery.toLowerCase(),
-		literalRegexIU,
+		queryFolded,
 		regex,
 		includeTools,
 		limit,
