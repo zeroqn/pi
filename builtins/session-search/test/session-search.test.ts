@@ -579,15 +579,18 @@ describe("session_search search mode", () => {
 		expect(dup.split("\n\n").filter((block) => block.startsWith("[")).length).toBe(1);
 	});
 
-	test("rg shortlist invocation carries -l -i -F -e tokens for literal and omits -F for regex", async () => {
+	test("rg shortlist uses -l -i -F -e tokens for literal and skips rg for regex so raw JSON cannot drop matches", async () => {
 		const { deps, calls } = makeDeps();
 		await runSearch({ query: "NEEDLE-USER" }, fakeCtx, deps);
 		expect(calls.length).toBeGreaterThan(0);
 		expect(calls.some((args) => args.includes("-l") && args.includes("-i") && args.includes("-F") && args.includes("-e") && args.includes("NEEDLE-USER") && args.includes("--"))).toBe(true);
 		calls.length = 0;
-		await runSearch({ query: "needle-(assist|final)", regex: true }, fakeCtx, deps);
-		expect(calls.length).toBeGreaterThan(0);
-		expect(calls.some((args) => args.includes("-l") && args.includes("-i") && !args.includes("-F") && args.includes("-e") && args.includes("needle-(assist|final)") && args.includes("--"))).toBe(true);
+		const withRg = await runSearch({ query: "needle-(assist|final)", regex: true }, fakeCtx, deps);
+		expect(calls.length).toBe(0);
+		const missingRg = async (): Promise<RgResult> => ({ code: null, stdout: "", stderr: "ENOENT", enoent: true });
+		const withoutRg = await runSearch({ query: "needle-(assist|final)", regex: true }, fakeCtx, makeDeps(missingRg).deps);
+		expect(textOf(withRg)).toBe(textOf(withoutRg));
+		expect(textOf(withRg)).not.toContain("0 hits");
 	});
 
 	test("invalid regex and missing query refuse before any rg invocation", async () => {

@@ -289,18 +289,7 @@ async function rgShortlist(options: {
 	const { candidates, query, useRegex, env, runRg } = options;
 	if (candidates.length === 0) return [];
 	const candidatePaths = candidates.map((candidate) => candidate.path);
-	if (useRegex) {
-		// A raw regex over JSONL text is not a sound shortlist (JSON escapes and whitespace
-		// normalization can hide a decoded JS match). Invoke rg with the pattern for
-		// observability, but never let its output exclude a candidate: JS verifies every file.
-		for (let offset = 0; offset < candidatePaths.length; offset += RG_BATCH_SIZE) {
-			const batch = candidatePaths.slice(offset, offset + RG_BATCH_SIZE);
-			const result = await runRg(["-l", "-i", "-e", query, "--", ...batch], env);
-			if (result.enoent) break;
-		}
-		return candidatePaths;
-	}
-	const patterns = literalShortlistPatterns(query);
+	const patterns = useRegex ? null : literalShortlistPatterns(query);
 	if (patterns === null) return candidatePaths;
 	const candidateSet = new Set(candidatePaths);
 	const baseArgs = ["-l", "-i", "-F"];
