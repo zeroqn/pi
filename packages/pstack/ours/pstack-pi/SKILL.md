@@ -84,7 +84,7 @@ running one.
 | `~/.cursor/rules/*.mdc`, `alwaysApply` | this section, plus `AGENTS.md` for a project's own rules |
 | `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | the installed package: `extensions/packages/pstack/` in the checkout |
 | `../<name>/SKILL.md` from `poteto-mode` | `await skill("<name>")`; the upstream file is readable with `bash` when you need its exact text |
-| `~/.cursor/projects/<slug>/agent-transcripts/` | `await tool("ctx_search", query=...)`, or read `~/.pi/agent/sessions/<slug>/*.jsonl` with bash |
+| `~/.cursor/projects/<slug>/agent-transcripts/` | `await tool("session_search", query=...)` (searches `~/.pi/agent/sessions/` directly), or read `~/.pi/agent/sessions/<slug>/*.jsonl` with bash |
 | `https://github.com/cursor/plugins/blob/main/pstack/<path>` | the local copy in the package; read it, do not fetch it |
 
 ## What is skipped, and how to say so
@@ -101,7 +101,7 @@ The features below have no host here. For each, put one line in your reply — `
 | custom modes | `/pstack on` is the nearest thing: a session flag plus three routing lines. |
 | `control-ui`, `control-cli` | they ship in `cursor-team-kit`, which is not ported. |
 | `/bug`-style forge automation | no forge CLI. |
-| transcript paths under `~/.cursor` | `ctx_search`, or the pi session files. |
+| transcript paths under `~/.cursor` | `session_search`, or the pi session files. |
 | `beforeSubmitPrompt` and other Cursor hooks | pi's own events; nothing in a skill depends on them. |
 
 **`gh` PR flows depend on `<pstack>`, not on the table.** The flows are **opening-a-pr**, **babysit**,
@@ -136,7 +136,7 @@ Use the mature route when a pstack skill names one of these:
 
 | pstack | use instead |
 | --- | --- |
-| `recall` | `await tool("ctx_search", query=...)` — cross-session memory, not one transcript |
+| `recall` | `await tool("session_search", query=...)` — searches pi session transcripts (user/assistant text), plus a read mode for surrounding turns |
 | `reflect`, `correct` | `rsi`'s learned store, and `/rsi review` for the approval step |
 | `show-me-your-work` | `todowrite` plus the session journal |
 | `setup-pstack` | `/pstack` — it writes the role config and is the only writer of it |

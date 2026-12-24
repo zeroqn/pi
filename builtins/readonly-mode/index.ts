@@ -185,6 +185,9 @@ const EXEMPT_HOST_CALLS: Array<{ name: string; reason: string }> = [
 		reason:
 			"records the session's own todo list, which is session state and not a workspace write (the same lane the ctx_* entries are exempt for)",
 	},
+	// session_search reads pi's own session transcripts and writes nothing on disk, so it joins the
+	// same lane: read-only cells may look up earlier conversations without touching the workspace.
+	{ name: "session_search", reason: "reads pi session transcripts and writes nothing to disk" },
 	// zvec-grep (`.scratch/zvec-grep` ticket 05). The ranked search is *not* read-only and the reason
 	// says so rather than hiding it: an indexed query writes inside the index's own directory, and a
 	// stale index is refreshed in the background when the shared daemon is up. Measured, not assumed —

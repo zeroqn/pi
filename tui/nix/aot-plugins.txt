@@ -25,6 +25,8 @@ mcp-lazy	builtins/mcp-lazy/index.ts
 pi-fff	builtins/pi-fff/index.js
 readonly-mode	builtins/readonly-mode/index.ts
 rlm	builtins/rlm/index.ts
+session-search	builtins/session-search/index.ts
+todo	builtins/todo/index.ts
 host-bridge	builtins/host-bridge/index.ts
 rsi	builtins/rsi/index.ts
 skill-bridge	builtins/skill-bridge/index.ts

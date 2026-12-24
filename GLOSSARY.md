@@ -378,6 +378,12 @@ A tool a child session may hold, declared by whoever owns it: a tool whose effec
 code mode's own tool. Every other tool is reached from a cell instead of being offered to the model.
 _Avoid_: allowed tool, child tool
 
+**Session search**:
+Lexical lookup over pi's own session transcripts: finding messages that mention some text, or reading
+the turns around one entry. It reads the transcript files directly and keeps no index or database —
+distinct from Magic Context's context-store search and from pstack's recall procedure.
+_Avoid_: context search, memory recall
+
 ## The skill bridge
 
 **Skills block**:
