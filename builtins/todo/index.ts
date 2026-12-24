@@ -82,7 +82,7 @@ export default function todo(pi: ExtensionAPI): void {
 			_onUpdate: unknown,
 			ctx: unknown,
 		): Promise<TodoResult> => runWrite(params, ctx),
-	} as any);
+	});
 
 	pi.on("session_start", (_event: unknown, ctx: unknown) => {
 		restoreSession(ctx);

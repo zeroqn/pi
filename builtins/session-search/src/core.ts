@@ -277,11 +277,7 @@ async function rgShortlist(options: {
 
 function safeJson(value: unknown): string {
 	if (value === undefined) return "";
-	try {
-		return JSON.stringify(value) ?? "";
-	} catch {
-		return String(value);
-	}
+	return JSON.stringify(value) ?? "";
 }
 
 function contentParts(message: JsonRecord): JsonRecord[] {
@@ -386,19 +382,16 @@ function parseSessionDocument(file: string): { header: JsonRecord | null; entrie
 
 function collectHits(options: {
 	files: SessionFileInfo[];
-	query: string;
 	normalizedLiteral: string;
-	useRegex: boolean;
 	regex: RegExp | null;
 	includeTools: boolean;
 	limit: number;
-}): { hits: SearchHit[]; capCut: boolean; scanned: number } {
-	const { files, normalizedLiteral, useRegex, regex, includeTools, limit } = options;
+}): { hits: SearchHit[]; capCut: boolean } {
+	const { files, normalizedLiteral, regex, includeTools, limit } = options;
 	const sorted = [...files].sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
 	const scanFiles = sorted.slice(0, MAX_CANDIDATE_FILES);
 	const seenIds = new Set<string>();
 	let hits: SearchHit[] = [];
-	let scanned = 0;
 	let stoppedEarly = false;
 	for (const candidate of scanFiles) {
 		if (hits.length >= limit) {
@@ -408,7 +401,6 @@ function collectHits(options: {
 				break;
 			}
 		}
-		scanned++;
 		const document = parseSessionDocument(candidate.path);
 		for (const entry of document.entries) {
 			if (entry.type !== "message") continue;
@@ -434,8 +426,8 @@ function collectHits(options: {
 		hits.sort((a, b) => timestampMs(b.timestamp) - timestampMs(a.timestamp) || a.entryId.localeCompare(b.entryId));
 		if (hits.length > limit) hits = hits.slice(0, limit);
 	}
-	const capCut = !stoppedEarly && sorted.length > scanFiles.length && scanned >= scanFiles.length;
-	return { hits: hits.slice(0, limit), capCut, scanned };
+	const capCut = !stoppedEarly && sorted.length > scanFiles.length;
+	return { hits: hits.slice(0, limit), capCut };
 }
 
 function parseNumberParam(
@@ -554,7 +546,7 @@ function renderReadEntry(entry: JsonRecord, branchNote: string | null): string {
 	return branchNote ? `${line}\n  (${branchNote})` : line;
 }
 
-function runRead(params: JsonRecord, ctx: unknown, deps: Required<SearchDeps>, sessionsRoot: string): SearchResult {
+function runRead(params: JsonRecord, sessionsRoot: string): SearchResult {
 	const session = params.session;
 	if (typeof session !== "string" || session.trim().length === 0) {
 		return fail('session_search: mode "read" requires a session id or absolute session file path.');
@@ -765,9 +757,7 @@ async function runSearchMode(
 	const shortlisted = candidates.filter((candidate) => shortlistedSet.has(candidate.path));
 	const { hits, capCut } = collectHits({
 		files: shortlisted,
-		query: normalizedQuery,
 		normalizedLiteral: normalizedQuery.toLowerCase(),
-		useRegex,
 		regex,
 		includeTools,
 		limit,
@@ -814,7 +804,7 @@ export async function runSearch(
 		const implicitRead =
 			mode === undefined && typeof record.session === "string" && record.entry_id !== undefined;
 		if (mode === "read" || implicitRead) {
-			return runRead(record, ctx, resolvedDeps, sessionsRoot);
+			return runRead(record, sessionsRoot);
 		}
 		return await runSearchMode(record, ctx, resolvedDeps, sessionsRoot);
 	} catch (error) {

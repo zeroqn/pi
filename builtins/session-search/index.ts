@@ -88,7 +88,7 @@ export default function sessionSearch(pi: ExtensionAPI): void {
 			_onUpdate: unknown,
 			ctx: unknown,
 		): Promise<SearchResult> => runSearch(params, ctx),
-	} as any);
+	});
 
 	pi.on("before_agent_start", (event: unknown) => {
 		const sections = (event as { systemPromptOptions?: { sections?: Record<string, unknown> } } | undefined)

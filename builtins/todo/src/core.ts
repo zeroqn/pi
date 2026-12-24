@@ -132,11 +132,6 @@ export function readBranchTodos(ctx: unknown): TodoItem[] {
 	return [];
 }
 
-function refreshFromBranch(ctx: unknown): void {
-	const key = sessionKeyFor(ctx);
-	if (key) memory.set(key, readBranchTodos(ctx));
-}
-
 /** The one write path: validate, append a `todo-list` custom entry, remember and acknowledge. */
 export function runWrite(params: unknown, ctx: unknown): TodoResult {
 	const record = params && typeof params === "object" && !Array.isArray(params)
@@ -169,5 +164,6 @@ export function memoryTodos(sessionId: string): TodoItem[] {
 
 /** Restore hook shared by `session_start` and `session_tree`; writes no entries. */
 export function restoreSession(ctx: unknown): void {
-	refreshFromBranch(ctx);
+	const key = sessionKeyFor(ctx);
+	if (key) memory.set(key, readBranchTodos(ctx));
 }
