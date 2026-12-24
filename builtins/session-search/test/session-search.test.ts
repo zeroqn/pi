@@ -715,6 +715,25 @@ describe("session_search search mode", () => {
 		}
 	});
 
+
+	test("read mode treats POSIX backslash characters in directory names as ordinary characters inside .scratch paths", async () => {
+		if (process.platform === "win32") return;
+		const iso = makeIsolatedAgent("scratch-backslash-dir");
+		const bsScratch = join(iso.sessions, "..\\archive", "sample.jsonl.scratch");
+		mkdirSync(bsScratch, { recursive: true });
+		const decoy = join(bsScratch, "copy.jsonl");
+		writeJsonl(decoy, [
+			{ type: "session", version: 3, id: "sess-bs-scratch", timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+			messageRow("bs1", "BACKSLASH_DIR_DECOY_SECRET", null, "2026-12-20T00:00:01.000Z"),
+		]);
+		const ctx = iso.ctx();
+		const byPath = await runSearch({ mode: "read", session: decoy }, ctx, iso.deps());
+		expect(byPath.isError).toBe(true);
+		expect(textOf(byPath)).not.toContain("BACKSLASH_DIR_DECOY_SECRET");
+		const byUuid = await runSearch({ mode: "read", session: "sess-bs-scratch" }, ctx, iso.deps());
+		expect(byUuid.isError).toBe(true);
+		expect(textOf(byUuid)).not.toContain("BACKSLASH_DIR_DECOY_SECRET");
+	});
 	test("snippet stays a short excerpt for a very long regex match", async () => {
 		const iso = makeIsolatedAgent("snippet-long");
 		writeJsonl(join(iso.dir, "long.jsonl"), [

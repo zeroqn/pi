@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, lstatSync, openSync, readFileSync, readdirSync, readSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { SEARCH_PARAMETERS } from "./schema.ts";
 
@@ -153,9 +153,9 @@ function listWorkspaceDirs(sessionsRoot: string): string[] {
 
 function hasScratchSegment(file: string, sessionsRoot: string): boolean {
 	const rel = relative(resolve(sessionsRoot), resolve(file));
-	if (!rel || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) return false;
+	if (!rel || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return false;
 	return rel
-		.split(/[\\/]/)
+		.split(sep)
 		.slice(0, -1)
 		.some((segment) => segment.endsWith(".scratch"));
 }
