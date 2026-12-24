@@ -887,6 +887,201 @@ describe("session_search search mode", () => {
 		expect(text).toContain("Scan stopped at 400 of 401 matching files");
 	});
 
+	test("priority-group early stop scans remaining candidates when a newer unmatched hit exists", async () => {
+		const iso = makeIsolatedAgent("priority-early-stop");
+		const now = Date.now();
+		const isoAgo = (msAgo: number) => new Date(now - msAgo).toISOString();
+		const matchedOld = join(iso.dir, "m1-matched-old.jsonl");
+		const matchedOlder = join(iso.dir, "m2-matched-older.jsonl");
+		const unmatchedNewest = join(iso.dir, "u-unmatched-newest.jsonl");
+		writeJsonl(matchedOld, [
+			{ type: "session", version: 3, id: "s-m1", timestamp: isoAgo(3600_000), cwd: resolve(iso.work) },
+			messageRow("m1-old", "ZZQ hit in matched old file", null, isoAgo(3600_000)),
+		]);
+		writeJsonl(matchedOlder, [
+			{ type: "session", version: 3, id: "s-m2", timestamp: isoAgo(7200_000), cwd: resolve(iso.work) },
+			messageRow("m2-old", "ZZQ hit in matched older file", null, isoAgo(7200_000)),
+		]);
+		writeJsonl(unmatchedNewest, [
+			{ type: "session", version: 3, id: "s-u", timestamp: isoAgo(60_000), cwd: resolve(iso.work) },
+			messageRow("u-new", "ZZQ hit newest in unmatched file", null, isoAgo(60_000)),
+		]);
+		setMtime(matchedOld, new Date(now - 3600_000));
+		setMtime(matchedOlder, new Date(now - 7200_000));
+		setMtime(unmatchedNewest, new Date(now - 60_000));
+		const matchedStdout = matchedOld + "\n" + matchedOlder + "\n";
+		const priorityRg = async (): Promise<RgResult> => ({ code: 0, stdout: matchedStdout, stderr: "", enoent: false });
+		const missingRg = async (): Promise<RgResult> => ({ code: null, stdout: "", stderr: "ENOENT", enoent: true });
+		const rgText = textOf(await runSearch({ query: "ZZQ hit", limit: 1 }, iso.ctx(), iso.deps(priorityRg)));
+		const noRgText = textOf(await runSearch({ query: "ZZQ hit", limit: 1 }, iso.ctx(), iso.deps(missingRg)));
+		expect(rgText).toContain("(entry u-new)");
+		expect(noRgText).toContain("(entry u-new)");
+		expect(rgText).not.toContain("(entry m1-old)");
+		expect(rgText).not.toContain("(entry m2-old)");
+	});
+
+	test("real rg priority path returns the same newest hit as the no-rg fallback", async () => {
+		const iso = makeIsolatedAgent("priority-real-rg");
+		const now = Date.now();
+		const isoAgo = (msAgo: number) => new Date(now - msAgo).toISOString();
+		const writeRaw = (name: string, id: string, mtimeAgo: number, entries: unknown[], transform: (line: string) => string = (line) => line) => {
+			const path = join(iso.dir, name);
+			writeFileSync(path, [{ type: "session", version: 3, id, timestamp: isoAgo(mtimeAgo + 60_000), cwd: resolve(iso.work) }, ...entries].map((object) => transform(JSON.stringify(object))).join("\n") + "\n");
+			setMtime(path, new Date(now - mtimeAgo));
+		};
+		writeRaw(
+			"u-unmatched-new.jsonl",
+			"s-u",
+			3600_000,
+			[messageRow("u-new", "PRIO_GROUP_TOKEN newest in unmatched file", null, isoAgo(90 * 60_000))],
+			(line) => line.replaceAll("PRIO_GROUP_TOKEN", "PRIO_GROUP_\\u0054OKEN"),
+		);
+		writeRaw("m1-matched-old.jsonl", "s-m1", 2 * 3600_000, [
+			messageRow("m1-old", "PRIO_GROUP_TOKEN old in matched file", null, isoAgo(150 * 60_000)),
+		]);
+		writeRaw("m2-matched-rawonly.jsonl", "s-m2", 4 * 3600_000, [
+			{
+				type: "message",
+				id: "m2-rawonly",
+				parentId: null,
+				timestamp: isoAgo(5 * 3600_000),
+				message: { role: "toolResult", content: [{ type: "text", text: "PRIO_GROUP_TOKEN raw tool result only" }] },
+			},
+		]);
+		const ctx = iso.ctx();
+		const realDeps: SearchDeps = { env: { ...process.env, PI_CODING_AGENT_DIR: iso.agent }, now: () => now };
+		const realText = textOf(await runSearch({ query: "PRIO_GROUP_TOKEN", limit: 1 }, ctx, realDeps));
+		expect(realText).toContain("(entry u-new)");
+		expect(realText).not.toContain("(entry m1-old)");
+		const fallback = async (): Promise<RgResult> => ({ code: null, stdout: "", stderr: "ENOENT", enoent: true });
+		const fallbackText = textOf(await runSearch({ query: "PRIO_GROUP_TOKEN", limit: 1 }, ctx, iso.deps(fallback)));
+		expect(fallbackText).toContain("(entry u-new)");
+	});
+
+	test("file-level EACCES surfaces in search and read mode while missing workspace stays 0 hits", async () => {
+		if (typeof process.getuid === "function" && process.getuid() === 0) return;
+		const iso = makeIsolatedAgent("file-eacces");
+		const secret = join(iso.dir, "secret-eacces.jsonl");
+		writeJsonl(secret, [
+			makeHeader("sess-eacces-file", iso.work),
+			messageRow("sec1", "SECRET-EACCES-TOKEN", null, "2026-12-20T00:00:01.000Z"),
+		]);
+		chmodSync(secret, 0o000);
+		try {
+			const search = await runSearch({ query: "SECRET-EACCES-TOKEN" }, iso.ctx(), iso.deps());
+			expect(search.isError).toBe(true);
+			expect(textOf(search)).toMatch(/EACCES|permission|denied/i);
+			const readByPath = await runSearch({ mode: "read", session: secret }, iso.ctx(), iso.deps());
+			expect(readByPath.isError).toBe(true);
+			expect(textOf(readByPath)).toMatch(/EACCES|permission|denied/i);
+			expect(textOf(readByPath)).not.toMatch(/not found|not a session transcript/i);
+			const readByUuid = await runSearch({ mode: "read", session: "sess-eacces-file" }, iso.ctx(), iso.deps());
+			expect(readByUuid.isError).toBe(true);
+			expect(textOf(readByUuid)).toMatch(/EACCES|permission|denied/i);
+			expect(textOf(readByUuid)).not.toMatch(/not found|not a session transcript/i);
+		} finally {
+			chmodSync(secret, 0o600);
+		}
+		const missing = await runSearch({ query: "SECRET-EACCES-TOKEN", cwd: join(iso.root, "no-such-workspace") }, iso.ctx(), iso.deps());
+		expect(missing.isError).toBe(false);
+		expect(textOf(missing)).toMatch(/0\s+hits/i);
+	});
+
+	test("literal matching handles Greek final sigma and Turkish dotted I inside thinking", async () => {
+		const iso = makeIsolatedAgent("unicode-literal");
+		writeJsonl(join(iso.dir, "unicode.jsonl"), [
+			{ type: "session", version: 3, id: "sess-unicode-literal", timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+			{
+				type: "message",
+				id: "greek-think",
+				parentId: null,
+				timestamp: "2026-12-20T00:00:01.000Z",
+				message: { role: "assistant", content: [{ type: "thinking", thinking: "ΦΩΣΦΟΡΟΣ και νερό" }] },
+			},
+			{
+				type: "message",
+				id: "turkish-think",
+				parentId: "greek-think",
+				timestamp: "2026-12-20T00:00:02.000Z",
+				message: { role: "assistant", content: [{ type: "thinking", thinking: "İstanbul notları" }] },
+			},
+		]);
+		const greek = await runSearch({ query: "ΦΩΣ" }, iso.ctx(), iso.deps());
+		expect(greek.isError).toBe(false);
+		const greekText = textOf(greek);
+		expect(greekText).toContain("(entry greek-think)");
+		expect(greekText).not.toContain("(entry turkish-think)");
+		const greekSnippet = greekText.split("\n").find((line) => line.startsWith("  ")) ?? "";
+		expect(greekSnippet).toContain("ΦΩΣ");
+		const dotted = await runSearch({ query: "i\u0307stanbul" }, iso.ctx(), iso.deps());
+		expect(dotted.isError).toBe(false);
+		expect(textOf(dotted)).toContain("(entry turkish-think)");
+	});
+
+	test("Turkish dotted I expansion keeps snippet offsets on the original text", async () => {
+		const iso = makeIsolatedAgent("turkish-snippet");
+		const longText = "İŞLEM BİLGİSİ İÇİN KAYIT LİSTESİ. ".repeat(32) + "QUIETMARK " + "devam ".repeat(100);
+		const dottedText = "İ".repeat(1000) + " İstanbul QUIETMARK";
+		writeJsonl(join(iso.dir, "turkish.jsonl"), [
+			{ type: "session", version: 3, id: "sess-turkish-snippet", timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+			{
+				type: "message",
+				id: "think-dotted",
+				parentId: null,
+				timestamp: "2026-12-20T00:00:02.000Z",
+				message: { role: "assistant", content: [{ type: "thinking", thinking: dottedText }] },
+			},
+			{
+				type: "message",
+				id: "think-long",
+				parentId: "think-dotted",
+				timestamp: "2026-12-20T00:00:03.000Z",
+				message: { role: "assistant", content: [{ type: "thinking", thinking: longText }] },
+			},
+		]);
+		const quiet = await runSearch({ query: "QUIETMARK" }, iso.ctx(), iso.deps());
+		expect(quiet.isError).toBe(false);
+		const quietText = textOf(quiet);
+		expect(quietText).toContain("(entry think-long)");
+		const quietSnippet = quietText.split("\n").find((line) => line.startsWith("  ")) ?? "";
+		expect(quietSnippet).toContain("QUIETMARK");
+		expect(quietSnippet.trim().length).toBeLessThanOrEqual(330);
+		const dotted = await runSearch({ query: "i\u0307stanbul" }, iso.ctx(), iso.deps());
+		expect(dotted.isError).toBe(false);
+		const dottedResult = textOf(dotted);
+		expect(dottedResult).toContain("(entry think-dotted)");
+		const dottedSnippet = dottedResult.split("\n").find((line) => line.startsWith("  ")) ?? "";
+		expect(dottedSnippet).toContain("İstanbul");
+		expect(dottedSnippet).toContain("QUIETMARK");
+		expect(dottedSnippet.trim().length).toBeLessThanOrEqual(330);
+	});
+
+	test("rg priority is consumed before the 400-file cap so the oldest matching file is found", async () => {
+		const iso = makeIsolatedAgent("priority-consumption");
+		const now = Date.now();
+		const targetPath = join(iso.dir, "zz-target-oldest.jsonl");
+		writeJsonl(targetPath, [
+			{ type: "session", version: 3, id: "sess-priority-target", timestamp: new Date(now - 3600_000).toISOString(), cwd: resolve(iso.work) },
+			messageRow("target-entry", "PRIORITY-CONSUME-TOKEN only in oldest file", null, new Date(now + 3600_000).toISOString()),
+		]);
+		setMtime(targetPath, new Date(now - 2 * 86400_000));
+		for (let i = 0; i < 400; i++) {
+			const filler = join(iso.dir, `filler-${String(i).padStart(3, "0")}.jsonl`);
+			writeJsonl(filler, [
+				{ type: "session", version: 3, id: `filler-${i}`, timestamp: new Date(now - 3600_000).toISOString(), cwd: resolve(iso.work) },
+				messageRow(`filler-entry-${i}`, "filler body without the token", null, new Date(now - 3600_000).toISOString()),
+			]);
+			setMtime(filler, new Date(now));
+		}
+		const onlyTargetRg = async (): Promise<RgResult> => ({ code: 0, stdout: targetPath + "\n", stderr: "", enoent: false });
+		const result = await runSearch({ query: "PRIORITY-CONSUME-TOKEN", days: 0, limit: 1 }, iso.ctx(), iso.deps(onlyTargetRg));
+		expect(result.isError).toBe(false);
+		expect(result.details.hits).toBe(1);
+		const text = textOf(result);
+		expect(text).toContain("(entry target-entry)");
+		expect(text).not.toMatch(/0\s+hits/i);
+	});
+
 	test("agentDir honours PI_CODING_AGENT_DIR and falls back to ~/.pi/agent", () => {
 		expect(agentDirFor({ PI_CODING_AGENT_DIR: "/custom/agent" }, () => "/home/u")).toBe("/custom/agent");
 		expect(agentDirFor({}, () => "/home/u")).toBe(join("/home/u", ".pi", "agent"));
