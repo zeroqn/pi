@@ -120,6 +120,40 @@
       # this dev shell is still evaluated on arm64, so the list stays. Keep the two in step.
       hasShim = system: builtins.elem system [ "x86_64-linux" ];
 
+      # A release script under its own name, so `nix develop --command <name>` finds it.
+      scriptFor =
+        system:
+        name: extension:
+        let
+          pkgs = pkgsFor system;
+        in
+        pkgs.stdenvNoCC.mkDerivation {
+          name = nixpkgs.lib.removeSuffix extension name;
+          src = ./. + "/nix/${name}";
+          dontUnpack = true;
+          installPhase = "install -Dm755 $src $out/bin/${nixpkgs.lib.removeSuffix extension name}";
+        };
+
+      # The client lane's shell: Rust, cargo and the client's release script, and nothing that builds the
+      # AOT host or fetches the Bun pin (`nix/bun-pin.nix`). `tui-release.yml` tests and stages the client
+      # here, so a client release never depends on the host's Bun pin. `nix develop` keeps the full shell.
+      clientShellFor =
+        system:
+        let
+          pkgs = pkgsFor system;
+        in
+        pkgs.mkShell {
+          name = "pi-tui-client";
+          packages = [
+            pkgs.cargo
+            pkgs.rustc
+            pkgs.rustfmt
+            pkgs.clippy
+            pkgs.git
+            (scriptFor system "tui-release.sh" ".sh")
+          ];
+        };
+
       devShellFor =
         system:
         let
@@ -138,14 +172,7 @@
             export ONNXRUNTIME_LIB_PATH="${pkgs.onnxruntime}/lib"
             export LD_LIBRARY_PATH="${shim}/lib:${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           '';
-          # The release flow's scripts: the host build, the tarballs a release page carries, the gate, and
-          # the pin update. Each is installed under its own name so `nix develop --command <name>` finds it.
-          script = name: extension: pkgs.stdenvNoCC.mkDerivation {
-            name = lib.removeSuffix extension name;
-            src = ./. + "/nix/${name}";
-            dontUnpack = true;
-            installPhase = "install -Dm755 $src $out/bin/${lib.removeSuffix extension name}";
-          };
+          script = scriptFor system;
 
           # The host this shell points at: `.#pi`, the pinned pi (1.11.0) with `nix/pi-channel.patch` and
           # this tree's builtins compiled in. It is a package below, so `pi` on PATH is that host, `pi-dev`
@@ -377,6 +404,7 @@
 
       devShells = forAll (system: {
         default = devShellFor system;
+        client = clientShellFor system;
       });
 
       apps = forAll (system: {

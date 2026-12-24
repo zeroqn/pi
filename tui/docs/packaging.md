@@ -46,8 +46,10 @@ pipelines apply it.
 
 `tui-release.yml` runs on **dispatch only** — the client is under heavy development, so nothing is built on
 a push. A dispatch builds `x86_64-linux` and runs the client's `cargo test`; it publishes
-`tui-v<version>` (from `tui/Cargo.toml`) when `publish` is checked. `aot-release.yml` publishes the agent
-on a push to `release/aot`.
+`tui-v<version>` (from `tui/Cargo.toml`) when `publish` is checked. Both of its build steps run in
+`nix develop .#client`, the client-only shell: it carries Rust, cargo, git and `tui-release` and does not
+include the AOT host or the Bun pin, so a client release never realizes the host. `aot-release.yml`
+publishes the agent on a push to `release/aot`.
 
 Both streams build `x86_64-linux` alone. An `aarch64-linux` leg was added to each and removed again
 (2026-11-26): it failed on `ubuntu-24.04-arm`, and no arm64 artifact has ever been published, so nothing

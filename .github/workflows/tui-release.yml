@@ -127,7 +127,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - name: The client's own tests
-        run: nix develop --command cargo test --workspace --locked
+        run: nix develop .#client --command cargo test --workspace --locked
 
       - name: Build the tarball and this platform's manifest entry
         env:
@@ -135,7 +135,7 @@ jobs:
           MANIFEST_OUT: ${{ runner.temp }}/manifest-entry.nix
         run: |
           set -eu
-          nix develop --command tui-release --stage "$RUNNER_TEMP/release"
+          nix develop .#client --command tui-release --stage "$RUNNER_TEMP/release"
 
       - name: Attest the artifact this run built
         uses: actions/attest-build-provenance@v2

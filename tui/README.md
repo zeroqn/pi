@@ -43,6 +43,7 @@ nix build .#pi --override-input pi-src path:/workspace/pi/pi
 
 ```sh
 nix develop                # rust, node 22, nix/runtime.nix's Bun (the one with --aot), and the shell's `.#pi`
+nix develop .#client       # client only: rust, cargo and `tui-release` — no AOT host and no Bun pin
 just pi-dev                # the pi-checkout lane: nix/aot-host.sh --plugins -> results/pi/pi
 just rpi-dev               # cargo build --release -p pi-client -> target/release/rpi
 ./target/release/rpi       # the dev client, driving the shell's `.#pi` — PI_TUI_HOST names it
@@ -50,6 +51,9 @@ just rpi-dev               # cargo build --release -p pi-client -> target/releas
 
 `just` alone builds both nix-lane artifacts (`rpi`, then `pi`). Outside the shell a recipe re-enters
 it with `nix develop --command`.
+
+`tui-release.yml` runs its tests and `tui-release` in `nix develop .#client`, which omits the host and its
+Bun pin, so a client release cannot fail on a stale Bun. `nix develop` is the full shell with the host.
 
 The shell names one host and one command:
 
