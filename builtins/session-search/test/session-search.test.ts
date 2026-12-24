@@ -178,7 +178,6 @@ beforeAll(() => {
 		{ type: "message", id: "s1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "scratch NEEDLE-SCRATCH" } },
 	]);
 
-	// Literal metacharacter and multi-hit fixtures.
 	const literalFile = join(dirForCwd, "session-literal.jsonl");
 	writeJsonl(literalFile, [
 		makeHeader("sess-literal-999", cwd),
@@ -278,7 +277,6 @@ beforeAll(() => {
 	writeFileSync(longFile, longRows.map((row) => JSON.stringify(row)).join("\n") + "\n" + '{"type":"message","id":"partial_tail"');
 	setMtime(longFile, new Date(Date.now() - 1800_000));
 
-	// Truncation fixture.
 	const truncRows: any[] = [makeHeader("sess_read_truncate", cwd)];
 	truncRows.push({ type: "message", id: "tr0", parentId: null, timestamp: iso(-4 * 86400_000 + 1000), message: { role: "user", content: [{ type: "text", text: "TRUNC_START" }] } });
 	truncRows.push({
@@ -291,7 +289,6 @@ beforeAll(() => {
 	truncRows.push({ type: "message", id: "tr2", parentId: "tr1", timestamp: iso(-4 * 86400_000 + 3000), message: { role: "assistant", content: [{ type: "text", text: "TRUNC_END" }] } });
 	writeJsonl(join(dirForCwd, "read-truncate.jsonl"), truncRows);
 
-	// Total output cap fixture.
 	const capRows: any[] = [makeHeader("sess_read_cap", cwd)];
 	let prevCap: string | null = null;
 	for (let i = 0; i < 25; i++) {
@@ -307,7 +304,6 @@ beforeAll(() => {
 	}
 	writeJsonl(join(dirForCwd, "read-cap.jsonl"), capRows);
 
-	// Ambiguous UUID files.
 	writeJsonl(join(dirForCwd, "ambig-a.jsonl"), [
 		makeHeader("sess_ambiguous_dup", cwd),
 		{ type: "message", id: "amb1", parentId: null, timestamp: iso(-2000), message: { role: "user", content: "ambig a" } },
@@ -317,7 +313,6 @@ beforeAll(() => {
 		{ type: "message", id: "amb2", parentId: null, timestamp: iso(-2000), message: { role: "user", content: "ambig b" } },
 	]);
 
-	// Outside-sessions valid file and non-session file.
 	const outsideDir = join(baseTmp, "outside-sessions");
 	mkdirSync(outsideDir, { recursive: true });
 	outsideFile = join(outsideDir, "outside-valid.jsonl");

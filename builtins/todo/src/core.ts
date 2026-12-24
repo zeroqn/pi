@@ -24,7 +24,6 @@ export interface TodoResult {
 	isError: boolean;
 }
 
-/** The in-memory copy of each session's latest list, refreshed from the transcript on start/tree. */
 const memory = new Map<string, TodoItem[]>();
 
 /**
@@ -75,7 +74,6 @@ export function formatTodoResult(todos: TodoItem[]): TodoResult {
 	};
 }
 
-/** The refusal: loud about the fact that nothing was stored. */
 export function formatTodoRefusal(reason: string): TodoResult {
 	return {
 		content: [

@@ -1,7 +1,3 @@
-/**
- * The plain JSON Schema for `todowrite`, shared by the native pi tool and the tool-bridge
- * publication. A hand-written schema keeps this package free of a runtime schema dependency.
- */
 export const TODO_STATUSES = ["pending", "in_progress", "completed", "cancelled"] as const;
 export const TODO_PRIORITIES = ["high", "medium", "low"] as const;
 

@@ -110,9 +110,7 @@ function readFirstLine(file: string): string | null {
 		if (fd !== null) {
 			try {
 				closeSync(fd);
-			} catch {
-				/* nothing to close */
-			}
+			} catch {}
 		}
 	}
 }
@@ -782,7 +780,6 @@ async function runSearchMode(
 	return ok(text, { hits: hits.length, cwd: cwdLabel, days });
 }
 
-/** The one entry point both the native tool and the bridge publication call. */
 export async function runSearch(
 	params: unknown,
 	ctx: unknown,

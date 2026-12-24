@@ -1,7 +1,3 @@
-/**
- * The todo entry: a native `todowrite` tool, the same tool published on the tool bridge at
- * module load, the `todo` prompt section, and transcript-backed restore on session start/tree.
- */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { runWrite, restoreSession, type TodoResult } from "./src/core.ts";

@@ -1,8 +1,3 @@
-/**
- * The session-search entry: a native `session_search` tool, the same tool published on the tool
- * bridge at module load, and the short `session-search` prompt section that tells a cell both
- * modes exist and how to expand a hit.
- */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { runSearch, type SearchResult } from "./src/core.ts";
