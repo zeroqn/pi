@@ -1,0 +1,29 @@
+{
+	"name": "pi-session-search",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "A live, index-free session_search tool over pi's JSONL session transcripts, registered natively and published on the tool bridge for code-mode cells.",
+	"keywords": [
+		"pi-package",
+		"pi",
+		"code-mode",
+		"session-search",
+		"transcripts"
+	],
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"scripts": {
+		"test": "bun test",
+		"typecheck": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-coding-agent": "^1.5.0",
+		"@types/bun": "^1.4.2",
+		"@types/node": "^24.0.0",
+		"typescript": "^5.8.0"
+	}
+}

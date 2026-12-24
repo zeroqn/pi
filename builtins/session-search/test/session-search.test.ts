@@ -1,0 +1,678 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+import sessionSearch, {
+	SEARCH_SECTION,
+	SEARCH_SLOT_KEY,
+	isSessionContext,
+	sessionSearchPublication,
+} from "../index.ts";
+import {
+	agentDirFor,
+	encodeCwd,
+	runSearch,
+	type RgResult,
+	type SearchDeps,
+} from "../src/core.ts";
+
+let baseTmp = "";
+let agentDir = "";
+let sessionsRoot = "";
+let cwd = "";
+let lossySibling = "";
+let otherCwd = "";
+let sessionNew = "";
+let sessionOld = "";
+let sessionCurrent = "";
+let sessionLossy = "";
+let sessionOther = "";
+let readFilePath = "";
+let outsideFile = "";
+let nonSessionFile = "";
+let fakeCtx: any = {};
+
+function iso(offsetMs: number): string {
+	return new Date(Date.now() + offsetMs).toISOString();
+}
+
+function writeJsonl(path: string, objects: unknown[]): void {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, objects.map((object) => JSON.stringify(object)).join("\n") + "\n");
+}
+
+function makeHeader(id: string, headerCwd: string) {
+	return { type: "session", version: 3, id, timestamp: iso(-3 * 86400_000), cwd: resolve(headerCwd) };
+}
+
+function setMtime(path: string, when: Date): void {
+	utimesSync(path, when, when);
+}
+
+function textOf(result: { content: Array<{ type: string; text: string }> }): string {
+	return result.content.map((part) => part.text).join("\n");
+}
+
+function makeDeps(spawnRg?: SearchDeps["spawnRg"]): { deps: SearchDeps; calls: string[][] } {
+	const calls: string[][] = [];
+	const fallbackRg = async (args: string[]): Promise<RgResult> => {
+		calls.push(args);
+		const separator = args.indexOf("--");
+		const files = separator >= 0 ? args.slice(separator + 1) : [];
+		return { code: 0, stdout: files.join("\n") + (files.length ? "\n" : ""), stderr: "", enoent: false };
+	};
+	return {
+		deps: {
+			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+			now: () => Date.now(),
+			spawnRg: spawnRg ?? fallbackRg,
+		},
+		calls,
+	};
+}
+
+beforeAll(() => {
+	baseTmp = mkdtempSync(join(tmpdir(), "pi-session-search-test-"));
+	agentDir = join(baseTmp, "agent");
+	sessionsRoot = join(agentDir, "sessions");
+	cwd = join(baseTmp, "work", "foo-bar");
+	lossySibling = join(baseTmp, "work", "foo", "bar");
+	otherCwd = join(baseTmp, "work", "other");
+	for (const dir of [cwd, lossySibling, otherCwd, sessionsRoot]) mkdirSync(dir, { recursive: true });
+	const dirForCwd = join(sessionsRoot, encodeCwd(cwd));
+	const dirForOther = join(sessionsRoot, encodeCwd(otherCwd));
+	mkdirSync(dirForCwd, { recursive: true });
+	mkdirSync(dirForOther, { recursive: true });
+
+	sessionNew = join(dirForCwd, "session-new.jsonl");
+	sessionOld = join(dirForCwd, "session-old.jsonl");
+	sessionCurrent = join(dirForCwd, "session-current.jsonl");
+	sessionLossy = join(dirForCwd, "session-lossy.jsonl");
+	sessionOther = join(dirForOther, "session-other.jsonl");
+	const sessionNoHeader = join(dirForCwd, "not-a-session.jsonl");
+	const journalSidecar = join(dirForCwd, "session-new.jsonl.rlm-journal.jsonl");
+	const scratchDecoy = join(dirForCwd, "session-new.jsonl.scratch", "decoy.jsonl");
+
+	const bigToolDump = "TOOLDUMPSECRET-" + "x".repeat(5000);
+	const newEntries = [
+		{
+			type: "message",
+			id: "u1",
+			parentId: null,
+			timestamp: iso(-3 * 86400_000 + 1000),
+			message: { role: "user", content: [{ type: "text", text: "user mentions NEEDLE-USER alpha" }] },
+		},
+		{
+			type: "message",
+			id: "a1",
+			parentId: "u1",
+			timestamp: iso(-3 * 86400_000 + 2000),
+			message: {
+				role: "assistant",
+				content: [
+					{ type: "thinking", thinking: "thinking mentions NEEDLE-THINKING inside part.thinking" },
+					{ type: "text", text: "assistant says NEEDLE-ASSIST with case Insensitive Needle-Case" },
+					{ type: "toolCall", id: "tc1", name: "bash", arguments: { command: "echo NEEDLE-TOOLCALL" } },
+				],
+			},
+		},
+		{
+			type: "message",
+			id: "t1",
+			parentId: "a1",
+			timestamp: iso(-3 * 86400_000 + 3000),
+			message: {
+				role: "toolResult",
+				toolCallId: "tc1",
+				content: [{ type: "text", text: `tool result NEEDLE-TOOLRESULT ${bigToolDump}` }],
+			},
+		},
+		{
+			type: "message",
+			id: "u2",
+			parentId: "t1",
+			timestamp: iso(-3 * 86400_000 + 4000),
+			message: { role: "user", content: "line one NEEDLE-SPLIT\nacross newline tail" },
+		},
+		{
+			type: "message",
+			id: "a2",
+			parentId: "u2",
+			timestamp: iso(-3 * 86400_000 + 5000),
+			message: { role: "assistant", content: [{ type: "text", text: "final assistant message NEEDLE-FINAL" }] },
+		},
+	];
+	writeJsonl(sessionNew, [makeHeader("sess-new-111", cwd), ...newEntries]);
+	setMtime(sessionNew, new Date(Date.now() - 3 * 86400_000));
+
+	writeJsonl(sessionOld, [
+		makeHeader("sess-old-222", cwd),
+		{ type: "message", id: "old1", parentId: null, timestamp: iso(-12 * 86400_000), message: { role: "user", content: "older NEEDLE-OLD" } },
+	]);
+	setMtime(sessionOld, new Date(Date.now() - 12 * 86400_000));
+
+	writeJsonl(sessionCurrent, [
+		makeHeader("sess-current-333", cwd),
+		{ type: "message", id: "cur1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "calling session NEEDLE-CURRENT" } },
+	]);
+	writeJsonl(sessionLossy, [
+		makeHeader("sess-lossy-444", lossySibling),
+		{ type: "message", id: "l1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "lossy sibling NEEDLE-LOSSY" } },
+	]);
+	writeJsonl(sessionOther, [
+		makeHeader("sess-other-555", otherCwd),
+		{ type: "message", id: "o1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "other cwd NEEDLE-OTHER" } },
+	]);
+	writeJsonl(sessionNoHeader, [
+		{ type: "not-a-session", id: "nh1" },
+		{ type: "message", id: "nh2", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "no header NEEDLE-NOSESSION" } },
+	]);
+	writeJsonl(journalSidecar, [
+		makeHeader("sess-journal-666", cwd),
+		{ type: "message", id: "j1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "journal NEEDLE-JOURNAL" } },
+	]);
+	setMtime(journalSidecar, new Date(Date.now() - 12 * 86400_000));
+	writeJsonl(scratchDecoy, [
+		makeHeader("sess-scratch-777", cwd),
+		{ type: "message", id: "s1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "scratch NEEDLE-SCRATCH" } },
+	]);
+
+	// Literal metacharacter and multi-hit fixtures.
+	const literalFile = join(dirForCwd, "session-literal.jsonl");
+	writeJsonl(literalFile, [
+		makeHeader("sess-literal-999", cwd),
+		{
+			type: "message",
+			id: "lit1",
+			parentId: null,
+			timestamp: iso(-2 * 86400_000),
+			message: { role: "user", content: "literal regex chars NEBULA-[0-9]{3} and NEEDLE-(ASSIST|FINAL) here" },
+		},
+	]);
+	const manyEntries: any[] = [makeHeader("sess-many-888", cwd)];
+	let prevMany: string | null = null;
+	const manyBase = Date.parse("2026-12-20T00:00:00.000Z");
+	for (let i = 0; i < 55; i++) {
+		const id = `many_${i}`;
+		manyEntries.push({
+			type: "message",
+			id,
+			parentId: prevMany,
+			timestamp: new Date(manyBase + i * 1000).toISOString(),
+			message: { role: "user", content: [{ type: "text", text: `MANYHIT_TOKEN item ${i}` }] },
+		});
+		prevMany = id;
+	}
+	writeJsonl(join(dirForCwd, "session-many.jsonl"), manyEntries);
+	writeJsonl(join(dirForCwd, "dup-a.jsonl"), [
+		makeHeader("sess-dup-a", cwd),
+		{ type: "message", id: "dup-cross-1", parentId: null, timestamp: iso(-3600_000), message: { role: "user", content: "cross file duplicate CROSSDUP_TOKEN" } },
+	]);
+	writeJsonl(join(dirForCwd, "dup-b.jsonl"), [
+		makeHeader("sess-dup-b", cwd),
+		{ type: "message", id: "dup-cross-1", parentId: null, timestamp: iso(-3500_000), message: { role: "user", content: "cross file duplicate CROSSDUP_TOKEN" } },
+	]);
+
+	// Read branch fixture: newest child written earlier on disk than older siblings.
+	const readTs = (i: number) => new Date(Date.parse("2026-12-23T08:00:00.000Z") + i * 1000).toISOString();
+	const readRows: any[] = [makeHeader("sess_read_branch_tree", cwd)];
+	let prevRead: string | null = null;
+	const chainIds = ["rm0", "rm1", "rm2", "rm_t3", "rm4", "rm5"];
+	const chainRoles = ["user", "assistant", "user", "toolResult", "assistant", "user"];
+	const chainTexts = [
+		"R0_USER_MARKER",
+		"R1_ASSIST_MARKER",
+		"R2_USER_MARKER",
+		"RAW_TOOL_BLOB_ZQX " + "Q".repeat(6000),
+		"R4_ASSIST_MARKER",
+		"R5_USER_MARKER",
+	];
+	for (let i = 0; i < chainIds.length; i++) {
+		const id = chainIds[i];
+		readRows.push({
+			type: "message",
+			id,
+			parentId: prevRead,
+			timestamp: readTs(i),
+			message: { role: chainRoles[i], content: [{ type: "text", text: chainTexts[i] }] },
+		});
+		prevRead = id;
+		if (id === "rm2") {
+			readRows.push({
+				type: "custom",
+				customType: "meta-note",
+				id: "rc_side",
+				parentId: "rm2",
+				timestamp: readTs(2.5),
+				data: { note: "custom side entry" },
+			});
+		}
+	}
+	readRows.push(
+		{ type: "message", id: "rm6_latest", parentId: "rm5", timestamp: readTs(6.5), message: { role: "assistant", content: [{ type: "text", text: "R_ALT_BRANCH_MARKER" }] } },
+		{ type: "message", id: "rm6_older", parentId: "rm5", timestamp: readTs(5.5), message: { role: "assistant", content: [{ type: "text", text: "R_OLD_BRANCH_MARKER" }] } },
+		{ type: "message", id: "rm6_mid", parentId: "rm5", timestamp: readTs(6.0), message: { role: "assistant", content: [{ type: "text", text: "R_MID_BRANCH_MARKER" }] } },
+	);
+	readFilePath = join(dirForCwd, "read-branch.jsonl");
+	writeFileSync(readFilePath, readRows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+	setMtime(readFilePath, new Date(Date.now() - 3600_000));
+	writeFileSync(readFilePath + ".rlm-journal.jsonl", readFileSync(readFilePath, "utf8"));
+
+	// Long chain with a partial trailing JSON line.
+	const longBase = Date.parse("2026-12-22T00:00:00.000Z");
+	const longRows: any[] = [makeHeader("sess_long_chain", cwd)];
+	let prevLong: string | null = null;
+	for (let i = 0; i < 70; i++) {
+		const id = `lm${i}`;
+		longRows.push({
+			type: "message",
+			id,
+			parentId: prevLong,
+			timestamp: new Date(longBase + i * 1000).toISOString(),
+			message: { role: i % 2 === 0 ? "user" : "assistant", content: [{ type: "text", text: `LONG_M${i} body` }] },
+		});
+		prevLong = id;
+	}
+	const longFile = join(dirForCwd, "read-long.jsonl");
+	writeFileSync(longFile, longRows.map((row) => JSON.stringify(row)).join("\n") + "\n" + '{"type":"message","id":"partial_tail"');
+	setMtime(longFile, new Date(Date.now() - 1800_000));
+
+	// Truncation fixture.
+	const truncRows: any[] = [makeHeader("sess_read_truncate", cwd)];
+	truncRows.push({ type: "message", id: "tr0", parentId: null, timestamp: iso(-4 * 86400_000 + 1000), message: { role: "user", content: [{ type: "text", text: "TRUNC_START" }] } });
+	truncRows.push({
+		type: "message",
+		id: "tr1",
+		parentId: "tr0",
+		timestamp: iso(-4 * 86400_000 + 2000),
+		message: { role: "user", content: [{ type: "text", text: "LONGUSER_START_" + "Z".repeat(3000) + "_LONGUSER_TAIL" }] },
+	});
+	truncRows.push({ type: "message", id: "tr2", parentId: "tr1", timestamp: iso(-4 * 86400_000 + 3000), message: { role: "assistant", content: [{ type: "text", text: "TRUNC_END" }] } });
+	writeJsonl(join(dirForCwd, "read-truncate.jsonl"), truncRows);
+
+	// Total output cap fixture.
+	const capRows: any[] = [makeHeader("sess_read_cap", cwd)];
+	let prevCap: string | null = null;
+	for (let i = 0; i < 25; i++) {
+		const id = `cap${i}`;
+		capRows.push({
+			type: "message",
+			id,
+			parentId: prevCap,
+			timestamp: new Date(Date.parse("2026-12-21T00:00:00.000Z") + i * 1000).toISOString(),
+			message: { role: i % 2 === 0 ? "user" : "assistant", content: [{ type: "text", text: `CAP_M${i}_` + "C".repeat(1800) }] },
+		});
+		prevCap = id;
+	}
+	writeJsonl(join(dirForCwd, "read-cap.jsonl"), capRows);
+
+	// Ambiguous UUID files.
+	writeJsonl(join(dirForCwd, "ambig-a.jsonl"), [
+		makeHeader("sess_ambiguous_dup", cwd),
+		{ type: "message", id: "amb1", parentId: null, timestamp: iso(-2000), message: { role: "user", content: "ambig a" } },
+	]);
+	writeJsonl(join(dirForOther, "ambig-b.jsonl"), [
+		makeHeader("sess_ambiguous_dup", otherCwd),
+		{ type: "message", id: "amb2", parentId: null, timestamp: iso(-2000), message: { role: "user", content: "ambig b" } },
+	]);
+
+	// Outside-sessions valid file and non-session file.
+	const outsideDir = join(baseTmp, "outside-sessions");
+	mkdirSync(outsideDir, { recursive: true });
+	outsideFile = join(outsideDir, "outside-valid.jsonl");
+	writeJsonl(outsideFile, [
+		makeHeader("sess_outside_evil", cwd),
+		{ type: "message", id: "out_m1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "outside content" } },
+	]);
+	nonSessionFile = join(dirForCwd, "plain-log.jsonl");
+	writeJsonl(nonSessionFile, [{ type: "not-session", id: "x" }]);
+
+	fakeCtx = {
+		cwd,
+		sessionManager: {
+			getSessionId: () => "sess-current-333",
+			getSessionFile: () => sessionCurrent,
+			getBranch: () => [],
+		},
+	};
+});
+
+afterAll(() => {
+	if (baseTmp) rmSync(baseTmp, { recursive: true, force: true });
+});
+
+describe("session-search extension wiring and prompt section", () => {
+	test("module load publishes one owner and the factory registers a matching native tool", async () => {
+		const slot = (globalThis as any)[Symbol.for("pi-tool-bridge:owners")] as Map<string, any>;
+		expect(slot instanceof Map).toBe(true);
+		const pub = slot.get(SEARCH_SLOT_KEY);
+		expect(pub).toBe(sessionSearchPublication);
+		expect(pub.owner).toBe("session-search");
+		expect(pub.apiVersion).toBe(1);
+		expect(isSessionContext(fakeCtx)).toBe(true);
+		expect(isSessionContext({})).toBe(false);
+		const entry = pub.catalogue(fakeCtx)[0];
+		expect(entry.name).toBe("session_search");
+		expect(entry.description.length).toBeGreaterThan(0);
+		expect(entry.snippet.length).toBeGreaterThan(0);
+		for (const key of ["query", "session", "entry_id", "mode", "days", "cwd", "limit", "include_tools", "regex", "before", "after"]) {
+			expect(entry.parameters.properties[key]).toBeTruthy();
+		}
+		expect(entry.parameters.additionalProperties).toBe(false);
+		expect(pub.catalogue({})).toEqual([]);
+
+		const handlers: Record<string, Function[]> = {};
+		const tools: Array<Record<string, any>> = [];
+		const harness = {
+			on: (event: string, handler: Function) => {
+				(handlers[event] ??= []).push(handler);
+			},
+			registerTool: (tool: Record<string, any>) => {
+				tools.push(tool);
+			},
+		};
+		sessionSearch(harness as any);
+		const tool = tools.find((candidate) => candidate.name === "session_search");
+		expect(tool).toBeTruthy();
+		expect(tool!.description).toBe(entry.description);
+		expect(tool!.promptSnippet).toBe(entry.snippet);
+		expect(tool!.parameters).toEqual(entry.parameters);
+		expect((handlers.before_agent_start ?? []).length).toBeGreaterThan(0);
+		const sections: Record<string, unknown> = { keep_me: "KEEP" };
+		for (const handler of handlers.before_agent_start) {
+			expect(await handler({ systemPrompt: "BASE", systemPromptOptions: { sections } }, fakeCtx)).toBeUndefined();
+		}
+		expect(sections.keep_me).toBe("KEEP");
+		expect(sections["session-search"]).toBe(SEARCH_SECTION);
+		const promptText = [sections["session-search"], entry.description, entry.snippet, (tool!.promptGuidelines ?? []).join(" ")].join("\n");
+		expect(promptText).toContain("session_search");
+		expect(promptText).toMatch(/\bread\b/);
+		expect(promptText).toContain("mode");
+		expect(promptText).toContain("entry_id");
+	});
+});
+
+describe("session_search search mode", () => {
+	test("default scope finds the fixture session and emits the hit format and expand footer", async () => {
+		const { deps } = makeDeps();
+		const result = await runSearch({ query: "NEEDLE-USER" }, fakeCtx, deps);
+		expect(result.isError).toBe(false);
+		const text = textOf(result);
+		expect(text).toContain("sess-new-111");
+		expect(text).toContain("(entry u1)");
+		expect(text).toMatch(/\[202\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\]/);
+		expect(text).toContain(`file: ${resolve(sessionNew)}`);
+		expect(text).toContain("NEEDLE-USER");
+		expect(text).toContain('Expand with: await tool("session_search", mode="read", session="sess-new-111", entry_id="u1")');
+		expect(text).not.toContain("sess-old-222");
+		expect(text).not.toContain("sess-other-555");
+		expect(text).not.toContain("sess-lossy-444");
+		expect(text).not.toContain("sess-current-333");
+	});
+
+	test("publication execute and runSearch agree", async () => {
+		const { deps } = makeDeps();
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		try {
+			const direct = await runSearch({ query: "NEEDLE-USER" }, fakeCtx, deps);
+			const publication = await sessionSearchPublication.execute("session_search", { query: "NEEDLE-USER" }, fakeCtx);
+			expect(textOf(publication)).toBe(textOf(direct));
+			expect(publication.isError).toBe(false);
+		} finally {
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+		}
+	});
+
+	test("excludes the calling session, other cwds, lossy header siblings, sidecars, scratch and non-sessions", async () => {
+		const { deps } = makeDeps();
+		for (const query of ["NEEDLE-CURRENT", "NEEDLE-OTHER", "NEEDLE-LOSSY", "NEEDLE-JOURNAL", "NEEDLE-SCRATCH", "NEEDLE-NOSESSION"]) {
+			const result = await runSearch({ query, days: 0 }, fakeCtx, deps);
+			const text = textOf(result);
+			expect(result.isError).toBe(false);
+			expect(text).toMatch(/0\s+hits/i);
+			expect(text).toMatch(/days/i);
+			expect(text).toMatch(/cwd/i);
+			expect(text).toMatch(/excluded|current session/i);
+			expect(text).not.toContain(query);
+			expect(text).not.toContain("sess-current-333");
+			expect(text).not.toContain("sess-other-555");
+			expect(text).not.toContain("sess-lossy-444");
+			expect(text).not.toContain("sess-journal-666");
+			expect(text).not.toContain("sess-scratch-777");
+			expect(text).not.toContain("not-a-session");
+		}
+	});
+
+	test("cwd all searches every workspace directory, and the days window filters by mtime", async () => {
+		const { deps } = makeDeps();
+		expect(textOf(await runSearch({ query: "NEEDLE-OTHER", cwd: "all" }, fakeCtx, deps))).toContain("sess-other-555");
+		expect(textOf(await runSearch({ query: "NEEDLE-LOSSY", cwd: "all" }, fakeCtx, deps))).toContain("sess-lossy-444");
+		expect(textOf(await runSearch({ query: "NEEDLE-OLD" }, fakeCtx, deps))).not.toContain("sess-old-222");
+		expect(textOf(await runSearch({ query: "NEEDLE-OLD", days: 0 }, fakeCtx, deps))).toContain("sess-old-222");
+		expect(textOf(await runSearch({ query: "NEEDLE-OLD", days: -5 }, fakeCtx, deps))).toContain("sess-old-222");
+		expect(textOf(await runSearch({ query: "NEEDLE-OLD", days: 30 }, fakeCtx, deps))).toContain("sess-old-222");
+		expect(textOf(await runSearch({ query: "NEEDLE-USER", days: 1 }, fakeCtx, deps))).not.toContain("sess-new-111");
+	});
+
+	test("thinking text is found, phrases cross newlines, matching is case-insensitive, and regex is opt-in", async () => {
+		const { deps } = makeDeps();
+		const thinking = textOf(await runSearch({ query: "NEEDLE-THINKING" }, fakeCtx, deps));
+		expect(thinking).toContain("sess-new-111");
+		expect(thinking).toContain("(entry a1)");
+		const split = textOf(await runSearch({ query: "  NEEDLE-SPLIT\t\n  across  " }, fakeCtx, deps));
+		expect(split).toContain("(entry u2)");
+		expect(split).toContain("NEEDLE-SPLIT across");
+		expect(textOf(await runSearch({ query: "needle-assist" }, fakeCtx, deps))).toContain("(entry a1)");
+		expect(textOf(await runSearch({ query: "NEBULA-[0-9]{3}" }, fakeCtx, deps))).toContain("(entry lit1)");
+		const literalMeta = textOf(await runSearch({ query: "NEEDLE-(ASSIST|FINAL)" }, fakeCtx, deps));
+		expect(literalMeta).not.toContain("(entry a1)");
+		expect(literalMeta).not.toContain("(entry a2)");
+		const regexHits = textOf(await runSearch({ query: "needle-(assist|final)", regex: true }, fakeCtx, deps));
+		expect(regexHits).toContain("(entry a1)");
+		expect(regexHits).toContain("(entry a2)");
+	});
+
+	test("tool results and toolCall arguments are excluded unless include_tools is true", async () => {
+		const { deps } = makeDeps();
+		expect(textOf(await runSearch({ query: "NEEDLE-TOOLRESULT" }, fakeCtx, deps))).not.toContain("(entry t1)");
+		expect(textOf(await runSearch({ query: "NEEDLE-TOOLCALL" }, fakeCtx, deps))).not.toContain("(entry a1)");
+		expect(textOf(await runSearch({ query: "NEEDLE-TOOLRESULT", include_tools: true }, fakeCtx, deps))).toContain("(entry t1)");
+		expect(textOf(await runSearch({ query: "NEEDLE-TOOLCALL", include_tools: true }, fakeCtx, deps))).toContain("(entry a1)");
+	});
+
+	test("limit defaults to 10, clamps 1..50, sorts newest-first, and dedupes entry ids", async () => {
+		const { deps } = makeDeps();
+		const blocks = (text: string) => text.split("\n\n").filter((block) => block.startsWith("[")).length;
+		const def = textOf(await runSearch({ query: "MANYHIT_TOKEN" }, fakeCtx, deps));
+		expect(blocks(def)).toBe(10);
+		expect(def.indexOf("(entry many_54)")).toBeGreaterThanOrEqual(0);
+		expect(def.indexOf("(entry many_54)")).toBeLessThan(def.indexOf("(entry many_45)"));
+		expect(blocks(textOf(await runSearch({ query: "MANYHIT_TOKEN", limit: 2 }, fakeCtx, deps)))).toBe(2);
+		expect(blocks(textOf(await runSearch({ query: "MANYHIT_TOKEN", limit: 0 }, fakeCtx, deps)))).toBe(1);
+		expect(blocks(textOf(await runSearch({ query: "MANYHIT_TOKEN", limit: 100 }, fakeCtx, deps)))).toBe(50);
+		const dup = textOf(await runSearch({ query: "CROSSDUP_TOKEN" }, fakeCtx, deps));
+		expect(dup.split("\n\n").filter((block) => block.startsWith("[")).length).toBe(1);
+	});
+
+	test("rg shortlist invocation carries -l -i -F -e tokens for literal and omits -F for regex", async () => {
+		const { deps, calls } = makeDeps();
+		await runSearch({ query: "NEEDLE-USER" }, fakeCtx, deps);
+		expect(calls.length).toBeGreaterThan(0);
+		expect(calls.some((args) => args.includes("-l") && args.includes("-i") && args.includes("-F") && args.includes("-e") && args.includes("NEEDLE-USER") && args.includes("--"))).toBe(true);
+		calls.length = 0;
+		await runSearch({ query: "needle-(assist|final)", regex: true }, fakeCtx, deps);
+		expect(calls.length).toBeGreaterThan(0);
+		expect(calls.some((args) => args.includes("-l") && args.includes("-i") && !args.includes("-F") && args.includes("-e") && args.includes("needle-(assist|final)") && args.includes("--"))).toBe(true);
+	});
+
+	test("invalid regex and missing query refuse before any rg invocation", async () => {
+		const { deps, calls } = makeDeps();
+		const bad = await runSearch({ query: "[unclosed", regex: true }, fakeCtx, deps);
+		expect(bad.isError).toBe(true);
+		expect(textOf(bad)).toMatch(/regex/i);
+		for (const params of [{}, { query: "   " }, { mode: "search" }]) {
+			const refused = await runSearch(params, fakeCtx, deps);
+			expect(refused.isError).toBe(true);
+			expect(textOf(refused).length).toBeGreaterThan(0);
+		}
+		expect(calls.length).toBe(0);
+	});
+
+	test("rg missing falls back to JS verification and still enforces exclusions", async () => {
+		const missingRg = async (): Promise<RgResult> => ({ code: null, stdout: "", stderr: "ENOENT", enoent: true });
+		const { deps } = makeDeps(missingRg);
+		expect(textOf(await runSearch({ query: "NEEDLE-USER" }, fakeCtx, deps))).toContain("(entry u1)");
+		expect(textOf(await runSearch({ query: "NEEDLE-OLD", days: 0 }, fakeCtx, deps))).toContain("sess-old-222");
+		const wide = textOf(await runSearch({ query: "NEEDLE-USER", cwd: "all", days: 0, limit: 50 }, fakeCtx, deps));
+		expect(wide).not.toContain("sess-current-333");
+		expect(wide).not.toContain("sess-journal-666");
+		expect(wide).not.toContain("sess-scratch-777");
+	});
+
+	test("agentDir honours PI_CODING_AGENT_DIR and falls back to ~/.pi/agent", () => {
+		expect(agentDirFor({ PI_CODING_AGENT_DIR: "/custom/agent" }, () => "/home/u")).toBe("/custom/agent");
+		expect(agentDirFor({}, () => "/home/u")).toBe(join("/home/u", ".pi", "agent"));
+		expect(agentDirFor({ PI_CODING_AGENT_DIR: "" }, () => "/home/u")).toBe(join("/home/u", ".pi", "agent"));
+	});
+});
+
+describe("session_search read mode", () => {
+	test("reads around an anchor along the branch, picks the latest-timestamp child, and notes branches", async () => {
+		const { deps } = makeDeps();
+		const result = await runSearch({ mode: "read", session: "sess_read_branch_tree", entry_id: "rm4", before: 3, after: 2 }, fakeCtx, deps);
+		expect(result.isError).toBe(false);
+		const text = textOf(result);
+		for (const marker of ["R1_ASSIST_MARKER", "R4_ASSIST_MARKER", "R5_USER_MARKER", "R_ALT_BRANCH_MARKER"]) {
+			expect(text).toContain(marker);
+		}
+		expect(text).not.toContain("R_OLD_BRANCH_MARKER");
+		expect(text).not.toContain("R_MID_BRANCH_MARKER");
+		expect(text.indexOf("R1_ASSIST_MARKER")).toBeLessThan(text.indexOf("R4_ASSIST_MARKER"));
+		expect(text.indexOf("R4_ASSIST_MARKER")).toBeLessThan(text.indexOf("R5_USER_MARKER"));
+		expect(text.indexOf("R5_USER_MARKER")).toBeLessThan(text.indexOf("R_ALT_BRANCH_MARKER"));
+		expect(text).not.toContain("Q".repeat(500));
+		expect(text).toMatch(/role:\s*tool|tool/i);
+		expect(text).toMatch(/\+\d+\s+branches?/);
+		expect(text.length).toBeLessThanOrEqual(32000);
+	});
+
+	test("latest child wins by timestamp even when written earlier on disk", async () => {
+		const { deps } = makeDeps();
+		const text = textOf(await runSearch({ mode: "read", session: "sess_read_branch_tree", entry_id: "rm5", before: 0, after: 1 }, fakeCtx, deps));
+		expect(text).toContain("R_ALT_BRANCH_MARKER");
+		expect(text).not.toContain("R_OLD_BRANCH_MARKER");
+		expect(text).not.toContain("R_MID_BRANCH_MARKER");
+		expect(text).toMatch(/\+\d+\s+branches?/);
+	});
+
+	test("bounds default to 5/5, clamp to 30, truncate entries and cap total output", async () => {
+		const { deps } = makeDeps();
+		const read = (params: Record<string, unknown>) =>
+			runSearch({ mode: "read", session: "sess_long_chain", ...params }, fakeCtx, deps);
+		const def = textOf(await read({ entry_id: "lm35" }));
+		for (let i = 30; i <= 40; i++) expect(def).toContain(`LONG_M${i} `);
+		expect(def).not.toContain("LONG_M29 ");
+		expect(def).not.toContain("LONG_M41 ");
+		const exact = textOf(await read({ entry_id: "lm20", before: 2, after: 3 }));
+		for (let i = 18; i <= 23; i++) expect(exact).toContain(`LONG_M${i} `);
+		expect(exact).not.toContain("LONG_M17 ");
+		expect(exact).not.toContain("LONG_M24 ");
+		const only = textOf(await read({ entry_id: "lm20", before: 0, after: 0 }));
+		expect(only).toContain("LONG_M20 ");
+		expect(only).not.toContain("LONG_M19 ");
+		expect(only).not.toContain("LONG_M21 ");
+		const clamped = textOf(await read({ entry_id: "lm35", before: 100, after: 100 }));
+		expect(clamped).toContain("LONG_M5 ");
+		expect(clamped).not.toContain("LONG_M4 ");
+		expect(clamped).toContain("LONG_M65 ");
+		expect(clamped).not.toContain("LONG_M66 ");
+
+		const trunc = textOf(await runSearch({ mode: "read", session: "sess_read_truncate", entry_id: "tr1", before: 1, after: 1 }, fakeCtx, deps));
+		expect(trunc).toContain("LONGUSER_START_");
+		expect(trunc).not.toContain("_LONGUSER_TAIL");
+		expect(trunc).toContain("TRUNC_START");
+		expect(trunc).toContain("TRUNC_END");
+
+		const cap = textOf(await runSearch({ mode: "read", session: "sess_read_cap", entry_id: "cap12", before: 30, after: 30 }, fakeCtx, deps));
+		expect(cap.length).toBeLessThanOrEqual(32000);
+		expect(cap).toMatch(/truncated at 30000/i);
+
+		expect(textOf(await runSearch({ query: "LONG_M69" }, fakeCtx, deps))).toContain("(entry lm69)");
+		const partialRead = textOf(await read({ entry_id: "lm69", before: 1, after: 0 }));
+		expect(partialRead).toContain("LONG_M69");
+		expect(partialRead).toContain("LONG_M68");
+	});
+
+	test("defaults to the branch leaf when entry_id is omitted", async () => {
+		const { deps } = makeDeps();
+		const text = textOf(await runSearch({ mode: "read", session: "sess-new-111" }, fakeCtx, deps));
+		expect(text).toContain("NEEDLE-FINAL");
+	});
+
+	test("refuses missing sessions, bad entry ids, paths outside sessions, sidecars, non-sessions and ambiguous ids", async () => {
+		const { deps } = makeDeps();
+		const badEntry = await runSearch({ mode: "read", session: "sess-new-111", entry_id: "does-not-exist" }, fakeCtx, deps);
+		expect(badEntry.isError).toBe(true);
+		expect(textOf(badEntry)).toMatch(/entry_id|entry/i);
+		expect(textOf(badEntry)).toMatch(/not found|does not exist|missing|unknown|no entry|not in/i);
+
+		const outside = await runSearch({ mode: "read", session: "/etc/hosts" }, fakeCtx, deps);
+		expect(outside.isError).toBe(true);
+		expect(textOf(outside)).toMatch(/outside|sessions/i);
+
+		const outsideValid = await runSearch({ mode: "read", session: outsideFile }, fakeCtx, deps);
+		expect(outsideValid.isError).toBe(true);
+		expect(textOf(outsideValid)).toMatch(/outside|sessions/i);
+		expect(textOf(outsideValid)).not.toContain("outside content");
+
+		const missing = await runSearch({ mode: "read" }, fakeCtx, deps);
+		expect(missing.isError).toBe(true);
+
+		for (const path of [readFilePath + ".rlm-journal.jsonl", nonSessionFile]) {
+			const refused = await runSearch({ mode: "read", session: path, entry_id: "rm2" }, fakeCtx, deps);
+			expect(refused.isError).toBe(true);
+		}
+		expect((await runSearch({ mode: "read", session: "no-such-session-uuid-zzz" }, fakeCtx, deps)).isError).toBe(true);
+		const ambiguous = await runSearch({ mode: "read", session: "sess_ambiguous_dup" }, fakeCtx, deps);
+		expect(ambiguous.isError).toBe(true);
+		expect(textOf(ambiguous)).toMatch(/ambiguous|multiple/i);
+
+		const byPath = await runSearch({ mode: "read", session: readFilePath, entry_id: "rm2", before: 1, after: 0 }, fakeCtx, deps);
+		expect(byPath.isError).toBe(false);
+		expect(textOf(byPath)).toContain("R2_USER_MARKER");
+		const byUuid = await runSearch({ mode: "read", session: "sess-old-222", entry_id: "old1", before: 0, after: 0 }, fakeCtx, deps);
+		expect(byUuid.isError).toBe(false);
+		expect(textOf(byUuid)).toContain("NEEDLE-OLD");
+	});
+});
+
+describe("session_search safety", () => {
+	test("writes no files under the sessions tree", async () => {
+		const snapshot = (root: string): string[] => {
+			const out: string[] = [];
+			const walk = (dir: string) => {
+				for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+					const full = join(dir, entry.name);
+					if (entry.isDirectory()) {
+						out.push(`D:${full}`);
+						walk(full);
+					} else {
+						const stat = statSync(full);
+						out.push(`F:${full}:${stat.size}`);
+					}
+				}
+			};
+			walk(root);
+			return out;
+		};
+		const { deps } = makeDeps();
+		const before = snapshot(sessionsRoot);
+		await runSearch({ query: "NEEDLE-USER" }, fakeCtx, deps);
+		await runSearch({ query: "NEEDLE-OLD", days: 0 }, fakeCtx, deps);
+		await runSearch({ mode: "read", session: "sess-new-111", entry_id: "a1" }, fakeCtx, deps);
+		expect(snapshot(sessionsRoot)).toEqual(before);
+	});
+});
