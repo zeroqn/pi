@@ -38,6 +38,7 @@ import {
 import { RUNGS, type Budget, type Levels, type PstackConfig, type Rung, loadConfig, saveConfig } from "./src/config.ts";
 import { type ModelLike, offeredRungs } from "./src/levels.ts";
 import { readAlias, registerAliases } from "./src/aliases.ts";
+import { makeGhDetector } from "./src/gh.ts";
 import { DEFAULT_MAX, continuation } from "./src/loop.ts";
 import { ADAPTER_SKILL, HANDOFF, SECTION, sectionText } from "./src/section.ts";
 import {
@@ -56,6 +57,7 @@ import { applyVisibility } from "./src/visibility.ts";
 
 const OWNER = "pstack";
 const LOOP_MESSAGE = "pstack-loop";
+const ghDetector = makeGhDetector();
 
 function isMapImplementRequest(request: string): boolean {
 	const match = /^implement[ \t]+(?:"([^"]+)"|'([^']+)'|([^\s"']\S*))$/.exec(request);
@@ -140,6 +142,7 @@ function writeSection(
 		resolves: (ref) => resolves(ctx, ref.provider, ref.id),
 		offers: levelsOf(ctx),
 		warnings: state.warnings ?? [],
+		ghAvailable: (config.ghFlows ?? "auto") === "auto" ? ghDetector() : false,
 	});
 	const sections = event.systemPromptOptions?.sections;
 	if (sections && typeof sections === "object") {

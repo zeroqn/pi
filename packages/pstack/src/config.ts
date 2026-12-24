@@ -4,8 +4,9 @@
  * Read **once per session** (index.ts caches it at the first turn), written only by `/pstack`. The shape
  * is the map's decision (ticket *The model-role schema*):
  *
- *   budget  "large" | "medium" | "small" — applied when this file is **written**, not when it is read
- *   roles   one entry per pstack role, holding the effective models and the base levels they came from
+ *   budget   "large" | "medium" | "small" — applied when this file is **written**, not when it is read
+ *   roles    one entry per pstack role, holding the effective models and the base levels they came from
+ *   ghFlows  "auto" (default: probe `gh`) | "on" | "off" — whether the `gh` PR playbooks run or are skipped
  *
  * `models` is what runs: a spawn passes the string straight to `rlm.spawn(model=)`. `base` is the
  * picker's memory, so a second budget change recomputes from the choice instead of shifting the
@@ -44,6 +45,10 @@ export type Budget = "large" | "medium" | "small";
 
 export const BUDGETS: readonly Budget[] = ["large", "medium", "small"];
 
+export type GhFlows = "auto" | "on" | "off";
+
+export const GH_FLOWS: readonly GhFlows[] = ["auto", "on", "off"];
+
 /** What a role holds: one string per seat. `inherit` means "omit model= and thinking=". */
 export type RoleValue = string;
 
@@ -55,7 +60,7 @@ export type Offered = readonly Rung[];
 /** `(provider, id) -> rungs`, supplied by the session's registry; `undefined` when it has no such model. */
 export type Levels = (provider: string, id: string) => Offered | undefined;
 
-export type PstackConfig = { budget?: Budget; roles?: Partial<Record<RoleName, Role>> };
+export type PstackConfig = { budget?: Budget; roles?: Partial<Record<RoleName, Role>>; ghFlows?: GhFlows };
 
 export type Loaded = { config: PstackConfig; warnings: string[]; path: string; present: boolean };
 
@@ -223,6 +228,11 @@ export function loadConfig(agentDirPath: string): Loaded {
 	if (budget !== undefined) {
 		if (BUDGETS.includes(budget as Budget)) config.budget = budget as Budget;
 		else warnings.push(`pstack: ignoring budget "${String(budget)}" (valid: ${BUDGETS.join(", ")})`);
+	}
+	const ghFlows = source["ghFlows"];
+	if (ghFlows !== undefined) {
+		if (GH_FLOWS.includes(ghFlows as GhFlows)) config.ghFlows = ghFlows as GhFlows;
+		else warnings.push(`pstack: ignoring ghFlows "${String(ghFlows)}" (valid: ${GH_FLOWS.join(", ")})`);
 	}
 	const roles = source["roles"];
 	if (roles !== undefined) {

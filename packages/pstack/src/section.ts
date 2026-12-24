@@ -10,7 +10,9 @@
  * and adds the reason.
  */
 import type { Mode } from "./state.ts";
+import { ghFlowsEnabled } from "./gh.ts";
 import {
+	type GhFlows,
 	ROLE_NAMES,
 	RUNGS,
 	type Levels,
@@ -66,7 +68,24 @@ export type SectionInput = {
 	/** The rungs each model offers, when the session's registry knows them. */
 	offers?: Levels;
 	warnings: string[];
+	/** Whether `gh` was found on PATH; consulted only when `config.ghFlows` is `"auto"` or unset. */
+	ghAvailable?: boolean;
 };
+
+/** The `poteto-mode` playbooks gated on `gh` by `pstack-pi`. */
+export const GH_PLAYBOOKS = ["opening-a-pr", "babysit", "shipping", "autopilot-full", "autopilot-stack"] as const;
+
+/** One line the model reads before `pstack-pi`'s skip table, so a static file never overrides a live host fact. */
+export function ghFlowsLine(mode: GhFlows | undefined, ghAvailable: boolean): string {
+	const enabled = ghFlowsEnabled(mode, ghAvailable);
+	const names = GH_PLAYBOOKS.join(", ");
+	if (enabled) {
+		const why = mode === "on" ? 'ghFlows is "on"' : "gh CLI found";
+		return `gh PR flows are enabled (${why}). Run ${names} per their playbooks with gh; pstack-pi's gh skip does not apply.`;
+	}
+	const why = mode === "off" ? 'ghFlows is "off"' : "gh CLI not found";
+	return `gh PR flows are skipped (${why}). Apply pstack-pi's skip row for ${names}.`;
+}
 
 function roleLine(name: RoleName, config: PstackConfig, input: SectionInput): string {
 	const role = config.roles?.[name];
@@ -112,6 +131,7 @@ export function sectionText(input: SectionInput): string {
 	const lines = [
 		`pstack skills are written for Cursor. Before following one, read the ${ADAPTER_SKILL} skill`,
 		`(await skill("${ADAPTER_SKILL}") in a cell, or /skill:${ADAPTER_SKILL}).`,
+		ghFlowsLine(input.config.ghFlows, input.ghAvailable ?? false),
 	];
 	if (input.mode === "poteto") {
 		lines.push("", MODE_LINES, input.child ? "Follow your assigned brief. The lead owns the map handoff." : LEAD_ROUTES);

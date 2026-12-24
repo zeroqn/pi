@@ -3,8 +3,9 @@
  * and the loop's counter. Everything that can be wrong without a session.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { deriveRoles, parseCommand, setRole, setRoleFromString } from "../src/command.ts";
 import {
 	ROLE_NAMES,
@@ -15,6 +16,7 @@ import {
 	stripJsonc,
 } from "../src/config.ts";
 import { aliasEntries, descriptionOf, readAlias, stripFrontmatter } from "../src/aliases.ts";
+import { GH_PROBE_TTL_MS, ghFlowsEnabled, makeGhDetector } from "../src/gh.ts";
 import { offeredRungs } from "../src/levels.ts";
 import { continuation, parseMax } from "../src/loop.ts";
 import { ADAPTER_SKILL, SECTION, sectionText } from "../src/section.ts";
@@ -133,6 +135,30 @@ describe("the config file", () => {
 		const loaded = loadConfig("/nonexistent-agent-dir-for-pstack-tests");
 		expect(loaded.present).toBe(false);
 		expect(loaded.config).toEqual({});
+	});
+
+	function loadWith(body: string) {
+		const dir = mkdtempSync(join(tmpdir(), "pstack-ghflows-"));
+		try {
+			const file = join(dir, "extension-configs", "pstack", "pstack.jsonc");
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, body, "utf8");
+			return loadConfig(dir);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+
+	test("reads ghFlows and warns on an unknown value without failing other keys", () => {
+		for (const value of ["auto", "on", "off"] as const) {
+			const loaded = loadWith(`{ "ghFlows": "${value}" }`);
+			expect(loaded.config.ghFlows).toBe(value);
+			expect(loaded.warnings).toEqual([]);
+		}
+		const bad = loadWith('{ "ghFlows": "sometimes", "budget": "medium" }');
+		expect(bad.config.ghFlows).toBeUndefined();
+		expect(bad.config.budget).toBe("medium");
+		expect(bad.warnings.some((w) => w.includes("ghFlows"))).toBe(true);
 	});
 });
 
@@ -258,6 +284,63 @@ describe("the section", () => {
 			warnings: [],
 		});
 		expect(text).toContain("budget changed since /pstack wrote the roles");
+	});
+});
+
+describe("gh flows", () => {
+	const base = { mode: "poteto" as const, resolves: () => true, warnings: [] };
+
+	test("auto follows gh detection, defaulting to skipped when detection was not passed", () => {
+		expect(sectionText({ ...base, config: {}, ghAvailable: true })).toContain("gh PR flows are enabled (gh CLI found)");
+		expect(sectionText({ ...base, config: {}, ghAvailable: false })).toContain("gh PR flows are skipped (gh CLI not found)");
+		expect(sectionText({ ...base, config: {} })).toContain("gh PR flows are skipped");
+	});
+
+	test("on and off override detection, and section text names every gated playbook", () => {
+		const on = sectionText({ ...base, config: { ghFlows: "on" }, ghAvailable: false });
+		expect(on).toContain('gh PR flows are enabled (ghFlows is "on")');
+		for (const name of ["opening-a-pr", "babysit", "shipping", "autopilot-full", "autopilot-stack"]) {
+			expect(on).toContain(name);
+		}
+		expect(sectionText({ ...base, config: { ghFlows: "off" }, ghAvailable: true })).toContain(
+			'gh PR flows are skipped (ghFlows is "off")',
+		);
+	});
+
+	test("ghFlowsEnabled matrix", () => {
+		expect(ghFlowsEnabled(undefined, true)).toBe(true);
+		expect(ghFlowsEnabled(undefined, false)).toBe(false);
+		expect(ghFlowsEnabled("auto", true)).toBe(true);
+		expect(ghFlowsEnabled("auto", false)).toBe(false);
+		expect(ghFlowsEnabled("on", false)).toBe(true);
+		expect(ghFlowsEnabled("off", true)).toBe(false);
+	});
+
+	test("makeGhDetector caches within the TTL and re-probes after it", () => {
+		let clock = 1_000;
+		let present = false;
+		let calls = 0;
+		const detect = makeGhDetector(
+			() => {
+				calls += 1;
+				return present;
+			},
+			() => clock,
+		);
+		expect(detect()).toBe(false);
+		present = true;
+		expect(detect()).toBe(false);
+		expect(calls).toBe(1);
+		clock += GH_PROBE_TTL_MS;
+		expect(detect()).toBe(true);
+		expect(calls).toBe(2);
+	});
+
+	test("the shipped adapter follows the section rather than a static gh absence", () => {
+		const adapter = readFileSync(resolve(new URL("../ours/pstack-pi/SKILL.md", import.meta.url).pathname), "utf8");
+		expect(adapter).toContain("gh PR flows are enabled");
+		expect(adapter).toContain("gh PR flows are skipped");
+		expect(adapter).not.toContain("no `gh` on this host, so the whole playbook is unavailable");
 	});
 });
 

@@ -94,7 +94,6 @@ The features below have no host here. For each, put one line in your reply — `
 
 | Cursor | why it is skipped |
 | --- | --- |
-| `gh` PR flows: **opening-a-pr**, **babysit**, **shipping**, **autopilot-full**, **autopilot-stack** | no `gh` on this host, so the whole playbook is unavailable. Opening a PR by pushing and using the forge page is the human's step. |
 | Bugbot | its comments are ordinary review threads on the forge; with no `gh` there is nothing to poll. |
 | Cursor Automations, `api2.cursor.sh`, routine wakes, `SendToUser` | no automations host. |
 | Cursor cloud agents, `environment: "cloud"` | no cloud runner. `git worktree` is the nearest thing: create one, name its absolute path in the child's brief, and let the child `cd` there. |
@@ -104,6 +103,18 @@ The features below have no host here. For each, put one line in your reply — `
 | `/bug`-style forge automation | no forge CLI. |
 | transcript paths under `~/.cursor` | `ctx_search`, or the pi session files. |
 | `beforeSubmitPrompt` and other Cursor hooks | pi's own events; nothing in a skill depends on them. |
+
+**`gh` PR flows depend on `<pstack>`, not on the table.** The flows are **opening-a-pr**, **babysit**,
+**shipping**, **autopilot-full**, and **autopilot-stack**.
+
+- When the `<pstack>` section says `gh PR flows are enabled`, run them per their playbooks with `gh`. Do
+  not print a skip line for them. If a `gh` command fails on authentication, report `gh auth login` to
+  the operator rather than skipping silently. The other rows in the table still apply inside those
+  playbooks: Cursor cloud agents become local `git worktree` children, `/loop` becomes
+  `/pstack loop on [max]`, and `control-ui` and `control-cli` stay skipped.
+- When `<pstack>` says `gh PR flows are skipped`, write `Skipped on pi: <step>. <the reason from <pstack>>.`
+  for each one you would otherwise run, then go to the next step. Opening a PR by pushing and using the
+  forge page is the human's step while they are skipped.
 
 ## Name collisions
 

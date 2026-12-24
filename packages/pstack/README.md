@@ -83,6 +83,19 @@ target the higher rung stands, so kimi's `high` under a `medium` budget stays `h
 two rungs to `low`. The section names any seat whose stored level the model does not offer, because a hand
 edit can still write one.
 
+### `gh` PR flows
+
+`pstack.jsonc` also accepts `ghFlows`: `"auto"` (the default), `"on"`, or `"off"`. It gates five
+`poteto-mode` playbooks: `opening-a-pr`, `babysit`, `shipping`, `autopilot-full`, and `autopilot-stack`.
+
+- `"auto"` probes `gh --version` on PATH and caches the result for 30 seconds. A session picks up an
+  operator installing `gh` on the next turn after the cache expires.
+- `"on"` enables those playbooks without probing `gh`. `"off"` skips them even when `gh` is installed.
+
+The `<pstack>` section states each turn whether the `gh` PR flows are enabled or skipped and why, and
+`ours/pstack-pi/SKILL.md` follows that line. Config edits, including `ghFlows`, reach the next session
+because config is read once per session; the `gh` probe's own 30-second cache reaches the next turn.
+
 ## Wayfinder mode
 
 Start with `/skill:wayfinder <idea or map>` or `/pstack wayfinder`. The footer shows `🔭 wayfinder mode`.
