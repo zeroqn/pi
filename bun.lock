@@ -139,12 +139,32 @@
         "@earendil-works/pi-coding-agent": "*",
       },
     },
+    "builtins/session-search": {
+      "name": "pi-session-search",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.5.0",
+        "@types/bun": "^1.4.2",
+        "@types/node": "^24.0.0",
+        "typescript": "^5.8.0",
+      },
+    },
     "builtins/skill-bridge": {
       "name": "pi-skill-bridge",
       "version": "0.1.0",
       "devDependencies": {
         "@pydantic/monty": "1.6.0",
         "@types/node": "^22.20.0",
+        "typescript": "^5.8.0",
+      },
+    },
+    "builtins/todo": {
+      "name": "pi-todo",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.5.0",
+        "@types/bun": "^1.4.2",
+        "@types/node": "^24.0.0",
         "typescript": "^5.8.0",
       },
     },
@@ -689,7 +709,11 @@
 
     "pi-pstack": ["pi-pstack@workspace:packages/pstack"],
 
+    "pi-session-search": ["pi-session-search@workspace:builtins/session-search"],
+
     "pi-skill-bridge": ["pi-skill-bridge@workspace:builtins/skill-bridge"],
+
+    "pi-todo": ["pi-todo@workspace:builtins/todo"],
 
     "pi-tool-bridge": ["pi-tool-bridge@workspace:builtins/tool-bridge"],
 

@@ -35,7 +35,7 @@ is what shipped, not a working-tree edit.
   | host | built by | what a result from it proves |
   | --- | --- | --- |
   | `results/pi/pi` | `just pi-dev` (`nix/aot-host.sh --plugins`) from the pi checkout at `/workspace/pi/pi` | the tree's builtins on the checkout's pi version |
-  | `.#pi` — `pi`, `pi-dev`, and `PI_TUI_HOST` in the dev shell | entering the shell / `nix build .#pi` | the same builtins on the pinned pi 1.10.0 |
+  | `.#pi` — `pi`, `pi-dev`, and `PI_TUI_HOST` in the dev shell | entering the shell / `nix build .#pi` | the same builtins on the pinned pi 1.11.0 |
   | `pi` on `PATH` outside the shell | the installed layer's release artifact | what shipped; it carries no working-tree edit |
 
   Default to `results/pi/pi`, and pass `--host` with an absolute path. Probes that have no `--host` call
