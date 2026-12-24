@@ -17,6 +17,7 @@ export const TODO_GUIDELINES = [
 	"Pass the COMPLETE updated todo list every time. The tool replaces the prior list rather than appending to it, so include pending, in_progress, completed, and cancelled tasks that should remain visible.",
 	"When starting a task, mark exactly one todo `in_progress` before doing the work. Mark items `completed` immediately when done; use `cancelled` only for work that is no longer needed.",
 	"Never mark a todo completed if verification is failing, implementation is partial, or an unresolved blocker remains. Keep it `in_progress` and add or update a todo for the blocker instead.",
+	"When the native `todowrite` tool is active directly (a session without the code-mode bridge or cells), call the native `todowrite` tool with `{todos: [...]}` instead of `tool(\"todowrite\", ...)`.",
 ];
 
 export const TODO_SECTION = TODO_GUIDELINES.join("\n");

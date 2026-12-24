@@ -9,6 +9,8 @@ import { closeSync, lstatSync, openSync, readFileSync, readdirSync, readSync } f
 import { homedir as osHomedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
+import { SEARCH_PARAMETERS } from "./schema.ts";
+
 export const DEFAULT_DAYS = 7;
 export const DEFAULT_LIMIT = 10;
 export const MIN_LIMIT = 1;
@@ -129,12 +131,27 @@ function parseHeaderLine(line: string | null): JsonRecord | null {
 function listWorkspaceDirs(sessionsRoot: string): string[] {
 	try {
 		return readdirSync(sessionsRoot, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory())
+			.filter(
+				(entry) =>
+					entry.isDirectory() &&
+					entry.name.startsWith("--") &&
+					entry.name.endsWith("--") &&
+					entry.name.length >= 4,
+			)
 			.map((entry) => join(sessionsRoot, entry.name))
 			.sort();
 	} catch {
 		return [];
 	}
+}
+
+function hasScratchSegment(file: string, sessionsRoot: string): boolean {
+	const rel = relative(resolve(sessionsRoot), resolve(file));
+	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
+	return rel
+		.split(/[\\/]/)
+		.slice(0, -1)
+		.some((segment) => segment.endsWith(".scratch"));
 }
 
 function listSessionFileNames(dir: string): string[] {
@@ -168,7 +185,8 @@ function buildCandidates(options: {
 	for (const dir of dirs) {
 		for (const name of listSessionFileNames(dir)) {
 			const file = resolve(join(dir, name));
-			if (currentFile && file === currentFile) continue;
+			if (currentFile && file === resolve(currentFile)) continue;
+			if (hasScratchSegment(file, sessionsRoot)) continue;
 			let mtimeMs: number;
 			try {
 				const stat = lstatSync(file);
@@ -223,6 +241,44 @@ function defaultRunRg(args: string[], env: Record<string, string | undefined>): 
 	});
 }
 
+/** Longest contiguous run of characters JSON emits verbatim inside a string. */
+function longestVerbatimRun(token: string): string {
+	let best = "";
+	let current = "";
+	for (const ch of token) {
+		const cp = ch.codePointAt(0) ?? 0;
+		const safe =
+			cp >= 0x20 &&
+			!(cp >= 0xd800 && cp <= 0xdfff) &&
+			ch !== '"' &&
+			ch !== "\\" &&
+			!/\s/.test(ch);
+		if (safe) {
+			current += ch;
+			if (current.length > best.length) best = current;
+		} else {
+			current = "";
+		}
+	}
+	return best;
+}
+
+/**
+ * One sound `rg -F` shortlist pattern per query token, or `null` when a token has no
+ * JSON-verbatim run (so a raw-JSONL rg filter could miss a decoded match).
+ */
+function literalShortlistPatterns(query: string): string[] | null {
+	const tokens = query.split(/\s+/).filter((token) => token.length > 0);
+	if (tokens.length === 0) return null;
+	const patterns: string[] = [];
+	for (const token of tokens) {
+		const run = longestVerbatimRun(token);
+		if (run.length === 0) return null;
+		patterns.push(run);
+	}
+	return patterns;
+}
+
 async function rgShortlist(options: {
 	candidates: SessionFileInfo[];
 	query: string;
@@ -233,16 +289,22 @@ async function rgShortlist(options: {
 	const { candidates, query, useRegex, env, runRg } = options;
 	if (candidates.length === 0) return [];
 	const candidatePaths = candidates.map((candidate) => candidate.path);
-	const candidateSet = new Set(candidatePaths);
-	const baseArgs = ["-l", "-i"];
-	if (!useRegex) {
-		baseArgs.push("-F");
-		for (const token of query.split(" ")) {
-			if (token.length > 0) baseArgs.push("-e", token);
+	if (useRegex) {
+		// A raw regex over JSONL text is not a sound shortlist (JSON escapes and whitespace
+		// normalization can hide a decoded JS match). Invoke rg with the pattern for
+		// observability, but never let its output exclude a candidate: JS verifies every file.
+		for (let offset = 0; offset < candidatePaths.length; offset += RG_BATCH_SIZE) {
+			const batch = candidatePaths.slice(offset, offset + RG_BATCH_SIZE);
+			const result = await runRg(["-l", "-i", "-e", query, "--", ...batch], env);
+			if (result.enoent) break;
 		}
-	} else {
-		baseArgs.push("-e", query);
+		return candidatePaths;
 	}
+	const patterns = literalShortlistPatterns(query);
+	if (patterns === null) return candidatePaths;
+	const candidateSet = new Set(candidatePaths);
+	const baseArgs = ["-l", "-i", "-F"];
+	for (const pattern of patterns) baseArgs.push("-e", pattern);
 	const shortlisted = new Set<string>();
 	let missing = false;
 	for (let offset = 0; offset < candidatePaths.length; offset += RG_BATCH_SIZE) {
@@ -334,10 +396,9 @@ function findMatch(
 }
 
 function makeSnippet(text: string, index: number, matchLength: number): string {
-	const startBase = Math.max(0, index - 120);
-	let start = startBase;
+	const focus = index + Math.min(matchLength, 60) / 2;
+	let start = Math.max(0, Math.floor(focus - MAX_SNIPPET_CHARS / 2));
 	let end = Math.min(text.length, start + MAX_SNIPPET_CHARS);
-	if (index + matchLength > end) end = Math.min(text.length, index + matchLength);
 	if (end - start < MAX_SNIPPET_CHARS) start = Math.max(0, end - MAX_SNIPPET_CHARS);
 	let snippet = text.slice(start, end);
 	if (start > 0) snippet = "…" + snippet;
@@ -389,16 +450,9 @@ function collectHits(options: {
 	const sorted = [...files].sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
 	const scanFiles = sorted.slice(0, MAX_CANDIDATE_FILES);
 	const seenIds = new Set<string>();
-	let hits: SearchHit[] = [];
-	let stoppedEarly = false;
+	const collected: SearchHit[] = [];
+	let reachedLimit = false;
 	for (const candidate of scanFiles) {
-		if (hits.length >= limit) {
-			const oldest = hits.reduce((min, hit) => Math.min(min, timestampMs(hit.timestamp)), Number.POSITIVE_INFINITY);
-			if (candidate.mtimeMs <= oldest) {
-				stoppedEarly = true;
-				break;
-			}
-		}
 		const document = parseSessionDocument(candidate.path);
 		for (const entry of document.entries) {
 			if (entry.type !== "message") continue;
@@ -411,7 +465,7 @@ function collectHits(options: {
 			const match = findMatch(text, normalizedLiteral, regex);
 			if (!match) continue;
 			const timestamp = typeof entry.timestamp === "string" ? entry.timestamp : "";
-			hits.push({
+			collected.push({
 				timestamp,
 				sessionId: candidate.id,
 				entryId,
@@ -421,25 +475,28 @@ function collectHits(options: {
 			});
 			seenIds.add(entryId);
 		}
-		hits.sort((a, b) => timestampMs(b.timestamp) - timestampMs(a.timestamp) || a.entryId.localeCompare(b.entryId));
-		if (hits.length > limit) hits = hits.slice(0, limit);
+		if (collected.length >= limit) {
+			reachedLimit = true;
+			break;
+		}
 	}
-	const capCut = !stoppedEarly && sorted.length > scanFiles.length;
-	return { hits: hits.slice(0, limit), capCut };
+	collected.sort((a, b) => timestampMs(b.timestamp) - timestampMs(a.timestamp) || a.entryId.localeCompare(b.entryId));
+	const capCut = !reachedLimit && sorted.length > scanFiles.length;
+	return { hits: collected.slice(0, limit), capCut };
 }
 
 function parseNumberParam(
 	params: JsonRecord,
 	name: string,
 	fallback: number,
-	options: { min?: number; max?: number } = {},
+	options: { min?: number; max?: number; truncate?: boolean } = {},
 ): { value: number } | { error: string } {
 	const raw = params[name];
 	if (raw === undefined) return { value: fallback };
 	if (typeof raw !== "number" || !Number.isFinite(raw)) {
 		return { error: `${name} must be a number` };
 	}
-	let value = Math.trunc(raw);
+	let value = options.truncate === false ? raw : Math.trunc(raw);
 	if (options.min !== undefined) value = Math.max(options.min, value);
 	if (options.max !== undefined) value = Math.min(options.max, value);
 	return { value };
@@ -448,15 +505,27 @@ function parseNumberParam(
 function resolveReadFile(options: {
 	session: string;
 	sessionsRoot: string;
+	currentFile: string | null;
 }): { file: string } | { error: string } {
-	const { session, sessionsRoot } = options;
+	const { session, sessionsRoot, currentFile } = options;
 	const root = resolve(sessionsRoot);
+	const isCurrent = (file: string): boolean => currentFile !== null && resolve(file) === resolve(currentFile);
 	if (isAbsolute(session)) {
 		const target = resolve(session);
 		const rel = relative(root, target);
 		if (!rel || rel === "" || rel === ".." || rel.startsWith(".." + "/") || isAbsolute(rel)) {
 			return {
 				error: `session_search: session path "${session}" is outside ${root} (outside sessions); read mode only accepts absolute paths under sessions.`,
+			};
+		}
+		if (hasScratchSegment(target, root)) {
+			return {
+				error: `session_search: "${session}" is inside a .scratch directory, which is excluded from session_search.`,
+			};
+		}
+		if (isCurrent(target)) {
+			return {
+				error: `session_search: "${session}" is the calling session's own transcript, which is excluded from session_search.`,
 			};
 		}
 		if (!target.endsWith(".jsonl") || target.endsWith(".rlm-journal.jsonl")) {
@@ -476,14 +545,34 @@ function resolveReadFile(options: {
 		return { file: target };
 	}
 	const matches: string[] = [];
+	let forbidden: "own" | "scratch" | null = null;
 	for (const dir of listWorkspaceDirs(root)) {
 		for (const name of listSessionFileNames(dir)) {
 			const file = resolve(join(dir, name));
 			const header = parseHeaderLine(readFirstLine(file));
-			if (header && header.id === session) matches.push(file);
+			if (!header || header.id !== session) continue;
+			if (hasScratchSegment(file, root)) {
+				forbidden ??= "scratch";
+				continue;
+			}
+			if (isCurrent(file)) {
+				forbidden ??= "own";
+				continue;
+			}
+			matches.push(file);
 		}
 	}
 	if (matches.length === 0) {
+		if (forbidden === "own") {
+			return {
+				error: `session_search: session "${session}" is the calling session's own transcript, which is excluded from session_search.`,
+			};
+		}
+		if (forbidden === "scratch") {
+			return {
+				error: `session_search: session "${session}" is inside a .scratch directory, which is excluded from session_search.`,
+			};
+		}
 		return { error: `session_search: session "${session}" was not found under ${root}.` };
 	}
 	if (matches.length > 1) {
@@ -505,12 +594,18 @@ function compareTimestamps(a: JsonRecord, b: JsonRecord): number {
 
 function truncateChars(text: string, max: number): string {
 	if (text.length <= max) return text;
-	return text.slice(0, max) + "… [truncated]";
+	const marker = "… [truncated]";
+	if (max <= marker.length) return text.slice(0, max);
+	return text.slice(0, max - marker.length) + marker;
 }
 
-function summarizeArgs(args: unknown): string {
-	const raw = safeJson(args);
-	return truncateChars(raw.replace(/\s+/g, " ").trim(), MAX_TOOL_CHARS);
+function formatToolCall(name: string, args: unknown): string {
+	const prefix = `→ ${name}(`;
+	const suffix = ")";
+	const budget = MAX_TOOL_CHARS - prefix.length - suffix.length;
+	if (budget <= 0) return truncateChars(prefix, MAX_TOOL_CHARS);
+	const raw = safeJson(args).replace(/\s+/g, " ").trim();
+	return `${prefix}${truncateChars(raw, budget)}${suffix}`;
 }
 
 function extractToolResultText(message: JsonRecord): string {
@@ -535,7 +630,7 @@ function renderReadEntry(entry: JsonRecord, branchNote: string | null): string {
 			if (part.type === "text" && typeof part.text === "string") pieces.push(part.text);
 			else if (part.type === "thinking" && typeof part.thinking === "string") pieces.push(`<thinking>${part.thinking}</thinking>`);
 			else if (part.type === "toolCall") {
-				pieces.push(`→ ${typeof part.name === "string" ? part.name : "tool"}(${summarizeArgs(part.arguments)})`);
+				pieces.push(formatToolCall(typeof part.name === "string" ? part.name : "tool", part.arguments));
 			}
 		}
 		const body = truncateChars(pieces.join("\n"), MAX_ENTRY_CHARS);
@@ -544,7 +639,7 @@ function renderReadEntry(entry: JsonRecord, branchNote: string | null): string {
 	return branchNote ? `${line}\n  (${branchNote})` : line;
 }
 
-function runRead(params: JsonRecord, sessionsRoot: string): SearchResult {
+function runRead(params: JsonRecord, sessionsRoot: string, currentFile: string | null): SearchResult {
 	const session = params.session;
 	if (typeof session !== "string" || session.trim().length === 0) {
 		return fail('session_search: mode "read" requires a session id or absolute session file path.');
@@ -560,7 +655,7 @@ function runRead(params: JsonRecord, sessionsRoot: string): SearchResult {
 	const before = beforeParsed.value;
 	const after = afterParsed.value;
 
-	const resolved = resolveReadFile({ session, sessionsRoot });
+	const resolved = resolveReadFile({ session, sessionsRoot, currentFile });
 	if ("error" in resolved) return fail(resolved.error);
 	const document = parseSessionDocument(resolved.file);
 	const headerId = typeof document.header?.id === "string" ? document.header.id : session;
@@ -643,6 +738,7 @@ function runRead(params: JsonRecord, sessionsRoot: string): SearchResult {
 	const branchNotes = new Map<string, string>();
 	let down: JsonRecord = anchor;
 	const seenDown = new Set<string>();
+	let pendingBranchNote: string | null = null;
 	let steps = 0;
 	while (descendants.length < after && steps < 10000) {
 		steps++;
@@ -654,32 +750,83 @@ function runRead(params: JsonRecord, sessionsRoot: string): SearchResult {
 		for (const child of children) {
 			if (compareTimestamps(child, chosen) > 0) chosen = child;
 		}
-		const chosenId = typeof chosen.id === "string" ? chosen.id : "";
-		if (children.length > 1 && chosenId) {
-			branchNotes.set(chosenId, `+${children.length - 1} branches; chose latest by timestamp`);
+		if (children.length > 1) {
+			const note = `+${children.length - 1} branches; chose latest by timestamp`;
+			pendingBranchNote = pendingBranchNote ? `${pendingBranchNote}; ${note}` : note;
 		}
+		const chosenId = typeof chosen.id === "string" ? chosen.id : "";
 		if (chosenId) {
 			if (seenDown.has(chosenId)) break;
 			seenDown.add(chosenId);
 		}
 		down = chosen;
-		if (down.type === "message") descendants.push(down);
+		if (down.type === "message") {
+			if (pendingBranchNote && chosenId) {
+				branchNotes.set(chosenId, pendingBranchNote);
+				pendingBranchNote = null;
+			}
+			descendants.push(down);
+		}
 	}
 
-	const rendered: string[] = [];
-	for (const entry of ancestors) {
-		const id = typeof entry.id === "string" ? entry.id : "";
-		rendered.push(renderReadEntry(entry, branchNotes.get(id) ?? null));
-	}
-	rendered.push(renderReadEntry(anchor, branchNotes.get(anchorId) ?? null));
-	for (const entry of descendants) {
-		const id = typeof entry.id === "string" ? entry.id : "";
-		rendered.push(renderReadEntry(entry, branchNotes.get(id) ?? null));
-	}
 	const headerLine = `session ${headerId} — entry ${anchorId} (before ${before}, after ${after})`;
-	let text = `${headerLine}\n\n${rendered.join("\n\n")}`;
-	if (text.length > MAX_READ_TOTAL) {
-		text = `${text.slice(0, MAX_READ_TOTAL)}\n\n… [truncated at 30000 characters; adjust entry_id, before or after to read more]`;
+	const anchorBlock = renderReadEntry(anchor, branchNotes.get(anchorId) ?? null);
+	let used = headerLine.length + 2 + anchorBlock.length;
+	let truncated = false;
+	const includedBefore = new Map<number, string>();
+	const includedAfter = new Map<number, string>();
+	let beforeCursor = ancestors.length - 1;
+	let afterCursor = 0;
+	let preferBefore = true;
+	while (beforeCursor >= 0 || afterCursor < descendants.length) {
+		let pick: "before" | "after";
+		if (beforeCursor >= 0 && afterCursor < descendants.length) {
+			pick = preferBefore ? "before" : "after";
+			preferBefore = !preferBefore;
+		} else {
+			pick = beforeCursor >= 0 ? "before" : "after";
+		}
+		if (pick === "before") {
+			const entry = ancestors[beforeCursor];
+			const id = typeof entry.id === "string" ? entry.id : "";
+			const block = renderReadEntry(entry, branchNotes.get(id) ?? null);
+			const cost = block.length + 2;
+			if (used + cost <= MAX_READ_TOTAL) {
+				includedBefore.set(beforeCursor, block);
+				used += cost;
+				beforeCursor--;
+			} else {
+				truncated = true;
+				beforeCursor = -1;
+			}
+		} else {
+			const entry = descendants[afterCursor];
+			const id = typeof entry.id === "string" ? entry.id : "";
+			const block = renderReadEntry(entry, branchNotes.get(id) ?? null);
+			const cost = block.length + 2;
+			if (used + cost <= MAX_READ_TOTAL) {
+				includedAfter.set(afterCursor, block);
+				used += cost;
+				afterCursor++;
+			} else {
+				truncated = true;
+				afterCursor = descendants.length;
+			}
+		}
+	}
+	const blocks: string[] = [];
+	for (let i = 0; i < ancestors.length; i++) {
+		const block = includedBefore.get(i);
+		if (block !== undefined) blocks.push(block);
+	}
+	blocks.push(anchorBlock);
+	for (let i = 0; i < descendants.length; i++) {
+		const block = includedAfter.get(i);
+		if (block !== undefined) blocks.push(block);
+	}
+	let text = `${headerLine}\n\n${blocks.join("\n\n")}`;
+	if (truncated) {
+		text += `\n\n… [truncated at 30000 characters; adjust entry_id, before or after to read more]`;
 	}
 	return ok(text, { session: headerId, entry_id: anchorId, before, after });
 }
@@ -689,6 +836,7 @@ async function runSearchMode(
 	ctx: unknown,
 	deps: Required<SearchDeps>,
 	sessionsRoot: string,
+	currentFile: string | null,
 ): Promise<SearchResult> {
 	const rawQuery = params.query;
 	if (typeof rawQuery !== "string" || rawQuery.trim().length === 0) {
@@ -714,7 +862,7 @@ async function runSearchMode(
 	if (!useRegex && normalizedQuery.length === 0) {
 		return fail("session_search: query is required in search mode and must be a non-empty string.");
 	}
-	const daysParsed = parseNumberParam(params, "days", DEFAULT_DAYS);
+	const daysParsed = parseNumberParam(params, "days", DEFAULT_DAYS, { truncate: false });
 	if ("error" in daysParsed) return fail(`session_search: ${daysParsed.error}.`);
 	const days = daysParsed.value;
 	const limitParsed = parseNumberParam(params, "limit", DEFAULT_LIMIT, { min: MIN_LIMIT, max: MAX_LIMIT });
@@ -733,8 +881,6 @@ async function runSearchMode(
 				? contextCwd
 				: process.cwd();
 	const cwdLabel = cwd === "all" ? "all" : resolve(cwd);
-	const currentRaw = (ctx as { sessionManager?: { getSessionFile?: () => unknown } } | null)?.sessionManager?.getSessionFile?.();
-	const currentFile = typeof currentRaw === "string" && currentRaw.length > 0 ? resolve(currentRaw) : null;
 	const nowMs = deps.now();
 
 	const candidates = buildCandidates({
@@ -761,10 +907,13 @@ async function runSearchMode(
 		limit,
 	});
 	const daysLabel = days > 0 ? `${days} days` : "unlimited (all ages)";
+	const capNote = capCut
+		? `\nScan stopped at ${MAX_CANDIDATE_FILES} of ${shortlisted.length} matching files; refine the query for complete coverage.`
+		: "";
 	if (hits.length === 0) {
 		return ok(
-			`session_search: 0 hits (cwd: ${cwdLabel}, days: ${daysLabel}; current session excluded).`,
-			{ hits: 0, cwd: cwdLabel, days },
+			`session_search: 0 hits (cwd: ${cwdLabel}, days: ${daysLabel}; current session excluded).${capNote}`,
+			{ hits: 0, cwd: cwdLabel, days, capCut },
 		);
 	}
 	const blocks = hits.map(
@@ -774,10 +923,13 @@ async function runSearchMode(
 	const first = hits[0];
 	let text = blocks.join("\n\n");
 	text += `\n\nExpand with: await tool("session_search", mode="read", session="${first.sessionId}", entry_id="${first.entryId}")`;
-	if (capCut) {
-		text += `\nScan stopped at ${MAX_CANDIDATE_FILES} of ${shortlisted.length} matching files; refine the query for complete coverage.`;
-	}
+	text += capNote;
 	return ok(text, { hits: hits.length, cwd: cwdLabel, days });
+}
+
+function resolveCurrentSessionFile(ctx: unknown): string | null {
+	const raw = (ctx as { sessionManager?: { getSessionFile?: () => unknown } } | null)?.sessionManager?.getSessionFile?.();
+	return typeof raw === "string" && raw.length > 0 ? resolve(raw) : null;
 }
 
 export async function runSearch(
@@ -787,23 +939,42 @@ export async function runSearch(
 ): Promise<SearchResult> {
 	try {
 		const record: JsonRecord = isRecord(params) ? params : {};
+		const allowedKeys = new Set(Object.keys(SEARCH_PARAMETERS.properties));
+		if (isRecord(params)) {
+			for (const key of Object.keys(params)) {
+				if (!allowedKeys.has(key)) {
+					return fail(
+						`session_search: unknown parameter "${key}". Allowed parameters: ${[...allowedKeys].join(", ")}.`,
+					);
+				}
+			}
+		}
 		const env = deps.env ?? (process.env as Record<string, string | undefined>);
 		const now = deps.now ?? Date.now;
 		const homedir = deps.homedir ?? osHomedir;
 		const spawnRg = deps.spawnRg ?? defaultRunRg;
 		const resolvedDeps: Required<SearchDeps> = { env, now, homedir, spawnRg };
 		const sessionsRoot = join(agentDirFor(env, homedir), "sessions");
+		const currentFile = resolveCurrentSessionFile(ctx);
 
 		const mode = record.mode;
 		if (mode !== undefined && mode !== "search" && mode !== "read") {
 			return fail('session_search: mode must be "search" or "read".');
 		}
+		if (
+			record.entry_id !== undefined &&
+			(typeof record.session !== "string" || record.session.trim().length === 0)
+		) {
+			return fail(
+				"session_search: entry_id requires session (a session id or absolute session file path).",
+			);
+		}
 		const implicitRead =
 			mode === undefined && typeof record.session === "string" && record.entry_id !== undefined;
 		if (mode === "read" || implicitRead) {
-			return runRead(record, sessionsRoot);
+			return runRead(record, sessionsRoot, currentFile);
 		}
-		return await runSearchMode(record, ctx, resolvedDeps, sessionsRoot);
+		return await runSearchMode(record, ctx, resolvedDeps, sessionsRoot, currentFile);
 	} catch (error) {
 		return fail(`session_search: ${errorMessage(error)}`);
 	}

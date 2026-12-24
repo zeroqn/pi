@@ -31,6 +31,8 @@ let sessionOther = "";
 let readFilePath = "";
 let outsideFile = "";
 let nonSessionFile = "";
+let scratchDecoyPath = "";
+let topScratchPath = "";
 let fakeCtx: any = {};
 
 function iso(offsetMs: number): string {
@@ -69,6 +71,75 @@ function makeDeps(spawnRg?: SearchDeps["spawnRg"]): { deps: SearchDeps; calls: s
 			spawnRg: spawnRg ?? fallbackRg,
 		},
 		calls,
+	};
+}
+
+function rawRgFilter(): SearchDeps["spawnRg"] {
+	return async (args: string[]): Promise<RgResult> => {
+		const separator = args.indexOf("--");
+		const files = separator >= 0 ? args.slice(separator + 1) : [];
+		const fixed = args.includes("-F");
+		const patterns: string[] = [];
+		for (let i = 0; i < args.length - 1; i++) {
+			if (args[i] === "-e") patterns.push(args[i + 1]);
+		}
+		const matched: string[] = [];
+		for (const file of files) {
+			let raw = "";
+			try {
+				raw = readFileSync(file, "utf8");
+			} catch {
+				continue;
+			}
+			const hit = patterns.some((pattern) => {
+				if (fixed) return raw.toLowerCase().includes(pattern.toLowerCase());
+				try {
+					return new RegExp(pattern, "i").test(raw);
+				} catch {
+					return false;
+				}
+			});
+			if (hit) matched.push(file);
+		}
+		return {
+			code: matched.length > 0 ? 0 : 1,
+			stdout: matched.join("\n") + (matched.length ? "\n" : ""),
+			stderr: "",
+			enoent: false,
+		};
+	};
+}
+
+function makeIsolatedAgent(name: string) {
+	const root = join(baseTmp, name);
+	const agent = join(root, "agent");
+	const sessions = join(agent, "sessions");
+	const work = join(root, "work");
+	const dir = join(sessions, encodeCwd(work));
+	mkdirSync(dir, { recursive: true });
+	const deps = (spawnRg?: SearchDeps["spawnRg"]): SearchDeps => ({
+		env: { ...process.env, PI_CODING_AGENT_DIR: agent },
+		now: () => Date.now(),
+		spawnRg: spawnRg ?? rawRgFilter(),
+	});
+	const ctx = (cwdOverride = work, file: string | null = null) => ({
+		cwd: cwdOverride,
+		sessionManager: {
+			getSessionId: () => `calling-${name}`,
+			getSessionFile: () => file,
+			getBranch: () => [],
+		},
+	});
+	return { root, agent, sessions, work, dir, deps, ctx };
+}
+
+function messageRow(id: string, text: string, parentId: string | null, timestamp: string, role = "user") {
+	return {
+		type: "message",
+		id,
+		parentId,
+		timestamp,
+		message: { role, content: [{ type: "text", text }] },
 	};
 }
 
@@ -176,6 +247,20 @@ beforeAll(() => {
 	writeJsonl(scratchDecoy, [
 		makeHeader("sess-scratch-777", cwd),
 		{ type: "message", id: "s1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "scratch NEEDLE-SCRATCH" } },
+	]);
+	scratchDecoyPath = scratchDecoy;
+	topScratchPath = join(sessionsRoot, "other.jsonl.scratch", "decoy.jsonl");
+	writeJsonl(topScratchPath, [
+		makeHeader("sess-top-scratch", cwd),
+		{ type: "message", id: "ts1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "top scratch NEEDLE-TOP-SCRATCH" } },
+	]);
+	writeJsonl(join(sessionsRoot, "not-a-workspace-dir", "decoy.jsonl"), [
+		makeHeader("sess-junk-dir", cwd),
+		{ type: "message", id: "jd1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "junk dir NEEDLE-JUNK-DIR" } },
+	]);
+	writeJsonl(join(dirForCwd, "decoy-header.jsonl"), [
+		{ type: "not-a-session", id: "sess-not-session-cwd", cwd: resolve(cwd), timestamp: iso(-1000) },
+		{ type: "message", id: "dh1", parentId: null, timestamp: iso(-1000), message: { role: "user", content: "header decoy NEEDLE-NOSESSION-CWD" } },
 	]);
 
 	const literalFile = join(dirForCwd, "session-literal.jsonl");
@@ -385,6 +470,8 @@ describe("session-search extension wiring and prompt section", () => {
 		expect(promptText).toMatch(/\bread\b/);
 		expect(promptText).toContain("mode");
 		expect(promptText).toContain("entry_id");
+		expect(SEARCH_SECTION).toContain("native");
+		expect(promptText).toMatch(/native/i);
 	});
 });
 
@@ -527,6 +614,158 @@ describe("session_search search mode", () => {
 		expect(wide).not.toContain("sess-scratch-777");
 	});
 
+	test("rg shortlist never excludes decoded matches for escaped tokens or regexes", async () => {
+		const iso = makeIsolatedAgent("shortlist-sound");
+		writeJsonl(join(iso.dir, "tokens.jsonl"), [
+			{ type: "session", version: 3, id: "sess-tokens", timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+			messageRow("q1", 'she said "hello" to me', null, "2026-12-20T00:00:01.000Z"),
+			messageRow("b1", "C:\\Users\\bob path", "q1", "2026-12-20T00:00:02.000Z"),
+			messageRow("t1", 'call tool("todowrite") now', "b1", "2026-12-20T00:00:03.000Z"),
+			messageRow("s1", "alpha SPLITME\nacross beta", "t1", "2026-12-20T00:00:04.000Z"),
+		]);
+		const ctx = iso.ctx();
+		const cases: Array<{ params: Record<string, unknown>; entry: string }> = [
+			{ params: { query: '"hello"' }, entry: "(entry q1)" },
+			{ params: { query: "C:\\Users\\bob" }, entry: "(entry b1)" },
+			{ params: { query: 'tool("todowrite")' }, entry: "(entry t1)" },
+			{ params: { query: '"' }, entry: "(entry q1)" },
+			{ params: { query: "SPLITME\\s+across", regex: true }, entry: "(entry s1)" },
+			{ params: { query: '"hello"', regex: true }, entry: "(entry q1)" },
+		];
+		for (const testCase of cases) {
+			const withRg = textOf(await runSearch(testCase.params, ctx, iso.deps(rawRgFilter())));
+			expect(withRg).toContain(testCase.entry);
+			const missingRg = await runSearch(testCase.params, ctx, iso.deps(async () => ({ code: null, stdout: "", stderr: "ENOENT", enoent: true })));
+			expect(textOf(missingRg)).toContain(testCase.entry);
+		}
+	});
+
+	test("fractional days window is honoured without truncation", async () => {
+		const iso = makeIsolatedAgent("fractional-days");
+		const nowMs = Date.now();
+		const twoDaysAgo = new Date(nowMs - 2 * 86400_000);
+		const oneHourAgo = new Date(nowMs - 3600_000);
+		const oldPath = join(iso.dir, "old-two-days.jsonl");
+		writeJsonl(oldPath, [
+			{ type: "session", version: 3, id: "sess-two-days", timestamp: twoDaysAgo.toISOString(), cwd: resolve(iso.work) },
+			messageRow("old2d", "FRACTIONAL-DAYS-SEED old", null, twoDaysAgo.toISOString()),
+		]);
+		setMtime(oldPath, twoDaysAgo);
+		const recentPath = join(iso.dir, "recent-one-hour.jsonl");
+		writeJsonl(recentPath, [
+			{ type: "session", version: 3, id: "sess-one-hour", timestamp: oneHourAgo.toISOString(), cwd: resolve(iso.work) },
+			messageRow("recent1h", "FRACTIONAL-DAYS-SEED recent", null, oneHourAgo.toISOString()),
+		]);
+		setMtime(recentPath, oneHourAgo);
+		const ctx = iso.ctx();
+		const deps = iso.deps();
+		const half = await runSearch({ query: "FRACTIONAL-DAYS-SEED", days: 0.5 }, ctx, deps);
+		expect(half.isError).toBe(false);
+		expect(half.details.days).toBe(0.5);
+		expect(textOf(half)).toContain("(entry recent1h)");
+		expect(textOf(half)).not.toContain("(entry old2d)");
+		const oneDay = textOf(await runSearch({ query: "FRACTIONAL-DAYS-SEED", days: 1 }, ctx, deps));
+		expect(oneDay).not.toContain("(entry old2d)");
+		const unlimited = textOf(await runSearch({ query: "FRACTIONAL-DAYS-SEED", days: 0 }, ctx, deps));
+		expect(unlimited).toContain("(entry old2d)");
+	});
+
+	test("refuses entry_id without session and unknown top-level parameters", async () => {
+		const { deps } = makeDeps();
+		const noSession = await runSearch({ query: "NEEDLE-USER", entry_id: "u1" }, fakeCtx, deps);
+		expect(noSession.isError).toBe(true);
+		expect(textOf(noSession)).toMatch(/entry_id/i);
+		expect(textOf(noSession)).toMatch(/session/i);
+		const unknown = await runSearch({ query: "NEEDLE-USER", bad_arg: true }, fakeCtx, deps);
+		expect(unknown.isError).toBe(true);
+		expect(textOf(unknown)).toContain("bad_arg");
+		const readUnknown = await runSearch({ mode: "read", session: "sess-new-111", entry_id: "u1", bad_arg: true }, fakeCtx, deps);
+		expect(readUnknown.isError).toBe(true);
+		const okRead = await runSearch({ mode: "read", session: "sess-new-111", entry_id: "u1" }, fakeCtx, deps);
+		expect(okRead.isError).toBe(false);
+		expect(textOf(okRead)).toContain("NEEDLE-USER");
+	});
+
+	test("read mode refuses own session and scratch paths, and cwd all ignores junk and scratch workspace dirs", async () => {
+		const { deps } = makeDeps();
+		const ownById = await runSearch({ mode: "read", session: "sess-current-333" }, fakeCtx, deps);
+		expect(ownById.isError).toBe(true);
+		expect(textOf(ownById)).toMatch(/own|calling|exclud/i);
+		expect(textOf(ownById)).not.toContain("NEEDLE-CURRENT");
+		const ownByPath = await runSearch({ mode: "read", session: sessionCurrent }, fakeCtx, deps);
+		expect(ownByPath.isError).toBe(true);
+		expect(textOf(ownByPath)).not.toContain("NEEDLE-CURRENT");
+		const scratchRead = await runSearch({ mode: "read", session: scratchDecoyPath }, fakeCtx, deps);
+		expect(scratchRead.isError).toBe(true);
+		expect(textOf(scratchRead)).toMatch(/scratch|exclud/i);
+		expect(textOf(scratchRead)).not.toContain("NEEDLE-SCRATCH");
+		const topScratchRead = await runSearch({ mode: "read", session: topScratchPath }, fakeCtx, deps);
+		expect(topScratchRead.isError).toBe(true);
+		expect(textOf(topScratchRead)).not.toContain("NEEDLE-TOP-SCRATCH");
+		for (const query of ["NEEDLE-TOP-SCRATCH", "NEEDLE-JUNK-DIR", "NEEDLE-NOSESSION-CWD"]) {
+			const specific = textOf(await runSearch({ query, days: 0 }, fakeCtx, deps));
+			expect(specific).toMatch(/0\s+hits/i);
+			expect(specific).not.toContain(query);
+			const all = textOf(await runSearch({ query, cwd: "all", days: 0 }, fakeCtx, deps));
+			expect(all).toMatch(/0\s+hits/i);
+			expect(all).not.toContain(query);
+		}
+	});
+
+	test("snippet stays a short excerpt for a very long regex match", async () => {
+		const iso = makeIsolatedAgent("snippet-long");
+		writeJsonl(join(iso.dir, "long.jsonl"), [
+			{ type: "session", version: 3, id: "sess-long", timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+			messageRow("longMatch", "BEGIN-LONG" + "P".repeat(12000) + "END-LONG", null, "2026-12-20T00:00:01.000Z"),
+		]);
+		const text = textOf(await runSearch({ query: "BEGIN-LONG.*END-LONG", regex: true }, iso.ctx(), iso.deps()));
+		const snippetLine = text.split("\n").find((line) => line.startsWith("  ")) ?? "";
+		expect(snippetLine.trim().length).toBeLessThanOrEqual(330);
+		expect(snippetLine).toContain("BEGIN-LONG");
+		expect(snippetLine).not.toContain("END-LONG");
+	});
+
+	test("search stops opening candidate files once limit hits are collected", async () => {
+		const iso = makeIsolatedAgent("search-early-stop");
+		const newestPath = join(iso.dir, "newest-mtime.jsonl");
+		const olderPath = join(iso.dir, "older-mtime.jsonl");
+		const now = new Date();
+		const older = new Date(now.getTime() - 3600_000);
+		writeJsonl(newestPath, [
+			{ type: "session", version: 3, id: "sess-stop-a", timestamp: "2020-01-01T00:00:00.000Z", cwd: resolve(iso.work) },
+			messageRow("entry-a", "EARLY-STOP_TOKEN in newest mtime file", null, "2020-01-01T00:00:01.000Z"),
+		]);
+		setMtime(newestPath, now);
+		writeJsonl(olderPath, [
+			{ type: "session", version: 3, id: "sess-stop-b", timestamp: "2026-12-24T00:00:00.000Z", cwd: resolve(iso.work) },
+			messageRow("entry-b", "EARLY-STOP_TOKEN in older mtime file", null, "2026-12-24T00:00:01.000Z"),
+		]);
+		setMtime(olderPath, older);
+		const text = textOf(await runSearch({ query: "EARLY-STOP_TOKEN", limit: 1 }, iso.ctx(), iso.deps()));
+		expect(text).toContain("(entry entry-a)");
+		expect(text).not.toContain("(entry entry-b)");
+	});
+
+	test("zero-hit response still notes partial coverage when the file cap cut the scan", async () => {
+		const iso = makeIsolatedAgent("search-cap-footer");
+		for (let i = 0; i < 401; i++) {
+			const id = `cap-${String(i).padStart(3, "0")}`;
+			writeJsonl(join(iso.dir, `${id}.jsonl`), [
+				{ type: "session", version: 3, id, timestamp: "2026-12-20T00:00:00.000Z", cwd: resolve(iso.work) },
+				{
+					type: "message",
+					id: `m-${i}`,
+					parentId: null,
+					timestamp: "2026-12-20T00:00:01.000Z",
+					message: { role: "toolResult", content: [{ type: "text", text: "CAP-FOOTER_TOKEN in tool result" }] },
+				},
+			]);
+		}
+		const text = textOf(await runSearch({ query: "CAP-FOOTER_TOKEN" }, iso.ctx(), iso.deps()));
+		expect(text).toMatch(/0\s+hits/i);
+		expect(text).toContain("Scan stopped at 400 of 401 matching files");
+	});
+
 	test("agentDir honours PI_CODING_AGENT_DIR and falls back to ~/.pi/agent", () => {
 		expect(agentDirFor({ PI_CODING_AGENT_DIR: "/custom/agent" }, () => "/home/u")).toBe("/custom/agent");
 		expect(agentDirFor({}, () => "/home/u")).toBe(join("/home/u", ".pi", "agent"));
@@ -641,6 +880,92 @@ describe("session_search read mode", () => {
 		const byUuid = await runSearch({ mode: "read", session: "sess-old-222", entry_id: "old1", before: 0, after: 0 }, fakeCtx, deps);
 		expect(byUuid.isError).toBe(false);
 		expect(textOf(byUuid)).toContain("NEEDLE-OLD");
+	});
+
+	test("renders three or more ancestors in chronological order", async () => {
+		const iso = makeIsolatedAgent("read-order");
+		const ts = (n: number) => new Date(Date.parse("2026-12-20T00:00:00Z") + n * 1000).toISOString();
+		writeJsonl(join(iso.dir, "order.jsonl"), [
+			{ type: "session", version: 3, id: "sess-order", timestamp: ts(0), cwd: resolve(iso.work) },
+			messageRow("a1", "ORDER_A1_MARKER", null, ts(1)),
+			messageRow("a2", "ORDER_A2_MARKER", "a1", ts(2)),
+			messageRow("a3", "ORDER_A3_MARKER", "a2", ts(3)),
+			messageRow("a4", "ORDER_A4_MARKER", "a3", ts(4)),
+		]);
+		const result = await runSearch({ mode: "read", session: "sess-order", entry_id: "a4", before: 3, after: 0 }, iso.ctx(), iso.deps());
+		expect(result.isError).toBe(false);
+		const text = textOf(result);
+		const positions = ["ORDER_A1_MARKER", "ORDER_A2_MARKER", "ORDER_A3_MARKER", "ORDER_A4_MARKER"].map((marker) => text.indexOf(marker));
+		for (let i = 0; i < positions.length; i++) expect(positions[i]).toBeGreaterThanOrEqual(0);
+		for (let i = 1; i < positions.length; i++) expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+	});
+
+	test("branch note survives a non-message custom child on the way to the chosen message", async () => {
+		const iso = makeIsolatedAgent("read-branch-custom");
+		const ts = (n: number) => new Date(Date.parse("2026-12-20T00:00:00Z") + n * 1000).toISOString();
+		writeJsonl(join(iso.dir, "branch.jsonl"), [
+			{ type: "session", version: 3, id: "sess-branch-custom", timestamp: ts(0), cwd: resolve(iso.work) },
+			messageRow("anchor", "ANCHOR_MARKER", null, ts(1)),
+			messageRow("older", "OLDER_BRANCH_MARKER", "anchor", ts(2), "assistant"),
+			{ type: "custom", customType: "todo-list", data: { todos: [] }, id: "metadata", parentId: "anchor", timestamp: ts(3) },
+			messageRow("newer", "NEWER_BRANCH_MARKER", "metadata", ts(4), "assistant"),
+		]);
+		const result = await runSearch({ mode: "read", session: "sess-branch-custom", entry_id: "anchor", after: 1 }, iso.ctx(), iso.deps());
+		expect(result.isError).toBe(false);
+		const text = textOf(result);
+		expect(text).toContain("NEWER_BRANCH_MARKER");
+		expect(text).not.toContain("OLDER_BRANCH_MARKER");
+		expect(text).toMatch(/\+\d+ branch/);
+	});
+
+	test("caps compact tool call and result bodies at 200 characters", async () => {
+		const iso = makeIsolatedAgent("read-tool-caps");
+		const ts = (n: number) => new Date(Date.parse("2026-12-20T00:00:00Z") + n * 1000).toISOString();
+		writeJsonl(join(iso.dir, "tools.jsonl"), [
+			{ type: "session", version: 3, id: "sess-tool-caps", timestamp: ts(0), cwd: resolve(iso.work) },
+			{
+				type: "message",
+				id: "assistant",
+				parentId: null,
+				timestamp: ts(1),
+				message: {
+					role: "assistant",
+					content: [{ type: "toolCall", id: "call", name: "bash", arguments: { command: "x".repeat(1000) } }],
+				},
+			},
+			{
+				type: "message",
+				id: "tool",
+				parentId: "assistant",
+				timestamp: ts(2),
+				message: { role: "toolResult", toolCallId: "call", content: [{ type: "text", text: "z".repeat(1000) }] },
+			},
+		]);
+		const text = textOf(await runSearch({ mode: "read", session: "sess-tool-caps", entry_id: "assistant", after: 1 }, iso.ctx(), iso.deps()));
+		const entryLines = text.split("\n").filter((line) => line.startsWith("["));
+		expect(entryLines.length).toBeGreaterThanOrEqual(2);
+		for (const line of entryLines) {
+			const body = line.split("): ")[1] ?? "";
+			expect(body.length).toBeLessThanOrEqual(200);
+		}
+		expect(text).toContain("role: tool");
+	});
+
+	test("total read cap always keeps the anchor body and notes truncation", async () => {
+		const iso = makeIsolatedAgent("read-anchor-cap");
+		const ts = (n: number) => new Date(Date.parse("2026-12-20T00:00:00Z") + n * 1000).toISOString();
+		const rows: unknown[] = [{ type: "session", version: 3, id: "sess-anchor-cap", timestamp: ts(0), cwd: resolve(iso.work) }];
+		let parentId: string | null = null;
+		for (let i = 0; i < 20; i++) {
+			const id = `c${i}`;
+			rows.push(messageRow(id, `TURN_${i}_` + "A".repeat(1990), parentId, ts(i + 1)));
+			parentId = id;
+		}
+		writeJsonl(join(iso.dir, "cap.jsonl"), rows);
+		const text = textOf(await runSearch({ mode: "read", session: "sess-anchor-cap", entry_id: "c19", before: 19, after: 0 }, iso.ctx(), iso.deps()));
+		expect(text).toContain("TURN_19_");
+		expect(text).toContain("[truncated at");
+		expect(text.length).toBeLessThanOrEqual(32000);
 	});
 });
 

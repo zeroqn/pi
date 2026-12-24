@@ -271,6 +271,8 @@ describe("todo extension wiring and bridge publication", () => {
 		expect(sections.existing_section).toBe("KEEP_ME");
 		expect(sections.todo).toBe(TODO_SECTION);
 		expect(sections.todo).toContain("todowrite");
+		expect(sections.todo).toContain('await tool("todowrite", todos=[...])');
+		expect(sections.todo).toMatch(/native/i);
 		expect(sections.todo).toMatch(/tool\s*\(/);
 		expect(sections.todo).toMatch(/(full|complete).*list|replaces/i);
 		expect(sections.todo).toMatch(/one.*in_progress|in_progress.*one|exactly one/i);

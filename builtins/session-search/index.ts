@@ -20,6 +20,7 @@ export const SEARCH_GUIDELINES = [
 export const SEARCH_SECTION = [
 	"`session_search` searches pi session transcripts (default current cwd and last 7 days); call `await tool(\"session_search\", query=...)`.",
 	'Expand a hit with `await tool("session_search", mode="read", session="<id>", entry_id="<entry_id>")`.',
+	'When the native `session_search` tool is active directly (a session without the code-mode bridge or cells), call the native `session_search` tool with `{query: ...}` or `{mode: "read", session: "<id>", entry_id: "<entry_id>"}`.',
 ].join("\n");
 
 export function isSessionContext(ctx: unknown): boolean {
