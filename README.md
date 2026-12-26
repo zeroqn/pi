@@ -1,7 +1,7 @@
 # pi-extensions
 
 My personal [pi](https://github.com/earendil-works/pi-coding-agent) extensions. Mostly mine;
-two are forks.
+two are forks, and one is vendored from upstream.
 
 | Extension | |
 | --- | --- |
@@ -20,6 +20,7 @@ two are forks.
 | [`tree-nav`](builtins/tree-nav) | pi's in-session tree navigation (`/tree`'s leaf move) as one command an RPC client can invoke, so a client that draws the tree is not blind to it. Not a code-mode contributor. |
 | [`readonly-mode`](builtins/readonly-mode) | Query-only mode: removes writer tools, gates bash, injects a prompt. |
 | [`mcp-lazy`](builtins/mcp-lazy) | Replaces pi's MCP extension: a server connects only when a cell names one of its tools. |
+| [`live-compact`](packages/live-compact) | Vendored. [pi-live-compact](https://github.com/MerkyorLynn/pi-live-compact)'s live context compaction, loaded from disk — see below. |
 | [`magic-context`](packages/magic-context) | Forked. Cross-session memory and context management for pi. **Prebuilt, and the one loaded from disk** — see below. |
 | [`pi-fff`](builtins/pi-fff) | Forked. [FFF](https://github.com/dmtrKovalenko/fff)'s indexed search, with the finder published for a cell's `grep`/`find`. **Prebuilt, compiled in** — see below. |
 
@@ -33,21 +34,21 @@ nothing. `tool-bridge` also carries the reconciler that keeps pi's active set to
 stand in for, and `mcp-lazy` registers for `childFactories` alone — it adds nothing to the kernel's
 surface; its registration is what gives a spawned child the same lazy MCP loader a root session has.
 Uninstall any contributor and the kernel still runs, with fewer names in it; uninstall
-`code-mode` and the others say so instead of half-working. The other two — `magic-context` and `pi-fff` —
-are independent: they are forks of somebody else's package, and one of them (`pi-fff`) is a *supplier*
+`code-mode` and the others say so instead of half-working. The other three — `magic-context`, `live-compact` and `pi-fff` —
+are independent: they are vendored from somebody else's package, and one of them (`pi-fff`) is a *supplier*
 rather than a contributor, publishing the finder another package turns into a cell's engine.
 
 ## `builtins/` and `packages/`
 
 The two directories are the split between compiled and loaded, and nothing else:
 
-- **`builtins/`** holds the sixteen extensions the AOT host compiles into its executable. Their names are
+- **`builtins/`** holds the eighteen extensions the AOT host compiles into its executable. Their names are
   `builtin:<name>` inside that host, `-builtin:<name>` disables one, and they cost no module load at start.
   They are **not** in `pi.extensions`, so a stock `pi` does not see them at all: this repository's
   extensions are supported on the AOT host, which is what `tui/` builds.
 - **`packages/`** holds what pi loads from disk. Today that is `magic-context` (a prebuilt bundle that
-  cannot be compiled in — see below) and `onnxruntime-node`, a helper that is not an extension.
-  `pi.extensions` names these alone, so discovery finds exactly them.
+  cannot be compiled in — see below), `live-compact`, `pstack`, and `onnxruntime-node`, a helper that is
+  not an extension. `pi.extensions` names these, so discovery finds them.
 
 Adding an extension to `builtins/` means adding it to `tui/nix/aot-plugins.txt` too; keeping one in
 `packages/` means adding it to `pi.extensions`. An extension in `builtins/` that is also installed as a
@@ -84,14 +85,31 @@ from above, so those tests would run without the preload that keeps them off the
 `bunfig.toml` scopes a stray bare run to `packages/` and `builtins/`.
 
 Installation is for the disk-loaded part only. `pi install .` from this repository's root installs
-`magic-context`, the one extension `pi.extensions` names; the sixteen in `builtins/` are compiled into the
-AOT host instead (`tui/nix/aot-plugins.txt`), so there is nothing for pi to install:
+`magic-context`, `live-compact` and `pstack`, the extensions `pi.extensions` names; the eighteen in
+`builtins/` are compiled into the AOT host instead (`tui/nix/aot-plugins.txt`), so there is nothing for
+pi to install:
 
 ```bash
-pi install .                   # this repo's root: magic-context, plus its dependencies
+pi install .                   # this repo's root: disk-loaded extensions, plus their dependencies
 ```
 
-## The forks
+## Vendored sources
+
+### live-compact
+
+`packages/live-compact/` is a vendored tree imported from
+[MerkyorLynn/pi-live-compact](https://github.com/MerkyorLynn/pi-live-compact), upstream `main` (v0.3.2).
+Sync with Git's subtree merge, which preserves the local edits:
+
+```bash
+git fetch https://github.com/MerkyorLynn/pi-live-compact.git main
+git merge -Xsubtree=packages/live-compact --squash FETCH_HEAD
+```
+
+Two local changes keep it ready for an optional AOT build: `src/telemetry.mjs` imports `../package.json`
+as a JSON module instead of reading it from `import.meta.url`, and the peer range for
+`@earendil-works/pi-coding-agent` is `*` so the workspace reuses the host copy rather than resolving a
+second install. It is shipped from disk for now, not compiled in.
 
 ### magic-context
 

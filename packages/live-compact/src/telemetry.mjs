@@ -1,8 +1,9 @@
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
+import pkg from "../package.json" with { type: "json" };
 
-const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const { version } = pkg;
 const appendFlags = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND
   | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 

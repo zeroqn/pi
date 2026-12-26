@@ -8,7 +8,7 @@
   # and no overlay). A working checkout is a one-line override, and no machine-specific path is baked in:
   #   nix build .#pi --override-input pi-src path:/workspace/pi/pi
   inputs.pi-src = {
-    url = "github:earendil-works/pi/968e93846beaa5c881d32ed95dd8b7be072e323f";
+    url = "github:earendil-works/pi/145f6b3a1f9239e82e587ad60a17290227ae1b55";
     flake = false;
   };
 
@@ -77,7 +77,7 @@
       # of the Bun version too (measured 2026-12-15: canary-20261215 produced a different tree from
       # canary-20261208, with the same `bun.lock`). A fixed output is identified by the hash it declares, so a
       # stale one quietly keeps handing the build the previous tree.
-      bunDepsHash = "sha256-VEgC/yS29N+GMEhqTuOyI1pLUREohqqB22duBNJtkrk=";
+      bunDepsHash = "sha256-2HKLPL3ZoqtmcB4mzqU0sR9IQ+18evtDl36einUo5gY=";
 
       # The AOT host this flake compiles: pi from the `pi-src` input, this tree's extensions compiled in by
       # `nix/aot-host.sh --plugins`. A working pi checkout is a one-line override:
@@ -174,7 +174,7 @@
           '';
           script = scriptFor system;
 
-          # The host this shell points at: `.#pi`, the pinned pi (1.11.0) with `nix/pi-channel.patch` and
+          # The host this shell points at: `.#pi`, the pinned pi (1.12.0) with `nix/pi-channel.patch` and
           # this tree's builtins compiled in. It is a package below, so `pi` on PATH is that host, `pi-dev`
           # is the same binary, and `PI_TUI_HOST` names it — one host, one version, whatever `pi` the caller
           # happens to have. Entering the shell realises it: an AOT compile of the extensions, no Rust and

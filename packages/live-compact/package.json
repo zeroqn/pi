@@ -24,6 +24,6 @@
     "extensions": ["./src/extension.js"]
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.5.2"
+    "@earendil-works/pi-coding-agent": "*"
   }
 }

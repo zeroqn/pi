@@ -218,6 +218,13 @@
         "@earendil-works/pi-coding-agent": "*",
       },
     },
+    "packages/live-compact": {
+      "name": "pi-live-compact",
+      "version": "0.3.2",
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+      },
+    },
     "packages/magic-context": {
       "name": "pi-magic-context-prebuilt",
       "version": "0.49.143",
@@ -700,6 +707,8 @@
     "pi-fff-prebuilt": ["pi-fff-prebuilt@workspace:builtins/pi-fff"],
 
     "pi-host-bridge": ["pi-host-bridge@workspace:builtins/host-bridge"],
+
+    "pi-live-compact": ["pi-live-compact@workspace:packages/live-compact"],
 
     "pi-magic-context-prebuilt": ["pi-magic-context-prebuilt@workspace:packages/magic-context"],
 

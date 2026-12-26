@@ -59,7 +59,7 @@ The shell names one host and one command:
 
 | name | runs | built by |
 |---|---|---|
-| `pi`, `pi-dev` | `.#pi`: the pinned pi (1.11.0) with `nix/pi-channel.patch` and `nix/aot-plugins.txt`'s builtins compiled in | the shell's own realisation of `.#pi` |
+| `pi`, `pi-dev` | `.#pi`: the pinned pi (1.12.0) with `nix/pi-channel.patch` and `nix/aot-plugins.txt`'s builtins compiled in | the shell's own realisation of `.#pi` |
 | `rpi-dev` | `target/release/rpi`, driving `.#pi` (`PI_TUI_HOST`) | `just rpi-dev` |
 
 So `pi --version` and `pi-dev --version` answer the pinned release, whatever `pi` the caller has on

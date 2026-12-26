@@ -36,7 +36,7 @@ must neither wait for it nor drag a half-finished client into a pi version.
 | the agent | `pi-v<pi version>` or `pi-v<pi version>-r<N>` | `pi-aot-<pi>-<platform>.tar.gz` (the host and its assets), `bun-aot-<pin>-<platform>.zip` (the engine it was compiled with) | `nix/manifest.nix` |
 | the client | `tui-v<client version>` | `pi-tui-<client>-<platform>.tar.gz` (`rpi` and the `pi` wrapper) | `nix/manifest-tui.nix` |
 
-The agent's host is pi's `v1.11.0` plus `nix/pi-channel.patch`, the one behavioural delta this repository
+The agent's host is pi's `v1.12.0` plus `nix/pi-channel.patch`, the one behavioural delta this repository
 takes on upstream (`../docs/adr/0012-we-carry-a-patch-on-upstream-pi-for-the-extension-ui-channel.md`). The
 patch adds the generic extension-UI request rpc mode lacks (`custom_request`), which the client's
 questionnaire window rides. A `pi-src` bump rebases that patch in the same change: the pin and the patch
@@ -107,7 +107,7 @@ It does not replace those assets.
 
 **To release new builtins without changing pi**, increment the entry for that pi version in
 `nix/aot-revisions.json`. For example, `{"1.10.0": 1}` selects `pi-v1.10.0-r1`. Set it to `2` for
-`pi-v1.10.0-r2`. A missing entry or zero selects the original tag, so `1.11.0` starts at `pi-v1.11.0`.
+`pi-v1.10.0-r2`. A missing entry or zero selects the original tag, so `1.12.0` starts at `pi-v1.12.0`.
 The workflow uses the same lookup for a manual `pi_ref`. Check the tag before you push:
 
 ```sh
