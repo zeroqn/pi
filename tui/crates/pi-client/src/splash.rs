@@ -177,6 +177,7 @@ pub struct Splash {
     field_offset: f32,
     animate: bool,
     tip_seed: usize,
+    current_version: &'static str,
     latest_version: Option<&'static str>,
 }
 
@@ -196,6 +197,7 @@ impl Splash {
             field_offset: (u64::from_le_bytes(rng) % 10_000) as f32,
             animate,
             tip_seed,
+            current_version: update::current_version(),
             latest_version: None,
         }
     }
@@ -211,10 +213,12 @@ impl Splash {
     /// put a version on screen that no poller ever saw, so a still splash
     /// (`splash_animation = false`) would never show the notice at all.
     pub fn poll_update(&mut self, latest: Option<&'static str>) -> Dirty {
-        if self.latest_version == latest {
+        let current = update::current_version();
+        if self.latest_version == latest && self.current_version == current {
             return Dirty::NO;
         }
         self.latest_version = latest;
+        self.current_version = current;
         Dirty::YES
     }
 
@@ -258,7 +262,14 @@ impl Splash {
         render_centered_faded(area, buf, fade, 0.75, tag_y, TAGLINE);
         self.render_help(area, buf, fade, help_y, accent);
         self.render_tip(area, buf, fade, tip_y, accent);
-        render_version(area, buf, fade, area.y, self.latest_version);
+        render_version(
+            area,
+            buf,
+            fade,
+            area.y,
+            self.current_version,
+            self.latest_version,
+        );
     }
 
     fn render_field(&self, area: Rect, buf: &mut Buffer, t: f32, fade: f32, accent: Color) {
@@ -481,14 +492,21 @@ fn pick_tip(seed: usize) -> Option<&'static Tip> {
     TIPS.get(seed % TIPS.len().max(1))
 }
 
-fn render_version(area: Rect, buf: &mut Buffer, fade: f32, y: u16, new_version: Option<&str>) {
+fn render_version(
+    area: Rect,
+    buf: &mut Buffer,
+    fade: f32,
+    y: u16,
+    current: &str,
+    new_version: Option<&str>,
+) {
     if y >= area.y + area.height {
         return;
     }
     let theme = theme::current();
     let text = match new_version {
-        Some(v) => format!("v{}{UPDATE_HINT}{v}", update::CURRENT),
-        None => format!("v{}", update::CURRENT),
+        Some(v) => format!("v{current}{UPDATE_HINT}{v}"),
+        None => format!("v{current}"),
     };
     let style = faded_style(theme.foreground, VERSION_ALPHA * fade);
     let x_start = area.x + area.width.saturating_sub(text.chars().count() as u16 + 1);
