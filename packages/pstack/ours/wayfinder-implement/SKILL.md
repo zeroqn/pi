@@ -43,3 +43,14 @@ If a required panel or cross-judge is missing, stop and report it.
    After a fix, repeat independent verification of affected checks, then Interrogate on the final diff.
    Keep the new evidence with the panel reports. If a repair makes no progress, stop and report the
    blocker. Never claim completion with a missing panel, unverified criterion or unresolved failure.
+7. **Report `.scratch` disk use, never clean up.** After step 6 closes the final change (and only
+   once no further Interrogate repair is pending), run the read-only audit from matt-skills:
+   `bash <dir of this SKILL.md>/../../../matt-skills/ours/scratch-cleanup/scripts/scratch-audit.sh <repo-root>`.
+   If that script is absent (for example pstack installed without matt-skills), say so and skip it.
+   Never delete `.scratch` paths and do not run `scratch-cleanup` steps here. Even on a green ship, the
+   map, `issues/`, `acceptance.md`, and verifier or panel evidence stay on disk: the human decides cleanup,
+   and a later milestone may still need the map. In the closing report include:
+   - the map directory's path, `du -sh` size, and its audit row (bucket and reason), noting that maps
+     land in `review-tracker` or `hold-open` and never in `safe`;
+   - total `safe` size and the paths of `safe` rows for this repo from the audit's `BUCKET` column;
+   - the command `/skill:scratch-cleanup` for the human to run when they want to reclaim space.

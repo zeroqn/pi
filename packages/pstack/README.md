@@ -121,6 +121,7 @@ Quote the map path if it contains spaces. Send the command to return to poteto m
 Pi expands the [map workflow](ours/wayfinder-implement/SKILL.md) in the same turn.
 The lead runs Arena for acceptance checks and delegates implementation. Only competing approaches need
 a second Arena. The lead requires independent verification and Interrogate before reporting completion.
+At close it also runs matt-skills' read-only `.scratch` audit and reports reclaimable space; it deletes nothing.
 To return to poteto without starting work, use `/pstack on`.
 
 ## Sync

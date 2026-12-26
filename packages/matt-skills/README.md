@@ -1,7 +1,7 @@
 # pi-matt-skills
 
 [Matt Pocock's agent skills](https://github.com/mattpocock/skills) at **v1.3.2** (MIT), vendored verbatim
-as a pi package. The stamp in `upstream.json` covers only `skills/`. The pi adapter lives in `ours/`.
+as a pi package. The stamp in `upstream.json` covers only `skills/`. The pi adapters and local additions live in `ours/`.
 
 ## What loads
 
@@ -9,6 +9,7 @@ as a pi package. The stamp in `upstream.json` covers only `skills/`. The pi adap
 | --- | --- |
 | `skills/engineering/`, `skills/productivity/` | upstream's two categories, 27 skills and 81 files, **byte-identical** to the released tag |
 | `ours/matt-pi/` | [Wayfinder on pi](ours/matt-pi/SKILL.md), the adapter pstack uses for new maps and decision tickets |
+| `ours/scratch-cleanup/` | [`.scratch/` cleanup](ours/scratch-cleanup/SKILL.md), local-only disk-reclaim rules and a read-only `scripts/scratch-audit.sh` audit modeled on pstack's worktree cleanup; never touches `skills/` |
 | `upstream.json` | the tag, the commit, and the tree hash the copy was made from |
 | `tools/tree-hash.ts`, `tools/sync.ts` | one definition of "the tree", and the copy that re-stamps it |
 | `test/no-drift.test.ts` | the committed tree against its stamp, plus upstream when a checkout is present |
@@ -40,6 +41,18 @@ It does not edit existing maps. With pstack off, the upstream Wayfinder and prot
 `pstack-teach`) from the skills block while poteto mode is on. The flag filters the block, never the
 lookup: `skill("tdd")` and `/skill:tdd` still answer while the mode is on, and the bare names come back
 when it is off.
+
+## Cleaning up `.scratch/`
+
+Local-markdown trackers, Wayfinder maps (`map.md` + `issues/` + `acceptance.md`), and throwaway experiments
+all land in the git-ignored `.scratch/`. Deleting them is unrecoverable from git, and a closed map is still
+an input to `/skill:poteto-mode implement .scratch/<effort>/map.md`.
+
+At close, pstack's `wayfinder-implement` runs this audit read-only and reports reclaimable space without deleting.
+Run `/skill:scratch-cleanup` (or audit by hand with
+`bash packages/matt-skills/ours/scratch-cleanup/scripts/scratch-audit.sh .`) to get size-sorted buckets.
+Only loose, unreferenced entries older than the recency window land in `safe`; open-ticket maps and
+claimed tickets land in `hold-open`, and resolved maps/specs land in `review-tracker` for human review.
 
 ## Bump
 
