@@ -106,8 +106,9 @@ git fetch https://github.com/MerkyorLynn/pi-live-compact.git main
 git merge -Xsubtree=packages/live-compact --squash FETCH_HEAD
 ```
 
-Two local changes keep it ready for an optional AOT build: `src/telemetry.mjs` imports `../package.json`
-as a JSON module instead of reading it from `import.meta.url`, and the peer range for
+Local changes: `index.js` re-exports the upstream entry and both manifests point to it, so `pi config`
+names the extension `live-compact/index.js`; `src/telemetry.mjs` imports `../package.json` as a JSON
+module instead of reading it from `import.meta.url`; and the peer range for
 `@earendil-works/pi-coding-agent` is `*` so the workspace reuses the host copy rather than resolving a
 second install. It is shipped from disk for now, not compiled in.
 

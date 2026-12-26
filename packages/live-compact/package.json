@@ -21,7 +21,7 @@
     "test:compat": "node test/compat.mjs"
   },
   "pi": {
-    "extensions": ["./src/extension.js"]
+    "extensions": ["./index.js"]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"

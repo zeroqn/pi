@@ -18,7 +18,7 @@
 	"pi": {
 		"extensions": [
 			"packages/magic-context/index.js",
-			"packages/live-compact/src/extension.js",
+			"packages/live-compact/index.js",
 			"packages/pstack/index.ts"
 		],
 		"skills": [
