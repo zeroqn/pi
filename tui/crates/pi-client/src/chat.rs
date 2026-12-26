@@ -1240,6 +1240,29 @@ mod tests {
         assert_eq!(chat.last_message_role(), Some(&DisplayRole::Assistant));
     }
 
+    /// Loading a host transcript replaces the whole conversation, so a live stream that the same
+    /// transcript already carries must not survive for the next flush to append again.
+    #[test]
+    fn a_rebuilt_transcript_discards_the_stream_it_replaces() {
+        let mut chat = chat();
+        text_delta(&mut chat, REPLY_TEXT);
+        chat.handle_event(AgentEvent::ThinkingDelta {
+            text: COMPACTION_THINKING.into(),
+        });
+        assert!(!chat.streaming_text_is_empty());
+        assert!(!chat.streaming_thinking_is_empty());
+
+        chat.load_messages(vec![DisplayMessage::new(
+            DisplayRole::Assistant,
+            REPLY_TEXT.into(),
+        )]);
+        assert!(chat.streaming_text_is_empty());
+        assert!(chat.streaming_thinking_is_empty());
+        chat.flush();
+
+        assert_eq!(message_rows(&chat), [(&DisplayRole::Assistant, REPLY_TEXT)]);
+    }
+
     #[test_case(AgentEvent::Error { message: COMPACTION_ERROR.into(), auth: false, totals: RunTotals::default() } ; "error")]
     #[test_case(AgentEvent::Done { usage: Default::default(), cost: None, list_cost: None, context_size: 0, context_window: 0, num_turns: 0, reason: DoneReason::Cancelled } ; "cancelled")]
     fn interrupted_compaction_has_no_success_notice(ending: AgentEvent) {

@@ -211,6 +211,11 @@ impl MessagesPanel {
         self.expanded_tools.clear();
         self.highlight_segment = None;
         self.live_thinking_expanded = false;
+        // A rebuilt transcript replaces the whole conversation, including any live thinking or
+        // answer row it already contains. Leaving a streaming buffer behind lets the next flush
+        // append the same assistant answer a second time.
+        self.streaming_thinking.clear();
+        self.streaming_text.clear();
     }
 
     pub fn thinking_delta(&mut self, text: &str) {

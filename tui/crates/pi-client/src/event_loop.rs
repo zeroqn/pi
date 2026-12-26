@@ -1044,7 +1044,7 @@ impl<'t> EventLoop<'t> {
                         dirty = Dirty::YES;
                     }
                 }
-                if rt.app.take_owed_repaint() {
+                if !host.streaming && rt.app.take_owed_repaint() {
                     dirty = Dirty::YES;
                 }
             }
