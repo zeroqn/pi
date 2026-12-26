@@ -165,7 +165,7 @@ pi install git:github.com/MerkyorLynn/pi-live-compact
 7. 原生压缩成功后跳过下一次符合评估条件的轮，失败后继续评估。先前扩展已提交压缩草稿时，本次边界让路。压缩或分支摘要后，等投影出现 user 消息再评估。
 8. 窗口快满时由 Pi 自己的压缩生成摘要。扩展独立收起已经结束的旧工具结果。
 
-卡片开头是 `spine-checkpoint`。持久化会话在 `~/.pi/agent/live-compact/shadow/v3/` 下保存原始工具文本和带 SHA256 的元数据（支持无硬链文件系统的独占直写回退）。默认卡片给出备份路径和行数，可用内置 `read` 的 `offset` 与 `limit` 读取；启用 `PI_LIVE_COMPACT_RECALL=1` 时卡片省略宿主机绝对路径，改为引导 `live_compact_recall` 按 `toolCallId` 取回。已有 v2 记录仍可读。**持久化会话默认在备份不可用时拒切（fail-closed）**，需显式设 `PI_LIVE_COMPACT_REQUIRE_BACKUP=0` 才允许无备份切割；内存会话只在当前投影中切割、不落盘原文。同一目标的正文发生变化时拒切。卡片截断保持 UTF-16 代理对完整。`read` 卡片会提示底层文件可能已修改。
+卡片开头是 `spine-checkpoint`。持久化会话在 `~/.pi/agent/live-compact/shadow/v3/` 下保存原始工具文本和带 SHA256 的元数据（支持无硬链文件系统的独占直写回退）。默认卡片省略宿主机绝对路径，改为引导 `live_compact_recall` 按 `toolCallId` 取回；设 `PI_LIVE_COMPACT_RECALL=0` 时改为给出备份路径和行数，可用内置 `read` 的 `offset` 与 `limit` 读取。已有 v2 记录仍可读。**持久化会话默认在备份不可用时拒切（fail-closed）**，需显式设 `PI_LIVE_COMPACT_REQUIRE_BACKUP=0` 才允许无备份切割；内存会话只在当前投影中切割、不落盘原文。同一目标的正文发生变化时拒切。卡片截断保持 UTF-16 代理对完整。`read` 卡片会提示底层文件可能已修改。
 
 POSIX 上备份目录使用 `0700`，文件使用 `0600`。Windows 无 ACL 保护，请把备份放在可信用户目录下。空间不足时按目录修改时间淘汰非活动会话，保护本机 Pi 进程仍在使用的会话。如果活动会话已超过配额，会记录超限并在后续写入时重试。重新打开旧会话时，其卡片引用的文件可能已经被淘汰。
 
@@ -195,7 +195,7 @@ POSIX 上备份目录使用 `0700`，文件使用 `0600`。Windows 无 ACL 保�
 | `PI_LIVE_COMPACT_LOG_MAX_KB` | 1024 | 单个日志文件的轮换阈值，以 KiB 计 |
 | `PI_LIVE_COMPACT_CUT_FAILED` | 0 | 设为 1 后才考虑切失败结果，卡片含前 6 行、错误行和末 20 行 |
 | `PI_LIVE_COMPACT_FAILED_MIN` | 4000 | 可切失败结果的最小估算 token 数 |
-| `PI_LIVE_COMPACT_RECALL` | 0 | 设为 1 时注册 `live_compact_recall`，并隐藏卡片中的宿主机绝对备份路径 |
+| `PI_LIVE_COMPACT_RECALL` | 1 | 默认注册 `live_compact_recall` 并隐藏卡片中的宿主机绝对备份路径；设为 0 时关闭 |
 | `PI_LIVE_COMPACT_SETTLE_SWEEP` | 0 | 实验开关，设为 1 时在 agent 进入空闲前补评估一次 |
 
 中文、日文假名和韩文按每字约 1.5 token 估算。失败结果的错误行超过 40 行或卡片超过 6000 字符时保留原文。

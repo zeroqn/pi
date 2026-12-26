@@ -84,7 +84,7 @@ function history(f) {
   f.user("current");
 }
 
-test("publishes live_compact_context through tool-bridge and answers before session_start", (t) => {
+test("publishes live_compact_context and default-on recall through tool-bridge before session_start", (t) => {
   const f = setup(t);
   const slot = globalThis[OWNERS_SYMBOL];
   assert.ok(slot instanceof Map);
@@ -94,24 +94,28 @@ test("publishes live_compact_context through tool-bridge and answers before sess
   assert.equal(publication.apiVersion, 1);
 
   const entries = publication.catalogue(f.ctx);
-  assert.deepEqual(entries.map((entry) => entry.name), ["live_compact_context"]);
-  assert.equal(typeof entries[0].description, "string");
-  assert.equal(typeof entries[0].snippet, "string");
-  assert.equal(typeof entries[0].parameters, "object");
+  assert.deepEqual(entries.map((entry) => entry.name), ["live_compact_context", "live_compact_recall"]);
+  for (const entry of entries) {
+    assert.equal(typeof entry.description, "string");
+    assert.equal(typeof entry.snippet, "string");
+    assert.equal(typeof entry.parameters, "object");
+  }
 
   const gathered = gatherToolBridge(f.ctx);
-  assert.ok(gathered.tools.some((tool) => tool.owner === "live-compact"
-    && tool.entry.name === "live_compact_context"));
-});
-
-test("publishes live_compact_recall when it is registered", (t) => {
-  const f = setup(t, { RECALL: "1" });
-  assert.deepEqual(f.publication().catalogue(f.ctx).map((entry) => entry.name),
-    ["live_compact_context", "live_compact_recall"]);
-  const names = gatherToolBridge(f.ctx).tools
+  const names = gathered.tools
     .filter((tool) => tool.owner === "live-compact")
     .map((tool) => tool.entry.name);
   assert.deepEqual(names, ["live_compact_context", "live_compact_recall"]);
+});
+
+test("omits live_compact_recall from tool-bridge when PI_LIVE_COMPACT_RECALL=0", (t) => {
+  const f = setup(t, { RECALL: "0" });
+  assert.deepEqual(f.publication().catalogue(f.ctx).map((entry) => entry.name),
+    ["live_compact_context"]);
+  const names = gatherToolBridge(f.ctx).tools
+    .filter((tool) => tool.owner === "live-compact")
+    .map((tool) => tool.entry.name);
+  assert.deepEqual(names, ["live_compact_context"]);
 });
 
 test("catalogue returns [] for another session and for a child session", (t) => {
@@ -150,6 +154,22 @@ test("bridged read calls the registered tool's execute path", async (t) => {
     { action: "read", target: "ingress:bridge-read" }, f.ctx);
   assert.match(textOf(response.content), /bridged archive line/);
   assert.equal(response.details.toolCallId, "ingress:bridge-read");
+});
+
+test("bridged recall retrieves archived output through tool-bridge by default", async (t) => {
+  const f = setup(t);
+  f.hooks.session_start({}, f.ctx);
+  const stored = rememberOriginal({
+    targetId: "ingress:bridge-recall",
+    toolCallId: "ingress:bridge-recall",
+    toolName: "bash",
+    archiveKind: "ingress",
+    text: "bridged recall line",
+  }, "bridge-root", f.shadow);
+  assert.equal(stored.status, "stored");
+  const response = await f.publication().execute("live_compact_recall",
+    { toolCallId: "ingress:bridge-recall" }, f.ctx);
+  assert.match(textOf(response.content), /bridged recall line/);
 });
 
 test("bridged fold queues and commits at turn_end using a python outer call id", async (t) => {

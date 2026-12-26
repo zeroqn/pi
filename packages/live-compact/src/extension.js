@@ -166,7 +166,7 @@ export default function piLiveCompact(pi) {
   const hybrid = config.ingressOffload || config.stageFold;
   let state = sessionState();
   let bridgeSessionId;
-  const recallEnabled = process.env.PI_LIVE_COMPACT_RECALL === "1";
+  const recallEnabled = !/^(0|false|off)$/i.test(process.env.PI_LIVE_COMPACT_RECALL?.trim() ?? "");
   const log = (event) => logEvent({ turnIndex: state.turnIndex, ...event });
   const bridgedTools = new Map();
   const registerTool = (tool) => {

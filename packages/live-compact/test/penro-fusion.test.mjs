@@ -68,7 +68,7 @@ function setup(t, env = {}) {
 }
 
 test("Classic registers only original hooks and preserves the adaptive task boundary", t => {
-  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false" });
+  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false", RECALL: "0" });
   assert.equal(f.hooks.tool_result, undefined);
   assert.equal(f.hooks.context, undefined);
   assert.deepEqual(f.tools, {});

@@ -110,10 +110,13 @@ Local changes: `index.js` re-exports the upstream entry and both manifests point
 names the extension `live-compact/index.js`; `src/telemetry.mjs` imports `../package.json` as a JSON
 module instead of reading it from `import.meta.url`; the peer range for
 `@earendil-works/pi-coding-agent` is `*` so the workspace reuses the host copy rather than resolving a
-second install; and `src/extension.js` publishes the tools it registers (`live_compact_context`, plus
-`live_compact_recall` when enabled) into tool-bridge's `pi-tool-bridge:owners` slot under slot key
+second install; `PI_LIVE_COMPACT_RECALL` is opt-out (registered by default, disabled with `0`/`false`/`off`);
+and `src/extension.js` publishes the tools it registers (`live_compact_context` and, unless opted out,
+`live_compact_recall`) into tool-bridge's `pi-tool-bridge:owners` slot under slot key
 `pi-live-compact` / owner `live-compact`, with bridged folds committing at `turn_end` against the outer
-cell tool call id. It is shipped from disk for now, not compiled in.
+cell tool call id. `packages/live-compact/test/live-smoke.mjs` (`npm run smoke` in the package) boots a
+real `pi` host with code-mode and tool-bridge and drives a scripted model through one monty cell that
+lists and calls both tools. It is shipped from disk for now, not compiled in.
 
 ### magic-context
 

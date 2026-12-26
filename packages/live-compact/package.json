@@ -18,6 +18,7 @@
   "files": ["src", "README.md", "README.en.md", "CHANGELOG.md", "LICENSE", "NOTICE", "LICENSE-PENRO"],
   "scripts": {
     "test": "node --test test/*.test.mjs",
+    "smoke": "node test/live-smoke.mjs",
     "test:compat": "node test/compat.mjs"
   },
   "pi": {

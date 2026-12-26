@@ -212,16 +212,24 @@ test("strict backup mode stops unavailable cuts", () => {
   }
 });
 
-test("settle sweep and recall are opt-in and settle returns only entries", () => {
+test("settle sweep is opt-in, recall is opt-out and settle returns only entries", () => {
+  const previousRecall = process.env.PI_LIVE_COMPACT_RECALL;
   const tools = [];
   const handlers = {};
   const api = { on(name, handler) { handlers[name] = handler; }, registerTool(tool) { tools.push(tool); } };
-  piLiveCompact(api);
-  assert.equal(handlers.agent_before_settle, undefined);
-  assert.deepEqual(tools.map(t => t.name), ["live_compact_context"]);
-  process.env.PI_LIVE_COMPACT_SETTLE_SWEEP = "1";
-  process.env.PI_LIVE_COMPACT_RECALL = "1";
   try {
+    delete process.env.PI_LIVE_COMPACT_RECALL;
+    piLiveCompact(api);
+    assert.equal(handlers.agent_before_settle, undefined);
+    assert.deepEqual(tools.map(t => t.name), ["live_compact_context", "live_compact_recall"]);
+
+    const disabledTools = [];
+    process.env.PI_LIVE_COMPACT_RECALL = "0";
+    piLiveCompact({ on() {}, registerTool(tool) { disabledTools.push(tool); } });
+    assert.deepEqual(disabledTools.map(t => t.name), ["live_compact_context"]);
+
+    process.env.PI_LIVE_COMPACT_SETTLE_SWEEP = "1";
+    delete process.env.PI_LIVE_COMPACT_RECALL;
     piLiveCompact(api);
     const { ctx } = setup();
     const missed = boundary({ message: { stopReason: "length" } });
@@ -237,7 +245,8 @@ test("settle sweep and recall are opt-in and settle returns only entries", () =>
     assert.equal(tools.at(-1).name, "live_compact_recall");
   } finally {
     delete process.env.PI_LIVE_COMPACT_SETTLE_SWEEP;
-    delete process.env.PI_LIVE_COMPACT_RECALL;
+    if (previousRecall === undefined) delete process.env.PI_LIVE_COMPACT_RECALL;
+    else process.env.PI_LIVE_COMPACT_RECALL = previousRecall;
   }
 });
 
@@ -363,9 +372,9 @@ test("persisted session fails closed when shadow is unavailable unless explicitl
   });
 });
 
-test("cards omit absolute shadow path when live_compact_recall is registered", (t) => {
+test("cards omit absolute shadow path by default when live_compact_recall is registered", (t) => {
   const prev = process.env.PI_LIVE_COMPACT_RECALL;
-  process.env.PI_LIVE_COMPACT_RECALL = "1";
+  delete process.env.PI_LIVE_COMPACT_RECALL;
   t.after(() => {
     if (prev === undefined) delete process.env.PI_LIVE_COMPACT_RECALL;
     else process.env.PI_LIVE_COMPACT_RECALL = prev;
