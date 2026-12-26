@@ -42,6 +42,7 @@
 //! the reload is for, and the focused one's pi file is switched in before the handshake, so the conversation
 //! continues in the file it was already in.
 
+use std::io::IsTerminal;
 use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
@@ -229,12 +230,34 @@ async fn async_main() -> Result<()> {
             open_picker,
         };
         match run(params, prompt.take()).await? {
-            RunOutcome::Exit { .. } => return Ok(()),
+            RunOutcome::Exit { session_id, .. } => {
+                if let Some(id) = session_id {
+                    let file = jsonl_path(&storage.path().join(SESSIONS_DIR), id);
+                    if let Some(hint) = resume_hint(&file, std::io::stdout().is_terminal()) {
+                        println!("{hint}");
+                    }
+                }
+                return Ok(());
+            }
             RunOutcome::Reload { tabs, focused } => {
                 carried = Some((tabs, focused));
             }
         }
     }
+}
+
+/// The hint `rpi` prints after leaving the alternate screen, shaped like pi's own exit hint: the
+/// command that resumes this session, on its own line so it can be selected. Nothing is printed when
+/// stdout is not a terminal or the session file is not on disk, as pi does.
+fn resume_hint(session_file: &std::path::Path, stdout_is_tty: bool) -> Option<String> {
+    if !stdout_is_tty || !session_file.is_file() {
+        return None;
+    }
+    let path = session_file.to_string_lossy();
+    Some(format!(
+        "To resume this session:\nrpi --resume {}",
+        shell_words::quote(&path)
+    ))
 }
 
 /// The pi session file this generation's host is switched to before the handshake.
@@ -353,6 +376,32 @@ mod tests {
         open.session.meta.host_session =
             host_session.map(|path| path.to_string_lossy().into_owned());
         open
+    }
+
+    #[test]
+    fn the_resume_hint_names_the_saved_session_file_on_a_terminal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("my session.jsonl");
+        let missing = tmp.path().join("gone.jsonl");
+        std::fs::write(&file, "{}\n").unwrap();
+
+        assert_eq!(
+            resume_hint(&file, false),
+            None,
+            "redirected output is not a terminal to print a hint to"
+        );
+        assert_eq!(
+            resume_hint(&missing, true),
+            None,
+            "a session file that is not on disk is nothing to resume"
+        );
+        let hint = resume_hint(&file, true).expect("a saved session has a hint");
+        let file_text = file.to_string_lossy();
+        let expected_path = shell_words::quote(&file_text);
+        assert_eq!(
+            hint,
+            format!("To resume this session:\nrpi --resume {expected_path}")
+        );
     }
 
     #[test]
