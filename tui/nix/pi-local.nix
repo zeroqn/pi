@@ -49,12 +49,16 @@ let
     # and `ask-user-question` both ride it (ADR 0012). One tracked file, applied here for `.#pi` and by
     # `aot-release.sh` for a released tarball, so the two hosts cannot disagree.
     #
-    # The second is a build fix, not a delta in behaviour: Bun 1.5.0's `--aot` implies a type check that reads
+    # The tool-bridge patch hooks `pi.registerTool` so every extension's tools are published automatically;
+    # the tool-bridge reader prefers explicit publications, so existing manual publishers keep winning.
+    #
+    # The third is a build fix, not a delta in behaviour: Bun 1.5.0's `--aot` implies a type check that reads
     # pi's root `tsconfig.json`, where a wildcard `*.json` declaration turns every generated model catalog
     # into `unknown`. Excluding that one declaration lets the check see the JSON's inferred type, which is
     # the program pi's own build already uses (`tsconfig.build.json` excludes `src/**/*.d.ts`).
     patches = [
       ./pi-channel.patch
+      ./pi-tool-bridge.patch
       ./pi-aot-tsconfig.patch
     ];
     npmDeps = importNpmLock { npmRoot = piSource; };

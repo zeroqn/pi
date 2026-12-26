@@ -66,6 +66,10 @@ function errorText(error: unknown): string {
 	return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
+function isAutoPublication(publication: unknown): boolean {
+	return isRecord(publication) && publication.auto === true;
+}
+
 /**
  * Reads every publication for one session and returns the tools that session may call, plus a
  * reason for everything it dropped.
@@ -76,10 +80,15 @@ export function gatherToolBridge(
 ): Gathered {
 	const tools: GatheredTool[] = [];
 	const problems: BridgeProblem[] = [];
-	/** tool name -> the owner that holds it. First owner wins; see the collision rule below. */
-	const claimed = new Map<string, string>();
+	/** tool name -> the publication that holds it. First owner wins; see the collision rule below. */
+	const claimed = new Map<string, { owner: string; publication: unknown }>();
+	// Explicit publishers are read before the host's automatic publications, whatever their slot keys
+	// are, so an automatic duplicate can never displace or refuse an explicit owner.
+	const ordered = [...owners].sort(
+		(a, b) => Number(isAutoPublication(a.publication)) - Number(isAutoPublication(b.publication)),
+	);
 
-	for (const { publication } of owners) {
+	for (const { publication } of ordered) {
 		const owner =
 			isRecord(publication) && typeof publication.owner === "string" && publication.owner.length > 0
 				? publication.owner
@@ -119,6 +128,7 @@ export function gatherToolBridge(
 		const kept: GatheredTool[] = [];
 		const seen = new Set<string>();
 		let refused: string | undefined;
+		const auto = isAutoPublication(publication);
 		for (const candidate of raw) {
 			const checked = asEntry(candidate);
 			if (checked.ok && checked.value) {
@@ -128,8 +138,9 @@ export function gatherToolBridge(
 					break;
 				}
 				const holder = claimed.get(name);
-				if (holder !== undefined && holder !== owner) {
-					refused = `publishes '${name}', which ${holder} already holds`;
+				if (holder !== undefined && holder.publication !== publication) {
+					if (auto) continue;
+					refused = `publishes '${name}', which ${holder.owner} already holds`;
 					break;
 				}
 				seen.add(name);
@@ -147,7 +158,7 @@ export function gatherToolBridge(
 			continue;
 		}
 		for (const tool of kept) {
-			claimed.set(tool.entry.name, owner);
+			claimed.set(tool.entry.name, { owner, publication });
 			tools.push(tool);
 		}
 	}

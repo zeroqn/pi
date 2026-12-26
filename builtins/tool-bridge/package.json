@@ -5,7 +5,8 @@
 	"type": "module",
 	"scripts": {
 		"test": "bun test",
-		"typecheck": "tsc --noEmit -p tsconfig.json"
+		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"smoke": "node scripts/live-smoke.mjs"
 	},
 	"keywords": [
 		"pi-package",

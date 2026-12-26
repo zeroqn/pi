@@ -60,6 +60,11 @@ export type BridgeToolEntry = {
 export type BridgePublication = {
 	owner: string;
 	apiVersion: number;
+	/**
+	 * True for the pi host's automatic per-extension publication. The reader reads explicit
+	 * publishers first, and drops an automatic duplicate instead of refusing the explicit owner.
+	 */
+	auto?: boolean;
 	catalogue: (ctx: unknown) => BridgeToolEntry[];
 	execute: (
 		name: string,

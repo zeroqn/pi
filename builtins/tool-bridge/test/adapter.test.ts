@@ -167,6 +167,28 @@ describe("gathering, per session", () => {
 		expect(gathered.tools).toEqual([]);
 		expect(gathered.problems[0].reason).toContain("twice");
 	});
+
+	it("reads explicit publishers before automatic ones and drops only the automatic duplicate", () => {
+		const gathered = gatherToolBridge(ctx, [
+			owner("auto:ext", {
+				owner: "ext",
+				auto: true,
+				catalogue: () => [{ name: "ctx_search" }, { name: "ext_extra" }],
+			}),
+			searchTool(),
+		]);
+		expect(gathered.tools.map((tool) => tool.entry.name)).toEqual(["ctx_search", "ctx_reduce", "ext_extra"]);
+		expect(gathered.problems).toEqual([]);
+	});
+
+	it("keeps one entry when two automatic publishers claim the same name", () => {
+		const gathered = gatherToolBridge(ctx, [
+			owner("auto:a", { owner: "a", auto: true, catalogue: () => [{ name: "shared" }, { name: "a_only" }] }),
+			owner("auto:b", { owner: "b", auto: true, catalogue: () => [{ name: "shared" }, { name: "b_only" }] }),
+		]);
+		expect(gathered.tools.map((tool) => tool.entry.name)).toEqual(["shared", "a_only", "b_only"]);
+		expect(gathered.problems).toEqual([]);
+	});
 });
 
 describe("what a cell sees", () => {

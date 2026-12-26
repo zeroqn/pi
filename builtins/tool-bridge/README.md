@@ -36,6 +36,11 @@ slot.set("<instance key>", {          // an instance key, not a session key: two
 })
 ```
 
+The pi host also publishes every extension-registered tool automatically with an `auto: true`
+publication, keyed by extension path. An explicit publisher wins: the reader reads explicit
+publications first, an automatic publication backs off when the same owner already publishes, and
+only a clashing automatic entry is dropped instead of refusing an explicit owner.
+
 Four rules, each one load-bearing:
 
 1. **`catalogue(ctx)` and `execute` must agree.** The reader advertises exactly what the catalogue

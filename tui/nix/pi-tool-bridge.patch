@@ -1,0 +1,359 @@
+diff --git a/packages/coding-agent/src/core/extensions/loader.ts b/packages/coding-agent/src/core/extensions/loader.ts
+index 5e0aee1de..1f70e12a0 100644
+--- a/packages/coding-agent/src/core/extensions/loader.ts
++++ b/packages/coding-agent/src/core/extensions/loader.ts
+@@ -20,6 +20,7 @@ import { type McpServerConfig, McpServerRegistry, validateMcpServerConfig } from
+ import { readPiManifest } from "../pi-manifest.ts";
+ import { createSyntheticSourceInfo, getSyntheticPathSource, isSyntheticPath } from "../source-info.ts";
+ import { time } from "../timings.ts";
++import { createAutoToolBridge } from "./tool-bridge-publication.ts";
+ import type { ModelRouteRequest, VirtualModelDefinition } from "../virtual-models.ts";
+ import type {
+ 	EntryRenderer,
+@@ -277,6 +278,7 @@ function createExtensionAPI(
+ 		pendingRuntimeChanges.length = 0;
+ 		loadingUnsubscribers.length = 0;
+ 	};
++	const autoToolBridge = createAutoToolBridge(extension);
+ 
+ 	const api = {
+ 		// Registration methods - write to extension
+@@ -308,6 +310,7 @@ function createExtensionAPI(
+ 				definition: tool,
+ 				sourceInfo: extension.sourceInfo,
+ 			});
++			autoToolBridge.sync();
+ 			runtime.refreshTools();
+ 		},
+ 
+@@ -570,6 +573,7 @@ function createExtensionAPI(
+ 		discard: () => {
+ 			if (state !== "loading") return;
+ 			state = "failed";
++			autoToolBridge.dispose();
+ 			for (const unsubscribe of loadingUnsubscribers) unsubscribe();
+ 			clearPending();
+ 		},
+diff --git a/packages/coding-agent/src/core/extensions/tool-bridge-publication.ts b/packages/coding-agent/src/core/extensions/tool-bridge-publication.ts
+new file mode 100644
+index 000000000..a08e5e93e
+--- /dev/null
++++ b/packages/coding-agent/src/core/extensions/tool-bridge-publication.ts
+@@ -0,0 +1,155 @@
++/**
++ * Automatic tool-bridge publication for extension-registered tools.
++ *
++ * Every extension receives its own `ExtensionAPI`, so an extension cannot hook another extension's
++ * `registerTool`. This host-side publication closes that gap: each registered tool is offered on the
++ * `pi-tool-bridge:owners` slot under an instance key derived from the extension path. The reader
++ * (`pi-tool-bridge`) prefers explicit publishers over these entries, and drops automatic duplicates.
++ */
++import { basename, dirname, extname } from "node:path";
++import type { Extension, ToolDefinition } from "./types.ts";
++
++export const TOOL_BRIDGE_OWNERS_SYMBOL = Symbol.for("pi-tool-bridge:owners");
++const TOOL_BRIDGE_API_VERSION = 1;
++const SKIPPED_TOOL_NAMES = new Set(["python", "codemode", "tool_search"]);
++
++type BridgeToolEntry = {
++	name: string;
++	description?: string;
++	snippet?: string;
++	parameters?: unknown;
++};
++
++type AutoBridgePublication = {
++	owner: string;
++	apiVersion: number;
++	auto: true;
++	catalogue: (ctx: unknown) => BridgeToolEntry[];
++	execute: (name: string, params: Record<string, unknown>, ctx: unknown) => Promise<unknown>;
++};
++
++type OwnersSlot = Map<string, unknown>;
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++	return typeof value === "object" && value !== null && !Array.isArray(value);
++}
++
++function ownersSlot(): OwnersSlot {
++	const holder = globalThis as Record<symbol, unknown>;
++	const existing = holder[TOOL_BRIDGE_OWNERS_SYMBOL];
++	if (existing instanceof Map) return existing as OwnersSlot;
++	const created: OwnersSlot = new Map();
++	holder[TOOL_BRIDGE_OWNERS_SYMBOL] = created;
++	return created;
++}
++
++function isSessionContext(ctx: unknown): boolean {
++	const manager = (ctx as { sessionManager?: { getSessionId?: unknown } } | null | undefined)?.sessionManager;
++	return Boolean(manager) && typeof manager?.getSessionId === "function";
++}
++
++function extensionOwner(extensionPath: string): string {
++	if (extensionPath.startsWith("builtin:")) {
++		const name = extensionPath.slice("builtin:".length).trim();
++		if (name.length > 0) return name;
++	}
++	const cleaned = extensionPath.replace(/^<|>$/g, "");
++	const base = basename(cleaned);
++	const extension = extname(base);
++	const stem = extension.length > 0 ? base.slice(0, -extension.length) : base;
++	if (stem.length > 0 && stem !== "index" && stem !== "host") return stem;
++	const parent = basename(dirname(cleaned));
++	return parent.length > 0 ? parent : stem || "extension";
++}
++
++function isPublishable(tool: ToolDefinition): boolean {
++	if (typeof tool.name !== "string" || tool.name.length === 0) return false;
++	if (typeof tool.execute !== "function") return false;
++	if (tool.toolBridge === false) return false;
++	if (tool.exposure === "hidden") return false;
++	if (SKIPPED_TOOL_NAMES.has(tool.name)) return false;
++	if (tool.name.startsWith("mcp__")) return false;
++	if (typeof tool.reachesTools === "function") return false;
++	return true;
++}
++
++function hasExplicitPublisherForKey(slot: OwnersSlot, key: string, owner: string): boolean {
++	for (const [candidateKey, candidate] of slot) {
++		if (candidateKey === key) continue;
++		if (!isRecord(candidate) || candidate.auto === true) continue;
++		if (candidate.owner === owner) return true;
++	}
++	return false;
++}
++
++/** One publication per extension instance; `sync()` puts it in the slot after a registration. */
++export function createAutoToolBridge(extension: Extension): { sync: () => void; dispose: () => void } {
++	const owner = extensionOwner(extension.path);
++	const key = `auto:${extension.path}`;
++	let publication: AutoBridgePublication | undefined;
++
++	const catalogue = (ctx: unknown): BridgeToolEntry[] => {
++		if (!isSessionContext(ctx)) return [];
++		const slot = ownersSlot();
++		// An extension that publishes its own bridge offer is authoritative in every session shape,
++		// including roots and children; the automatic offer backs off instead of duplicating it.
++		if (hasExplicitPublisherForKey(slot, key, owner)) return [];
++		const entries: BridgeToolEntry[] = [];
++		for (const registered of extension.tools.values()) {
++			const tool = registered.definition;
++			if (!isPublishable(tool)) continue;
++			entries.push({
++				name: tool.name,
++				description: tool.description,
++				snippet: tool.promptSnippet ?? tool.description,
++				parameters: tool.parameters,
++			});
++		}
++		return entries;
++	};
++
++	const execute = async (
++		name: string,
++		params: Record<string, unknown>,
++		ctx: unknown,
++	): Promise<unknown> => {
++		const registered = extension.tools.get(name);
++		const tool = registered?.definition;
++		if (!tool || !isPublishable(tool)) {
++			return {
++				content: [{ type: "text", text: `${name}: no automatic tool-bridge tool by that name.` }],
++				details: {},
++				isError: true,
++			};
++		}
++		return tool.execute(
++			`bridge-${name}-${Date.now()}`,
++			params as never,
++			undefined,
++			undefined,
++			ctx as never,
++		);
++	};
++
++	return {
++		sync: () => {
++			if (!publication) {
++				publication = {
++					owner,
++					apiVersion: TOOL_BRIDGE_API_VERSION,
++					auto: true,
++					catalogue,
++					execute,
++				};
++			}
++			const slot = ownersSlot();
++			if (slot.get(key) !== publication) slot.set(key, publication);
++		},
++		dispose: () => {
++			if (!publication) return;
++			const slot = ownersSlot();
++			if (slot.get(key) === publication) slot.delete(key);
++			publication = undefined;
++		},
++	};
++}
+diff --git a/packages/coding-agent/src/core/extensions/types.ts b/packages/coding-agent/src/core/extensions/types.ts
+index 6b3c8f3df..8a43e922f 100644
+--- a/packages/coding-agent/src/core/extensions/types.ts
++++ b/packages/coding-agent/src/core/extensions/types.ts
+@@ -637,6 +637,12 @@ export interface ToolDefinition<TParams extends TSchema = TSchema, TDetails = un
+ 	 */
+ 	exposure?: ToolExposure;
+ 
++	/**
++	 * Whether the host's automatic tool-bridge publication offers this tool to a code-mode cell.
++	 * Default: true. Set false for a tool whose effect depends on pi's own dispatch, UI or events.
++	 */
++	toolBridge?: boolean;
++
+ 	/** Group the tool belongs to, for example its MCP server. */
+ 	namespace?: ToolNamespace;
+ 
+diff --git a/packages/coding-agent/test/extensions-tool-bridge-publication.test.ts b/packages/coding-agent/test/extensions-tool-bridge-publication.test.ts
+new file mode 100644
+index 000000000..9fe16c501
+--- /dev/null
++++ b/packages/coding-agent/test/extensions-tool-bridge-publication.test.ts
+@@ -0,0 +1,139 @@
++import { afterEach, describe, expect, it } from "vitest";
++import { createEventBus } from "../src/core/event-bus.ts";
++import { createExtensionRuntime, loadExtensionFromFactory } from "../src/core/extensions/loader.ts";
++import type { ExtensionAPI } from "../src/core/extensions/types.ts";
++
++const OWNERS_SYMBOL = Symbol.for("pi-tool-bridge:owners");
++
++type Publication = {
++	owner: string;
++	apiVersion: number;
++	auto?: boolean;
++	catalogue: (ctx: unknown) => Array<{ name: string; description?: string; snippet?: string; parameters?: unknown }>;
++	execute: (name: string, params: Record<string, unknown>, ctx: unknown) => Promise<unknown>;
++};
++
++function slot(): Map<string, Publication> {
++	const holder = globalThis as Record<symbol, unknown>;
++	const existing = holder[OWNERS_SYMBOL];
++	if (existing instanceof Map) return existing as Map<string, Publication>;
++	const created = new Map<string, Publication>();
++	holder[OWNERS_SYMBOL] = created;
++	return created;
++}
++
++function sessionCtx(id = "session-1") {
++	return { sessionManager: { getSessionId: () => id } };
++}
++
++afterEach(() => {
++	slot().clear();
++});
++
++describe("automatic tool-bridge publication", () => {
++	it("publishes extension-registered tools and skips bridge-unsafe ones", async () => {
++		const runtime = createExtensionRuntime();
++		let received: Record<string, unknown> | undefined;
++		await loadExtensionFromFactory(
++			(pi: ExtensionAPI) => {
++				pi.registerTool({
++					name: "hello",
++					label: "Hello",
++					description: "Say hello.",
++					promptSnippet: "Say hello",
++					parameters: { type: "object", properties: { who: { type: "string" } } } as never,
++					execute: async (_id, params, _signal, _onUpdate, _ctx) => {
++						received = params as Record<string, unknown>;
++						return { content: [{ type: "text", text: "hi" }], details: {} };
++					},
++				});
++				pi.registerTool({
++					name: "opt_out",
++					label: "Opt out",
++					description: "Not bridged.",
++					toolBridge: false,
++					parameters: { type: "object", properties: {} } as never,
++					execute: async () => ({ content: [{ type: "text", text: "no" }], details: {} }),
++				});
++				pi.registerTool({
++					name: "python",
++					label: "Python",
++					description: "Not bridged.",
++					parameters: { type: "object", properties: {} } as never,
++					execute: async () => ({ content: [], details: {} }),
++				});
++				pi.registerTool({
++					name: "mcp__server__tool",
++					label: "MCP",
++					description: "Not bridged.",
++					parameters: { type: "object", properties: {} } as never,
++					execute: async () => ({ content: [], details: {} }),
++				});
++			},
++			process.cwd(),
++			createEventBus(),
++			runtime,
++			"builtin:demo",
++		);
++
++		const publication = slot().get("auto:builtin:demo");
++		expect(publication?.auto).toBe(true);
++		expect(publication?.owner).toBe("demo");
++		const entries = publication?.catalogue(sessionCtx()) ?? [];
++		expect(entries.map((entry) => entry.name)).toEqual(["hello"]);
++		expect(entries[0]).toMatchObject({ snippet: "Say hello", parameters: { type: "object" } });
++		expect(publication?.catalogue({})).toEqual([]);
++		const result = await publication?.execute("hello", { who: "world" }, sessionCtx());
++		expect(received).toEqual({ who: "world" });
++		expect(result).toEqual({ content: [{ type: "text", text: "hi" }], details: {} });
++	});
++
++	it("backs off when the extension already publishes under the same owner name", async () => {
++		slot().set("manual:demo", {
++			owner: "demo",
++			apiVersion: 1,
++			catalogue: () => [{ name: "manual_tool" }],
++			execute: async () => ({ content: [{ type: "text", text: "manual" }] }),
++		});
++		const runtime = createExtensionRuntime();
++		await loadExtensionFromFactory(
++			(pi: ExtensionAPI) => {
++				pi.registerTool({
++					name: "hello",
++					label: "Hello",
++					description: "Say hello.",
++					parameters: { type: "object", properties: {} } as never,
++					execute: async () => ({ content: [], details: {} }),
++				});
++			},
++			process.cwd(),
++			createEventBus(),
++			runtime,
++			"builtin:demo",
++		);
++		expect(slot().get("auto:builtin:demo")?.catalogue(sessionCtx())).toEqual([]);
++	});
++
++	it("withdraws the automatic publication when the extension factory fails", async () => {
++		const runtime = createExtensionRuntime();
++		await expect(
++			loadExtensionFromFactory(
++				(pi: ExtensionAPI) => {
++					pi.registerTool({
++						name: "hello",
++						label: "Hello",
++						description: "Say hello.",
++						parameters: { type: "object", properties: {} } as never,
++						execute: async () => ({ content: [], details: {} }),
++					});
++					throw new Error("factory failed");
++				},
++				process.cwd(),
++				createEventBus(),
++				runtime,
++				"builtin:broken",
++			),
++		).rejects.toThrow("factory failed");
++		expect(slot().has("auto:builtin:broken")).toBe(false);
++	});
++});

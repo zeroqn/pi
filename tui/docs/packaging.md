@@ -18,8 +18,9 @@ whatever answers.
 
 The client resolves the same host on its own when the wrapper is not in front of it: `PI_TUI_HOST` as one
 command line, else `pi` on PATH in RPC mode. The `nix develop` shell exports that variable as `.#pi` — the
-pinned pi with this repository's builtins and `nix/pi-channel.patch` compiled in — and installs it as both
-`pi` and `pi-dev`, so the shell has one host and one version whatever `pi` the caller has on PATH. It is
+pinned pi with this repository's builtins, `nix/pi-channel.patch` and `nix/pi-tool-bridge.patch` compiled
+in — and installs it as both `pi` and `pi-dev`, so the shell has one host and one version whatever `pi` the
+caller has on PATH. It is
 `.#pi` alone that the shell realises; `.#rpi` is still built by `just rpi` when asked for. The wrapper exports that variable rather than passing a flag: the client has no host
 flag since v1 retired (`--pi` became the first prompt instead of the host, which is why `bin/pi` used to
 run the wrong host).
@@ -36,13 +37,14 @@ must neither wait for it nor drag a half-finished client into a pi version.
 | the agent | `pi-v<pi version>` or `pi-v<pi version>-r<N>` | `pi-aot-<pi>-<platform>.tar.gz` (the host and its assets), `bun-aot-<pin>-<platform>.zip` (the engine it was compiled with) | `nix/manifest.nix` |
 | the client | `tui-v<client version>` | `pi-tui-<client>-<platform>.tar.gz` (`rpi` and the `pi` wrapper) | `nix/manifest-tui.nix` |
 
-The agent's host is pi's `v1.12.0` plus `nix/pi-channel.patch`, the one behavioural delta this repository
-takes on upstream (`../docs/adr/0012-we-carry-a-patch-on-upstream-pi-for-the-extension-ui-channel.md`). The
-patch adds the generic extension-UI request rpc mode lacks (`custom_request`), which the client's
-questionnaire window rides. A `pi-src` bump rebases that patch in the same change: the pin and the patch
-move together, or neither does. A second, build-only patch (`nix/pi-aot-tsconfig.patch`, § The host) is not
-a behaviour change: it keeps Bun's AOT type check on the type program pi's own build uses, and both
-pipelines apply it.
+The agent's host is pi's `v1.12.0` plus two behavioural patches this repository takes on upstream:
+`nix/pi-channel.patch` adds the generic extension-UI request rpc mode lacks (`custom_request`), which the
+client's questionnaire window rides (`../docs/adr/0012-we-carry-a-patch-on-upstream-pi-for-the-extension-ui-channel.md`);
+`nix/pi-tool-bridge.patch` hooks `pi.registerTool` so every extension's tools are published to the
+tool-bridge automatically, with explicit publishers winning over automatic duplicates. A `pi-src` bump
+rebases those patches in the same change: the pin and the patches move together, or neither does. A third,
+build-only patch (`nix/pi-aot-tsconfig.patch`, § The host) is not a behaviour change: it keeps Bun's AOT
+type check on the type program pi's own build uses, and both pipelines apply it.
 
 `tui-release.yml` runs on **dispatch only** — the client is under heavy development, so nothing is built on
 a push. A dispatch builds `x86_64-linux` and runs the client's `cargo test`; it publishes
@@ -258,9 +260,9 @@ swallowed: the binary prints `0.0.0` instead of failing. `package.json`, `theme/
 `export-html/`, `docs/`, `examples/`, the photon wasm and the native prebuilts therefore stay in the
 executable's own directory, and `aot-host` refuses to finish if `--version` disagrees with the sidecar it
 staged. `PI_PACKAGE_DIR` is pi's own escape hatch for moving that directory; a compiled-in version would
-need a pi patch, and the one behavioural delta this package takes (`nix/pi-channel.patch`) touches rpc mode
-only, so the version stays a run-time read. (`nix/pi-aot-tsconfig.patch` changes a type-check exclusion,
-not code.)
+need a pi patch, and the behavioural deltas this package takes (`nix/pi-channel.patch` in rpc mode and
+`nix/pi-tool-bridge.patch` in the extension loader) do not touch that read, so the version stays a run-time
+read. (`nix/pi-aot-tsconfig.patch` changes a type-check exclusion, not code.)
 
 Measured on pi 1.6.0, same tree, warm `pi --version`:
 

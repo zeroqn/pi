@@ -7,9 +7,10 @@
 #   --stage DIR   where the artifacts are written (default: $ROOT/results/release)
 #   --from DIR    package this AOT build instead of compiling (a previous aot-host output)
 #   --no-plugins  build a host without this checkout's extensions (the default compiles them in)
-#   --no-patch    build a host without `nix/pi-channel.patch` (no extension-UI channel; the questionnaire
-#                 falls back to walked dialogs). The default applies it, once, to whatever tree is built. The
-#                 AOT type-check exclusion (`nix/pi-aot-tsconfig.patch`) is applied either way.
+#   --no-patch    build a host without the behavioural patches (`nix/pi-channel.patch` and
+#                 `nix/pi-tool-bridge.patch`; no extension-UI channel, no automatic tool-bridge hook). The
+#                 default applies both, once, to whatever tree is built. The AOT type-check exclusion
+#                 (`nix/pi-aot-tsconfig.patch`) is applied either way.
 # Environment:
 #   RELEASE_URL   where the assets will be served from (default: the OWNER/REPO placeholder)
 #   MANIFEST_OUT  write this platform's entry for nix/manifest.nix to that file
@@ -107,6 +108,23 @@ else
 			die "the host tree still has no extension-UI channel; refusing to build a host that cannot ask"
 	else
 		echo "==> --no-patch: building a host without the extension-UI channel"
+	fi
+
+	# The tool-bridge hook: every extension's registerTool publishes into the pi-tool-bridge owners slot.
+	# Applied once; a tree that already carries the hook (the local checkout the patch was cut from) is left alone.
+	EXT_LOADER="$PI_DIR/packages/coding-agent/src/core/extensions/loader.ts"
+	TOOL_BRIDGE_PATCH="$ROOT/nix/pi-tool-bridge.patch"
+	if [ "$PATCH" = 1 ]; then
+		[ -f "$TOOL_BRIDGE_PATCH" ] || die "no tool-bridge patch at $TOOL_BRIDGE_PATCH"
+		if grep -q 'createAutoToolBridge' "$EXT_LOADER" 2>/dev/null; then
+			echo "==> the automatic tool-bridge hook is already in $PI_DIR"
+		else
+			echo "==> applying $(basename "$TOOL_BRIDGE_PATCH") to $PI_DIR"
+			(cd "$PI_DIR" && patch -p1 --forward --batch <"$TOOL_BRIDGE_PATCH") ||
+				die "$(basename "$TOOL_BRIDGE_PATCH") does not apply to $PI_DIR; rebase it (docs/packaging.md)"
+		fi
+		grep -q 'createAutoToolBridge' "$EXT_LOADER" 2>/dev/null ||
+			die "the host tree still has no automatic tool-bridge hook; refusing to build a host without it"
 	fi
 
 	# The AOT type-check exclusion: Bun 1.5.0's `--aot` implies `--check`, and that check reads pi's root
