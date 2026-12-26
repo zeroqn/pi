@@ -8,7 +8,7 @@
 rustPlatform.buildRustPackage {
   pname = "rpi";
   # Mirrors [workspace.package] version in ../Cargo.toml, which is what `tui-release` names a release after.
-  version = "0.1.2";
+  version = "0.1.3";
 
   inherit src;
 
