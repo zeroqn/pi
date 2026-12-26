@@ -32,7 +32,7 @@ export function deferStaleThreshold(event, receipts) {
     if (entry.type === "compaction") return false;
     const m = entry.message;
     if (m?.role !== "assistant" || !m.usage || ["error", "aborted"].includes(m.stopReason)) continue;
-    return blocks(m).some(b => b.type === "toolCall" && b.name === "live_compact_context" && receipts.has(b.id));
+    return blocks(m).some(b => b.type === "toolCall" && receipts.has(b.id));
   }
   return false;
 }

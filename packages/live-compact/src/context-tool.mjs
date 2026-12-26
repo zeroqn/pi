@@ -57,7 +57,7 @@ export function contextTool(access) {
         override: { [kind]: "Boolean", type: "boolean", description: "Experimental only. Permit a non-shrinking rewrite of one summary in place." },
       }, ["start_id", "text"])),
     }, ["action"]),
-    async execute(callId, args, signal, _onUpdate, ctx) {
+    async execute(callId, args, signal, _onUpdate, ctx, bridged = false) {
       signal?.throwIfAborted();
       const { state, controller, items, blocked, persisted } = access(ctx, args.action);
       const sessionId = persisted ? state.sessionId : undefined;
@@ -77,7 +77,7 @@ export function contextTool(access) {
       }
       if (!["fold", "replace"].includes(args.action) || !controller.settings.stageFold) throw Error("Stage fold disabled");
       if (blocked) throw Error(blocked);
-      return reply(controller.queue(callId, args.changes, items, state));
+      return reply(controller.queue(callId, args.changes, items, state, bridged));
     },
   };
 }

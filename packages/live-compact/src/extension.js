@@ -11,6 +11,53 @@ import { createRecallTool } from "./recall.mjs";
 import { loadPreferences, vaultDirectory, hasShadowSession, isPersisted, pinShadowSession, pruneShadow, rememberOriginal, shadowRoot } from "./shadow.mjs";
 import { logEvent } from "./telemetry.mjs";
 
+const BRIDGE_OWNERS_SYMBOL = Symbol.for("pi-tool-bridge:owners");
+
+function bridgeOwnersSlot() {
+  const holder = globalThis;
+  const existing = holder[BRIDGE_OWNERS_SYMBOL];
+  if (existing instanceof Map) return existing;
+  const created = new Map();
+  holder[BRIDGE_OWNERS_SYMBOL] = created;
+  return created;
+}
+
+function isChildContext(ctx) {
+  try {
+    const detector = globalThis[Symbol.for("pi-host-bridge:child-detector")]?.current;
+    if (typeof detector === "function" && detector(ctx) === true) return true;
+  } catch {
+    // A detector that cannot answer does not turn a root session into a child.
+  }
+  try {
+    const entries = ctx?.sessionManager?.getEntries?.() ?? [];
+    if (Array.isArray(entries) && entries.some((entry) => entry?.type === "custom" && entry?.customType === "rlm-child")) {
+      return true;
+    }
+  } catch {
+    // Unreadable provenance cannot claim a root session.
+  }
+  return false;
+}
+
+function activeOuterToolCallId(ctx) {
+  const projection = ctx?.sessionManager?.buildSessionProjection?.();
+  const entries = Array.isArray(projection?.entries) ? projection.entries : [];
+  const items = itemsFromProjection(entries);
+  const results = new Set();
+  for (const { message } of items) {
+    if (message?.role === "toolResult" && typeof message.toolCallId === "string") results.add(message.toolCallId);
+  }
+  let active;
+  for (const { message } of items) {
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block?.type === "toolCall" && typeof block.id === "string" && !results.has(block.id)) active = block.id;
+    }
+  }
+  return active;
+}
+
 function itemsFromProjection(entries) {
   const items = [];
   for (const entry of entries) {
@@ -118,8 +165,14 @@ export default function piLiveCompact(pi) {
   const config = settings();
   const hybrid = config.ingressOffload || config.stageFold;
   let state = sessionState();
+  let bridgeSessionId;
   const recallEnabled = process.env.PI_LIVE_COMPACT_RECALL === "1";
   const log = (event) => logEvent({ turnIndex: state.turnIndex, ...event });
+  const bridgedTools = new Map();
+  const registerTool = (tool) => {
+    bridgedTools.set(tool.name, tool);
+    pi.registerTool(tool);
+  };
 
   function controller(ctx) {
     state.penro ??= new PenroSessionController({ ...config, preset: state.preset ?? config.preset }, log);
@@ -132,6 +185,7 @@ export default function piLiveCompact(pi) {
     const manager = ctx?.sessionManager;
     const id = sessionIdOf(manager);
     state = sessionState(id);
+    bridgeSessionId = id;
     if (!manager) return;
     const { forked, isolated } = forkInfo(manager, event);
     state.unsafeFork = forked && !isolated;
@@ -311,7 +365,7 @@ export default function piLiveCompact(pi) {
         log({ event: "notice_failed", error: error.code || error.name });
       }
     });
-    pi.registerTool(contextTool(access));
+    registerTool(contextTool(access));
   }
 
   function boundary(event, ctx, kind) {
@@ -446,10 +500,42 @@ export default function piLiveCompact(pi) {
   if (process.env.PI_LIVE_COMPACT_SETTLE_SWEEP === "1") {
     pi.on("agent_before_settle", (event, ctx) => boundary(event, ctx, "settle"));
   }
-  if (recallEnabled) pi.registerTool(createRecallTool((target, ctx, source) => {
+  if (recallEnabled) registerTool(createRecallTool((target, ctx, source) => {
     if (!current(ctx).owner && !sessionPaused(state)) state.penro.recordRecall(target, source);
   }, ctx => {
     syncSession(ctx);
     return !state.unsafeFork;
   }));
+
+  const servesBridgeContext = (ctx) => {
+    if (!ctx || typeof ctx !== "object" || isChildContext(ctx)) return false;
+    const id = sessionIdOf(ctx.sessionManager);
+    const expected = bridgeSessionId ?? state.sessionId;
+    if (expected && id !== expected) return false;
+    if (!expected && id) bridgeSessionId = id;
+    return true;
+  };
+  const refusal = (text) => ({ content: [{ type: "text", text }], details: {}, isError: true });
+  const bridgeEntries = () => [...bridgedTools.values()].map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    snippet: tool.promptSnippet ?? tool.description,
+    parameters: tool.parameters,
+  }));
+  bridgeOwnersSlot().set("pi-live-compact", {
+    owner: "live-compact",
+    apiVersion: 1,
+    catalogue: (ctx) => servesBridgeContext(ctx) ? bridgeEntries() : [],
+    execute: async (name, params, ctx) => {
+      if (!servesBridgeContext(ctx)) return refusal(`${name}: live-compact does not serve this session`);
+      const tool = bridgedTools.get(name);
+      if (!tool) return refusal(`${name}: live-compact has no such tool in this session`);
+      if (name === "live_compact_context") {
+        const action = params?.action;
+        const callId = action === "fold" || action === "replace" ? activeOuterToolCallId(ctx) : undefined;
+        return tool.execute(callId, params, undefined, undefined, ctx, true);
+      }
+      return tool.execute(undefined, params, undefined, undefined, ctx);
+    },
+  });
 }

@@ -42,10 +42,11 @@ export function groupsOf(items) {
 
 export const activeUser = groups => groups.findLast(g => g.kind === "user")?.id;
 
-export function soloCall(groups, callId, completed = false) {
+export function soloCall(groups, callId, completed = false, bridged = false) {
   const group = groups.at(-1);
   const outer = calls(group?.messages[0]);
-  if (!callId || outer.length !== 1 || outer[0].id !== callId || outer[0].name !== "live_compact_context" ||
+  if (!callId || outer.length !== 1 || outer[0].id !== callId ||
+      (!bridged && outer[0].name !== "live_compact_context") ||
       group.messages.length !== (completed ? 2 : 1) ||
       (completed && (!group.complete || group.messages[1].isError)) ||
       groups.slice(0, -1).some(g => !g.complete && calls(g.messages[0]).length && g.messages.length <= calls(g.messages[0]).length)) {

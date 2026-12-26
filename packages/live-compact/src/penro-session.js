@@ -300,15 +300,15 @@ export class PenroSessionController {
     return grant.notice;
   }
 
-  queue(callId, changes, items, state) {
+  queue(callId, changes, items, state, bridged = false) {
     if (this.foldPaused()) throw Error(PAUSED);
     const groups = groupsOf(items);
     try {
-      const active = soloCall(groups, callId);
+      const active = soloCall(groups, callId, false, bridged);
       if (this.intent || !this.grant || this.grant.key !== prefixKey(groups.slice(0, -1))) throw Error("No current fold notice");
       const plans = planFold(groups, this.grant, changes);
       archivePlans(plans, state);
-      this.intent = { callId, active: active.id, plans, key: this.grant.key };
+      this.intent = { callId, active: active.id, plans, key: this.grant.key, bridged };
       this.grant = undefined;
       return { queued: plans.map(plan => plan.target), boundary: "turn_end" };
     } catch (error) {
@@ -323,7 +323,7 @@ export class PenroSessionController {
     const intent = this.intent;
     this.invalidate();
     const groups = groupsOf(items);
-    const active = soloCall(groups, intent.callId, true);
+    const active = soloCall(groups, intent.callId, true, intent.bridged);
     if (intent.active !== active.id || event.messageEntryId !== active.ids[0] ||
         event.toolResultEntryIds.length !== 1 || event.toolResultEntryIds[0] !== active.ids[1] ||
         event.outcome !== "completed" || intent.key !== prefixKey(groups.slice(0, -1)) ||

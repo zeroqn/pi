@@ -108,9 +108,12 @@ git merge -Xsubtree=packages/live-compact --squash FETCH_HEAD
 
 Local changes: `index.js` re-exports the upstream entry and both manifests point to it, so `pi config`
 names the extension `live-compact/index.js`; `src/telemetry.mjs` imports `../package.json` as a JSON
-module instead of reading it from `import.meta.url`; and the peer range for
+module instead of reading it from `import.meta.url`; the peer range for
 `@earendil-works/pi-coding-agent` is `*` so the workspace reuses the host copy rather than resolving a
-second install. It is shipped from disk for now, not compiled in.
+second install; and `src/extension.js` publishes the tools it registers (`live_compact_context`, plus
+`live_compact_recall` when enabled) into tool-bridge's `pi-tool-bridge:owners` slot under slot key
+`pi-live-compact` / owner `live-compact`, with bridged folds committing at `turn_end` against the outer
+cell tool call id. It is shipped from disk for now, not compiled in.
 
 ### magic-context
 
