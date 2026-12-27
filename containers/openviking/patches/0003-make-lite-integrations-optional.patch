@@ -1,0 +1,35 @@
+diff --git a/openviking/models/vlm/__init__.py b/openviking/models/vlm/__init__.py
+index 8d761ec..5496267 100644
+--- a/openviking/models/vlm/__init__.py
++++ b/openviking/models/vlm/__init__.py
+@@ -5,7 +5,10 @@
+ from .backends.codex_vlm import CodexVLM
+ from .backends.glm_vlm import GLMVLM
+ from .backends.kimi_vlm import KimiVLM
+-from .backends.litellm_vlm import LiteLLMVLMProvider
++try:
++    from .backends.litellm_vlm import LiteLLMVLMProvider
++except ImportError:
++    LiteLLMVLMProvider = None  # litellm not installed in the hardened package
+ from .backends.openai_vlm import OpenAIVLM
+ from .backends.volcengine_vlm import VolcEngineVLM
+ from .base import (
+diff --git a/openviking/parse/accessors/feishu_token.py b/openviking/parse/accessors/feishu_token.py
+index 2e5a34c..38ec8f3 100644
+--- a/openviking/parse/accessors/feishu_token.py
++++ b/openviking/parse/accessors/feishu_token.py
+@@ -12,7 +12,13 @@ from contextlib import contextmanager
+ from contextvars import ContextVar
+ from typing import Generator
+ 
+-from lark_oapi.core.cache import ICache
++try:
++    from lark_oapi.core.cache import ICache
++except ImportError:
++    class ICache:  # type: ignore[no-redef]
++        """Fallback base when the optional Feishu SDK is not installed."""
++
++        pass
+ 
+ _SDK_TOKEN_MANAGER_LOCK = threading.RLock()
+ 
