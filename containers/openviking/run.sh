@@ -14,7 +14,7 @@ UID_GID="${OV_UID_GID:-65532}"
 
 usage() {
   cat <<EOF
-usage: $0 <build|key|run|stop|status|logs>
+usage: $0 <build|key|run|stop|status|healthcheck|logs>
 Environment: OV_IMAGE, OV_NAME, OV_CONF_DIR, OV_DATA_DIR, OV_KEY_FILE, OV_CONF, OV_ENV_FILE
 EOF
 }
@@ -85,6 +85,9 @@ cmd_status() {
   podman inspect --format 'status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} user={{.Config.User}} rootfs_ro={{.HostConfig.ReadonlyRootfs}}' "$NAME"
   podman exec "$NAME" /usr/local/bin/openviking-launcher --healthcheck && echo "healthcheck: ok" || echo "healthcheck: failed"
 }
+cmd_healthcheck() {
+  podman exec "$NAME" /usr/local/bin/openviking-launcher --healthcheck && echo "healthcheck: ok" || { echo "healthcheck: failed" >&2; return 1; }
+}
 cmd_logs() { podman logs -f "$NAME"; }
 
 case "${1:-}" in
@@ -93,6 +96,7 @@ case "${1:-}" in
   run) cmd_run ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
+  healthcheck) cmd_healthcheck ;;
   logs) cmd_logs ;;
   *) usage; exit 2 ;;
 esac

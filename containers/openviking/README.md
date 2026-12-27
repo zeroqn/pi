@@ -117,11 +117,21 @@ containers/openviking/run.sh status
 containers/openviking/run.sh stop
 ```
 
+Rootless Podman 6.2.x does not run the image `HEALTHCHECK` automatically for
+detached containers started with `podman run -d` or `./run.sh run`; `podman ps`
+and `podman inspect` can stay `starting` with an empty health log. Run
+`./run.sh healthcheck` (or `./run.sh status`) to execute the launcher healthcheck
+on demand, or attach a systemd timer / foreground `podman run` if automatic
+health checks are required. `./run.sh healthcheck` exits nonzero when unhealthy.
+
 ## Launcher
 
 - Default mode: applies `PR_SET_NO_NEW_PRIVS` and the Landlock filesystem
-  allowlist, forks/execs `/app/.venv/bin/openviking-server` (no `--with-bot`),
-  forwards `SIGTERM`/`SIGINT`/`SIGQUIT`, and reaps children.
+  allowlist, forks/execs `/app/.venv/bin/openviking-server --host <host> --port
+  <port>` (no `--with-bot`), forwards `SIGTERM`/`SIGINT`/`SIGQUIT`, and reaps
+  children. The supervisor passes `OPENVIKING_SERVER_HOST` (default `0.0.0.0`)
+  and the resolved port to the server, so `OPENVIKING_SERVER_PORT` moves both
+  the listener and the healthcheck together.
 - `--healthcheck`: raw HTTP/1.0 `GET /health` to `127.0.0.1:<port>`; exits 0 on
   HTTP 2xx. Port comes from `OPENVIKING_SERVER_PORT` or `server.port` in
   `OPENVIKING_CONFIG_FILE` (default 1933). No curl, no shell.
@@ -191,9 +201,12 @@ export OV_ACCEPT_IMAGE=localhost/openviking-hardened:latest
 python3 -B acceptance.py --report /tmp/ov-accept-report.json
 ```
 
-Live smoke is enabled with `OV_ACCEPT_LIVE=1` after exporting every `${VAR}`
-referenced by `ov.conf` with real operator credentials. Without credentials the
-live checks SKIP cleanly.
+The frozen acceptance suite is local to the implementation workspace at
+`/workspace/pi/.scratch/openviking-hardened/acceptance-checks/`; it is not
+tracked in this repository clone. If that directory is available, run the
+commands above from it. Live smoke is enabled with `OV_ACCEPT_LIVE=1` after
+exporting every `${VAR}` referenced by `ov.conf` with real operator credentials.
+Without credentials the live checks SKIP cleanly.
 
 ## Notes
 

@@ -370,6 +370,17 @@ static int run_supervisor(int argc, char **argv) {
         return 1;
     }
 
+    int server_port = resolve_port();
+    if (server_port < 0) {
+        return 1;
+    }
+    char port_buf[16];
+    snprintf(port_buf, sizeof(port_buf), "%d", server_port);
+    const char *server_host = getenv("OPENVIKING_SERVER_HOST");
+    if (!server_host || server_host[0] == '\0') {
+        server_host = "0.0.0.0";
+    }
+
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_stop_signal;
@@ -390,7 +401,8 @@ static int run_supervisor(int argc, char **argv) {
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         signal(SIGQUIT, SIG_DFL);
-        char *const args[] = {"openviking-server", NULL};
+        char *const args[] = {"openviking-server", "--host", (char *)server_host,
+                              "--port", port_buf, NULL};
         execv(SERVER_PATH, args);
         fprintf(stderr, "openviking-launcher: exec %s failed: %s\n", SERVER_PATH,
                 strerror(errno));
