@@ -1,0 +1,113 @@
+# Hardened OpenViking image — rootless Podman build (no Docker/BuildKit features).
+# Upstream pin: volcengine/OpenViking v0.6.0, commit b8340cc3dbd13414f71f79cd7104233f03887222
+# Source archive SHA-256: df8b3bd8cef52bf016f3bf5ca56c066b3b63c6e65dff68eede9f6934e76e1a8b
+ARG OPENVIKING_VERSION=0.6.0
+ARG OPENVIKING_COMMIT=b8340cc3dbd13414f71f79cd7104233f03887222
+ARG OPENVIKING_TAR_SHA256=df8b3bd8cef52bf016f3bf5ca56c066b3b63c6e65dff68eede9f6934e76e1a8b
+
+FROM docker.io/library/rust:1.91.1-trixie@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad AS rust-toolchain
+
+# Fetch the pinned source archive, verify its digest, and apply the downstream
+# patch series that removes VikingBot, dropped extras and shell paths.
+FROM docker.io/library/python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS source
+ARG OPENVIKING_VERSION=0.6.0
+ARG OPENVIKING_COMMIT=b8340cc3dbd13414f71f79cd7104233f03887222
+ARG OPENVIKING_TAR_SHA256=df8b3bd8cef52bf016f3bf5ca56c066b3b63c6e65dff68eede9f6934e76e1a8b
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+ADD https://codeload.github.com/volcengine/OpenViking/tar.gz/refs/tags/v0.6.0 /src/openviking-v0.6.0.tar.gz
+COPY patches/ /src/patches/
+RUN echo "${OPENVIKING_TAR_SHA256}  /src/openviking-v0.6.0.tar.gz" | sha256sum -c - \
+ && tar -xzf /src/openviking-v0.6.0.tar.gz -C /src \
+ && cd /src/OpenViking-0.6.0 \
+ && export GIT_CEILING_DIRECTORIES=/src \
+ && for p in /src/patches/*.patch; do git apply --whitespace=nowarn "$p"; done \
+ && rm -rf /src/OpenViking-0.6.0/bot \
+ && rm -f /src/openviking-v0.6.0.tar.gz
+
+# Build the patched Studio bundle.
+FROM docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web-studio-builder
+ARG TARGETPLATFORM
+WORKDIR /app/web-studio
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+COPY --from=source /src/OpenViking-0.6.0/frontend/ ../frontend/
+COPY --from=source /src/OpenViking-0.6.0/web-studio/package.json /src/OpenViking-0.6.0/web-studio/package-lock.json ./
+RUN npm ci
+COPY --from=source /src/OpenViking-0.6.0/web-studio/ ./
+COPY --from=source /src/OpenViking-0.6.0/docs/images/providers/ ../docs/images/providers/
+RUN npm run build -- --base=/studio/ && test -f dist/index.html
+
+# Build the Python venv, native extensions, Rust CLI and static musl launcher.
+FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim@sha256:c6596cb2d83b5631eadfed47fc0e764ff04410627982464a773739d93a8a23a6 AS py-builder
+ARG OPENVIKING_VERSION=0.6.0
+ARG TARGETPLATFORM
+COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
+COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
+ENV CARGO_HOME=/usr/local/cargo \
+    RUSTUP_HOME=/usr/local/rustup \
+    PATH="/app/.venv/bin:/usr/local/cargo/bin:${PATH}"
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ccache \
+    cmake \
+    git \
+    libssl-dev \
+    pkg-config \
+    musl-tools \
+ && rm -rf /var/lib/apt/lists/*
+ENV PATH="/usr/lib/ccache:${PATH}" \
+    CCACHE_DIR=/root/.ccache \
+    CARGO_TARGET_DIR=/cargo-target \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_NO_DEV=1 \
+    OV_SKIP_STUDIO_BUILD=1 \
+    OPENVIKING_TREE_SITTER_CACHE_DIR=/app/.cache/tree-sitter-language-pack
+WORKDIR /app
+COPY --from=source /src/OpenViking-0.6.0/Cargo.toml /src/OpenViking-0.6.0/Cargo.lock ./
+COPY --from=source /src/OpenViking-0.6.0/pyproject.toml /src/OpenViking-0.6.0/uv.lock /src/OpenViking-0.6.0/setup.py /src/OpenViking-0.6.0/README.md ./
+COPY --from=source /src/OpenViking-0.6.0/scripts/build_support/ scripts/build_support/
+COPY --from=source /src/OpenViking-0.6.0/crates/ crates/
+COPY --from=source /src/OpenViking-0.6.0/openviking/ openviking/
+COPY --from=web-studio-builder /app/web-studio/dist/ openviking/web_studio/dist/
+COPY --from=source /src/OpenViking-0.6.0/openviking_cli/ openviking_cli/
+COPY --from=source /src/OpenViking-0.6.0/openviking_gateway/ openviking_gateway/
+COPY --from=source /src/OpenViking-0.6.0/src/ src/
+COPY --from=source /src/OpenViking-0.6.0/third_party/ third_party/
+COPY launcher.c /launcher.c
+RUN mkdir -p /out && musl-gcc -static -O2 -Wall -Wextra -s -o /out/openviking-launcher /launcher.c
+RUN SETUPTOOLS_SCM_PRETEND_VERSION_FOR_OPENVIKING="${OPENVIKING_VERSION}" uv sync --locked --no-editable --reinstall-package openviking --extra expiry
+
+# Preload every tree-sitter grammar into the build-time cache.
+RUN rm -rf "${OPENVIKING_TREE_SITTER_CACHE_DIR}" \
+ && mkdir -p "${OPENVIKING_TREE_SITTER_CACHE_DIR}" \
+ && /app/.venv/bin/python -c 'import os; from typing import get_args; from tree_sitter_language_pack import PackConfig, SupportedLanguage, configure, download_all, downloaded_languages; configure(PackConfig(cache_dir=os.environ["OPENVIKING_TREE_SITTER_CACHE_DIR"])); download_all(); missing=sorted(set(get_args(SupportedLanguage))-set(downloaded_languages())); raise SystemExit("tree-sitter preload incomplete: "+str(missing[:20]) if missing else 0)'
+
+# Runtime image: no shells, no curl, no bot, no local-embed.
+FROM docker.io/library/python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    git \
+    libstdc++6 \
+    libcairo2 \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /app/.openviking
+COPY --from=py-builder /app/.venv /app/.venv
+COPY --from=py-builder /app/.cache/tree-sitter-language-pack /app/.cache/tree-sitter-language-pack
+COPY --from=py-builder /out/openviking-launcher /usr/local/bin/openviking-launcher
+RUN mkdir -p /app/.openviking /data/openviking /run/secrets /run/ov-accept /tmp \
+ && chown -R 65532:65532 /app/.openviking /data/openviking \
+ && chmod 0755 /usr/local/bin/openviking-launcher
+# Remove every shell binary/symlink and any accidental curl; no shell-form RUN follows.
+RUN ["/app/.venv/bin/python", "-I", "-c", "import os; [os.unlink(p) for p in ('/usr/bin/bash','/usr/bin/dash','/usr/bin/sh','/usr/bin/rbash','/usr/bin/ash','/usr/bin/busybox','/bin/busybox','/usr/bin/curl','/usr/bin/wget','/bin/curl') if os.path.lexists(p) and not os.path.isdir(p)]"]
+ENV HOME="/app" \
+    PATH="/app/.venv/bin:$PATH" \
+    OPENVIKING_TREE_SITTER_CACHE_DIR="/app/.cache/tree-sitter-language-pack" \
+    OPENVIKING_CONFIG_FILE="/app/.openviking/ov.conf" \
+    OPENVIKING_CLI_CONFIG_FILE="/app/.openviking/ovcli.conf" \
+    PYTHONDONTWRITEBYTECODE="1"
+EXPOSE 1933
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["/usr/local/bin/openviking-launcher", "--healthcheck"]
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/openviking-launcher"]
