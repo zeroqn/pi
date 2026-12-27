@@ -1,0 +1,142 @@
+diff --git a/frontend/packages/react/src/components/viking-bot/viking-bot-content.tsx b/frontend/packages/react/src/components/viking-bot/viking-bot-content.tsx
+--- a/frontend/packages/react/src/components/viking-bot/viking-bot-content.tsx
++++ b/frontend/packages/react/src/components/viking-bot/viking-bot-content.tsx
+@@ -132,7 +132,9 @@
+                 // The built-in composer always shows the quick inputs; the welcome
+                 // keeps its own copy only when the host supplies the composer.
+                 quickInputs={
+-                  hasDefaultComposer || interaction ? undefined : quickInputs
++                  !isAvailable || hasDefaultComposer || interaction
++                    ? undefined
++                    : quickInputs
+                 }
+                 onSelect={selectQuickInput}
+                 disabled={
+@@ -162,39 +164,41 @@
+             )}
+           </VikingBotRegion>
+           {footer && <VikingBotRegion name="footer">{footer}</VikingBotRegion>}
+-          <VikingBotRegion resetKey={listKey}>
+-            <div className="ov-viking-bot__input-region">
+-              {interaction ? (
+-                <ConversationInteraction key={revision} {...interaction} />
+-              ) : null}
+-              <VikingBotComposerSlot
+-                active={active}
+-                interaction={interaction}
+-                composer={composer}
+-                draft={draft}
+-                inputRef={inputRef}
+-                disabledReason={disabledReason}
+-                sending={sending}
+-                canSendWhileStreaming={canSendWhileStreaming}
+-                submitting={submitting}
+-                isAvailable={isAvailable}
+-                attachments={attachments}
+-                accept={accept}
+-                references={references}
+-                composerActions={composerActions}
+-                quickInputs={quickInputs}
+-                selectQuickInput={selectQuickInput}
+-                updateDraft={updateDraft}
+-                onDraftChange={onDraftChange}
+-                onAddFiles={onAddFiles}
+-                onRemoveAttachment={onRemoveAttachment}
+-                onOpenUri={onOpenUri}
+-                onSend={analytics.send}
+-                onCancel={onCancel}
+-                labels={overrides}
+-              />
+-            </div>
+-          </VikingBotRegion>
++          {isAvailable ? (
++            <VikingBotRegion resetKey={listKey}>
++              <div className="ov-viking-bot__input-region">
++                {interaction ? (
++                  <ConversationInteraction key={revision} {...interaction} />
++                ) : null}
++                <VikingBotComposerSlot
++                  active={active}
++                  interaction={interaction}
++                  composer={composer}
++                  draft={draft}
++                  inputRef={inputRef}
++                  disabledReason={disabledReason}
++                  sending={sending}
++                  canSendWhileStreaming={canSendWhileStreaming}
++                  submitting={submitting}
++                  isAvailable={isAvailable}
++                  attachments={attachments}
++                  accept={accept}
++                  references={references}
++                  composerActions={composerActions}
++                  quickInputs={quickInputs}
++                  selectQuickInput={selectQuickInput}
++                  updateDraft={updateDraft}
++                  onDraftChange={onDraftChange}
++                  onAddFiles={onAddFiles}
++                  onRemoveAttachment={onRemoveAttachment}
++                  onOpenUri={onOpenUri}
++                  onSend={analytics.send}
++                  onCancel={onCancel}
++                  labels={overrides}
++                />
++              </div>
++            </VikingBotRegion>
++          ) : null}
+         </div>
+       </>
+     </QuickInputScope.Provider>
+diff --git a/web-studio/src/features/workbench/sessions/components/thread.tsx b/web-studio/src/features/workbench/sessions/components/thread.tsx
+--- a/web-studio/src/features/workbench/sessions/components/thread.tsx
++++ b/web-studio/src/features/workbench/sessions/components/thread.tsx
+@@ -130,6 +130,8 @@
+           ),
+         }}
+         conversation={{
++          unavailable: true,
++          unavailableMessage: 'Chat is disabled in this hardened build.',
+           ...(canChat
+             ? {
+                 slots: { emptyState: <ThreadEmpty canChat={canChat} /> },
+diff --git a/web-studio/src/app/layouts/studio-header.tsx b/web-studio/src/app/layouts/studio-header.tsx
+--- a/web-studio/src/app/layouts/studio-header.tsx
++++ b/web-studio/src/app/layouts/studio-header.tsx
+@@ -3,7 +3,6 @@
+ import { StudioModeSwitch } from '#/features/connection/components/studio-mode-switch'
+ import { StudioScopeSwitcher } from '#/features/connection/components/studio-scope-switcher'
+ import { StudioSettingsMenu } from '#/features/connection/components/studio-settings-menu'
+-import { StudioUiVersionSwitch } from '#/features/connection/components/studio-ui-version-switch'
+ import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
+ import { hasStudioAccountScope } from '#/features/connection/lib/studio-mode'
+ import onboardingBrand from '#/assets/onboarding/brand.svg'
+@@ -154,7 +153,6 @@
+             canManage={canManage}
+           />
+         ) : null}
+-        <StudioUiVersionSwitch managementMode={managementMode} />
+         <StudioSettingsMenu
+           key={`${connection.baseUrl}:${connection.accountId}`}
+           managementMode={managementMode}
+diff --git a/web-studio/src/features/connection/components/studio-settings-menu.tsx b/web-studio/src/features/connection/components/studio-settings-menu.tsx
+--- a/web-studio/src/features/connection/components/studio-settings-menu.tsx
++++ b/web-studio/src/features/connection/components/studio-settings-menu.tsx
+@@ -1,7 +1,6 @@
+ import { useAppConnection } from '#/features/connection/hooks/use-app-connection'
+ import { useStudioService } from '#/features/connection/hooks/use-studio-service'
+ import { StudioVersion } from '#/features/connection/components/studio-version'
+-import { StudioUiVersionSwitch } from '#/features/connection/components/studio-ui-version-switch'
+ import type { ConnectionDraft } from '#/features/connection/lib/types'
+ import { setUserLanguage } from '#/i18n/core'
+ import { validateFilesystemSearch } from '#/shared/lib/filesystem-search'
+@@ -378,10 +377,6 @@
+             <CableIcon className="size-4 text-muted-foreground" />
+             {t('studioSettings.manageConnections')}
+           </Link>
+-          <StudioUiVersionSwitch
+-            variant="menu"
+-            onBeforeSwitch={() => setOpen(false)}
+-          />
+         </div>
+         {!managementMode && version ? (
+           <div className="border-t border-border/70 px-3 py-2">

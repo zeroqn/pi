@@ -12,7 +12,7 @@ application hardening profile.
 | File | Purpose |
 |---|---|
 | `Containerfile` | Rootless-Podman build: verified upstream tar, patch series, Studio, Python venv, native artifacts, static musl launcher, shell-free runtime |
-| `patches/` | Build-time patch series against `v0.6.0` (bot packaging/routes/startup/CLI/Studio removal, dropped extras, optional LiteLLM/Feishu tolerance, Studio session-delete and bot-tab removal) |
+| `patches/` | Build-time patch series against `v0.6.0` (bot packaging/routes/startup/CLI/Studio removal, dropped extras, optional LiteLLM/Feishu tolerance, Studio session-delete, bot-tab, chat-composer and Classic UI switch removal) |
 | `launcher.c` | Static musl PID 1 supervisor, Landlock allowlist, raw-HTTP `--healthcheck`, `--sandbox-exec`, `--self-test` |
 | `ov.conf` | Approved hardening profile template with `${ENV}` placeholders (no baked secrets, no local-embed) |
 | `seccomp.json` | Podman default seccomp profile with the hardened deny block prepended (`SCMP_ACT_ERRNO`, `errnoRet: 13` / `EACCES`) |
