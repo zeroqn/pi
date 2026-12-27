@@ -20,7 +20,7 @@ EOF
 }
 
 cmd_build() {
-  podman build -t "$IMAGE" -f "$PKG_DIR/Containerfile" "$PKG_DIR"
+  podman build --format docker -t "$IMAGE" -f "$PKG_DIR/Containerfile" "$PKG_DIR"
 }
 
 cmd_key() {

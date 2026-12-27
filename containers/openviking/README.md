@@ -21,7 +21,7 @@ application hardening profile.
 ## Build
 
 ```sh
-podman build -t localhost/openviking-hardened:latest \
+podman build --format docker -t localhost/openviking-hardened:latest \
   -f containers/openviking/Containerfile containers/openviking
 ```
 
@@ -190,3 +190,13 @@ live checks SKIP cleanly.
   bot-only dependency deny list; their imports now degrade gracefully when the
   optional packages are absent. OpenAI-compatible embedding/VLM providers remain
   supported.
+- Studio now serves the next UI bundle at `/studio/`; the duplicate legacy UI
+  entry (with its bot AgentPanel/chat endpoints) is retired at build time. The
+  shared React client no longer exposes bot chat endpoints.
+- Preset directory initialization creates the L0/L1 text summaries but does not
+  seed directory embedding vectors during startup or account creation, so
+  startup/readiness/account setup make zero model calls; content writes and
+  vector search still work normally.
+- Expiry metadata rows record each session's actual idle due time, and expiry
+  identities use a percent-encoded form so the configured SQLite DB can be
+  inspected directly.

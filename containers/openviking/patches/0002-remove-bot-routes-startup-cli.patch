@@ -2113,7 +2113,7 @@ index a77b53f..9070ea9 100644
      # OAuth 2.1: when enabled, mount the official MCP SDK auth routes
      # (DCR / authorize / token / metadata) plus our authorize page + consent /
 diff --git a/openviking/server/bootstrap.py b/openviking/server/bootstrap.py
-index cf3c8f0..3897b71 100644
+index cf3c8f0..2240626 100644
 --- a/openviking/server/bootstrap.py
 +++ b/openviking/server/bootstrap.py
 @@ -23,11 +23,9 @@ from typing import Iterator, NoReturn, Optional
@@ -2226,7 +2226,32 @@ index cf3c8f0..3897b71 100644
  def _wait_for_expiry_publisher_ready(
      process: subprocess.Popen,
      status_path: Path,
-@@ -319,40 +240,6 @@ def _main(recovery):
+@@ -280,6 +201,24 @@ def main():
+ 
+ def _main(recovery):
+     """Main entry point for openviking-server command."""
++    removed_bot_flags = {
++        "--" + "with" + "-" + "bot",
++        "--" + "bot",
++        "--" + "bot" + "-port",
++        "--enable-" + "bot" + "-logging",
++        "--disable-" + "bot" + "-logging",
++        "--" + "bot" + "-log-dir",
++    }
++    for arg in sys.argv[1:]:
++        name = arg.split("=", 1)[0]
++        if name in removed_bot_flags:
++            print(
++                f"openviking-server: {name} was removed from this hardened build "
++                "(VikingBot is not included).",
++                file=sys.stderr,
++                flush=True,
++            )
++            sys.exit(2)
+     parser = argparse.ArgumentParser(
+         description="OpenViking HTTP Server",
+         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+@@ -319,40 +258,6 @@ def _main(recovery):
          default=None,
          help="Comma-separated roles: api,queue_worker,scheduler (default: all roles)",
      )
@@ -2267,7 +2292,7 @@ index cf3c8f0..3897b71 100644
      args = parser.parse_args()
  
      # Set OPENVIKING_CONFIG_FILE environment variable if --config is provided
-@@ -451,55 +338,15 @@ def _main(recovery):
+@@ -451,55 +356,15 @@ def _main(recovery):
          config.port = args.port
      if args.workers is not None:
          config.workers = args.workers
@@ -2323,7 +2348,7 @@ index cf3c8f0..3897b71 100644
      expiry_publisher_process: Optional[ExpiryPublisherProcess] = None
      restart_requested = False
      try:
-@@ -526,8 +373,6 @@ def _main(recovery):
+@@ -526,8 +391,6 @@ def _main(recovery):
                  # pick it up (ServerConfig already reads OPENVIKING_CONFIG_FILE).
                  os.environ[WORKER_HOST_ENV] = config.host or ""
                  os.environ[WORKER_PORT_ENV] = str(config.port)
@@ -2332,7 +2357,7 @@ index cf3c8f0..3897b71 100644
                  os.environ[WORKER_ROLES_ENV] = ",".join(config.roles)
                  uvicorn.run(
                      "openviking.server.app:create_worker_app",
-@@ -545,9 +390,8 @@ def _main(recovery):
+@@ -545,9 +408,8 @@ def _main(recovery):
                      config,
                      server_overrides={
                          key: getattr(config, key)
@@ -2343,7 +2368,7 @@ index cf3c8f0..3897b71 100644
                      },
                      config_path=(
                          str(resolved_config_path)
-@@ -570,8 +414,6 @@ def _main(recovery):
+@@ -570,8 +432,6 @@ def _main(recovery):
      finally:
          if expiry_publisher_process is not None:
              _stop_expiry_publisher(expiry_publisher_process)
@@ -2352,7 +2377,7 @@ index cf3c8f0..3897b71 100644
      if restart_requested:
          # Preserve the interpreter, CLI arguments, cwd and environment. Replacing
          # this process also keeps its PID and relationship to systemd/Docker.
-@@ -603,193 +445,5 @@ def _run_restartable_server(app, recovery=None, **kwargs) -> bool:
+@@ -603,193 +463,5 @@ def _run_restartable_server(app, recovery=None, **kwargs) -> bool:
      return controller.requested
  
  

@@ -98,8 +98,10 @@ COPY --from=py-builder /out/openviking-launcher /usr/local/bin/openviking-launch
 RUN mkdir -p /app/.openviking /data/openviking /run/secrets /run/ov-accept /tmp \
  && chown -R 65532:65532 /app/.openviking /data/openviking \
  && chmod 0755 /usr/local/bin/openviking-launcher
-# Remove every shell binary/symlink and any accidental curl; no shell-form RUN follows.
-RUN ["/app/.venv/bin/python", "-I", "-c", "import os; [os.unlink(p) for p in ('/usr/bin/bash','/usr/bin/dash','/usr/bin/sh','/usr/bin/rbash','/usr/bin/ash','/usr/bin/busybox','/bin/busybox','/usr/bin/curl','/usr/bin/wget','/bin/curl') if os.path.lexists(p) and not os.path.isdir(p)]"]
+# Remove every shell binary/shebang script and curl, relink the venv interpreter
+# directly to python3.13, and drop the base python3 symlink so the venv Python is
+# selected by absolute path. Exec-form only: no shell-form RUN follows.
+RUN ["/app/.venv/bin/python", "-I", "-c", "import os,re\nSHELL_RE=re.compile(rb'^#!\\s*(?:/usr/bin/env\\s+)?(?:/bin/|/usr/bin/)?(?:sh|bash|dash|ash|ksh|zsh|busybox|fish|csh|tcsh)(?:\\s|$)')\nfor p in ('/usr/bin/bash','/usr/bin/dash','/usr/bin/sh','/usr/bin/rbash','/usr/bin/ash','/usr/bin/busybox','/bin/busybox','/usr/bin/curl','/usr/bin/wget','/bin/curl','/usr/local/bin/curl','/usr/sbin/curl','/app/.venv/bin/curl'):\n    if os.path.lexists(p) and not os.path.isdir(p):\n        os.unlink(p)\nfor base in ('/app','/etc','/usr','/var','/opt'):\n    if not os.path.isdir(base):\n        continue\n    for root, dirs, files in os.walk(base):\n        for name in files:\n            p=os.path.join(root,name)\n            try:\n                if os.path.islink(p) or not os.path.isfile(p):\n                    continue\n                if not (os.lstat(p).st_mode & 0o111):\n                    continue\n                with open(p,'rb') as fh:\n                    head=fh.read(96)\n                if SHELL_RE.match(head):\n                    os.unlink(p)\n            except OSError:\n                pass\nfor name in ('python','python3'):\n    p='/app/.venv/bin/'+name\n    if os.path.lexists(p):\n        os.unlink(p)\n    os.symlink('/usr/local/bin/python3.13', p)\nfor p in ('/usr/local/bin/python3','/usr/local/bin/python'):\n    if os.path.lexists(p) and not os.path.isdir(p):\n        os.unlink(p)\n"]
 ENV HOME="/app" \
     PATH="/app/.venv/bin:$PATH" \
     OPENVIKING_TREE_SITTER_CACHE_DIR="/app/.cache/tree-sitter-language-pack" \

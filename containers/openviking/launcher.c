@@ -152,8 +152,8 @@ static int apply_sandbox(void) {
         LL_FS_READ_FILE | LL_FS_READ_DIR | LL_FS_EXECUTE;
     uint64_t read_write = LL_FS_READ_FILE | LL_FS_READ_DIR |
                           LL_FS_WRITE_FILE | LL_FS_REMOVE_FILE |
-                          LL_FS_MAKE_REG | LL_FS_MAKE_DIR | LL_FS_MAKE_FIFO |
-                          LL_FS_MAKE_SOCK | LL_FS_MAKE_SYM;
+                          LL_FS_REMOVE_DIR | LL_FS_MAKE_REG | LL_FS_MAKE_DIR |
+                          LL_FS_MAKE_FIFO | LL_FS_MAKE_SOCK | LL_FS_MAKE_SYM;
     if (handled & LL_FS_REFER) {
         read_write |= LL_FS_REFER;
     }

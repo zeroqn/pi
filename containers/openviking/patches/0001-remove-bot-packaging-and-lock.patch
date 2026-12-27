@@ -1,3 +1,46 @@
+diff --git a/README.md b/README.md
+index f1c9557..83aed03 100644
+--- a/README.md
++++ b/README.md
+@@ -59,7 +59,7 @@ Most agent memory is a black box: text goes in, embeddings come out, and nobody
+ - **One filesystem for knowledge, memory, and skills.** Resources hold documents and code; memories retain user preferences and experience; skills define how to perform tasks — not just extracted facts, but the full context, each with a `viking://` URI for browsing and retrieval. → [Viking URI](https://docs.openviking.ai/en/concepts/viking-uri) · [Context types](https://docs.openviking.ai/en/concepts/context-model)
+ - **Search a directory, not the whole index.** Scope semantic search to a project or memory subtree instead of scanning a flat vector pool. `find` runs a query directly; `search` plans retrieval from session context. → [Retrieval](https://docs.openviking.ai/en/concepts/retrieval)
+ - **Read the summary before the source.** Generated directory abstracts (L0) and overviews (L1) let agents judge relevance before opening full content (L2). → [Context layers](https://docs.openviking.ai/en/concepts/context-model)
+-- **Sessions become files you can read.** Committing a session archives the conversation and extracts memories as Markdown you can inspect, edit, and merge. With VikingBot enabled, `ov compile` organizes source material into a wiki, knowledge graph, or report. → [Context extraction](https://docs.openviking.ai/en/concepts/extraction) · [Context compilation](https://docs.openviking.ai/en/features/context-compilation)
++- **Sessions become files you can read.** Committing a session archives the conversation and extracts memories as Markdown you can inspect, edit, and merge. With OpenViking enabled, `ov compile` organizes source material into a wiki, knowledge graph, or report. → [Context extraction](https://docs.openviking.ai/en/concepts/extraction) · [Context compilation](https://docs.openviking.ai/en/features/context-compilation)
+ 
+ [Architecture](https://docs.openviking.ai/en/concepts/architecture) · [Design rationale](https://blog.openviking.ai/post/openviking-context-database/)
+ 
+@@ -351,9 +351,9 @@ Download (v1.0.47):
+ 
+ **[See the use cases on openviking.ai →](https://openviking.ai/superagent?utm_source=github&utm_medium=referral&utm_campaign=readme)** · [Install on macOS, Linux or Windows](superagent/install.md) · [Docs](superagent/README.md) · Requires a local or remote OpenViking service.
+ 
+-## VikingBot
++## OpenViking
+ 
+-VikingBot is an AI agent framework built on top of OpenViking:
++OpenViking is an AI agent framework built on top of OpenViking:
+ 
+ ```bash
+ pip install "openviking[bot]"
+@@ -361,7 +361,7 @@ openviking-server --with-bot
+ ov chat   # in another terminal
+ ```
+ 
+-The official Docker image bundles VikingBot and starts it by default alongside the server and console UI. Details: [VikingBot guide](https://docs.openviking.ai/en/agents/vikingbot).
++The official Docker image bundles OpenViking and starts it by default alongside the server and console UI. Details: [OpenViking guide](https://docs.openviking.ai/en/agents/openviking).
+ 
+ ## Deploy in production
+ 
+@@ -455,7 +455,7 @@ Copyright © 2026 Volcano Engine (火山引擎) and the OpenViking contributors.
+ 
+ The OpenViking project uses different licenses for different components (see [LICENSING.md](./LICENSING.md) for the full directory breakdown):
+ 
+-- **Main Project (Server, Frontend, VikingBot)**: AGPLv3 - see [LICENSE](./LICENSE) for details
++- **Main Project (Server, Frontend, OpenViking)**: AGPLv3 - see [LICENSE](./LICENSE) for details
+ - **SDKs (`sdk/python`, `sdk/typescript`, `sdk/go`)**: Apache 2.0 - see [sdk/python/LICENSE](./sdk/python/LICENSE), [sdk/typescript/LICENSE](./sdk/typescript/LICENSE), and [sdk/go/LICENSE](./sdk/go/LICENSE)
+ - **CLI (`crates/ov\_cli`, `npm/cli`)**: Apache 2.0 - see [crates/ov_cli/LICENSE](./crates/ov_cli/LICENSE) and [npm/cli/LICENSE](./npm/cli/LICENSE)
+ - **RAGFS (`crates/ragfs`, `crates/ragfs-python`)**: Apache 2.0 - see [crates/ragfs/LICENSE](./crates/ragfs/LICENSE) and [crates/ragfs-python/LICENSE](./crates/ragfs-python/LICENSE)
 diff --git a/pyproject.toml b/pyproject.toml
 index 8ed8c5b..3c7aa51 100644
 --- a/pyproject.toml

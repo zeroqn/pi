@@ -1,0 +1,129 @@
+diff --git a/openviking/core/directories.py b/openviking/core/directories.py
+index 2e664ff..78d8d3a 100644
+--- a/openviking/core/directories.py
++++ b/openviking/core/directories.py
+@@ -462,7 +462,14 @@ class DirectoryInitializer:
+         return replace(target, definition=replace(target.definition, **contents))
+ 
+     async def _ensure_directory_l0_l1_vectors(self, targets: list[_DirectoryTarget]) -> None:
+-        """Seed missing L0/L1 records after one batch existence read."""
++        """Seed missing L0/L1 records after one batch existence read.
++
++        Hardened package: directory initialization must not call the remote
++        embedding provider before startup/readiness or during account setup.
++        L0/L1 text files are still created; directory vectors are left to
++        explicit content writes/search paths.
++        """
++        return
+         vector_targets = [
+             (target, level, vector_text)
+             for target in targets
+diff --git a/openviking/scheduling/expiry/keys.py b/openviking/scheduling/expiry/keys.py
+index 370d572..6f23c05 100644
+--- a/openviking/scheduling/expiry/keys.py
++++ b/openviking/scheduling/expiry/keys.py
+@@ -4,8 +4,7 @@
+ 
+ from __future__ import annotations
+ 
+-import base64
+-import binascii
++import urllib.parse
+ from dataclasses import dataclass
+ 
+ import xxhash
+@@ -15,22 +14,21 @@ from .models import MINUTE_MS, BucketRef, OwnerRole, validate_identity, validate
+ 
+ HASH_SEED = 0
+ HASH_NAME = "xxh64"
+-IDENTITY_ENCODING = "urlsafe_base64"
++IDENTITY_ENCODING = "percent"
+ 
+ 
+ def encode_component(value: str) -> str:
+     if not isinstance(value, str) or not value:
+         raise ExpiryError("invalid_identity", "Identity components must be non-empty strings")
+-    return base64.urlsafe_b64encode(value.encode("utf-8")).decode("ascii").rstrip("=")
++    return urllib.parse.quote(value, safe="")
+ 
+ 
+ def decode_component(value: str) -> str:
+-    if not isinstance(value, str) or not value or "=" in value:
++    if not isinstance(value, str) or not value or ":" in value:
+         raise ExpiryError("invalid_identity", "Invalid encoded identity component")
+     try:
+-        padded = value + "=" * (-len(value) % 4)
+-        decoded = base64.b64decode(padded, altchars=b"-_", validate=True).decode("utf-8")
+-    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
++        decoded = urllib.parse.unquote(value, errors="strict")
++    except (UnicodeDecodeError, ValueError) as exc:
+         raise ExpiryError("invalid_identity", "Invalid encoded identity component") from exc
+     if not decoded or encode_component(decoded) != value:
+         raise ExpiryError("invalid_identity", "Non-canonical encoded identity component")
+diff --git a/openviking/scheduling/expiry/sqlite_store.py b/openviking/scheduling/expiry/sqlite_store.py
+index e6a202e..482d93b 100644
+--- a/openviking/scheduling/expiry/sqlite_store.py
++++ b/openviking/scheduling/expiry/sqlite_store.py
+@@ -367,7 +367,7 @@ class SQLiteExpiryStore:
+             "account_id": identity.account_id,
+             "user_id": identity.user_id,
+             "local_id": identity.local_id,
+-            "expires_at_ms": now_ms + metadata_ttl_ms(task.timeout_seconds),
++            "expires_at_ms": task.due_at_ms,
+             "now_ms": now_ms,
+         }
+         async with self._write() as connection:
+diff --git a/openviking/server/temp_upload.py b/openviking/server/temp_upload.py
+index 4de0bc6..ac16085 100644
+--- a/openviking/server/temp_upload.py
++++ b/openviking/server/temp_upload.py
+@@ -117,10 +117,10 @@ async def _save_temp_upload(
+             fn=_upload,
+         )
+     except InvalidArgumentError as exc:
++        msg = str(exc)
++        if "exceeds size limit" in msg:
++            raise HTTPException(status_code=413, detail=msg) from exc
+         if signed is None:
+             raise
+-        # Preserve the signed upload's 413 response for oversized files.
+-        msg = str(exc)
+-        status = 413 if "exceeds size limit" in msg else 400
+-        raise HTTPException(status_code=status, detail=msg) from exc
++        raise HTTPException(status_code=400, detail=msg) from exc
+     return response_from_result(execution.result, telemetry=execution.telemetry)
+diff --git a/openviking/service/session/expiry.py b/openviking/service/session/expiry.py
+index 17c2220..3548d5d 100644
+--- a/openviking/service/session/expiry.py
++++ b/openviking/service/session/expiry.py
+@@ -44,7 +44,7 @@ def install_session_expiry(
+         options=HandlerOptions(
+             concurrency=concurrency,
+             max_attempts=3,
+-            metadata_enabled=False,
++            metadata_enabled=True,
+         ),
+     )
+     sessions.set_session_expiry_adapter(SessionExpiryAdapter(scheduler))
+diff --git a/openviking_cli/retrieve/types.py b/openviking_cli/retrieve/types.py
+index 6b12454..92dd826 100644
+--- a/openviking_cli/retrieve/types.py
++++ b/openviking_cli/retrieve/types.py
+@@ -355,10 +355,14 @@ class FindResult:
+             include_provenance: If True, include query_results with thinking
+                 trace and searched_directories for retrieval observability.
+         """
++        memories = [self._context_to_dict(m) for m in self.memories]
++        resources = [self._context_to_dict(r) for r in self.resources]
++        skills = [self._context_to_dict(s) for s in self.skills]
+         result: Dict[str, Any] = {
+-            "memories": [self._context_to_dict(m) for m in self.memories],
+-            "resources": [self._context_to_dict(r) for r in self.resources],
+-            "skills": [self._context_to_dict(s) for s in self.skills],
++            "memories": memories,
++            "resources": resources,
++            "skills": skills,
++            "results": [*memories, *resources, *skills],
+             "total": self.total,
+         }
+ 
