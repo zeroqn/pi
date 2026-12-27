@@ -98,7 +98,7 @@ pi install .                   # this repo's root: disk-loaded extensions, plus 
 ### live-compact
 
 `packages/live-compact/` is a vendored tree imported from
-[MerkyorLynn/pi-live-compact](https://github.com/MerkyorLynn/pi-live-compact), upstream `main` (v0.3.2).
+[MerkyorLynn/pi-live-compact](https://github.com/MerkyorLynn/pi-live-compact), upstream `main` (v0.3.3).
 Sync with Git's subtree merge, which preserves the local edits:
 
 ```bash
