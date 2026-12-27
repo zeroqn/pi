@@ -379,10 +379,10 @@ test("one fold cannot cross two user tasks, even if both ends are shown", async 
 test("incomplete call sets are never offered and cannot authorize a solo fold", async t => {
   const f = setup(t);
   f.user("old");
-  f.assistant("partial", [call("a"), call("b")]);
-  f.result("a", text(raw));
   f.round("good");
   f.user("current");
+  f.assistant("partial", [call("a"), call("b")]);
+  f.result("a", text(raw));
   assert.doesNotMatch(f.notice() ?? "", /rpartial/);
   f.assistant("tool", [call("tool", toolName)]);
   await assert.rejects(f.execute(fold("rgood"), "tool"), /alone/);
@@ -398,6 +398,21 @@ test("historical error and aborted turns with unexecuted calls do not block solo
   const notice = f.notice();
   assert.match(notice ?? "", /rgood/);
   assert.doesNotMatch(notice ?? "", /rrefused|rstopped/);
+  f.assistant("tool", [call("tool", toolName)]);
+  const response = await f.execute(fold("rgood"), "tool");
+  assert.equal(response.details.queued.length, 1);
+  assert.match(response.details.queued[0], /^fold:/);
+});
+
+test("historical toolUse turns with unexecuted calls do not block solo fold", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.user("old");
+  f.round("good");
+  f.assistant("orphan", [call("ghost", "python")], { stopReason: "toolUse" });
+  f.user("current");
+  const notice = f.notice();
+  assert.match(notice ?? "", /rgood/);
+  assert.doesNotMatch(notice ?? "", /rorphan/);
   f.assistant("tool", [call("tool", toolName)]);
   const response = await f.execute(fold("rgood"), "tool");
   assert.equal(response.details.queued.length, 1);
