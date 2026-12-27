@@ -1,0 +1,43 @@
+diff --git a/frontend/packages/react/src/modules/console/console-conversation-panel.tsx b/frontend/packages/react/src/modules/console/console-conversation-panel.tsx
+--- a/frontend/packages/react/src/modules/console/console-conversation-panel.tsx
++++ b/frontend/packages/react/src/modules/console/console-conversation-panel.tsx
+@@ -85,11 +85,13 @@
+       tabIndex={-1}
+       hidden={!active}
+     >
+-      <ConsoleActivationStatus
+-        status={state.status}
+-        identity={state}
+-        active={active}
+-      />
++      {!conversation.unavailable ? (
++        <ConsoleActivationStatus
++          status={state.status}
++          identity={state}
++          active={active}
++        />
++      ) : null}
+       {visited && state.status === 'ready' ? (
+         <ViewActivity active={active}>
+           <NotificationScope active={active}>
+@@ -108,7 +110,10 @@
+           </NotificationScope>
+         </ViewActivity>
+       ) : null}
+-      {active && state.status !== 'ready' && state.status !== 'disabled' ? (
++      {!conversation.unavailable &&
++      active &&
++      state.status !== 'ready' &&
++      state.status !== 'disabled' ? (
+         <ConsoleActivationCard
+           status={
+             state.status === 'checking' || state.status === 'cancelled'
+@@ -143,7 +148,7 @@
+           media={media}
+         />
+       ) : null}
+-      {failed && !hasExternalErrorHandler ? (
++      {failed && !hasExternalErrorHandler && !conversation.unavailable ? (
+         <NotificationScope active={active}>
+           <ErrorNotification
+             title={consoleLabels().conversation}
