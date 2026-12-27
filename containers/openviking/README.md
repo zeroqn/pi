@@ -12,7 +12,7 @@ application hardening profile.
 | File | Purpose |
 |---|---|
 | `Containerfile` | Rootless-Podman build: verified upstream tar, patch series, Studio, Python venv, native artifacts, static musl launcher, shell-free runtime |
-| `patches/` | Build-time patch series against `v0.6.0` (bot packaging/routes/startup/CLI/Studio removal, dropped extras, optional LiteLLM/Feishu tolerance) |
+| `patches/` | Build-time patch series against `v0.6.0` (bot packaging/routes/startup/CLI/Studio removal, dropped extras, optional LiteLLM/Feishu tolerance, Studio session-delete fix) |
 | `launcher.c` | Static musl PID 1 supervisor, Landlock allowlist, raw-HTTP `--healthcheck`, `--sandbox-exec`, `--self-test` |
 | `ov.conf` | Approved hardening profile template with `${ENV}` placeholders (no baked secrets, no local-embed) |
 | `seccomp.json` | Podman default seccomp profile with the hardened deny block prepended (`SCMP_ACT_ERRNO`, `errnoRet: 13` / `EACCES`) |
@@ -57,7 +57,7 @@ new-writes-only (vector DB/logs/OVPack are not covered), and losing the key
 loses access to encrypted data.
 
 Export operator-provided values (or put them in an env file
-`$OV_CONF_DIR/openviking.env`):
+`$OV_CONF_DIR/openviking.env`; create that file with mode `0600` because it holds the root key and model API keys):
 
 ```sh
 export OV_ROOT_API_KEY="ovrk_$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
@@ -164,6 +164,23 @@ remain reachable. `/opt/ov-accept-denied` is outside the allowlist.
   network fetches disabled.
 - Operator-supplied remote embedding and VLM via `${ENV}` placeholders; no
   local-embed extra, no bundled model weights.
+
+## Account creation and ACL
+
+The root key is control-plane only and returns 403 on tenant data routes. Create
+an account with ACL enabled at account creation, and keep the returned
+`user_key` for tenant API and MCP calls:
+
+```sh
+curl -sS -X POST http://127.0.0.1:1933/api/v1/admin/accounts \
+  -H "X-API-Key: $OV_ROOT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"account_id":"my-account","admin_user_id":"admin","seed":"change-me","settings":{"acl":{"enabled":true}}}'
+```
+
+The response contains `user_key`. Do not use the root key for tenant data
+endpoints. If an account already exists with ACL disabled, enable ACL through
+the Admin API or recreate the account with `settings.acl.enabled=true`.
 
 ## Acceptance verification
 
