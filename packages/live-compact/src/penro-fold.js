@@ -8,6 +8,7 @@ import { rememberOriginal, sha256 } from "./shadow.mjs";
 
 const calls = m => m?.role === "assistant" && Array.isArray(m.content)
   ? m.content.filter(b => b.type === "toolCall") : [];
+const stoppedBeforeTools = m => ["aborted", "error", "length"].includes(m?.stopReason);
 const minimumSaving = tokens => Math.max(256, Math.ceil(tokens * 0.01));
 const cue = text => safeSliceStart(text.replace(/[<>]/g, "").replace(/\s+/g, " "), 64);
 const fingerprint = group => sha256(JSON.stringify([group.ids, group.messages]));
@@ -20,7 +21,7 @@ export function groupsOf(items) {
     const messages = [message];
     const pending = new Map(calls(message).map(c => [c.id, c.name]));
     let complete = message.role === "assistant" && Array.isArray(message.content)
-      && pending.size === calls(message).length && !["aborted", "error", "length"].includes(message.stopReason);
+      && pending.size === calls(message).length && !stoppedBeforeTools(message);
     if (message.role === "assistant") {
       while (items[i + 1]?.message.role === "toolResult") {
         const result = items[++i];
@@ -49,7 +50,8 @@ export function soloCall(groups, callId, completed = false, bridged = false) {
       (!bridged && outer[0].name !== "live_compact_context") ||
       group.messages.length !== (completed ? 2 : 1) ||
       (completed && (!group.complete || group.messages[1].isError)) ||
-      groups.slice(0, -1).some(g => !g.complete && calls(g.messages[0]).length && g.messages.length <= calls(g.messages[0]).length)) {
+      groups.slice(0, -1).some(g => !g.complete && !stoppedBeforeTools(g.messages[0]) &&
+        calls(g.messages[0]).length && g.messages.length <= calls(g.messages[0]).length)) {
     throw Error("Fold must be called alone");
   }
   return group;

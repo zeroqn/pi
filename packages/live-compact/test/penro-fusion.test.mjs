@@ -388,6 +388,22 @@ test("incomplete call sets are never offered and cannot authorize a solo fold", 
   await assert.rejects(f.execute(fold("rgood"), "tool"), /alone/);
 });
 
+test("historical error and aborted turns with unexecuted calls do not block solo fold", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.user("old");
+  f.round("good");
+  f.assistant("refused", [call("ghost", "python")], { stopReason: "error", errorMessage: "flagged" });
+  f.assistant("stopped", [call("ghost2", "python")], { stopReason: "aborted" });
+  f.user("current");
+  const notice = f.notice();
+  assert.match(notice ?? "", /rgood/);
+  assert.doesNotMatch(notice ?? "", /rrefused|rstopped/);
+  f.assistant("tool", [call("tool", toolName)]);
+  const response = await f.execute(fold("rgood"), "tool");
+  assert.equal(response.details.queued.length, 1);
+  assert.match(response.details.queued[0], /^fold:/);
+});
+
 test("L2 proportional rent retirement and repeated context callbacks do not count extra steps", () => {
   const c = new PenroSessionController(settings(), () => {}).configure({ getContextUsage: () => ({ tokens: 30000, contextWindow: 200000 }) });
   const items = [
