@@ -1,6 +1,6 @@
 {
 	"name": "pi-magic-context-prebuilt",
-	"version": "0.49.143",
+	"version": "0.49.181",
 	"description": "Prebuilt @cortexkit/pi-magic-context from the pi-agents fork - generated, do not edit.",
 	"type": "module",
 	"license": "MIT",
@@ -35,8 +35,8 @@
 	},
 	"builtFrom": {
 		"submodule": "vendor/magic-context",
-		"commit": "27faae7e2ea104d90cf9d700f422f35b7cc85260",
-		"pluginVersion": "0.49.143",
+		"commit": "d167fadf902ee2a8dbc9e103570f0223fb018cef",
+		"pluginVersion": "0.49.181",
 		"stageVersion": 2
 	},
 	"scripts": {

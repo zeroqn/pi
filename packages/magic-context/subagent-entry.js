@@ -1,68 +1,73 @@
 import {
   TOKEN_BUDGET_TOOL_REFUSAL
-} from "./index-bvh4s59h.js";
+} from "./index-rakn825v.js";
 import {
   setHarness2
 } from "./index-0h2mkab2.js";
 import {
   log2
-} from "./index-70z4rh9k.js";
-import"./index-wgycedrj.js";
+} from "./index-qhr6z99h.js";
+import"./index-etbwptek.js";
 import {
   setStoragePrivatePermissionEnforcement
-} from "./index-76n1gvtq.js";
+} from "./index-xpdm7w9w.js";
 import {
   resolveProjectIdentityForSession
-} from "./index-8zsv1bkh.js";
+} from "./index-jxf36a16.js";
+import"./index-fndv6b6g.js";
 import"./index-9r2s0xqh.js";
-import"./index-yztr7672.js";
+import"./index-0zpzb7fm.js";
 import {
   openDatabase2
-} from "./index-h3xx4qer.js";
-import"./index-qkhcb8y0.js";
+} from "./index-p9akjqrw.js";
+import"./index-1cztgrv9.js";
 import"./index-8sqebjzk.js";
-import"./index-h940bz1d.js";
-import"./index-xts8b178.js";
-import"./index-t97z2f0z.js";
-import"./index-jgjtxten.js";
-import"./index-h24vb78r.js";
-import"./index-427jm5wb.js";
+import"./index-202h96ff.js";
+import"./index-bpk1yksg.js";
+import"./index-dfw8wrrj.js";
+import"./index-hg94gf8f.js";
+import"./index-4cjjtrvv.js";
+import"./index-9b6fwrpz.js";
 import"./index-135e8hvg.js";
-import"./index-n0zjvs3h.js";
-import"./index-9y26fa9e.js";
+import"./index-jpcm72zd.js";
 import {
   loadPiConfig,
   ensureProjectRegisteredFromPiDirectory,
   resolvePiHarnessKind,
   reportSubagentStartupError,
   registerMagicContextTools
-} from "./index-fz8s1m8y.js";
-import"./index-76thw0eq.js";
-import"./index-gmkfe4qf.js";
-import"./index-7qej9cc4.js";
-import"./index-0ng3ezp0.js";
-import"./index-4hjdgz4a.js";
-import"./index-vc90mn49.js";
+} from "./index-01dvr73n.js";
+import"./index-70k9sk6g.js";
+import"./index-0g4txf1t.js";
+import"./index-sfb3t3gv.js";
+import"./index-e2m2z4j4.js";
+import"./index-e4tm69ma.js";
+import"./index-31ycrh92.js";
+import"./index-hq4ap4nm.js";
+import"./index-mrkt9m32.js";
+import"./index-yp5gxq2p.js";
+import"./index-md3pktfq.js";
 import"./index-p27jecha.js";
-import"./index-a4c8md5v.js";
+import"./index-hv6ncskr.js";
 import"./index-9p40dgkm.js";
-import"./index-adyefjym.js";
+import"./index-qfb09dex.js";
 import"./index-fh60yzxp.js";
-import"./index-2pcep89s.js";
-import"./index-ek1qkbq5.js";
-import"./index-700aw035.js";
-import"./index-smvqvra4.js";
-import"./index-6x556c2q.js";
-import"./index-5x8vdn79.js";
-import"./index-ps4nnqkg.js";
-import"./index-wh5pbna6.js";
-import"./index-x80r988g.js";
-import"./index-sa93prss.js";
-import"./index-mwnj1y5s.js";
-import"./index-8pvrpt4w.js";
-import"./index-k0r17kst.js";
-import"./index-3qcrcegr.js";
-import"./index-k4axa5te.js";
+import"./index-1n8sef6j.js";
+import"./index-3et83bnf.js";
+import"./index-g8x4r014.js";
+import"./index-56khnn5s.js";
+import"./index-79jvnfb2.js";
+import"./index-vbvybfwp.js";
+import"./index-w02rvx85.js";
+import"./index-7eyy0t0m.js";
+import"./index-3qwcwvmw.js";
+import"./index-re64by54.js";
+import"./index-wk1rqstd.js";
+import"./index-chthqrp3.js";
+import"./index-h93jbpqr.js";
+import"./index-nr68d18d.js";
+import"./index-0vzff26r.js";
+import"./index-9e42mfvc.js";
 
 // src/subagent-entry.ts
 import { readFileSync } from "node:fs";

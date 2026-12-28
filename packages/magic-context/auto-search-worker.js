@@ -1,7 +1,7 @@
-import"./index-wgycedrj.js";
+import"./index-etbwptek.js";
 import {
   exitOnWorkerClose
-} from "./index-xts8b178.js";
+} from "./index-bpk1yksg.js";
 import {
   serveWorkerJobs
 } from "./index-nypgv96r.js";
@@ -29,17 +29,17 @@ serveWorkerJobs(async (initial, port) => {
     { applyContextJournalMode },
     { log }
   ] = await Promise.all([
-    import("./embedding-backfill-ydnsb8s6.js"),
+    import("./embedding-backfill-wks4jegr.js"),
     import("./embedding-cache-6y3x8ws8.js"),
-    import("./storage-memory-txs7xhxr.js"),
-    import("./project-embedding-registry-7ta5fktf.js"),
-    import("./search-c2csy5ex.js"),
-    import("./compartment-chunk-embedding-ffx770tn.js"),
+    import("./storage-memory-zwe5pxj3.js"),
+    import("./project-embedding-registry-336a4ny6.js"),
+    import("./search-78f3sprb.js"),
+    import("./compartment-chunk-embedding-f05tqhh6.js"),
     import("./embedding-activity-ew6dshfd.js"),
     import("./harness-9872e0ym.js"),
-    import("./sqlite-h5t9ptdr.js"),
-    import("./storage-db-9fv1mjrt.js"),
-    import("./logger-29kd1t8t.js")
+    import("./sqlite-h31aa9xr.js"),
+    import("./storage-db-w09hpayn.js"),
+    import("./logger-rzg03gfx.js")
   ]);
   setHarness(input.harness);
   registerSqliteDiagnosticSink(log, getHarness);

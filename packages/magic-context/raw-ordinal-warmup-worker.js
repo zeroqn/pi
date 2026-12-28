@@ -1,7 +1,7 @@
-import"./index-wgycedrj.js";
+import"./index-etbwptek.js";
 import {
   exitOnWorkerClose
-} from "./index-xts8b178.js";
+} from "./index-bpk1yksg.js";
 import {
   serveWorkerJobs
 } from "./index-nypgv96r.js";
@@ -20,7 +20,7 @@ serveWorkerJobs(async (input, port) => {
   await main();
   async function main() {
     if (input.v2ArchiveReader) {
-      const { serveV2ArchiveReads } = await import("./v2-archive-reader-z6a5hz0v.js");
+      const { serveV2ArchiveReads } = await import("./v2-archive-reader-g6mxe6q2.js");
       await serveV2ArchiveReads(port, openConnections);
       return;
     }
@@ -30,10 +30,10 @@ serveWorkerJobs(async (input, port) => {
       { getHarness, setHarness },
       { log }
     ] = await Promise.all([
-      import("./sqlite-h5t9ptdr.js"),
-      import("./read-session-raw-pdpt18pd.js"),
+      import("./sqlite-h31aa9xr.js"),
+      import("./read-session-raw-78mqnwxy.js"),
       import("./harness-9872e0ym.js"),
-      import("./logger-29kd1t8t.js")
+      import("./logger-rzg03gfx.js")
     ]);
     setHarness(input.harness ?? "opencode");
     registerSqliteDiagnosticSink(log, getHarness);
@@ -44,7 +44,7 @@ serveWorkerJobs(async (input, port) => {
         throw new Error("warm-up owner closed before database open");
       }
       if (input.v2HistorianRead) {
-        const { readV2Historian } = await import("./raw-historian-worker-read-z81p0w24.js");
+        const { readV2Historian } = await import("./raw-historian-worker-read-zgqk7gx8.js");
         const result = readV2Historian(input.path, input.sessionId, input.v2HistorianRead, input.openCancellation ? new Int32Array(input.openCancellation) : undefined);
         port.postMessage({
           kind: "v2-historian",
@@ -56,8 +56,20 @@ serveWorkerJobs(async (input, port) => {
       db = input.indexMessage || input.ftsRowidBackfill ? new Database(input.path) : new Database(input.path, { readonly: true });
       openConnections.add(db);
       db.exec("PRAGMA busy_timeout = 250");
-      if (input.ftsRowidBackfill) {
-        const { runMessageFtsRowidMapBackfill } = await import("./message-fts-rowid-map-ssrh7brq.js");
+      if (input.historianStart) {
+        const { readHistorianStartInputs } = await import("./historian-start-inputs-q0tbf0v9.js");
+        if (input.historianStart.tokenEstimator !== undefined) {
+          const { getTokenEstimatorFingerprint, preloadTokenizer } = await import("./read-session-formatting-tcdsx5fw.js");
+          await preloadTokenizer();
+          if (getTokenEstimatorFingerprint() !== input.historianStart.tokenEstimator)
+            throw new Error("Historian worker token estimator differs from the host");
+        }
+        reply = {
+          kind: "historian",
+          inputs: readHistorianStartInputs(db, input.sessionId, input.historianStart)
+        };
+      } else if (input.ftsRowidBackfill) {
+        const { runMessageFtsRowidMapBackfill } = await import("./message-fts-rowid-map-7dqe8wks.js");
         const { applyCheckpointFullfsyncPragma } = await import("./sqlite-context-pragmas-dw3mestt.js");
         db.exec("PRAGMA busy_timeout = 0");
         applyCheckpointFullfsyncPragma(db, false, input.platform ?? process.platform);
@@ -65,8 +77,8 @@ serveWorkerJobs(async (input, port) => {
         await runMessageFtsRowidMapBackfill(db);
         reply = { kind: "fts-rowid-backfill", checkpointFullfsync };
       } else if (input.searchArchive) {
-        const { renderSearchArchive } = await import("./search-archive-z8m1frn8.js");
-        const { readRawSessionMessageIdOrdinalsForRangeFromDb } = await import("./read-session-raw-pdpt18pd.js");
+        const { renderSearchArchive } = await import("./search-archive-7h5j3bg3.js");
+        const { readRawSessionMessageIdOrdinalsForRangeFromDb } = await import("./read-session-raw-78mqnwxy.js");
         const archive = input.searchArchive;
         let raw;
         try {
@@ -79,7 +91,7 @@ serveWorkerJobs(async (input, port) => {
               openConnections.add(raw);
               raw.exec("PRAGMA busy_timeout = 250");
               return readRawSessionMessageIdOrdinalsForRangeFromDb(raw, input.sessionId, archive.start, archive.end);
-            }, archive.liveTailAfter)
+            }, archive.liveTailAfter, archive.closed)
           };
         } finally {
           if (raw)
@@ -94,22 +106,25 @@ serveWorkerJobs(async (input, port) => {
       } else if (input.indexMessage) {
         const { setHarness } = await import("./harness-9872e0ym.js");
         setHarness(input.harness ?? "opencode");
-        const [{ indexMessageInShortChunks }, { applyContextJournalMode }] = await Promise.all([
-          import("./message-index-bounded-mpy3pjp5.js"),
-          import("./storage-db-9fv1mjrt.js")
+        const [{ indexMessageInShortChunks, liveWritesOf }, { applyContextJournalMode }] = await Promise.all([
+          import("./message-index-bounded-v1jqns0s.js"),
+          import("./storage-db-w09hpayn.js")
         ]);
         applyContextJournalMode(db, input.path);
         const writer = db;
-        const message = input.indexMessage;
         const cancellation = input.indexCancellation ? new Int32Array(input.indexCancellation) : undefined;
-        const result = await indexMessageInShortChunks(writer, input.sessionId, message, input, () => !cancellation || Atomics.load(cancellation, 0) === 0);
+        let result;
+        for (const write of liveWritesOf(input.indexMessage, input.indexLeadIn))
+          result = await indexMessageInShortChunks(writer, input.sessionId, write.message, input, () => !cancellation || Atomics.load(cancellation, 0) === 0, write.previousId);
+        if (!result)
+          throw new Error("no message to index");
         reply = {
           kind: "indexed",
           inserted: result.inserted,
           measurements: result.measurements
         };
       } else if (input.tagRatio !== undefined) {
-        const { scanTagOwnerSummary, scanTagOwnerDelta } = await import("./storage-tags-0a3nge3v.js");
+        const { scanTagOwnerSummary, scanTagOwnerDelta } = await import("./storage-tags-zhsk50h6.js");
         const delta = input.tagState ? scanTagOwnerDelta(db, input.sessionId, input.tagState) : null;
         if (delta)
           reply = { kind: "tag-delta", delta };

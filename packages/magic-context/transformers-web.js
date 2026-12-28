@@ -3219,7 +3219,7 @@ var Tokenizer = class {
 };
 var Tokenizer_default = Tokenizer;
 var __defProp2 = Object.defineProperty;
-var __defNormalProp = (obj, key, value) => (key in obj) ? __defProp2(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp2(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
 var __publicField = (obj, key, value) => {
   __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
   return value;
@@ -6655,7 +6655,7 @@ var CrossOriginStorage = class {
     this.#hashCache ??= caches.open(HASH_CACHE_NAME);
     return this.#hashCache;
   };
-  static isAvailable = () => typeof navigator !== "undefined" && ("crossOriginStorage" in navigator);
+  static isAvailable = () => typeof navigator !== "undefined" && "crossOriginStorage" in navigator;
   match = async (request) => {
     const hashValue = await this._getFileHash(request);
     if (!hashValue) {
@@ -11203,7 +11203,7 @@ var Processor = class extends Callable {
   static async from_pretrained(pretrained_model_name_or_path, options = {}) {
     const [config, components, chat_template] = await Promise.all([
       this.uses_processor_config ? getModelJSON(pretrained_model_name_or_path, PROCESSOR_NAME, true, options) : {},
-      Promise.all(this.classes.filter((cls) => (cls in this)).map(async (cls) => {
+      Promise.all(this.classes.filter((cls) => cls in this).map(async (cls) => {
         const component = await this[cls].from_pretrained(pretrained_model_name_or_path, options);
         return [cls.replace(/_class$/, ""), component];
       })).then(Object.fromEntries),
@@ -11487,7 +11487,7 @@ function _db_conversion_helper(spectrogram2, factor, reference, min_value, db_ra
 function amplitude_to_db(spectrogram2, reference = 1, min_value = 0.00001, db_range = null) {
   return _db_conversion_helper(spectrogram2, 20, reference, min_value, db_range);
 }
-function power_to_db(spectrogram2, reference = 1, min_value = 0.0000000001, db_range = null) {
+function power_to_db(spectrogram2, reference = 1, min_value = 1e-10, db_range = null) {
   return _db_conversion_helper(spectrogram2, 10, reference, min_value, db_range);
 }
 async function spectrogram(waveform, window2, frame_length, hop_length, {
@@ -11499,11 +11499,11 @@ async function spectrogram(waveform, window2, frame_length, hop_length, {
   preemphasis = null,
   preemphasis_htk_flavor = true,
   mel_filters = null,
-  mel_floor = 0.0000000001,
+  mel_floor = 1e-10,
   log_mel = null,
   max_log_mel = null,
   reference = 1,
-  min_value = 0.0000000001,
+  min_value = 1e-10,
   db_range = null,
   remove_dc_offset = null,
   min_num_frames = null,
@@ -11786,7 +11786,7 @@ var ASTFeatureExtractor = class extends FeatureExtractor {
       preemphasis: 0.97,
       mel_filters: this.mel_filters,
       log_mel: "log",
-      mel_floor: 0.0000001192092955078125,
+      mel_floor: 1.192092955078125e-7,
       remove_dc_offset: true,
       max_num_frames: max_length,
       transpose: true
@@ -12240,7 +12240,7 @@ var SeamlessM4TFeatureExtractor = class extends FeatureExtractor {
       preemphasis: 0.97,
       mel_filters: this.mel_filters,
       log_mel: "log",
-      mel_floor: 0.0000001192092955078125,
+      mel_floor: 1.192092955078125e-7,
       remove_dc_offset: true,
       max_num_frames: max_length,
       transpose: true
@@ -12263,7 +12263,7 @@ var SeamlessM4TFeatureExtractor = class extends FeatureExtractor {
           variance += (data[j * feature_size + i] - mean2) ** 2;
         }
         variance /= num_features - 1;
-        const std = Math.sqrt(variance + 0.0000001);
+        const std = Math.sqrt(variance + 1e-7);
         for (let j = 0;j < num_features; ++j) {
           const index = j * feature_size + i;
           data[index] = (data[index] - mean2) / std;
@@ -12323,7 +12323,7 @@ var Wav2Vec2FeatureExtractor = class extends FeatureExtractor {
     const sum = input_values.reduce((a, b) => a + b, 0);
     const mean2 = sum / input_values.length;
     const variance = input_values.reduce((a, b) => a + (b - mean2) ** 2, 0) / input_values.length;
-    return input_values.map((x) => (x - mean2) / Math.sqrt(variance + 0.0000001));
+    return input_values.map((x) => (x - mean2) / Math.sqrt(variance + 1e-7));
   }
   async _call(audio) {
     validate_audio_inputs(audio, "Wav2Vec2FeatureExtractor");
@@ -12361,7 +12361,7 @@ var WeSpeakerFeatureExtractor = class extends FeatureExtractor {
       preemphasis: 0.97,
       mel_filters: this.mel_filters,
       log_mel: "log",
-      mel_floor: 0.0000001192092955078125,
+      mel_floor: 1.192092955078125e-7,
       remove_dc_offset: true,
       transpose: true,
       min_num_frames: this.min_num_frames
@@ -23110,7 +23110,7 @@ var TranslationPipeline = class extends Text2TextGenerationPipeline {
   _key = "translation_text";
 };
 function isChat(x) {
-  return Array.isArray(x) && x.every((x2) => ("role" in x2) && ("content" in x2));
+  return Array.isArray(x) && x.every((x2) => "role" in x2 && "content" in x2);
 }
 var TextGenerationPipeline = class extends Pipeline {
   _default_generation_config = {
