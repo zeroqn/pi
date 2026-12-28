@@ -293,6 +293,8 @@ export type KernelActivity = {
 	cell_running: boolean;
 	/** Every outstanding call, oldest first. Empty between cells, after a rotation and after shutdown. */
 	calls: KernelCall[];
+	/** Epoch ms of the newest host call started in this kernel, or null before any call. */
+	last_call_at?: number | null;
 	/**
 	 * How long the running cell has been executing, from the kernel's own monotonic reference.
 	 *

@@ -1046,6 +1046,9 @@ export function createChildManager(deps: ChildManagerDeps) {
 		const oldest = activity?.calls?.[0];
 		const callAt = oldest ? Date.parse(oldest.started_at) : Number.NaN;
 		if (Number.isFinite(callAt)) stamps.push(callAt);
+		if (typeof activity?.last_call_at === "number" && Number.isFinite(activity.last_call_at)) {
+			stamps.push(activity.last_call_at);
+		}
 		const noteAt = record.progress_note ? Date.parse(record.progress_note.at) : Number.NaN;
 		if (Number.isFinite(noteAt)) stamps.push(noteAt);
 		const started = Date.parse(record.started_at);
@@ -1590,11 +1593,14 @@ export function createChildManager(deps: ChildManagerDeps) {
 		} else {
 			// Resuming a finished child is a fresh turn: clear the previous ending (including
 			// its reason, so a failure cannot bleed into a later success) and run it through
-			// the same path a spawn takes, notice and all.
+			// the same path a spawn takes, notice and all. The fresh turn's start is its first
+			// evidence, so prior-turn timestamps cannot fire an immediate quiet notice.
 			record.status = "running";
 			record.ended_at = null;
 			record.reason = undefined;
 			record.noticeRead = false;
+			record.started_at = new Date().toISOString();
+			record.startedMonotonic = performance.now();
 			armQuiet(record);
 			changed();
 			void runChildTurn(record, text, changed, cancelQuiet);

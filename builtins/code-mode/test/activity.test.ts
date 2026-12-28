@@ -116,7 +116,7 @@ describe.skipIf(!montyReady)("what the kernel is waiting on (rlm-stop ticket 05)
 	it("reports nothing, and no cell running, before a cell", async () => {
 		const { kernel, cleanup } = await harness();
 		try {
-			expect(kernel.activity()).toEqual({ cell_running: false, calls: [], cell_age_ms: null, cell_budget_s: MAX_FEED_SECONDS });
+			expect(kernel.activity()).toEqual({ cell_running: false, calls: [], last_call_at: null, cell_age_ms: null, cell_budget_s: MAX_FEED_SECONDS });
 		} finally {
 			await kernel.shutdown();
 			cleanup();
@@ -142,7 +142,13 @@ describe.skipIf(!montyReady)("what the kernel is waiting on (rlm-stop ticket 05)
 
 			held.open();
 			await cell;
-			expect(kernel.activity()).toEqual({ cell_running: false, calls: [], cell_age_ms: null, cell_budget_s: MAX_FEED_SECONDS });
+			expect(kernel.activity()).toEqual({
+				cell_running: false,
+				calls: [],
+				last_call_at: expect.any(Number),
+				cell_age_ms: null,
+				cell_budget_s: MAX_FEED_SECONDS,
+			});
 		} finally {
 			await settle(cell, held.open);
 			await kernel.shutdown();
@@ -268,7 +274,7 @@ describe.skipIf(!montyReady)("what the kernel is waiting on (rlm-stop ticket 05)
 		const { kernel, cleanup } = await harness();
 		try {
 			await kernel.shutdown();
-			expect(kernel.activity()).toEqual({ cell_running: false, calls: [], cell_age_ms: null, cell_budget_s: MAX_FEED_SECONDS });
+			expect(kernel.activity()).toEqual({ cell_running: false, calls: [], last_call_at: null, cell_age_ms: null, cell_budget_s: MAX_FEED_SECONDS });
 		} finally {
 			cleanup();
 		}

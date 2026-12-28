@@ -222,6 +222,8 @@ export type KernelCall = {
 export type KernelActivity = {
 	cell_running: boolean;
 	calls: KernelCall[];
+	/** Epoch ms of the newest host call started in this kernel, or null before any call. */
+	last_call_at?: number | null;
 	/** How long the driving cell has been executing — `null` when none is (09: `calls` cannot say this). */
 	cell_age_ms: number | null;
 	/** The feed budget in seconds the kernel enforces, so a reader's denominator cannot drift (07, 09). */

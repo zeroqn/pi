@@ -237,13 +237,16 @@ function newHostChain() {
 		timeout_s: number | null;
 		detail?: string;
 	}> = [];
+	let lastStartedAt: number | null = null;
 	return {
 		/** Every host call, before its promise reaches monty — with the declaration it made. */
 		answer(name: string, declared?: CallDeclaration | null): (typeof pending)[number] {
+			const nowMs = Date.now();
+			lastStartedAt = nowMs;
 			const call = {
 				settled: false,
 				name,
-				startedAt: Date.now(),
+				startedAt: nowMs,
 				startedMonotonic: performance.now(),
 				timeout_s: declared?.timeout_s ?? null,
 				...(declared?.detail ? { detail: declared.detail } : {}),
@@ -258,6 +261,10 @@ function newHostChain() {
 		/** True only when nothing is outstanding, so a dump of this chain can be reloaded. */
 		empty(): boolean {
 			return pending.length === 0;
+		},
+		/** Newest call start, retained after the call settles so quiet evidence cannot miss a short call. */
+		lastStartedAt(): number | null {
+			return lastStartedAt;
 		},
 		/** What a `resolveFutures` pass knows as it starts; monty's filter runs after this. */
 		passStart(asked: number): { asked: number; count: number; allSettled: boolean } {
@@ -1167,6 +1174,20 @@ export function createKernel(options: {
 
 		const replay = replayHost(records.flatMap((record) => record.hostCalls));
 		const silent = new monty.CollectStreams();
+		const replayMounts = [
+			new monty.MountDir({
+				hostPath: cwd,
+				virtualPath: cwd,
+				mode: "overlay",
+				memoryUsageLimit: MOUNT_MEMORY_BYTES,
+			}),
+			new monty.MountDir({
+				hostPath: scratch,
+				virtualPath: scratch,
+				mode: "overlay",
+				memoryUsageLimit: MOUNT_MEMORY_BYTES,
+			}),
+		];
 		let failure: string | null = null;
 		// Historical cells may call the old rlm.wait(..., timeout=...) signature. Replay ignores the
 		// removed timeout for that cell only, then restores the current wrapper so live calls still
@@ -1177,20 +1198,7 @@ export function createKernel(options: {
 		const restoreWait = waitShim ? "rlm = _Rlm()\n" : "";
 		try {
 			await session?.feedRun(waitShim + records.map((record) => record.code).join("\n") + (restoreWait ? `\n${restoreWait}` : ""), {
-				mount: [
-					new monty.MountDir({
-						hostPath: cwd,
-						virtualPath: cwd,
-						mode: "overlay",
-						memoryUsageLimit: MOUNT_MEMORY_BYTES,
-					}),
-					new monty.MountDir({
-						hostPath: scratch,
-						virtualPath: scratch,
-						mode: "overlay",
-						memoryUsageLimit: MOUNT_MEMORY_BYTES,
-					}),
-				],
+				mount: replayMounts,
 				printCallback: silent,
 				externalLookup: replay.host,
 				// Historical sleep cells replay as no-ops; every other OS call keeps today's NOT_HANDLED rule.
@@ -1203,6 +1211,15 @@ export function createKernel(options: {
 					? error.display("type-msg")
 					: errorText(error);
 			failure = detail.split("\n")[0] ?? "replay failed";
+		}
+		// A failed composite feed stops before the trailing restore line. Put the current wrapper
+		// back in a separate feed so a partially rebuilt kernel still refuses a live timeout.
+		if (failure && restoreWait) {
+			try {
+				await session?.feedRun(restoreWait, { mount: replayMounts, printCallback: silent });
+			} catch {
+				/* best effort; the partial rebuild already carries the failure note */
+			}
 		}
 
 		const consumed = replay.consumed();
@@ -1724,6 +1741,7 @@ export function createKernel(options: {
 					age_ms: Math.max(0, Math.round(now - call.startedMonotonic)),
 					timeout_s: call.timeout_s,
 				})),
+				last_call_at: hostChain.lastStartedAt(),
 				// `calls` is empty for a cell that makes no host call, so the cell's own age is the only
 				// thing a reader can show for it (09) — and the budget it is read against is published
 				// here rather than duplicated in the footer (04).
