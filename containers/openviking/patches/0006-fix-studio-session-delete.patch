@@ -1,0 +1,16 @@
+diff --git a/web-studio/src/features/workbench/filesystem/components/agent-panel.tsx b/web-studio/src/features/workbench/filesystem/components/agent-panel.tsx
+--- a/web-studio/src/features/workbench/filesystem/components/agent-panel.tsx
++++ b/web-studio/src/features/workbench/filesystem/components/agent-panel.tsx
+@@ -98,12 +98,6 @@
+           onDeleted={() => {
+             setDeleteSessionId(undefined)
+             removeTitle(deleteSessionId)
+-            setFilesystemSessionIds(
+-              unregisterFilesystemAgentSessionId(
+-                deleteSessionId,
+-                identityScopeKey,
+-              ),
+-            )
+             if (deleteSessionId === sessionId) reset()
+           }}
+         />

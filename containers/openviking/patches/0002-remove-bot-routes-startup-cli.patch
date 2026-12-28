@@ -1,0 +1,3657 @@
+diff --git a/crates/ov_cli/src/app/dispatch.rs b/crates/ov_cli/src/app/dispatch.rs
+index 12a7d11..7fd8042 100644
+--- a/crates/ov_cli/src/app/dispatch.rs
++++ b/crates/ov_cli/src/app/dispatch.rs
+@@ -660,38 +660,6 @@ pub(super) async fn dispatch(
+         Commands::Acl { action } => handlers::handle_acl(action, ctx).await,
+         Commands::AddMemory { content } => handlers::handle_add_memory(content, ctx).await,
+         Commands::Tui { uri } => handlers::handle_tui(uri, ctx).await,
+-        Commands::Chat {
+-            message,
+-            session,
+-            sender,
+-            stream,
+-            no_format,
+-            no_history,
+-        } => {
+-            let session_id = session.or_else(|| config::get_or_create_machine_id().ok());
+-            let endpoint = if let Ok(env_endpoint) = std::env::var("VIKINGBOT_ENDPOINT") {
+-                Some(env_endpoint)
+-            } else if let Ok(config_url) = std::env::var("OPENVIKING_URL") {
+-                Some(format!("{}/bot/v1", config_url))
+-            } else {
+-                None
+-            };
+-            let api_key = std::env::var("VIKINGBOT_API_KEY").ok();
+-            let cmd = commands::chat::ChatCommand {
+-                endpoint,
+-                api_key,
+-                account: ctx.config.account.clone(),
+-                user: ctx.config.user.clone(),
+-                actor_peer_id: ctx.config.effective_actor_peer_id(),
+-                session: session_id,
+-                sender,
+-                message,
+-                stream,
+-                no_format,
+-                no_history,
+-            };
+-            cmd.run(ctx.config).await
+-        }
+         Commands::Compile {
+             command,
+             compile_name,
+diff --git a/crates/ov_cli/src/cli/mod.rs b/crates/ov_cli/src/cli/mod.rs
+index 221760d..c3ea72d 100644
+--- a/crates/ov_cli/src/cli/mod.rs
++++ b/crates/ov_cli/src/cli/mod.rs
+@@ -1302,37 +1302,6 @@ pub(crate) enum Commands {
+         #[arg(default_value = "/", value_name = "uri")]
+         uri: String,
+     },
+-    /// [Interactive] Chat with vikingbot agent
+-    Chat {
+-        /// Message to send to the agent
+-        #[arg(short, long, value_name = "text", help_heading = "Common options")]
+-        message: Option<String>,
+-        /// Session ID (defaults to machine unique ID)
+-        #[arg(short, long, value_name = "id", help_heading = "Common options")]
+-        session: Option<String>,
+-        /// Sender ID
+-        #[arg(
+-            long,
+-            default_value = "user",
+-            value_name = "id",
+-            help_heading = "Advanced options"
+-        )]
+-        sender: String,
+-        /// Stream the response (default: true)
+-        #[arg(
+-            long,
+-            default_value_t = true,
+-            value_name = "bool",
+-            help_heading = "Advanced options"
+-        )]
+-        stream: bool,
+-        /// Disable rich formatting / markdown rendering
+-        #[arg(long, help_heading = "Common options")]
+-        no_format: bool,
+-        /// Disable command history
+-        #[arg(long, help_heading = "Advanced options")]
+-        no_history: bool,
+-    },
+     /// [Interactive] Compile source materials with a VikingBot Skill
+     #[command(subcommand_negates_reqs = true, args_conflicts_with_subcommands = true)]
+     Compile {
+diff --git a/crates/ov_cli/src/cli/preprocess.rs b/crates/ov_cli/src/cli/preprocess.rs
+index 01507cd..ef32778 100644
+--- a/crates/ov_cli/src/cli/preprocess.rs
++++ b/crates/ov_cli/src/cli/preprocess.rs
+@@ -359,7 +359,6 @@ fn is_top_level_server_command(command: &str) -> bool {
+             | "import"
+             | "restore"
+             | "tui"
+-            | "chat"
+             | "wait"
+             | "status"
+             | "health"
+diff --git a/crates/ov_cli/src/cli/tests/parsing.rs b/crates/ov_cli/src/cli/tests/parsing.rs
+index 0989ae7..002ad08 100644
+--- a/crates/ov_cli/src/cli/tests/parsing.rs
++++ b/crates/ov_cli/src/cli/tests/parsing.rs
+@@ -292,33 +292,6 @@ fn cli_find_and_search_reject_removed_peer_id_flag() {
+     assert!(Cli::try_parse_from(["ov", "search", "invoice", "--peer-id", "peer-a"]).is_err());
+ }
+ 
+-#[test]
+-fn cli_chat_sender_uses_long_flag_and_session_keeps_short_s() {
+-    Cli::command().debug_assert();
+-
+-    let cli = Cli::try_parse_from([
+-        "ov",
+-        "chat",
+-        "-s",
+-        "session-1",
+-        "--sender",
+-        "agent-1",
+-        "--message",
+-        "hello",
+-    ])
+-    .expect("chat flags should parse without short alias conflicts");
+-
+-    match cli.command {
+-        Commands::Chat {
+-            session, sender, ..
+-        } => {
+-            assert_eq!(session.as_deref(), Some("session-1"));
+-            assert_eq!(sender, "agent-1");
+-        }
+-        _ => panic!("expected chat command"),
+-    }
+-}
+-
+ #[test]
+ fn cli_compile_requires_skill_and_expands_source_flags() {
+     let cli = Cli::try_parse_from([
+diff --git a/crates/ov_cli/src/commands/chat.rs b/crates/ov_cli/src/commands/chat.rs
+deleted file mode 100644
+index a78006f..0000000
+--- a/crates/ov_cli/src/commands/chat.rs
++++ /dev/null
+@@ -1,1588 +0,0 @@
+-//! Chat command for interacting with Vikingbot via OpenAPI
+-//!
+-//! Features:
+-//! - Proper line editing with rustyline (no ^[[D characters)
+-//! - Markdown rendering for bot responses
+-//! - Command history support
+-//! - Streaming response support
+-
+-use std::{collections::HashMap, time::Duration};
+-
+-use clap::Parser;
+-use colored::Colorize;
+-use reqwest::Client;
+-use rustyline::DefaultEditor;
+-use rustyline::error::ReadlineError;
+-use serde::{Deserialize, Serialize};
+-use termimad::MadSkin;
+-use unicode_width::UnicodeWidthStr;
+-use uuid::Uuid;
+-
+-use crate::base_client::api_error_from_body;
+-use crate::config::Config;
+-use crate::i18n::{Language, copy};
+-use crate::theme;
+-use crate::utils;
+-
+-use crate::error::{Error, Result};
+-
+-const HISTORY_FILE: &str = ".ov_chat_history";
+-const CHAT_LABEL_WIDTH: usize = 12;
+-const CHAT_ACTION_WIDTH: usize = 16;
+-
+-/// Chat with Vikingbot via OpenAPI
+-#[derive(Debug, Parser)]
+-pub struct ChatCommand {
+-    /// API endpoint URL
+-    #[arg(short, long)]
+-    pub endpoint: Option<String>,
+-
+-    /// API key for authentication
+-    #[arg(short, long, env = "VIKINGBOT_API_KEY")]
+-    pub api_key: Option<String>,
+-
+-    /// Account identifier to send as X-OpenViking-Account
+-    #[arg(long)]
+-    pub account: Option<String>,
+-
+-    /// User identifier to send as X-OpenViking-User
+-    #[arg(long)]
+-    pub user: Option<String>,
+-
+-    /// Actor peer scope to send as X-OpenViking-Actor-Peer
+-    #[arg(long, hide = true)]
+-    pub actor_peer_id: Option<String>,
+-
+-    /// Session ID to use (creates new if not provided)
+-    #[arg(short, long)]
+-    pub session: Option<String>,
+-
+-    /// Sender ID
+-    #[arg(long, default_value = "user")]
+-    pub sender: String,
+-
+-    /// Non-interactive mode (single message)
+-    #[arg(short, long)]
+-    pub message: Option<String>,
+-
+-    /// Stream the response (default: true)
+-    #[arg(long, default_value_t = true)]
+-    pub stream: bool,
+-
+-    /// Disable rich formatting / markdown rendering
+-    #[arg(long)]
+-    pub no_format: bool,
+-
+-    /// Disable command history
+-    #[arg(long)]
+-    pub no_history: bool,
+-}
+-
+-/// Chat message for API
+-#[derive(Debug, Serialize, Deserialize)]
+-struct ChatMessage {
+-    role: String,
+-    content: String,
+-}
+-
+-/// Chat request body
+-#[derive(Debug, Serialize)]
+-struct ChatRequest {
+-    message: String,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+-    session_id: Option<String>,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+-    user_id: Option<String>,
+-    stream: bool,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+-    context: Option<Vec<ChatMessage>>,
+-}
+-
+-/// Chat response (non-streaming)
+-#[derive(Debug, Deserialize)]
+-struct ChatResponse {
+-    session_id: String,
+-    message: String,
+-    #[serde(default)]
+-    events: Option<Vec<serde_json::Value>>,
+-}
+-
+-/// Stream event from SSE
+-#[derive(Debug, Deserialize)]
+-struct ChatStreamEvent {
+-    event: String, // "reasoning", "tool_call", "tool_result", "response"
+-    data: serde_json::Value,
+-}
+-
+-#[derive(Debug, Deserialize, Default)]
+-struct OpenVikingHealth {
+-    #[serde(default)]
+-    auth_mode: Option<String>,
+-    #[serde(default)]
+-    role: Option<String>,
+-    #[serde(default)]
+-    account_id: Option<String>,
+-    #[serde(default)]
+-    user_id: Option<String>,
+-    #[serde(default)]
+-    gateway: Option<String>,
+-    #[serde(default)]
+-    upstream_configured: Option<bool>,
+-    #[serde(default)]
+-    upstream_url: Option<String>,
+-    #[serde(default)]
+-    gateway_token_required: bool,
+-}
+-
+-struct ChatAuth {
+-    api_key: Option<String>,
+-    account: Option<String>,
+-    user: Option<String>,
+-    actor_peer_id: Option<String>,
+-    extra_headers: HashMap<String, String>,
+-    gateway_token: Option<String>,
+-    gateway_token_required: bool,
+-}
+-
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-enum ChatAuthWarning {
+-    MissingUserKey,
+-    CannotValidateKey,
+-    RootKey,
+-    InvalidUserKey,
+-}
+-
+-#[derive(Debug, Clone, PartialEq, Eq)]
+-struct ChatOpenVikingInfo {
+-    enabled: bool,
+-    server_url: Option<String>,
+-}
+-
+-impl ChatCommand {
+-    /// Execute the chat command
+-    pub async fn run(&self, config: Config) -> Result<()> {
+-        let language = Language::current();
+-        let client = Client::builder()
+-            .timeout(Duration::from_secs(300))
+-            .build()
+-            .map_err(|e| Error::from_reqwest("Failed to create HTTP client", e))?;
+-
+-        let endpoint = self.resolve_endpoint_from_config(&config);
+-        let probe_auth = self.health_probe_auth_from_config(&config);
+-        let health = self
+-            .fetch_openviking_health(&client, &endpoint, Some(&probe_auth))
+-            .await;
+-        let openviking_info = openviking_info_from_health(&endpoint, health.as_ref());
+-        let gateway_token_required = health.as_ref().is_some_and(|health| {
+-            health.gateway.as_deref() == Some("vikingbot") && health.gateway_token_required
+-        });
+-        let auth = self.resolve_auth_from_config(
+-            config,
+-            health.as_ref().map(health_auth_mode),
+-            gateway_token_required,
+-        );
+-        let auth_warning = self
+-            .openviking_chat_auth_warning(&client, &endpoint, health.as_ref(), &auth)
+-            .await;
+-
+-        if let Some(message) = &self.message {
+-            if let Some(warning) = auth_warning {
+-                eprint!("{}", render_chat_warning(warning, language));
+-            }
+-            // Single message mode
+-            self.send_message(&client, &endpoint, message, &auth).await
+-        } else {
+-            // Interactive mode
+-            self.run_interactive(
+-                &client,
+-                &endpoint,
+-                &auth,
+-                auth_warning,
+-                &openviking_info,
+-                language,
+-            )
+-            .await
+-        }
+-    }
+-
+-    fn resolve_endpoint_from_config(&self, config: &Config) -> String {
+-        if let Some(endpoint) = non_empty_string(self.endpoint.clone()) {
+-            return endpoint.trim_end_matches('/').to_string();
+-        }
+-        chat_endpoint_from_base_url(&config.url)
+-    }
+-
+-    fn resolve_auth_from_config(
+-        &self,
+-        config: Config,
+-        server_auth_mode: Option<&str>,
+-        gateway_token_required: bool,
+-    ) -> ChatAuth {
+-        let gateway_token = config.effective_gateway_token();
+-        if server_auth_mode
+-            .map(|mode| mode.trim().eq_ignore_ascii_case("trusted"))
+-            .unwrap_or(false)
+-        {
+-            return ChatAuth {
+-                api_key: non_empty_string(self.api_key.clone())
+-                    .or_else(|| non_empty_string(config.root_api_key.clone()))
+-                    .or_else(|| non_empty_string(config.api_key.clone())),
+-                account: non_empty_string(self.account.clone())
+-                    .or_else(|| non_empty_string(config.account.clone())),
+-                user: non_empty_string(self.user.clone())
+-                    .or_else(|| non_empty_string(config.user.clone())),
+-                actor_peer_id: non_empty_string(self.actor_peer_id.clone())
+-                    .or_else(|| config.effective_actor_peer_id()),
+-                extra_headers: config.effective_extra_headers().unwrap_or_default(),
+-                gateway_token,
+-                gateway_token_required,
+-            };
+-        }
+-
+-        let auth = config.effective_auth_with_overrides(
+-            self.api_key.clone(),
+-            self.account.clone(),
+-            self.user.clone(),
+-            false,
+-        );
+-
+-        ChatAuth {
+-            api_key: auth.api_key,
+-            account: None,
+-            user: None,
+-            actor_peer_id: non_empty_string(self.actor_peer_id.clone())
+-                .or_else(|| config.effective_actor_peer_id()),
+-            extra_headers: config.effective_extra_headers().unwrap_or_default(),
+-            gateway_token,
+-            gateway_token_required,
+-        }
+-    }
+-
+-    fn health_probe_auth_from_config(&self, config: &Config) -> ChatAuth {
+-        ChatAuth {
+-            api_key: non_empty_string(self.api_key.clone())
+-                .or_else(|| non_empty_string(config.root_api_key.clone()))
+-                .or_else(|| non_empty_string(config.api_key.clone())),
+-            account: non_empty_string(self.account.clone())
+-                .or_else(|| non_empty_string(config.account.clone())),
+-            user: non_empty_string(self.user.clone())
+-                .or_else(|| non_empty_string(config.user.clone())),
+-            actor_peer_id: non_empty_string(self.actor_peer_id.clone())
+-                .or_else(|| config.effective_actor_peer_id()),
+-            extra_headers: config.effective_extra_headers().unwrap_or_default(),
+-            gateway_token: config.effective_gateway_token(),
+-            gateway_token_required: false,
+-        }
+-    }
+-
+-    fn apply_auth_headers(
+-        &self,
+-        mut req_builder: reqwest::RequestBuilder,
+-        auth: &ChatAuth,
+-    ) -> reqwest::RequestBuilder {
+-        if let Some(api_key) = &auth.api_key {
+-            req_builder = req_builder.header("X-API-Key", api_key);
+-        }
+-        if let Some(account) = &auth.account {
+-            req_builder = req_builder.header("X-OpenViking-Account", account);
+-        }
+-        if let Some(user) = &auth.user {
+-            req_builder = req_builder.header("X-OpenViking-User", user);
+-        }
+-        if let Some(actor_peer_id) = &auth.actor_peer_id {
+-            req_builder = req_builder.header("X-OpenViking-Actor-Peer", actor_peer_id);
+-        }
+-        for (key, value) in &auth.extra_headers {
+-            req_builder = req_builder.header(key.as_str(), value);
+-        }
+-        if auth.gateway_token_required {
+-            if let Some(gateway_token) = &auth.gateway_token {
+-                req_builder = req_builder.header("X-Gateway-Token", gateway_token);
+-            }
+-        }
+-        req_builder
+-    }
+-
+-    fn openviking_health_url(&self, endpoint: &str) -> Option<String> {
+-        let endpoint = endpoint.trim_end_matches('/');
+-        endpoint
+-            .strip_suffix("/bot/v1")
+-            .map(|server_url| format!("{}/health", server_url.trim_end_matches('/')))
+-    }
+-
+-    async fn fetch_openviking_health(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        auth: Option<&ChatAuth>,
+-    ) -> Option<OpenVikingHealth> {
+-        let health_url = self.openviking_health_url(endpoint)?;
+-        let mut req_builder = client.get(health_url).timeout(Duration::from_secs(5));
+-        if let Some(auth) = auth {
+-            req_builder = self.apply_auth_headers(req_builder, auth);
+-        }
+-        let retry = req_builder.try_clone();
+-        let mut response = req_builder.send().await.ok()?;
+-        let is_gateway_challenge = response.status() == reqwest::StatusCode::UNAUTHORIZED
+-            && response
+-                .headers()
+-                .get("X-VikingBot-Gateway")
+-                .and_then(|value| value.to_str().ok())
+-                .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+-        if is_gateway_challenge {
+-            let gateway_token = auth.and_then(|auth| auth.gateway_token.as_deref())?;
+-            response = retry?
+-                .header("X-Gateway-Token", gateway_token)
+-                .send()
+-                .await
+-                .ok()?;
+-        }
+-        if !response.status().is_success() {
+-            return None;
+-        }
+-        response.json::<OpenVikingHealth>().await.ok()
+-    }
+-
+-    async fn openviking_chat_auth_warning(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        health: Option<&OpenVikingHealth>,
+-        auth: &ChatAuth,
+-    ) -> Option<ChatAuthWarning> {
+-        let Some(health) = health else {
+-            return None;
+-        };
+-        if health_auth_mode(health) != "api_key" {
+-            return None;
+-        }
+-
+-        if auth
+-            .api_key
+-            .as_deref()
+-            .unwrap_or_default()
+-            .trim()
+-            .is_empty()
+-        {
+-            return Some(ChatAuthWarning::MissingUserKey);
+-        }
+-
+-        let Some(authenticated_health) = self
+-            .fetch_openviking_health(client, endpoint, Some(auth))
+-            .await
+-        else {
+-            return Some(ChatAuthWarning::CannotValidateKey);
+-        };
+-
+-        if health_has_user_identity(&authenticated_health) {
+-            return None;
+-        }
+-
+-        if health_role(&authenticated_health) == "root" {
+-            Some(ChatAuthWarning::RootKey)
+-        } else {
+-            Some(ChatAuthWarning::InvalidUserKey)
+-        }
+-    }
+-
+-    /// Send a single message and get response
+-    async fn send_message(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        message: &str,
+-        auth: &ChatAuth,
+-    ) -> Result<()> {
+-        if self.stream {
+-            self.send_message_stream(client, endpoint, message, auth)
+-                .await
+-        } else {
+-            self.send_message_non_stream(client, endpoint, message, auth)
+-                .await
+-        }
+-    }
+-
+-    /// Send a single message with non-streaming response
+-    async fn send_message_non_stream(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        message: &str,
+-        auth: &ChatAuth,
+-    ) -> Result<()> {
+-        let url = format!("{}/chat", endpoint);
+-
+-        let request = ChatRequest {
+-            message: message.to_string(),
+-            session_id: self.session.clone(),
+-            user_id: Some(self.sender.clone()),
+-            stream: false,
+-            context: None,
+-        };
+-
+-        let req_builder = self.apply_auth_headers(client.post(&url).json(&request), auth);
+-
+-        let response = req_builder
+-            .send()
+-            .await
+-            .map_err(|e| Error::from_reqwest("Failed to send request", e))?;
+-
+-        if !response.status().is_success() {
+-            let status = response.status();
+-            let body = response
+-                .bytes()
+-                .await
+-                .map_err(|e| Error::from_reqwest("Failed to read error response", e))?;
+-            return Err(api_error_from_body(&body, status));
+-        }
+-
+-        let chat_response: ChatResponse = response
+-            .json()
+-            .await
+-            .map_err(|e| Error::from_reqwest("Failed to parse response", e))?;
+-
+-        // Print events if any
+-        self.print_events(&chat_response.events);
+-
+-        // Print final response
+-        self.print_response(&chat_response.message);
+-
+-        Ok(())
+-    }
+-
+-    /// Send a single message with streaming response
+-    async fn send_message_stream(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        message: &str,
+-        auth: &ChatAuth,
+-    ) -> Result<()> {
+-        let url = format!("{}/chat/stream", endpoint);
+-
+-        let request = ChatRequest {
+-            message: message.to_string(),
+-            session_id: self.session.clone(),
+-            user_id: Some(self.sender.clone()),
+-            stream: true,
+-            context: None,
+-        };
+-
+-        let req_builder = self.apply_auth_headers(client.post(&url).json(&request), auth);
+-
+-        let response = req_builder
+-            .send()
+-            .await
+-            .map_err(|e| Error::from_reqwest("Failed to send request", e))?;
+-
+-        if !response.status().is_success() {
+-            let status = response.status();
+-            let body = response
+-                .bytes()
+-                .await
+-                .map_err(|e| Error::from_reqwest("Failed to read error response", e))?;
+-            return Err(api_error_from_body(&body, status));
+-        }
+-
+-        // Process the SSE stream
+-        let mut response = response;
+-        let mut buffer = String::new();
+-        let mut final_message = String::new();
+-        let mut response_id: Option<String> = None;
+-
+-        while let Some(chunk) = response
+-            .chunk()
+-            .await
+-            .map_err(|e| Error::from_reqwest("Stream error", e))?
+-        {
+-            let chunk_str = String::from_utf8_lossy(&chunk);
+-            buffer.push_str(&chunk_str);
+-
+-            // Process complete lines from buffer
+-            while let Some(newline_pos) = buffer.find('\n') {
+-                let line = buffer[..newline_pos].trim_end().to_string();
+-                buffer = buffer[newline_pos + 1..].to_string();
+-
+-                if line.is_empty() {
+-                    continue;
+-                }
+-
+-                // Parse SSE line: "data: {json}"
+-                if let Some(data_str) = line.strip_prefix("data: ") {
+-                    if let Ok(event) = serde_json::from_str::<ChatStreamEvent>(data_str) {
+-                        self.print_stream_event(&event);
+-                        if event.event == "response" {
+-                            if let Some(msg) = event.data.as_str() {
+-                                final_message = msg.to_string();
+-                            } else if let Some(obj) = event.data.as_object() {
+-                                if let Some(msg) = obj.get("content").and_then(|m| m.as_str()) {
+-                                    final_message = msg.to_string();
+-                                }
+-                                if let Some(rid) = obj.get("response_id").and_then(|r| r.as_str()) {
+-                                    response_id = Some(rid.to_string());
+-                                }
+-                                if let Some(err) = obj.get("error").and_then(|e| e.as_str()) {
+-                                    print_chat_error(Language::current(), err);
+-                                }
+-                            }
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-
+-        if let Some(response_id) = response_id {
+-            eprintln!(
+-                "{}",
+-                chat_detail_line(
+-                    copy(Language::current(), "Response ID", "响应 ID"),
+-                    muted_value(&response_id),
+-                )
+-            );
+-        }
+-
+-        // Print final response with markdown if we have it
+-        if !final_message.is_empty() {
+-            println!();
+-            self.print_response(&final_message);
+-        }
+-
+-        Ok(())
+-    }
+-
+-    /// Run interactive chat mode with rustyline
+-    async fn run_interactive(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        auth: &ChatAuth,
+-        auth_warning: Option<ChatAuthWarning>,
+-        openviking_info: &ChatOpenVikingInfo,
+-        language: Language,
+-    ) -> Result<()> {
+-        print!(
+-            "{}",
+-            render_chat_banner(
+-                endpoint,
+-                self.session.as_deref(),
+-                &self.sender,
+-                auth_warning,
+-                openviking_info,
+-                language,
+-            )
+-        );
+-
+-        // Initialize rustyline editor
+-        let mut rl = DefaultEditor::new()
+-            .map_err(|e| Error::Client(format!("Failed to initialize editor: {}", e)))?;
+-
+-        // Load history if enabled
+-        let history_path = if !self.no_history {
+-            self.get_history_path()
+-        } else {
+-            None
+-        };
+-        if let Some(ref path) = history_path {
+-            let _ = rl.load_history(path);
+-        }
+-
+-        let mut session_id = self.session.clone();
+-
+-        loop {
+-            // Read input with rustyline
+-            let prompt = format!("{} ", theme::prompt(copy(language, "You:", "你：")).bold());
+-            match rl.readline(&prompt) {
+-                Ok(line) => {
+-                    let input: &str = line.trim();
+-
+-                    if input.is_empty() {
+-                        continue;
+-                    }
+-
+-                    // Add to history
+-                    if !self.no_history {
+-                        let _ = rl.add_history_entry(input);
+-                    }
+-
+-                    // Check for exit
+-                    if input.eq_ignore_ascii_case("exit") || input.eq_ignore_ascii_case("quit") {
+-                        println!("\n{}", theme::muted(copy(language, "Goodbye.", "已退出。")));
+-                        break;
+-                    }
+-
+-                    // Send message
+-                    match self
+-                        .send_interactive_message(client, endpoint, input, &mut session_id, auth)
+-                        .await
+-                    {
+-                        Ok(_) => {}
+-                        Err(e) => {
+-                            print_chat_error(language, &e.to_string());
+-                        }
+-                    }
+-                }
+-                Err(ReadlineError::Interrupted) => {
+-                    // Ctrl+C
+-                    println!("\n{}", theme::muted(copy(language, "Goodbye.", "已退出。")));
+-                    break;
+-                }
+-                Err(ReadlineError::Eof) => {
+-                    // Ctrl+D
+-                    println!("\n{}", theme::muted(copy(language, "Goodbye.", "已退出。")));
+-                    break;
+-                }
+-                Err(e) => {
+-                    print_chat_error(
+-                        language,
+-                        &format!(
+-                            "{}: {e}",
+-                            copy(language, "Failed to read input", "读取输入失败")
+-                        ),
+-                    );
+-                    break;
+-                }
+-            }
+-        }
+-
+-        // Save history
+-        if let Some(ref path) = history_path {
+-            let _ = rl.save_history(path);
+-        }
+-
+-        Ok(())
+-    }
+-
+-    /// Send a message in interactive mode
+-    async fn send_interactive_message(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        input: &str,
+-        session_id: &mut Option<String>,
+-        auth: &ChatAuth,
+-    ) -> Result<()> {
+-        if self.stream {
+-            self.send_interactive_message_stream(client, endpoint, input, session_id, auth)
+-                .await
+-        } else {
+-            self.send_interactive_message_non_stream(client, endpoint, input, session_id, auth)
+-                .await
+-        }
+-    }
+-
+-    /// Send a message in interactive mode (non-streaming)
+-    async fn send_interactive_message_non_stream(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        input: &str,
+-        session_id: &mut Option<String>,
+-        auth: &ChatAuth,
+-    ) -> Result<()> {
+-        let url = format!("{}/chat", endpoint);
+-
+-        let request = ChatRequest {
+-            message: input.to_string(),
+-            session_id: session_id.clone(),
+-            user_id: Some(self.sender.clone()),
+-            stream: false,
+-            context: None,
+-        };
+-
+-        let req_builder = self.apply_auth_headers(client.post(&url).json(&request), auth);
+-
+-        let response = req_builder
+-            .send()
+-            .await
+-            .map_err(|e| Error::from_reqwest("Failed to send request", e))?;
+-
+-        if !response.status().is_success() {
+-            let status = response.status();
+-            let body = response
+-                .bytes()
+-                .await
+-                .map_err(|e| Error::from_reqwest("Failed to read error response", e))?;
+-            return Err(api_error_from_body(&body, status));
+-        }
+-
+-        let chat_response: ChatResponse = response
+-            .json()
+-            .await
+-            .map_err(|e| Error::from_reqwest("Failed to parse response", e))?;
+-
+-        // Save session ID
+-        if session_id.is_none() {
+-            *session_id = Some(chat_response.session_id.clone());
+-        }
+-
+-        // Print events
+-        self.print_events(&chat_response.events);
+-
+-        // Print response with markdown
+-        println!();
+-        self.print_response(&chat_response.message);
+-        println!();
+-
+-        Ok(())
+-    }
+-
+-    /// Send a message in interactive mode (streaming)
+-    async fn send_interactive_message_stream(
+-        &self,
+-        client: &Client,
+-        endpoint: &str,
+-        input: &str,
+-        session_id: &mut Option<String>,
+-        auth: &ChatAuth,
+-    ) -> Result<()> {
+-        let url = format!("{}/chat/stream", endpoint);
+-        let request_session_id = session_id
+-            .clone()
+-            .or_else(|| self.session.clone())
+-            .or_else(|| Some(Uuid::new_v4().to_string()));
+-
+-        let request = ChatRequest {
+-            message: input.to_string(),
+-            session_id: request_session_id.clone(),
+-            user_id: Some(self.sender.clone()),
+-            stream: true,
+-            context: None,
+-        };
+-
+-        let req_builder = self.apply_auth_headers(client.post(&url).json(&request), auth);
+-
+-        let response = req_builder
+-            .send()
+-            .await
+-            .map_err(|e| Error::from_reqwest("Failed to send request", e))?;
+-
+-        if !response.status().is_success() {
+-            let status = response.status();
+-            let body = response
+-                .bytes()
+-                .await
+-                .map_err(|e| Error::from_reqwest("Failed to read error response", e))?;
+-            return Err(api_error_from_body(&body, status));
+-        }
+-
+-        let response_session_id = response
+-            .headers()
+-            .get("X-VikingBot-Session-ID")
+-            .and_then(|value| value.to_str().ok())
+-            .and_then(non_empty_str)
+-            .map(ToString::to_string);
+-        let mut response = response;
+-        let mut buffer = String::new();
+-        let mut final_message = String::new();
+-        let mut response_id: Option<String> = None;
+-
+-        if session_id.is_none() {
+-            *session_id = response_session_id.or(request_session_id);
+-        }
+-
+-        while let Some(chunk) = response
+-            .chunk()
+-            .await
+-            .map_err(|e| Error::from_reqwest("Stream error", e))?
+-        {
+-            let chunk_str = String::from_utf8_lossy(&chunk);
+-            buffer.push_str(&chunk_str);
+-
+-            // Process complete lines from buffer
+-            while let Some(newline_pos) = buffer.find('\n') {
+-                let line = buffer[..newline_pos].trim_end().to_string();
+-                buffer = buffer[newline_pos + 1..].to_string();
+-
+-                if line.is_empty() {
+-                    continue;
+-                }
+-
+-                // Parse SSE line: "data: {json}"
+-                if let Some(data_str) = line.strip_prefix("data: ") {
+-                    if let Ok(event) = serde_json::from_str::<ChatStreamEvent>(data_str) {
+-                        self.print_stream_event(&event);
+-                        if event.event == "response" {
+-                            if let Some(msg) = event.data.as_str() {
+-                                final_message = msg.to_string();
+-                            } else if let Some(obj) = event.data.as_object() {
+-                                if let Some(msg) = obj.get("content").and_then(|m| m.as_str()) {
+-                                    final_message = msg.to_string();
+-                                }
+-                                if let Some(rid) = obj.get("response_id").and_then(|r| r.as_str()) {
+-                                    response_id = Some(rid.to_string());
+-                                }
+-                                if let Some(err) = obj.get("error").and_then(|e| e.as_str()) {
+-                                    print_chat_error(Language::current(), err);
+-                                }
+-                            }
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-
+-        if let Some(response_id) = response_id {
+-            eprintln!(
+-                "{}",
+-                chat_detail_line(
+-                    copy(Language::current(), "Response ID", "响应 ID"),
+-                    muted_value(&response_id),
+-                )
+-            );
+-        }
+-
+-        // Print final response with markdown
+-        if !final_message.is_empty() {
+-            println!();
+-            self.print_response(&final_message);
+-        }
+-        println!();
+-
+-        Ok(())
+-    }
+-
+-    /// Print a single stream event as it arrives
+-    fn print_stream_event(&self, event: &ChatStreamEvent) {
+-        if self.no_format {
+-            return;
+-        }
+-
+-        match event.event.as_str() {
+-            "reasoning" => {
+-                if let Some(content) = event.data.as_str() {
+-                    print_reasoning(content, Language::current());
+-                }
+-            }
+-            "tool_call" => {
+-                if let Some(content) = event.data.as_str() {
+-                    print_tool_call(content, Language::current());
+-                }
+-            }
+-            "tool_result" => {
+-                if let Some(content) = event.data.as_str() {
+-                    let truncated = if content.len() > 300 {
+-                        format!("{}...", utils::truncate_utf8(content, 300))
+-                    } else {
+-                        content.to_string()
+-                    };
+-                    print_tool_result(&truncated, Language::current());
+-                }
+-            }
+-            "iteration" => {
+-                // Ignore iteration events for now
+-            }
+-            "response" => {
+-                // Response is handled separately
+-            }
+-            _ => {}
+-        }
+-    }
+-
+-    /// Print thinking/events (for non-streaming mode)
+-    fn print_events(&self, events: &Option<Vec<serde_json::Value>>) {
+-        if self.no_format {
+-            return;
+-        }
+-
+-        let language = Language::current();
+-        if let Some(events) = events {
+-            for event in events {
+-                if let (Some(etype), Some(data)) = (
+-                    event.get("type").and_then(|v| v.as_str()),
+-                    event.get("data"),
+-                ) {
+-                    match etype {
+-                        "reasoning" => {
+-                            let content = data.as_str().unwrap_or("");
+-                            print_reasoning(content, language);
+-                        }
+-                        "tool_call" => {
+-                            let content = data.as_str().unwrap_or("");
+-                            print_tool_call(content, language);
+-                        }
+-                        "tool_result" => {
+-                            let content = data.as_str().unwrap_or("");
+-                            let truncated = if content.len() > 300 {
+-                                format!("{}...", utils::truncate_utf8(content, 300))
+-                            } else {
+-                                content.to_string()
+-                            };
+-                            print_tool_result(&truncated, language);
+-                        }
+-                        _ => {}
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    /// Print response with optional markdown rendering
+-    fn print_response(&self, message: &str) {
+-        if self.no_format {
+-            println!("{}", message);
+-            return;
+-        }
+-
+-        println!(
+-            "{}",
+-            theme::heading(copy(Language::current(), "VikingBot", "VikingBot")).bold()
+-        );
+-
+-        // Try to render markdown, fall back to plain text
+-        render_markdown(message);
+-    }
+-
+-    /// Get history file path
+-    fn get_history_path(&self) -> Option<std::path::PathBuf> {
+-        dirs::home_dir().map(|home| home.join(HISTORY_FILE))
+-    }
+-}
+-
+-fn render_chat_banner(
+-    endpoint: &str,
+-    session: Option<&str>,
+-    sender: &str,
+-    warning: Option<ChatAuthWarning>,
+-    openviking_info: &ChatOpenVikingInfo,
+-    language: Language,
+-) -> String {
+-    let mut lines = vec![chat_title(language)];
+-
+-    if let Some(warning) = warning {
+-        lines.push(String::new());
+-        lines.push(chat_section_title(copy(language, "Warning", "警告")));
+-        lines.extend(chat_warning_lines(warning, language));
+-    }
+-
+-    lines.push(String::new());
+-    lines.push(chat_section_title(copy(language, "Connection", "连接")));
+-    lines.push(chat_detail_line(
+-        copy(language, "Endpoint", "端点"),
+-        value_text(endpoint),
+-    ));
+-    lines.push(chat_detail_line(
+-        "OpenViking",
+-        enabled_value(openviking_info.enabled, language),
+-    ));
+-    lines.push(chat_detail_line(
+-        copy(language, "OV Server", "OV Server"),
+-        match openviking_info.server_url.as_deref() {
+-            Some(server_url) => value_text(server_url),
+-            None => muted_value(copy(language, "not configured", "未配置")),
+-        },
+-    ));
+-    lines.push(chat_detail_line(
+-        copy(language, "Session", "会话"),
+-        match session {
+-            Some(session) => value_text(session),
+-            None => muted_value(copy(language, "new session", "新会话")),
+-        },
+-    ));
+-    lines.push(chat_detail_line(
+-        copy(language, "Sender", "发送者"),
+-        plain_value(sender),
+-    ));
+-
+-    lines.push(String::new());
+-    lines.push(chat_section_title(copy(language, "Controls", "操作")));
+-    lines.push(chat_action_line(
+-        "exit / quit",
+-        copy(language, "End the chat", "退出对话"),
+-    ));
+-    lines.push(chat_action_line(
+-        "Ctrl+C",
+-        copy(language, "End the chat", "退出对话"),
+-    ));
+-
+-    format!("{}\n", lines.join("\n"))
+-}
+-
+-fn render_chat_warning(warning: ChatAuthWarning, language: Language) -> String {
+-    let mut lines = vec![chat_section_title(copy(language, "Warning", "警告"))];
+-    lines.extend(chat_warning_lines(warning, language));
+-    format!("{}\n", lines.join("\n"))
+-}
+-
+-fn chat_warning_lines(warning: ChatAuthWarning, language: Language) -> Vec<String> {
+-    let (issue, fix) = chat_warning_copy(warning, language);
+-    vec![
+-        chat_detail_line(copy(language, "Issue", "问题"), warning_value(issue)),
+-        chat_detail_line(copy(language, "Fix", "处理"), muted_value(fix)),
+-    ]
+-}
+-
+-fn chat_warning_copy(warning: ChatAuthWarning, language: Language) -> (&'static str, &'static str) {
+-    match warning {
+-        ChatAuthWarning::MissingUserKey => (
+-            copy(
+-                language,
+-                "OpenViking server is in api_key mode and requires a User/Admin API key",
+-                "OpenViking server 是 api_key 模式，需使用 User/Admin API Key 访问",
+-            ),
+-            copy(
+-                language,
+-                "Set api_key in ovcli.conf, or pass --api-key.",
+-                "在 ovcli.conf 配置 api_key，或传 --api-key。",
+-            ),
+-        ),
+-        ChatAuthWarning::CannotValidateKey => (
+-            copy(
+-                language,
+-                "Configured API key could not be validated",
+-                "当前 API Key 无法验证",
+-            ),
+-            copy(
+-                language,
+-                "Memory and file tools may be unavailable; check the key.",
+-                "memory/file tools 可能不可用，请检查 API Key。",
+-            ),
+-        ),
+-        ChatAuthWarning::RootKey => (
+-            copy(
+-                language,
+-                "OpenViking server is in api_key mode and requires a User/Admin API key. The current request uses root_api_key, so VikingBot cannot use OpenViking features correctly.",
+-                "OpenViking server 是 api_key 模式，需使用 User/Admin API Key 访问。当前请求实际使用的是 root_api_key，bot 将无法正常使用 OpenViking 功能。",
+-            ),
+-            copy(
+-                language,
+-                "Set api_key in ovcli.conf to a User/Admin API key.",
+-                "请在 ovcli.conf 中配置 api_key 为 User/Admin API Key。",
+-            ),
+-        ),
+-        ChatAuthWarning::InvalidUserKey => (
+-            copy(
+-                language,
+-                "Configured key is not a usable User/Admin API key",
+-                "当前 API Key 不是可用的 User/Admin API Key",
+-            ),
+-            copy(
+-                language,
+-                "Update api_key in ovcli.conf, or pass --api-key.",
+-                "更新 ovcli.conf 的 api_key，或传 --api-key。",
+-            ),
+-        ),
+-    }
+-}
+-
+-fn chat_title(language: Language) -> String {
+-    theme::brand_title(copy(language, "VIKINGBOT CHAT", "VIKINGBOT 对话"))
+-        .bold()
+-        .to_string()
+-}
+-
+-fn chat_section_title(title: &str) -> String {
+-    theme::heading(title).bold().to_string()
+-}
+-
+-fn chat_detail_line(label: &str, value: String) -> String {
+-    let label = theme::muted(pad_to_display_width(label, CHAT_LABEL_WIDTH));
+-    format!("  {label}{value}")
+-}
+-
+-fn chat_action_line(command: &str, description: &str) -> String {
+-    let command = theme::command(pad_to_display_width(command, CHAT_ACTION_WIDTH)).bold();
+-    format!("  {command}{}", theme::muted(description))
+-}
+-
+-fn value_text(value: &str) -> String {
+-    theme::value(value).to_string()
+-}
+-
+-fn plain_value(value: &str) -> String {
+-    theme::body(value).to_string()
+-}
+-
+-fn muted_value(value: &str) -> String {
+-    theme::muted(value).to_string()
+-}
+-
+-fn warning_value(value: &str) -> String {
+-    theme::warning(value).bold().to_string()
+-}
+-
+-fn enabled_value(enabled: bool, language: Language) -> String {
+-    if enabled {
+-        theme::success(copy(language, "Yes", "是"))
+-            .bold()
+-            .to_string()
+-    } else {
+-        theme::muted(copy(language, "No", "否")).to_string()
+-    }
+-}
+-
+-fn pad_to_display_width(value: &str, width: usize) -> String {
+-    format!(
+-        "{}{}",
+-        value,
+-        " ".repeat(width.saturating_sub(UnicodeWidthStr::width(value)))
+-    )
+-}
+-
+-fn print_chat_error(language: Language, message: &str) {
+-    eprintln!(
+-        "{} {}",
+-        theme::error(copy(language, "Error:", "错误：")).bold(),
+-        theme::body(message)
+-    );
+-}
+-
+-fn print_reasoning(content: &str, language: Language) {
+-    println!(
+-        "  {} {}",
+-        theme::muted(format!("{}:", copy(language, "Think", "思考"))),
+-        theme::muted(format!("{}...", utils::truncate_utf8(content, 200)))
+-    );
+-}
+-
+-fn print_tool_call(content: &str, language: Language) {
+-    if let Some(paren_idx) = content.find('(') {
+-        let tool_name = &content[..paren_idx];
+-        let args = &content[paren_idx..];
+-        println!(
+-            "  {} {} {}{}",
+-            theme::muted("├─"),
+-            theme::muted(format!("{}:", copy(language, "Calling", "调用"))),
+-            theme::command(tool_name).bold(),
+-            theme::muted(args)
+-        );
+-    } else {
+-        println!(
+-            "  {} {} {}",
+-            theme::muted("├─"),
+-            theme::muted(format!("{}:", copy(language, "Calling", "调用"))),
+-            theme::body(content)
+-        );
+-    }
+-}
+-
+-fn print_tool_result(content: &str, language: Language) {
+-    println!(
+-        "  {} {} {}",
+-        theme::muted("└─"),
+-        theme::muted(format!("{}:", copy(language, "Result", "结果"))),
+-        theme::body(content)
+-    );
+-}
+-
+-/// Render markdown to terminal using termimad
+-fn render_markdown(text: &str) {
+-    let skin = MadSkin::default();
+-    skin.print_text(text);
+-}
+-
+-fn health_auth_mode(health: &OpenVikingHealth) -> &str {
+-    health.auth_mode.as_deref().unwrap_or_default().trim()
+-}
+-
+-fn health_role(health: &OpenVikingHealth) -> &str {
+-    health.role.as_deref().unwrap_or_default().trim()
+-}
+-
+-fn health_has_user_identity(health: &OpenVikingHealth) -> bool {
+-    let role = health_role(health);
+-    let account_id = health.account_id.as_deref().unwrap_or_default().trim();
+-    let user_id = health.user_id.as_deref().unwrap_or_default().trim();
+-    matches!(role, "user" | "admin") && !account_id.is_empty() && !user_id.is_empty()
+-}
+-
+-fn openviking_info_from_health(
+-    endpoint: &str,
+-    health: Option<&OpenVikingHealth>,
+-) -> ChatOpenVikingInfo {
+-    let server_url_from_endpoint = openviking_server_url_from_endpoint(endpoint);
+-    let Some(health) = health else {
+-        return ChatOpenVikingInfo {
+-            enabled: false,
+-            server_url: None,
+-        };
+-    };
+-
+-    if health_is_vikingbot_gateway(health) {
+-        let upstream_url = health
+-            .upstream_url
+-            .as_deref()
+-            .and_then(non_empty_str)
+-            .map(ToString::to_string);
+-        let upstream_configured = health
+-            .upstream_configured
+-            .unwrap_or_else(|| upstream_url.is_some());
+-        return ChatOpenVikingInfo {
+-            enabled: upstream_configured,
+-            server_url: upstream_configured.then_some(upstream_url).flatten(),
+-        };
+-    }
+-
+-    ChatOpenVikingInfo {
+-        enabled: true,
+-        server_url: server_url_from_endpoint,
+-    }
+-}
+-
+-fn health_is_vikingbot_gateway(health: &OpenVikingHealth) -> bool {
+-    health
+-        .gateway
+-        .as_deref()
+-        .map(|gateway| gateway.trim().eq_ignore_ascii_case("vikingbot"))
+-        .unwrap_or(false)
+-}
+-
+-fn openviking_server_url_from_endpoint(endpoint: &str) -> Option<String> {
+-    endpoint
+-        .trim_end_matches('/')
+-        .strip_suffix("/bot/v1")
+-        .and_then(non_empty_str)
+-        .map(ToString::to_string)
+-}
+-
+-fn chat_endpoint_from_base_url(url: &str) -> String {
+-    format!("{}/bot/v1", url.trim_end_matches('/'))
+-}
+-
+-fn non_empty_str(value: &str) -> Option<&str> {
+-    let value = value.trim();
+-    if value.is_empty() { None } else { Some(value) }
+-}
+-
+-fn non_empty_string(value: Option<String>) -> Option<String> {
+-    value.and_then(|text| {
+-        if text.trim().is_empty() {
+-            None
+-        } else {
+-            Some(text)
+-        }
+-    })
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    fn command_with_api_key(api_key: Option<&str>) -> ChatCommand {
+-        ChatCommand {
+-            endpoint: None,
+-            api_key: api_key.map(ToString::to_string),
+-            account: None,
+-            user: None,
+-            actor_peer_id: None,
+-            session: None,
+-            sender: "user".to_string(),
+-            message: None,
+-            stream: true,
+-            no_format: false,
+-            no_history: false,
+-        }
+-    }
+-
+-    #[test]
+-    fn auth_uses_configured_api_key() {
+-        let command = command_with_api_key(None);
+-        let config = Config {
+-            api_key: Some("user-key".to_string()),
+-            ..Config::default()
+-        };
+-
+-        let auth = command.resolve_auth_from_config(config, None, false);
+-
+-        assert_eq!(auth.api_key.as_deref(), Some("user-key"));
+-    }
+-
+-    #[test]
+-    fn auth_uses_api_key_override() {
+-        let command = command_with_api_key(Some("override-key"));
+-        let config = Config {
+-            api_key: Some("config-key".to_string()),
+-            ..Config::default()
+-        };
+-
+-        let auth = command.resolve_auth_from_config(config, None, false);
+-
+-        assert_eq!(auth.api_key.as_deref(), Some("override-key"));
+-    }
+-
+-    #[test]
+-    fn trusted_auth_uses_root_api_key_and_identity() {
+-        let command = command_with_api_key(None);
+-        let config = Config {
+-            api_key: Some("stale-user-key".to_string()),
+-            root_api_key: Some("root-key".to_string()),
+-            account: Some("acme".to_string()),
+-            user: Some("alice".to_string()),
+-            ..Config::default()
+-        };
+-
+-        let auth = command.resolve_auth_from_config(config, Some("trusted"), false);
+-
+-        assert_eq!(auth.api_key.as_deref(), Some("root-key"));
+-        assert_eq!(auth.account.as_deref(), Some("acme"));
+-        assert_eq!(auth.user.as_deref(), Some("alice"));
+-    }
+-
+-    #[test]
+-    fn trusted_auth_honors_explicit_api_key_override_as_root_key() {
+-        let command = command_with_api_key(Some("override-root-key"));
+-        let config = Config {
+-            api_key: Some("stale-user-key".to_string()),
+-            root_api_key: Some("root-key".to_string()),
+-            account: Some("acme".to_string()),
+-            user: Some("alice".to_string()),
+-            ..Config::default()
+-        };
+-
+-        let auth = command.resolve_auth_from_config(config, Some("trusted"), false);
+-
+-        assert_eq!(auth.api_key.as_deref(), Some("override-root-key"));
+-        assert_eq!(auth.account.as_deref(), Some("acme"));
+-        assert_eq!(auth.user.as_deref(), Some("alice"));
+-    }
+-
+-    #[test]
+-    fn api_key_auth_still_uses_user_key_and_omits_stale_identity() {
+-        let command = command_with_api_key(None);
+-        let config = Config {
+-            api_key: Some("user-key".to_string()),
+-            root_api_key: Some("root-key".to_string()),
+-            account: Some("stale-account".to_string()),
+-            user: Some("stale-user".to_string()),
+-            ..Config::default()
+-        };
+-
+-        let auth = command.resolve_auth_from_config(config, Some("api_key"), false);
+-
+-        assert_eq!(auth.api_key.as_deref(), Some("user-key"));
+-        assert!(auth.account.is_none());
+-        assert!(auth.user.is_none());
+-    }
+-
+-    #[test]
+-    fn openviking_health_url_is_derived_from_bot_proxy_endpoint() {
+-        let command = command_with_api_key(None);
+-
+-        assert_eq!(
+-            command
+-                .openviking_health_url("http://localhost:1933/bot/v1")
+-                .as_deref(),
+-            Some("http://localhost:1933/health")
+-        );
+-    }
+-
+-    #[test]
+-    fn openviking_health_url_ignores_non_bot_proxy_endpoint() {
+-        let command = command_with_api_key(None);
+-
+-        assert_eq!(
+-            command.openviking_health_url("http://localhost:18790"),
+-            None
+-        );
+-    }
+-
+-    #[test]
+-    fn chat_endpoint_is_derived_from_config_url_when_endpoint_is_not_explicit() {
+-        let command = command_with_api_key(None);
+-        let config = Config {
+-            url: "http://gateway.example:18790/".to_string(),
+-            ..Config::default()
+-        };
+-
+-        assert_eq!(
+-            command.resolve_endpoint_from_config(&config),
+-            "http://gateway.example:18790/bot/v1"
+-        );
+-    }
+-
+-    #[test]
+-    fn chat_endpoint_prefers_explicit_endpoint() {
+-        let mut command = command_with_api_key(None);
+-        command.endpoint = Some("http://custom.example/bot/v1/".to_string());
+-
+-        assert_eq!(
+-            command.resolve_endpoint_from_config(&Config::default()),
+-            "http://custom.example/bot/v1"
+-        );
+-    }
+-
+-    #[test]
+-    fn auth_keeps_gateway_token_separate_from_general_headers() {
+-        let command = command_with_api_key(None);
+-        let config = Config {
+-            api_key: Some("user-key".to_string()),
+-            actor_peer_id: Some("peer-a".to_string()),
+-            gateway_token: Some("gateway-secret".to_string()),
+-            ..Config::default()
+-        };
+-
+-        let auth = command.resolve_auth_from_config(config, Some("api_key"), false);
+-
+-        assert_eq!(auth.actor_peer_id.as_deref(), Some("peer-a"));
+-        assert_eq!(auth.gateway_token.as_deref(), Some("gateway-secret"));
+-        assert!(!auth.gateway_token_required);
+-        assert!(!auth.extra_headers.contains_key("X-Gateway-Token"));
+-    }
+-
+-    #[test]
+-    fn chat_banner_renders_aligned_english_summary() {
+-        let openviking_info = ChatOpenVikingInfo {
+-            enabled: true,
+-            server_url: Some("http://localhost:18791".to_string()),
+-        };
+-        let rendered = render_chat_banner(
+-            "http://localhost:18791/bot/v1",
+-            Some("session-1"),
+-            "user",
+-            Some(ChatAuthWarning::RootKey),
+-            &openviking_info,
+-            Language::En,
+-        );
+-        let plain = strip_ansi(&rendered);
+-
+-        assert!(plain.contains("VIKINGBOT CHAT"));
+-        assert!(plain.contains("Warning"));
+-        assert!(plain.contains("Issue       OpenViking server is in api_key mode"));
+-        assert!(plain.contains("The current request uses root_api_key"));
+-        assert!(plain.contains("Fix         Set api_key in ovcli.conf to a User/Admin API key."));
+-        assert!(plain.contains("Connection"));
+-        assert!(plain.contains("Endpoint    http://localhost:18791/bot/v1"));
+-        assert!(plain.contains("OpenViking"));
+-        assert!(plain.contains("Yes"));
+-        assert!(plain.contains("OV Server   http://localhost:18791"));
+-        assert!(plain.contains("Session     session-1"));
+-        assert!(plain.contains("Controls"));
+-        assert!(plain.contains("exit / quit     End the chat"));
+-    }
+-
+-    #[test]
+-    fn chat_banner_renders_chinese_copy() {
+-        let openviking_info = ChatOpenVikingInfo {
+-            enabled: false,
+-            server_url: None,
+-        };
+-        let rendered = render_chat_banner(
+-            "http://localhost:18791/bot/v1",
+-            None,
+-            "user",
+-            Some(ChatAuthWarning::MissingUserKey),
+-            &openviking_info,
+-            Language::ZhCn,
+-        );
+-        let plain = strip_ansi(&rendered);
+-
+-        assert!(plain.contains("VIKINGBOT 对话"));
+-        assert!(plain.contains("警告"));
+-        assert!(plain.contains("OpenViking server 是 api_key 模式"));
+-        assert!(plain.contains("连接"));
+-        assert!(plain.contains("端点"));
+-        assert!(plain.contains("OpenViking"));
+-        assert!(plain.contains("否"));
+-        assert!(plain.contains("OV Server   未配置"));
+-        assert!(plain.contains("新会话"));
+-        assert!(plain.contains("操作"));
+-        assert!(plain.contains("退出对话"));
+-    }
+-
+-    #[test]
+-    fn root_key_warning_tells_user_to_edit_ovcli_api_key_in_chinese() {
+-        let rendered = render_chat_warning(ChatAuthWarning::RootKey, Language::ZhCn);
+-        let plain = strip_ansi(&rendered);
+-
+-        assert!(plain.contains("问题"));
+-        assert!(plain.contains("OpenViking server 是 api_key 模式"));
+-        assert!(plain.contains("当前请求实际使用的是 root_api_key"));
+-        assert!(plain.contains("bot 将无法正常使用 OpenViking 功能"));
+-        assert!(plain.contains("处理"));
+-        assert!(plain.contains("请在 ovcli.conf 中配置 api_key 为 User/Admin API Key。"));
+-    }
+-
+-    #[test]
+-    fn openviking_info_uses_gateway_upstream() {
+-        let health = OpenVikingHealth {
+-            auth_mode: Some("api_key".to_string()),
+-            role: None,
+-            account_id: None,
+-            user_id: None,
+-            gateway: Some("vikingbot".to_string()),
+-            upstream_configured: Some(true),
+-            upstream_url: Some("http://ov.local:1935".to_string()),
+-            gateway_token_required: false,
+-        };
+-
+-        let info = openviking_info_from_health("http://gateway.local:18791/bot/v1", Some(&health));
+-
+-        assert!(info.enabled);
+-        assert_eq!(info.server_url.as_deref(), Some("http://ov.local:1935"));
+-    }
+-
+-    #[test]
+-    fn openviking_info_marks_standalone_gateway_disabled() {
+-        let health = OpenVikingHealth {
+-            auth_mode: None,
+-            role: None,
+-            account_id: None,
+-            user_id: None,
+-            gateway: Some("vikingbot".to_string()),
+-            upstream_configured: Some(false),
+-            upstream_url: None,
+-            gateway_token_required: false,
+-        };
+-
+-        let info = openviking_info_from_health("http://gateway.local:18791/bot/v1", Some(&health));
+-
+-        assert!(!info.enabled);
+-        assert!(info.server_url.is_none());
+-    }
+-
+-    #[test]
+-    fn health_identity_accepts_user_or_admin_only() {
+-        let user_health = OpenVikingHealth {
+-            auth_mode: Some("api_key".to_string()),
+-            role: Some("user".to_string()),
+-            account_id: Some("default".to_string()),
+-            user_id: Some("alice".to_string()),
+-            ..OpenVikingHealth::default()
+-        };
+-        let admin_health = OpenVikingHealth {
+-            auth_mode: Some("api_key".to_string()),
+-            role: Some("admin".to_string()),
+-            account_id: Some("default".to_string()),
+-            user_id: Some("alice".to_string()),
+-            ..OpenVikingHealth::default()
+-        };
+-        let root_health = OpenVikingHealth {
+-            auth_mode: Some("api_key".to_string()),
+-            role: Some("root".to_string()),
+-            account_id: Some("default".to_string()),
+-            user_id: Some("root".to_string()),
+-            ..OpenVikingHealth::default()
+-        };
+-        let missing_identity = OpenVikingHealth {
+-            auth_mode: Some("api_key".to_string()),
+-            role: Some("user".to_string()),
+-            account_id: None,
+-            user_id: Some("alice".to_string()),
+-            ..OpenVikingHealth::default()
+-        };
+-
+-        assert!(health_has_user_identity(&user_health));
+-        assert!(health_has_user_identity(&admin_health));
+-        assert!(!health_has_user_identity(&root_health));
+-        assert!(!health_has_user_identity(&missing_identity));
+-    }
+-
+-    fn strip_ansi(input: &str) -> String {
+-        let mut output = String::with_capacity(input.len());
+-        let mut chars = input.chars().peekable();
+-
+-        while let Some(ch) = chars.next() {
+-            if ch == '\u{1b}' && chars.peek() == Some(&'[') {
+-                chars.next();
+-                for next in chars.by_ref() {
+-                    if next.is_ascii_alphabetic() {
+-                        break;
+-                    }
+-                }
+-                continue;
+-            }
+-            output.push(ch);
+-        }
+-
+-        output
+-    }
+-}
+diff --git a/crates/ov_cli/src/commands/mod.rs b/crates/ov_cli/src/commands/mod.rs
+index fa03f36..0c9ca39 100644
+--- a/crates/ov_cli/src/commands/mod.rs
++++ b/crates/ov_cli/src/commands/mod.rs
+@@ -1,6 +1,5 @@
+ pub mod acl;
+ pub mod admin;
+-pub mod chat;
+ pub mod compile;
+ pub mod content;
+ pub mod crypto;
+diff --git a/crates/ov_cli/src/help_ui.rs b/crates/ov_cli/src/help_ui.rs
+index 40db399..44ac6c9 100644
+--- a/crates/ov_cli/src/help_ui.rs
++++ b/crates/ov_cli/src/help_ui.rs
+@@ -961,24 +961,6 @@ const COMMAND_HELP_SPECS: &[CommandHelpSpec] = &[
+             description: "Use a non-interactive tree view instead.",
+         }],
+     },
+-    CommandHelpSpec {
+-        path: &["chat"],
+-        purpose: "Chat with the vikingbot agent.",
+-        examples: &[
+-            HelpItem {
+-                label: "ov chat",
+-                description: "Start interactive chat.",
+-            },
+-            HelpItem {
+-                label: "ov chat --message \"summarize project ACME\"",
+-                description: "Send one message.",
+-            },
+-        ],
+-        next_steps: &[HelpItem {
+-            label: "ov find \"topic\"",
+-            description: "Search context directly.",
+-        }],
+-    },
+     CommandHelpSpec {
+         path: &["compile"],
+         purpose: "Compile materials with a VikingBot Skill, manage configurations and schedules, inspect runs, consolidate memories in place, or compile rules.",
+diff --git a/openviking/metrics/bootstrap.py b/openviking/metrics/bootstrap.py
+index 0ccae6a..03a24da 100644
+--- a/openviking/metrics/bootstrap.py
++++ b/openviking/metrics/bootstrap.py
+@@ -26,13 +26,10 @@ Notes:
+ 
+ from __future__ import annotations
+ 
+-from pathlib import Path
+-
+ from openviking.metrics.collectors import (
+     AsyncSystemProbeCollector,
+     CollectorManager,
+     EncryptionProbeCollector,
+-    FeedbackCollector,
+     ModelProviderProbeCollector,
+     ModelUsageCollector,
+     ObserverHealthCollector,
+@@ -85,9 +82,6 @@ def create_default_collector_manager(*, app=None, service=None, config=None) ->
+     manager = CollectorManager()
+     manager.register(QueueCollector(data_source=QueuePipelineStateDataSource()))
+     manager.register(TaskTrackerCollector(data_source=TaskStateDataSource()))
+-    feedback_bot_data_path = _resolve_feedback_bot_data_path(config)
+-    if feedback_bot_data_path is not None:
+-        manager.register(FeedbackCollector(bot_data_path=feedback_bot_data_path))
+     manager.register(ObserverHealthCollector(data_source=ObserverStateDataSource(service=service)))
+     manager.register(ObserverStateCollector(data_source=ObserverStateDataSource(service=service)))
+     manager.register(RagfsMetricCollector(data_source=RagfsMetricDataSource(service=service)))
+@@ -121,13 +115,3 @@ def create_default_collector_manager(*, app=None, service=None, config=None) ->
+         )
+     )
+     return manager
+-
+-
+-def _resolve_feedback_bot_data_path(config) -> Path | None:
+-    if config is None:
+-        return None
+-    metrics_config = getattr(getattr(config, "observability", None), "metrics", None)
+-    bot_data_path = getattr(metrics_config, "bot_data_path", None)
+-    if not bot_data_path:
+-        return None
+-    return Path(bot_data_path)
+diff --git a/openviking/metrics/collectors/__init__.py b/openviking/metrics/collectors/__init__.py
+index df4760d..cf0598c 100644
+--- a/openviking/metrics/collectors/__init__.py
++++ b/openviking/metrics/collectors/__init__.py
+@@ -16,7 +16,6 @@ from .cache import CacheCollector
+ from .embedding import EmbeddingCollector
+ from .encryption import EncryptionCollector
+ from .encryption_probe import EncryptionProbeCollector
+-from .feedback import FeedbackCollector
+ from .manager import CollectorManager, RefreshResult
+ from .model_provider_probe import ModelProviderProbeCollector
+ from .model_usage import ModelUsageCollector
+@@ -46,7 +45,6 @@ __all__ = [
+     "VLMCollector",
+     "CacheCollector",
+     "EncryptionCollector",
+-    "FeedbackCollector",
+     "QueueCollector",
+     "QueueDurationCollector",
+     "RerankCollector",
+diff --git a/openviking/metrics/collectors/feedback.py b/openviking/metrics/collectors/feedback.py
+deleted file mode 100644
+index 5cf6cc8..0000000
+--- a/openviking/metrics/collectors/feedback.py
++++ /dev/null
+@@ -1,191 +0,0 @@
+-# Copyright (c) 2026 Beijing Volcano Engine Technology Co., Ltd.
+-# SPDX-License-Identifier: AGPL-3.0
+-
+-from __future__ import annotations
+-
+-import importlib
+-from dataclasses import dataclass, field
+-from pathlib import Path
+-from typing import Any, ClassVar
+-
+-from openviking.metrics.core.base import MetricCollector
+-
+-from .base import CollectorConfig, DomainStatsMetricCollector
+-
+-
+-def load_config():
+-    module = importlib.import_module("vikingbot.config.loader")
+-    return module.load_config()
+-
+-
+-def compute_feedback_stats(*args, **kwargs):
+-    module = importlib.import_module("vikingbot.observability.feedback_stats")
+-    return module.compute_feedback_stats(*args, **kwargs)
+-
+-
+-@dataclass
+-class FeedbackCollector(DomainStatsMetricCollector):
+-    """Export offline VikingBot feedback aggregates for Prometheus and Grafana."""
+-
+-    DOMAIN: ClassVar[str] = "feedback"
+-
+-    SESSIONS_SCANNED_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "sessions_scanned", unit="total"
+-    )
+-    RESPONSES_TOTAL: ClassVar[str] = MetricCollector.metric_name(DOMAIN, "responses", unit="total")
+-    TRACKED_RESPONSES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "tracked_responses", unit="total"
+-    )
+-    RESPONSES_WITH_FEEDBACK_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "responses_with_feedback", unit="total"
+-    )
+-    EVENTS_TOTAL: ClassVar[str] = MetricCollector.metric_name(DOMAIN, "events", unit="total")
+-    THUMB_UP_TOTAL: ClassVar[str] = MetricCollector.metric_name(DOMAIN, "thumb_up", unit="total")
+-    THUMB_DOWN_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "thumb_down", unit="total"
+-    )
+-    POSITIVE_OUTCOMES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "positive_outcomes", unit="total"
+-    )
+-    NEGATIVE_OUTCOMES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "negative_outcomes", unit="total"
+-    )
+-    REASKED_OUTCOMES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "reasked_outcomes", unit="total"
+-    )
+-    RESOLVED_OUTCOMES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "resolved_outcomes", unit="total"
+-    )
+-    FOLLOW_UP_WITHOUT_FEEDBACK_OUTCOMES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "follow_up_without_feedback_outcomes", unit="total"
+-    )
+-    COVERAGE: ClassVar[str] = MetricCollector.metric_name(DOMAIN, "coverage")
+-    THUMBS_UP_RATE: ClassVar[str] = MetricCollector.metric_name(DOMAIN, "thumbs_up_rate")
+-    THUMBS_DOWN_RATE: ClassVar[str] = MetricCollector.metric_name(DOMAIN, "thumbs_down_rate")
+-    POSITIVE_FEEDBACK_RATE: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "positive_feedback_rate"
+-    )
+-    NEGATIVE_FEEDBACK_RATE: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "negative_feedback_rate"
+-    )
+-    REASK_RATE: ClassVar[str] = MetricCollector.metric_name(DOMAIN, "reask_rate")
+-    ONE_TURN_RESOLUTION_RATE: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "one_turn_resolution_rate"
+-    )
+-
+-    CHANNEL_RESPONSES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "channel_responses", unit="total"
+-    )
+-    CHANNEL_TRACKED_RESPONSES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "channel_tracked_responses", unit="total"
+-    )
+-    CHANNEL_EVENTS_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "channel_events", unit="total"
+-    )
+-    CHANNEL_NEGATIVE_OUTCOMES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "channel_negative_outcomes", unit="total"
+-    )
+-    CHANNEL_REASKED_OUTCOMES_TOTAL: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "channel_reasked_outcomes", unit="total"
+-    )
+-    CHANNEL_COVERAGE: ClassVar[str] = MetricCollector.metric_name(DOMAIN, "channel_coverage")
+-    CHANNEL_THUMBS_UP_RATE: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "channel_thumbs_up_rate"
+-    )
+-    CHANNEL_THUMBS_DOWN_RATE: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "channel_thumbs_down_rate"
+-    )
+-    CHANNEL_ONE_TURN_RESOLUTION_RATE: ClassVar[str] = MetricCollector.metric_name(
+-        DOMAIN, "channel_one_turn_resolution_rate"
+-    )
+-
+-    _SUMMARY_METRICS: ClassVar[tuple[tuple[str, str], ...]] = (
+-        (SESSIONS_SCANNED_TOTAL, "sessions_scanned"),
+-        (RESPONSES_TOTAL, "responses_total"),
+-        (TRACKED_RESPONSES_TOTAL, "tracked_responses_total"),
+-        (RESPONSES_WITH_FEEDBACK_TOTAL, "responses_with_feedback"),
+-        (EVENTS_TOTAL, "feedback_total"),
+-        (THUMB_UP_TOTAL, "thumb_up_total"),
+-        (THUMB_DOWN_TOTAL, "thumb_down_total"),
+-        (POSITIVE_OUTCOMES_TOTAL, "positive_feedback_total"),
+-        (NEGATIVE_OUTCOMES_TOTAL, "negative_feedback_total"),
+-        (REASKED_OUTCOMES_TOTAL, "reasked_total"),
+-        (RESOLVED_OUTCOMES_TOTAL, "resolved_total"),
+-        (FOLLOW_UP_WITHOUT_FEEDBACK_OUTCOMES_TOTAL, "follow_up_without_feedback_total"),
+-        (COVERAGE, "feedback_coverage"),
+-        (THUMBS_UP_RATE, "thumbs_up_rate"),
+-        (THUMBS_DOWN_RATE, "thumbs_down_rate"),
+-        (POSITIVE_FEEDBACK_RATE, "positive_feedback_rate"),
+-        (NEGATIVE_FEEDBACK_RATE, "negative_feedback_rate"),
+-        (REASK_RATE, "reask_rate"),
+-        (ONE_TURN_RESOLUTION_RATE, "one_turn_resolution_rate"),
+-    )
+-
+-    _CHANNEL_METRICS: ClassVar[tuple[tuple[str, str], ...]] = (
+-        (CHANNEL_RESPONSES_TOTAL, "responses_total"),
+-        (CHANNEL_TRACKED_RESPONSES_TOTAL, "tracked_responses_total"),
+-        (CHANNEL_EVENTS_TOTAL, "feedback_total"),
+-        (CHANNEL_NEGATIVE_OUTCOMES_TOTAL, "negative_feedback_total"),
+-        (CHANNEL_REASKED_OUTCOMES_TOTAL, "reasked_total"),
+-        (CHANNEL_COVERAGE, "feedback_coverage"),
+-        (CHANNEL_THUMBS_UP_RATE, "thumbs_up_rate"),
+-        (CHANNEL_THUMBS_DOWN_RATE, "thumbs_down_rate"),
+-        (CHANNEL_ONE_TURN_RESOLUTION_RATE, "one_turn_resolution_rate"),
+-    )
+-
+-    bot_data_path: Path | None = None
+-    config: CollectorConfig = CollectorConfig(ttl_seconds=30.0, timeout_seconds=1.0)
+-    _last_summary: dict[str, Any] = field(default_factory=dict, init=False, repr=False)
+-    _last_channels: dict[str, dict[str, Any]] = field(default_factory=dict, init=False, repr=False)
+-
+-    def read_metric_input(self) -> dict[str, Any]:
+-        """Read the latest persisted feedback aggregates from the bot session store."""
+-        return compute_feedback_stats(self._resolve_bot_data_path(), include_sessions=False)
+-
+-    def collect_hook(self, registry, metric_input) -> None:
+-        """Export the latest summary and per-channel feedback gauges with `valid=1`."""
+-        self._last_summary = dict(metric_input.get("summary") or {})
+-        self._last_channels = {
+-            str(channel): dict(stats or {})
+-            for channel, stats in (metric_input.get("channels") or {}).items()
+-        }
+-        self._write(registry, valid="1", summary=self._last_summary, channels=self._last_channels)
+-
+-    def collect_error_hook(self, registry, error: Exception) -> None:
+-        """Re-publish the last successful feedback snapshot with `valid=0` on failure."""
+-        self._write(registry, valid="0", summary=self._last_summary, channels=self._last_channels)
+-
+-    def _resolve_bot_data_path(self) -> Path:
+-        if self.bot_data_path is not None:
+-            return Path(self.bot_data_path)
+-        return Path(load_config().bot_data_path)
+-
+-    def _write(
+-        self,
+-        registry,
+-        *,
+-        valid: str,
+-        summary: dict[str, Any],
+-        channels: dict[str, dict[str, Any]],
+-    ) -> None:
+-        for metric_name, _ in self._SUMMARY_METRICS:
+-            registry.delete_matching(metric_name, match_labels={})
+-        for metric_name, key in self._SUMMARY_METRICS:
+-            registry.set_gauge(
+-                metric_name,
+-                float(summary.get(key, 0.0) or 0.0),
+-                labels={"valid": str(valid)},
+-                label_names=("valid",),
+-            )
+-
+-        for metric_name, _ in self._CHANNEL_METRICS:
+-            registry.delete_matching(metric_name, match_labels={})
+-        for channel, channel_stats in channels.items():
+-            labels = {"channel": str(channel), "valid": str(valid)}
+-            for metric_name, key in self._CHANNEL_METRICS:
+-                registry.set_gauge(
+-                    metric_name,
+-                    float(channel_stats.get(key, 0.0) or 0.0),
+-                    labels=labels,
+-                    label_names=("channel", "valid"),
+-                )
+diff --git a/openviking/server/app.py b/openviking/server/app.py
+index a77b53f..9070ea9 100644
+--- a/openviking/server/app.py
++++ b/openviking/server/app.py
+@@ -19,7 +19,6 @@ from starlette.middleware.exceptions import ExceptionMiddleware
+ from openviking.observability.http_error_context import capture_public_http_error
+ from openviking.server.config import (
+     ServerConfig,
+-    load_bot_gateway_token,
+     load_server_config,
+     validate_server_config,
+ )
+@@ -34,8 +33,6 @@ from openviking.server.routers import (
+     acl_router,
+     admin_router,
+     agent_evolution_router,
+-    bot_router,
+-    bot_studio_router,
+     compile_router,
+     console_router,
+     content_router,
+@@ -79,8 +76,6 @@ logger = get_logger(__name__)
+ 
+ WORKER_HOST_ENV = "OPENVIKING_WORKER_HOST"
+ WORKER_PORT_ENV = "OPENVIKING_WORKER_PORT"
+-WORKER_WITH_BOT_ENV = "OPENVIKING_WORKER_WITH_BOT"
+-WORKER_BOT_API_URL_ENV = "OPENVIKING_WORKER_BOT_API_URL"
+ WORKER_ROLES_ENV = "OPENVIKING_WORKER_ROLES"
+ 
+ 
+@@ -114,12 +109,6 @@ def create_worker_app() -> FastAPI:
+     config_path = str(resolved_config_path) if resolved_config_path is not None else None
+     config = load_server_config(config_path)
+     configure_server_logging()
+-    with_bot = os.environ.get(WORKER_WITH_BOT_ENV)
+-    if with_bot is not None:
+-        config.with_bot = with_bot == "1"
+-    bot_api_url = os.environ.get(WORKER_BOT_API_URL_ENV)
+-    if bot_api_url is not None:
+-        config.bot_api_url = bot_api_url
+     if WORKER_HOST_ENV in os.environ:
+         config.host = os.environ[WORKER_HOST_ENV] or None
+     if WORKER_PORT_ENV in os.environ:
+@@ -232,7 +221,6 @@ def create_app(
+     validate_server_config(config)
+     config = config.model_copy(deep=True)
+     api_enabled = "api" in config.roles
+-    bot_gateway_token = load_bot_gateway_token() if config.with_bot else ""
+     owns_service = service is None
+ 
+     @asynccontextmanager
+@@ -248,7 +236,7 @@ def create_app(
+         runtime = ServerRuntime(app, service, config, owns_service=owns_service)
+         app.state.server_runtime = runtime
+         try:
+-            await runtime.start(bot_gateway_token)
++            await runtime.start()
+             from openviking.server.startup_gc import startup_gc_freeze
+ 
+             with startup_gc_freeze(config.gc_freeze_on_startup):
+@@ -432,16 +420,6 @@ def create_app(
+     if not api_enabled:
+         return app
+ 
+-    # Configure Bot API if --with-bot is enabled
+-    if config.with_bot:
+-        import openviking.server.routers.bot as bot_module
+-
+-        bot_module.set_bot_api_url(config.bot_api_url)
+-        bot_module.set_bot_api_key(bot_gateway_token)
+-        logger.info(f"Bot API proxy enabled, forwarding to {config.bot_api_url}")
+-    else:
+-        logger.info("Bot API proxy disabled (use --with-bot to enable)")
+-
+     # Register routers
+     app.include_router(acl_router)
+     app.include_router(admin_router)
+@@ -468,8 +446,6 @@ def create_app(
+     app.include_router(user_settings_router)
+     app.include_router(watches_router)
+     app.include_router(webdav_router)
+-    app.include_router(bot_router, prefix="/bot/v1")
+-    app.include_router(bot_studio_router)
+ 
+     # OAuth 2.1: when enabled, mount the official MCP SDK auth routes
+     # (DCR / authorize / token / metadata) plus our authorize page + consent /
+diff --git a/openviking/server/bootstrap.py b/openviking/server/bootstrap.py
+index cf3c8f0..2240626 100644
+--- a/openviking/server/bootstrap.py
++++ b/openviking/server/bootstrap.py
+@@ -23,11 +23,9 @@ from typing import Iterator, NoReturn, Optional
+ import uvicorn
+ 
+ from openviking.server.app import (
+-    WORKER_BOT_API_URL_ENV,
+     WORKER_HOST_ENV,
+     WORKER_PORT_ENV,
+     WORKER_ROLES_ENV,
+-    WORKER_WITH_BOT_ENV,
+     create_app,
+ )
+ from openviking.server.config import (
+@@ -51,12 +49,6 @@ from openviking_cli.utils.config.consts import (
+ from openviking_cli.utils.logger import configure_server_logging, configure_uvicorn_logging
+ 
+ 
+-@dataclass
+-class BotProcess:
+-    process: subprocess.Popen
+-    log_file: Optional[object] = None
+-
+-
+ @dataclass
+ class ExpiryPublisherProcess:
+     process: subprocess.Popen
+@@ -90,36 +82,6 @@ def _get_version() -> str:
+         return "unknown"
+ 
+ 
+-VIKINGBOT_DEFAULT_HOST = "127.0.0.1"
+-VIKINGBOT_DEFAULT_PORT = 18790
+-
+-
+-def _abort_if_port_in_use(port: int, label: str) -> None:
+-    """Exit with a clear message if anything is already listening on ``port``.
+-
+-    Without this, ``--with-bot`` would spawn a vikingbot subprocess that
+-    silently fails to bind while a stale process keeps serving traffic —
+-    the operator believes they upgraded but the old binary still answers.
+-    """
+-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+-        s.settimeout(0.5)
+-        try:
+-            s.connect(("127.0.0.1", port))
+-            in_use = True
+-        except (ConnectionRefusedError, socket.timeout, OSError):
+-            in_use = False
+-    if in_use:
+-        print(
+-            f"Error: {label} port {port} is already in use.\n"
+-            f"  A previous process is still bound — refusing to start a duplicate.\n"
+-            f"  Identify it:  lsof -nP -iTCP:{port} -sTCP:LISTEN\n"
+-            f"  Kill it, then retry.",
+-            file=sys.stderr,
+-            flush=True,
+-        )
+-        sys.exit(1)
+-
+-
+ def _normalize_host_arg(host: Optional[str]) -> Optional[str]:
+     """Normalize special CLI host values."""
+     if host is None:
+@@ -129,47 +91,6 @@ def _normalize_host_arg(host: Optional[str]) -> Optional[str]:
+     return host
+ 
+ 
+-def _resolve_default_bot_log_dir(config_path: Optional[str]) -> str:
+-    """Resolve default bot log directory from current ov.conf storage.workspace."""
+-    default_storage = DEFAULT_CONFIG_DIR / "data"
+-    default_log_dir = default_storage / "bot" / "logs"
+-
+-    resolved_path = resolve_config_path(config_path, OPENVIKING_CONFIG_ENV, DEFAULT_OV_CONF)
+-    if resolved_path is None:
+-        return str(default_log_dir)
+-
+-    try:
+-        with open(resolved_path, "r", encoding="utf-8-sig") as f:
+-            raw = expand_config_environment(f.read())
+-        data = json.loads(raw)
+-        storage = data.get("storage", {})
+-        workspace = storage.get("workspace") if isinstance(storage, dict) else None
+-        if not workspace:
+-            return str(default_log_dir)
+-        return str(Path(workspace).expanduser().resolve() / "bot" / "logs")
+-    except Exception:
+-        return str(default_log_dir)
+-
+-
+-def _resolve_cli_config_for_bot(config_path: Optional[str]) -> Optional[str]:
+-    """Resolve which ovcli.conf the vikingbot child process should use."""
+-    explicit_cli_config = os.environ.get(OPENVIKING_CLI_CONFIG_ENV)
+-    if explicit_cli_config:
+-        return explicit_cli_config
+-
+-    resolved_ov_conf = resolve_config_path(config_path, OPENVIKING_CONFIG_ENV, DEFAULT_OV_CONF)
+-    if resolved_ov_conf is not None:
+-        colocated_cli_config = Path(resolved_ov_conf).resolve().parent / DEFAULT_OVCLI_CONF
+-        if colocated_cli_config.exists():
+-            return str(colocated_cli_config)
+-
+-    default_cli_config = DEFAULT_CONFIG_DIR / DEFAULT_OVCLI_CONF
+-    if default_cli_config.exists():
+-        return str(default_cli_config)
+-
+-    return None
+-
+-
+ def _wait_for_expiry_publisher_ready(
+     process: subprocess.Popen,
+     status_path: Path,
+@@ -280,6 +201,24 @@ def main():
+ 
+ def _main(recovery):
+     """Main entry point for openviking-server command."""
++    removed_bot_flags = {
++        "--" + "with" + "-" + "bot",
++        "--" + "bot",
++        "--" + "bot" + "-port",
++        "--enable-" + "bot" + "-logging",
++        "--disable-" + "bot" + "-logging",
++        "--" + "bot" + "-log-dir",
++    }
++    for arg in sys.argv[1:]:
++        name = arg.split("=", 1)[0]
++        if name in removed_bot_flags:
++            print(
++                f"openviking-server: {name} was removed from this hardened build "
++                "(VikingBot is not included).",
++                file=sys.stderr,
++                flush=True,
++            )
++            sys.exit(2)
+     parser = argparse.ArgumentParser(
+         description="OpenViking HTTP Server",
+         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+@@ -319,40 +258,6 @@ def _main(recovery):
+         default=None,
+         help="Comma-separated roles: api,queue_worker,scheduler (default: all roles)",
+     )
+-    parser.add_argument(
+-        "--bot",
+-        "--with-bot",
+-        action="store_true",
+-        dest="with_bot",
+-        help="Enable Bot API proxy to Vikingbot (requires Vikingbot running)",
+-    )
+-    parser.add_argument(
+-        "--bot-port",
+-        type=int,
+-        default=VIKINGBOT_DEFAULT_PORT,
+-        dest="bot_port",
+-        help=f"Vikingbot gateway port (default: {VIKINGBOT_DEFAULT_PORT})",
+-    )
+-    parser.add_argument(
+-        "--enable-bot-logging",
+-        action="store_true",
+-        dest="enable_bot_logging",
+-        default=None,
+-        help="Enable logging vikingbot output to files (default: True when --with-bot is used)",
+-    )
+-    parser.add_argument(
+-        "--disable-bot-logging",
+-        action="store_false",
+-        dest="enable_bot_logging",
+-        help="Disable logging vikingbot output to files",
+-    )
+-    parser.add_argument(
+-        "--bot-log-dir",
+-        type=str,
+-        default=None,
+-        help="Directory to store vikingbot log files (default: {storage.workspace or ~/.openviking/data}/bot/logs)",
+-    )
+-
+     args = parser.parse_args()
+ 
+     # Set OPENVIKING_CONFIG_FILE environment variable if --config is provided
+@@ -451,55 +356,15 @@ def _main(recovery):
+         config.port = args.port
+     if args.workers is not None:
+         config.workers = args.workers
+-    if args.with_bot:
+-        config.with_bot = True
+     if getattr(args, "roles", None) is not None:
+         config.roles = ServerConfig(roles=[role.strip() for role in args.roles.split(",")]).roles
+     if config.workers < 1:
+         raise ValueError("--workers must be at least 1")
+-    if config.with_bot and "api" not in config.roles:
+-        raise ValueError("--with-bot requires the api role")
+     validate_server_config(config)
+ 
+     if recovery.pending and config.workers > 1:
+         raise ValueError("Remote restart recovery requires a single worker")
+ 
+-    bot_process: Optional[BotProcess] = None
+-    if config.with_bot:
+-        import secrets
+-
+-        # Shared only by this server and its managed child, never returned to Studio.
+-        os.environ["OPENVIKING_BOT_STUDIO_TOKEN"] = secrets.token_urlsafe(32)
+-        bot_port = args.bot_port
+-        config.bot_api_url = f"http://{VIKINGBOT_DEFAULT_HOST}:{bot_port}"
+-        _abort_if_port_in_use(bot_port, "vikingbot gateway")
+-        print(f"Bot API proxy enabled, forwarding to {config.bot_api_url}", flush=True)
+-        # Determine if bot logging should be enabled
+-        enable_bot_logging = args.enable_bot_logging
+-        if enable_bot_logging is None:
+-            # Reaching this block means bot integration is enabled, either by
+-            # ``--with-bot`` or by ``server.with_bot`` in ov.conf.  Default
+-            # logging must not depend only on which activation surface was
+-            # used, otherwise config-enabled gateways silently lose their
+-            # child-process diagnostics.
+-            enable_bot_logging = True
+-        bot_log_dir = args.bot_log_dir or _resolve_default_bot_log_dir(args.config)
+-        # Start vikingbot gateway if --with-bot is set
+-        bot_process = _start_vikingbot_gateway(
+-            enable_bot_logging,
+-            bot_log_dir,
+-            bot_port,
+-            config_path=args.config,
+-            managed_server_url=get_server_url_from_server_data(config),
+-        )
+-        if bot_process is None:
+-            print(
+-                "Error: --with-bot was requested, but VikingBot could not be started.",
+-                file=sys.stderr,
+-                flush=True,
+-            )
+-            sys.exit(1)
+-
+     expiry_publisher_process: Optional[ExpiryPublisherProcess] = None
+     restart_requested = False
+     try:
+@@ -526,8 +391,6 @@ def _main(recovery):
+                 # pick it up (ServerConfig already reads OPENVIKING_CONFIG_FILE).
+                 os.environ[WORKER_HOST_ENV] = config.host or ""
+                 os.environ[WORKER_PORT_ENV] = str(config.port)
+-                os.environ[WORKER_WITH_BOT_ENV] = "1" if config.with_bot else "0"
+-                os.environ[WORKER_BOT_API_URL_ENV] = config.bot_api_url
+                 os.environ[WORKER_ROLES_ENV] = ",".join(config.roles)
+                 uvicorn.run(
+                     "openviking.server.app:create_worker_app",
+@@ -545,9 +408,8 @@ def _main(recovery):
+                     config,
+                     server_overrides={
+                         key: getattr(config, key)
+-                        for key in ("host", "port", "workers", "with_bot", "roles")
++                        for key in ("host", "port", "workers", "roles")
+                         if getattr(args, key, None) is not None
+-                        and (key != "with_bot" or args.with_bot)
+                     },
+                     config_path=(
+                         str(resolved_config_path)
+@@ -570,8 +432,6 @@ def _main(recovery):
+     finally:
+         if expiry_publisher_process is not None:
+             _stop_expiry_publisher(expiry_publisher_process)
+-        if bot_process is not None:
+-            _stop_vikingbot_gateway(bot_process)
+     if restart_requested:
+         # Preserve the interpreter, CLI arguments, cwd and environment. Replacing
+         # this process also keeps its PID and relationship to systemd/Docker.
+@@ -603,193 +463,5 @@ def _run_restartable_server(app, recovery=None, **kwargs) -> bool:
+     return controller.requested
+ 
+ 
+-def _handle_vikingbot_failure(output: str, returncode: int) -> None:
+-    """Handle vikingbot startup failure and provide helpful error messages."""
+-    print(
+-        f"\nError: vikingbot gateway exited early (code {returncode})", file=sys.stderr, flush=True
+-    )
+-
+-    # Check for common dependency errors
+-    if "ModuleNotFoundError" in output:
+-        print("\nMissing dependencies detected!", file=sys.stderr, flush=True)
+-        print(
+-            "\nTo use --with-bot, you need to install openviking with bot dependencies:",
+-            file=sys.stderr,
+-            flush=True,
+-        )
+-        print('  pip install "openviking[bot]"', file=sys.stderr, flush=True)
+-        print("  # Or for development:", file=sys.stderr, flush=True)
+-        print('  uv pip install -e ".[bot,dev]"', file=sys.stderr, flush=True)
+-
+-    if output:
+-        print("VikingBot diagnostic output omitted.", file=sys.stderr, flush=True)
+-
+-
+-def _wait_for_bot_ready(process, status_path: Path) -> None:
+-    """A running child is not ready until its sandbox and HTTP server are ready."""
+-    started = time.monotonic()
+-    timeout = 900
+-    while time.monotonic() - started < timeout:
+-        if process.poll() is not None:
+-            raise RuntimeError(
+-                f"VikingBot exited before becoming ready (code {process.returncode})."
+-            )
+-        try:
+-            status = json.loads(status_path.read_text(encoding="utf-8"))
+-        except (FileNotFoundError, ValueError):
+-            status = {}
+-        # The per-launch status path identifies this gateway. Windows launchers
+-        # can have a different PID from the Python process reporting readiness.
+-        timeout = max(timeout, int(status.get("timeout", timeout)))
+-        if status.get("status") == "failed":
+-            raise RuntimeError(status.get("error") or "VikingBot initialization failed")
+-        if status.get("status") == "ready":
+-            return
+-        time.sleep(0.1)
+-    raise TimeoutError("VikingBot readiness timed out; check Docker/image pulls and the Bot log.")
+-
+-
+-def _start_vikingbot_gateway(
+-    enable_logging: bool,
+-    log_dir: str,
+-    port: int = VIKINGBOT_DEFAULT_PORT,
+-    config_path: Optional[str] = None,
+-    managed_server_url: Optional[str] = None,
+-) -> Optional[BotProcess]:
+-    """Start vikingbot gateway as a subprocess."""
+-    print("Starting vikingbot gateway...", flush=True)
+-
+-    # Check if vikingbot is available
+-    vikingbot_cmd = None
+-    if shutil.which("vikingbot"):
+-        vikingbot_cmd = ["vikingbot", "gateway"]
+-    else:
+-        # Try python -m vikingbot
+-        python_cmd = sys.executable
+-        try:
+-            result = subprocess.run(
+-                [python_cmd, "-m", "vikingbot", "--help"], capture_output=True, timeout=15
+-            )
+-            if result.returncode == 0:
+-                vikingbot_cmd = [python_cmd, "-m", "vikingbot", "gateway"]
+-        except (subprocess.TimeoutExpired, FileNotFoundError):
+-            pass
+-
+-    if vikingbot_cmd is None:
+-        print("Warning: vikingbot not found. Please install vikingbot first.", flush=True)
+-        print("  uv pip install -e '.[bot,dev]'", flush=True)
+-        return None
+-
+-    vikingbot_cmd.extend(["--host", VIKINGBOT_DEFAULT_HOST, "--port", str(port)])
+-    resolved_config = resolve_config_path(config_path, OPENVIKING_CONFIG_ENV, DEFAULT_OV_CONF)
+-    if resolved_config is not None:
+-        vikingbot_cmd.extend(["--config", str(resolved_config)])
+-
+-    # Prepare logging
+-    log_file = None
+-    stdout_handler = None
+-    stderr_handler = None
+-    log_file_path = None
+-
+-    if enable_logging:
+-        try:
+-            os.makedirs(log_dir, exist_ok=True)
+-            log_filename = "vikingbot.log"
+-            log_file_path = os.path.join(log_dir, log_filename)
+-            log_file = open(log_file_path, "a")
+-            stdout_handler = log_file
+-            stderr_handler = log_file
+-            print(f"Vikingbot logs will be written to: {log_file_path}", flush=True)
+-        except Exception as e:
+-            print(f"Warning: Failed to setup bot logging ({type(e).__name__}).", flush=True)
+-            if log_file:
+-                log_file.close()
+-                log_file = None
+-            stdout_handler = None
+-            stderr_handler = None
+-
+-    # Keep the handshake outside the sandbox workspace and unique to this child.
+-    startup_directory = tempfile.TemporaryDirectory(prefix="vikingbot-startup-")
+-    status_path = Path(startup_directory.name) / "status.json"
+-    process = None
+-    # Start vikingbot gateway process
+-    try:
+-        # Set environment to ensure it uses the same Python environment
+-        env = os.environ.copy()
+-        env["VIKINGBOT_STARTUP_STATUS"] = str(status_path)
+-        cli_config_path = _resolve_cli_config_for_bot(config_path)
+-        if cli_config_path is not None:
+-            env[OPENVIKING_CLI_CONFIG_ENV] = cli_config_path
+-        env["VIKINGBOT_WITH_OPENVIKING_SERVER"] = "1"
+-        if managed_server_url:
+-            env["VIKINGBOT_MANAGED_OV_SERVER_URL"] = managed_server_url
+-
+-        process = subprocess.Popen(
+-            vikingbot_cmd,
+-            stdout=stdout_handler,
+-            stderr=stderr_handler,
+-            text=True,
+-            env=env,
+-            # Parent handles terminal signals and then shuts Gateway down once.
+-            # Avoid Ctrl+C cancelling child cleanup before its sandbox is released.
+-            start_new_session=os.name != "nt",
+-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+-        )
+-
+-        _wait_for_bot_ready(process, status_path)
+-
+-        print(f"Vikingbot gateway started (PID: {process.pid})", flush=True)
+-
+-        return BotProcess(process=process, log_file=log_file)
+-
+-    except BaseException as e:
+-        if process is not None and process.poll() is None:
+-            process.terminate()
+-            try:
+-                process.wait(timeout=30)
+-            except subprocess.TimeoutExpired:
+-                process.kill()
+-                process.wait()
+-        if log_file:
+-            log_file.close()
+-        print(f"Failed to start vikingbot gateway ({type(e).__name__}).", flush=True)
+-        if log_file_path:
+-            print(f"VikingBot startup details: {log_file_path}", flush=True)
+-        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+-            raise
+-        return None
+-    finally:
+-        startup_directory.cleanup()
+-
+-
+-def _stop_vikingbot_gateway(bot_process: BotProcess) -> None:
+-    """Stop the vikingbot gateway subprocess."""
+-    if bot_process is None:
+-        return
+-
+-    print(f"\nStopping vikingbot gateway (PID: {bot_process.process.pid})...", flush=True)
+-
+-    try:
+-        # Try graceful termination first
+-        bot_process.process.terminate()
+-        try:
+-            bot_process.process.wait(timeout=30)
+-            print("Vikingbot gateway stopped gracefully.", flush=True)
+-        except subprocess.TimeoutExpired:
+-            # Force kill if it doesn't stop in time
+-            bot_process.process.kill()
+-            bot_process.process.wait()
+-            print("Vikingbot gateway force killed.", flush=True)
+-    except Exception as e:
+-        print(f"Error stopping vikingbot gateway ({type(e).__name__}).", flush=True)
+-    finally:
+-        # Close the log file if it exists
+-        if bot_process.log_file is not None:
+-            try:
+-                bot_process.log_file.close()
+-            except Exception as e:
+-                print(f"Error closing bot log file ({type(e).__name__}).", flush=True)
+-
+-
+ if __name__ == "__main__":
+     main()
+diff --git a/openviking/server/config.py b/openviking/server/config.py
+index 3ce03cb..af590b7 100644
+--- a/openviking/server/config.py
++++ b/openviking/server/config.py
+@@ -289,7 +289,6 @@ class MetricsConfig(BaseModel):
+     """Metrics subsystem configuration."""
+ 
+     enabled: bool = False
+-    bot_data_path: Optional[str] = None
+     account_dimension: MetricsAccountDimensionConfig = Field(
+         default_factory=MetricsAccountDimensionConfig
+     )
+@@ -480,8 +479,6 @@ class ServerConfig(BaseModel):
+     ldap: Optional[LDAPConfig] = None
+     profile_enabled: bool = False
+     cors_origins: List[str] = Field(default_factory=lambda: ["*"])
+-    with_bot: bool = False  # Enable Bot API proxy to Vikingbot
+-    bot_api_url: str = "http://localhost:18790"  # Vikingbot OpenAPIChannel URL (default port)
+     encryption_enabled: bool = False  # Whether file-level AES encryption is enabled
+     api_key_hashing_enabled: bool = False  # Whether API key Argon2id hashing is enabled (default: false, rely on file encryption)
+     # When true, poll the shared key store and reload the in-memory index on change so
+@@ -774,22 +771,6 @@ def load_server_config(config_path: Optional[str] = None) -> ServerConfig:
+     )
+ 
+ 
+-def load_bot_gateway_token(config_path: Optional[str] = None) -> str:
+-    """Load bot gateway token from ov.conf bot.gateway.token."""
+-    path = resolve_config_path(config_path, OPENVIKING_CONFIG_ENV, DEFAULT_OV_CONF)
+-    if path is None:
+-        return ""
+-
+-    data = load_json_config(path)
+-    bot_config = data.get("bot", {})
+-    if not isinstance(bot_config, dict):
+-        return ""
+-    gateway_config = bot_config.get("gateway", {})
+-    if not isinstance(gateway_config, dict):
+-        return ""
+-    return gateway_config.get("token", "") or ""
+-
+-
+ def validate_server_config(config: ServerConfig) -> None:
+     """Validate server config for safe startup.
+ 
+diff --git a/openviking/server/routers/__init__.py b/openviking/server/routers/__init__.py
+index 6291ccb..e3a5467 100644
+--- a/openviking/server/routers/__init__.py
++++ b/openviking/server/routers/__init__.py
+@@ -5,8 +5,6 @@
+ from openviking.server.routers.acl import router as acl_router
+ from openviking.server.routers.admin import router as admin_router
+ from openviking.server.routers.agent_evolution import router as agent_evolution_router
+-from openviking.server.routers.bot import router as bot_router
+-from openviking.server.routers.bot_studio import router as bot_studio_router
+ from openviking.server.routers.compile import router as compile_router
+ from openviking.server.routers.console import router as console_router
+ from openviking.server.routers.content import router as content_router
+@@ -36,8 +34,6 @@ __all__ = [
+     "acl_router",
+     "admin_router",
+     "agent_evolution_router",
+-    "bot_router",
+-    "bot_studio_router",
+     "compile_router",
+     "system_router",
+     "resources_router",
+diff --git a/openviking/server/routers/bot.py b/openviking/server/routers/bot.py
+deleted file mode 100644
+index a7cc451..0000000
+--- a/openviking/server/routers/bot.py
++++ /dev/null
+@@ -1,480 +0,0 @@
+-"""Bot API router for proxying requests to Vikingbot OpenAPIChannel.
+-
+-This router provides endpoints for the Bot API that proxy requests to the
+-Vikingbot OpenAPIChannel when the --with-bot option is enabled.
+-"""
+-
+-import json
+-from typing import AsyncGenerator, Optional
+-from urllib.parse import quote
+-
+-import httpx
+-from fastapi import APIRouter, Depends, HTTPException, Request, status
+-from fastapi.responses import StreamingResponse
+-
+-from openviking.server.auth import _auth_mode, get_request_context
+-from openviking.server.config import get_server_url_from_server_data
+-from openviking.server.identity import RequestContext
+-from openviking_cli.utils.logger import get_logger
+-
+-router = APIRouter(prefix="", tags=["bot"])
+-
+-logger = get_logger(__name__)
+-
+-# Bot API configuration - set when --with-bot is enabled
+-BOT_API_URL: Optional[str] = None  # e.g., "http://localhost:18791"
+-BOT_API_KEY: str = ""
+-DEFAULT_BOT_AGENT_ID = "web-playground"
+-
+-
+-def _create_bot_proxy_client() -> httpx.AsyncClient:
+-    """Create an internal client for loopback bot proxy calls.
+-
+-    These requests target the local vikingbot gateway started alongside the
+-    server, so they should not inherit proxy settings from the shell
+-    environment.
+-    """
+-    return httpx.AsyncClient(trust_env=False)
+-
+-
+-def set_bot_api_url(url: str) -> None:
+-    """Set the Bot API URL. Called by app.py when --with-bot is enabled."""
+-    global BOT_API_URL
+-    BOT_API_URL = url
+-
+-
+-def set_bot_api_key(api_key: str) -> None:
+-    """Set the Bot API key used by proxy requests to bot gateway."""
+-    global BOT_API_KEY
+-    BOT_API_KEY = api_key or ""
+-
+-
+-def get_bot_url() -> str:
+-    """Get the Bot API URL, raising 503 if not configured."""
+-    if BOT_API_URL is None:
+-        raise HTTPException(
+-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+-            detail="Bot service not enabled. Start server with --with-bot option.",
+-        )
+-    return BOT_API_URL
+-
+-
+-def _extract_forward_api_key(request: Request) -> str:
+-    api_key = request.headers.get("X-API-Key") or request.headers.get("x-api-key")
+-    if api_key:
+-        return api_key
+-    authorization = request.headers.get("Authorization") or request.headers.get("authorization")
+-    if authorization and authorization.lower().startswith("bearer "):
+-        return authorization[7:].strip()
+-    return ""
+-
+-
+-def _build_openviking_connection(
+-    *,
+-    api_key: str,
+-    ctx: RequestContext,
+-    effective_auth_mode: str,
+-    server_url: str,
+-) -> dict:
+-    connection = {
+-        "account_id": ctx.user.account_id,
+-        "user_id": ctx.user.user_id,
+-        "agent_id": DEFAULT_BOT_AGENT_ID,
+-        "role": getattr(ctx.role, "value", str(ctx.role)),
+-        "api_key_type": "root" if effective_auth_mode == "trusted" else "user",
+-        "server_url": server_url,
+-    }
+-    if api_key:
+-        connection["api_key"] = api_key
+-    # Preserve request-scoped actor peer so vikingbot does not fall back to
+-    # body user_id / authenticated OpenViking user_id (#4649).
+-    actor_peer_id = str(ctx.actor_peer_id or "").strip()
+-    if actor_peer_id:
+-        connection["actor_peer_id"] = actor_peer_id
+-    return connection
+-
+-
+-def _attach_openviking_connection(
+-    body: dict,
+-    request: Request,
+-    ctx: RequestContext,
+-    *,
+-    include_legacy_user_id: bool = True,
+-) -> dict:
+-    """Attach the authenticated Studio connection to the bot request body.
+-
+-    The OpenViking proxy authenticates the browser request before forwarding it to
+-    vikingbot. Bot tools must keep using that same identity instead of falling back
+-    to vikingbot's static root/user-key configuration.
+-
+-    Client-supplied ``openviking_connection`` is always stripped: the Bot gateway
+-    trusts loopback forwards from this proxy, so a browser body must not be able
+-    to smuggle a forged identity through the no-API-key / non-trusted branch.
+-    """
+-    enriched = dict(body)
+-    # Drop any client-claimed connection before deciding what (if anything) to attach.
+-    enriched.pop("openviking_connection", None)
+-    api_key = _extract_forward_api_key(request)
+-    plugin = getattr(request.app.state, "auth_plugin", None)
+-    effective_auth_mode = _auth_mode(request)
+-    server_url = get_server_url_from_server_data(getattr(request.app.state, "config", None))
+-    if not api_key:
+-        if plugin is not None and plugin.can_skip_api_key_for_bot_proxy():
+-            if include_legacy_user_id:
+-                enriched.setdefault("user_id", ctx.user.user_id)
+-            return enriched
+-        raise HTTPException(
+-            status_code=status.HTTP_401_UNAUTHORIZED,
+-            detail="Bot proxy requires a forwardable OpenViking API key.",
+-        )
+-    enriched["openviking_connection"] = _build_openviking_connection(
+-        api_key=api_key,
+-        ctx=ctx,
+-        effective_auth_mode=effective_auth_mode,
+-        server_url=server_url,
+-    )
+-    return enriched
+-
+-
+-@router.post("/compile")
+-async def create_compile(
+-    _ctx: RequestContext = Depends(get_request_context),
+-):
+-    raise HTTPException(
+-        status_code=status.HTTP_400_BAD_REQUEST,
+-        detail=(
+-            "This endpoint is no longer supported. Use POST /api/v1/compile, "
+-            "then poll GET /api/v1/tasks/{task_id}."
+-        ),
+-    )
+-
+-
+-@router.get("/compile/{task_id}")
+-async def get_compile(
+-    task_id: str,
+-    _ctx: RequestContext = Depends(get_request_context),
+-):
+-    raise HTTPException(
+-        status_code=status.HTTP_400_BAD_REQUEST,
+-        detail=(
+-            "This endpoint is no longer supported. "
+-            "Poll GET /api/v1/tasks/{task_id} instead."
+-        ),
+-    )
+-
+-
+-@router.post("/compile/{task_id}/cancel")
+-async def cancel_compile(
+-    task_id: str,
+-    _ctx: RequestContext = Depends(get_request_context),
+-):
+-    raise HTTPException(
+-        status_code=status.HTTP_400_BAD_REQUEST,
+-        detail=(
+-            "This endpoint is no longer supported. "
+-            "Use POST /api/v1/tasks/{task_id}/cancel instead."
+-        ),
+-    )
+-
+-
+-@router.get("/health")
+-async def health_check(request: Request):
+-    """Health check endpoint for Bot API.
+-
+-    Returns 503 if --with-bot is not enabled.
+-    Proxies to Vikingbot health check if enabled.
+-    """
+-    bot_url = get_bot_url()
+-
+-    try:
+-        async with _create_bot_proxy_client() as client:
+-            # Forward to Vikingbot OpenAPIChannel health endpoint
+-            headers = {"X-Gateway-Token": BOT_API_KEY} if BOT_API_KEY else None
+-            response = await client.get(
+-                f"{bot_url}/bot/v1/health",
+-                headers=headers,
+-                timeout=5.0,
+-            )
+-            response.raise_for_status()
+-            return response.json()
+-    except httpx.RequestError as e:
+-        logger.error(f"Failed to connect to bot service at {bot_url}: {e}")
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service unavailable: {str(e)}",
+-        )
+-    except httpx.HTTPStatusError as e:
+-        logger.error(f"Bot service returned error: {e}")
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service error: {e.response.text}",
+-        )
+-
+-
+-@router.post("/chat")
+-async def chat(
+-    request: Request,
+-    _ctx: RequestContext = Depends(get_request_context),
+-):
+-    """Send a message to the bot and get a response.
+-
+-    Proxies the request to Vikingbot OpenAPIChannel.
+-    """
+-    bot_url = get_bot_url()
+-
+-    # Read request body
+-    try:
+-        body = await request.json()
+-    except json.JSONDecodeError:
+-        raise HTTPException(
+-            status_code=status.HTTP_400_BAD_REQUEST,
+-            detail="Invalid JSON in request body",
+-        )
+-
+-    try:
+-        async with _create_bot_proxy_client() as client:
+-            # Build headers for bot gateway
+-            headers = {"Content-Type": "application/json"}
+-            if BOT_API_KEY:
+-                headers["X-Gateway-Token"] = BOT_API_KEY
+-
+-            # Forward to Vikingbot OpenAPIChannel chat endpoint
+-            response = await client.post(
+-                f"{bot_url}/bot/v1/chat",
+-                json=_attach_openviking_connection(body, request, _ctx),
+-                headers=headers,
+-                timeout=300.0,  # 5 minute timeout for chat
+-            )
+-            response.raise_for_status()
+-            return response.json()
+-    except httpx.RequestError as e:
+-        logger.error(f"Failed to connect to bot service: {e}")
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service unavailable: {str(e)}",
+-        )
+-    except httpx.HTTPStatusError as e:
+-        logger.error(f"Bot service returned error: {e}")
+-        # Forward the status code if it's a client error
+-        if e.response.status_code < 500:
+-            raise HTTPException(
+-                status_code=e.response.status_code,
+-                detail=e.response.text,
+-            )
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service error: {e.response.text}",
+-        )
+-
+-
+-@router.post("/feedback")
+-async def feedback(
+-    request: Request,
+-    _ctx: RequestContext = Depends(get_request_context),
+-):
+-    """Submit explicit user feedback to the bot gateway."""
+-    bot_url = get_bot_url()
+-
+-    try:
+-        body = await request.json()
+-    except json.JSONDecodeError:
+-        raise HTTPException(
+-            status_code=status.HTTP_400_BAD_REQUEST,
+-            detail="Invalid JSON in request body",
+-        )
+-
+-    try:
+-        async with _create_bot_proxy_client() as client:
+-            headers = {"Content-Type": "application/json"}
+-            if BOT_API_KEY:
+-                headers["X-Gateway-Token"] = BOT_API_KEY
+-
+-            response = await client.post(
+-                f"{bot_url}/bot/v1/feedback",
+-                json=_attach_openviking_connection(body, request, _ctx),
+-                headers=headers,
+-                timeout=30.0,
+-            )
+-            response.raise_for_status()
+-            return response.json()
+-    except httpx.RequestError as e:
+-        logger.error(f"Failed to connect to bot service: {e}")
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service unavailable: {str(e)}",
+-        )
+-    except httpx.HTTPStatusError as e:
+-        logger.error(f"Bot service returned error: {e}")
+-        if e.response.status_code < 500:
+-            raise HTTPException(
+-                status_code=e.response.status_code,
+-                detail=e.response.text,
+-            )
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service error: {e.response.text}",
+-        )
+-
+-
+-@router.post("/sessions/{session_id}/interrupt")
+-async def interrupt_session(
+-    session_id: str,
+-    request: Request,
+-    _ctx: RequestContext = Depends(get_request_context),
+-):
+-    """Interrupt an active or queued bot session via the VikingBot gateway."""
+-    bot_url = get_bot_url()
+-    headers = {
+-        "X-OpenViking-Account": _ctx.user.account_id,
+-        "X-OpenViking-User": _ctx.user.user_id,
+-    }
+-    if _ctx.api_key:
+-        headers["X-API-Key"] = _ctx.api_key
+-    if _ctx.actor_peer_id:
+-        headers["X-OpenViking-Actor-Peer"] = _ctx.actor_peer_id
+-    if BOT_API_KEY:
+-        headers["X-Gateway-Token"] = BOT_API_KEY
+-
+-    try:
+-        async with _create_bot_proxy_client() as client:
+-            response = await client.post(
+-                f"{bot_url}/bot/v1/sessions/{quote(session_id, safe='')}/interrupt",
+-                headers=headers,
+-                timeout=30.0,
+-            )
+-            response.raise_for_status()
+-            return response.json()
+-    except httpx.RequestError as e:
+-        logger.error(f"Failed to connect to bot service: {e}")
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service unavailable: {str(e)}",
+-        )
+-    except httpx.HTTPStatusError as e:
+-        logger.error(f"Bot service returned error: {e}")
+-        if e.response.status_code < 500:
+-            raise HTTPException(
+-                status_code=e.response.status_code,
+-                detail=e.response.text,
+-            )
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service error: {e.response.text}",
+-        )
+-
+-
+-@router.post("/sessions/{session_id}/steer")
+-async def steer_session(
+-    session_id: str,
+-    request: Request,
+-    _ctx: RequestContext = Depends(get_request_context),
+-):
+-    """Append user input to an active streaming bot session."""
+-    bot_url = get_bot_url()
+-
+-    try:
+-        body = await request.json()
+-    except json.JSONDecodeError:
+-        raise HTTPException(
+-            status_code=status.HTTP_400_BAD_REQUEST,
+-            detail="Invalid JSON in request body",
+-        )
+-
+-    try:
+-        async with _create_bot_proxy_client() as client:
+-            headers = {"Content-Type": "application/json"}
+-            if BOT_API_KEY:
+-                headers["X-Gateway-Token"] = BOT_API_KEY
+-
+-            response = await client.post(
+-                f"{bot_url}/bot/v1/sessions/{quote(session_id, safe='')}/steer",
+-                json=_attach_openviking_connection(body, request, _ctx),
+-                headers=headers,
+-                timeout=30.0,
+-            )
+-            response.raise_for_status()
+-            return response.json()
+-    except httpx.RequestError as e:
+-        logger.error(f"Failed to connect to bot service: {e}")
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service unavailable: {str(e)}",
+-        )
+-    except httpx.HTTPStatusError as e:
+-        logger.error(f"Bot service returned error: {e}")
+-        if e.response.status_code < 500:
+-            raise HTTPException(
+-                status_code=e.response.status_code,
+-                detail=e.response.text,
+-            )
+-        raise HTTPException(
+-            status_code=status.HTTP_502_BAD_GATEWAY,
+-            detail=f"Bot service error: {e.response.text}",
+-        )
+-
+-
+-@router.post("/chat/stream")
+-async def chat_stream(
+-    request: Request,
+-    _ctx: RequestContext = Depends(get_request_context),
+-):
+-    """Send a message to the bot and get a streaming response.
+-
+-    Proxies the request to Vikingbot OpenAPIChannel with SSE streaming.
+-    """
+-    bot_url = get_bot_url()
+-
+-    # Read request body
+-    try:
+-        body = await request.json()
+-    except json.JSONDecodeError:
+-        raise HTTPException(
+-            status_code=status.HTTP_400_BAD_REQUEST,
+-            detail="Invalid JSON in request body",
+-        )
+-
+-    async def event_stream() -> AsyncGenerator[str, None]:
+-        """Generate SSE events from bot response stream."""
+-        try:
+-            async with _create_bot_proxy_client() as client:
+-                # Build headers for bot gateway
+-                headers = {"Content-Type": "application/json"}
+-                if BOT_API_KEY:
+-                    headers["X-Gateway-Token"] = BOT_API_KEY
+-
+-                # Forward to Vikingbot OpenAPIChannel stream endpoint
+-                async with client.stream(
+-                    "POST",
+-                    f"{bot_url}/bot/v1/chat/stream",
+-                    json=_attach_openviking_connection(body, request, _ctx),
+-                    headers=headers,
+-                    timeout=300.0,
+-                ) as response:
+-                    response.raise_for_status()
+-
+-                    # Stream the response content
+-                    async for chunk in response.aiter_text():
+-                        yield chunk
+-        except httpx.RequestError as e:
+-            logger.error(f"Failed to connect to bot service: {e}")
+-            error_event = {
+-                "event": "error",
+-                "data": json.dumps({"error": f"Bot service unavailable: {str(e)}"}),
+-            }
+-            yield f"data: {json.dumps(error_event)}\n\n"
+-        except httpx.HTTPStatusError as e:
+-            logger.error(f"Bot service returned error: {e}")
+-            error_event = {
+-                "event": "error",
+-                "data": json.dumps({"error": f"Bot service error: {e.response.text}"}),
+-            }
+-            yield f"data: {json.dumps(error_event)}\n\n"
+-
+-    return StreamingResponse(
+-        event_stream(),
+-        media_type="text/event-stream",
+-        headers={
+-            "Cache-Control": "no-cache",
+-            "Connection": "keep-alive",
+-        },
+-    )
+diff --git a/openviking/server/routers/bot_studio.py b/openviking/server/routers/bot_studio.py
+deleted file mode 100644
+index 656394d..0000000
+--- a/openviking/server/routers/bot_studio.py
++++ /dev/null
+@@ -1,256 +0,0 @@
+-"""Root-managed, account-scoped Studio bot administration."""
+-
+-import os
+-from dataclasses import replace
+-from typing import Literal
+-
+-import httpx
+-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+-from pydantic import BaseModel, ConfigDict, Field, model_validator
+-
+-from openviking.server.account_user_keys import list_account_users, pick_account_user
+-from openviking.server.auth import _auth_mode, get_api_key_manager_or_raise, get_request_context
+-from openviking.server.config import get_server_url_from_server_data
+-from openviking.server.identity import RequestContext, Role
+-from openviking.server.routers import bot
+-from openviking_cli.session.user_id import UserIdentifier
+-
+-# Studio's internal UI contract is not part of the public OpenAPI schema.
+-router = APIRouter(prefix="/api/v1/admin", tags=["admin"], include_in_schema=False)
+-ACCOUNT_BOT = "/accounts/{account_id}/bot"
+-
+-
+-class RevisionRequest(BaseModel):
+-    model_config = ConfigDict(extra="forbid")
+-    revision: int = Field(ge=1)
+-
+-
+-class UpdateConnectionRequest(RevisionRequest):
+-    enabled: bool | None = None
+-    settings: dict | None = None
+-
+-    @model_validator(mode="after")
+-    def one_change(self):
+-        if (self.enabled is None) == (self.settings is None):
+-            raise ValueError("Provide either enabled or settings")
+-        return self
+-
+-
+-class CredentialsRequest(RevisionRequest):
+-    credentials: dict[str, str]
+-    user_id: str
+-
+-
+-class CreateConnectionRequest(BaseModel):
+-    model_config = ConfigDict(extra="forbid")
+-    type: str
+-    user_id: str
+-    credentials: dict[str, str]
+-    settings: dict = Field(default_factory=dict)
+-
+-
+-class OnboardingActionRequest(BaseModel):
+-    model_config = ConfigDict(extra="forbid")
+-    action: Literal["retry", "cancel", "manual"]
+-
+-
+-class StartOnboardingRequest(BaseModel):
+-    model_config = ConfigDict(extra="forbid")
+-    type: str
+-    user_id: str
+-    name: str = "VikingBot"
+-    request_id: str
+-    settings: dict = Field(default_factory=dict)
+-
+-
+-async def manager(
+-    account_id: str,
+-    ctx: RequestContext = Depends(get_request_context),
+-):
+-    # App installations are process-wide. Account admins cannot mutate host credentials.
+-    if ctx.role != Role.ROOT:
+-        raise HTTPException(403, "Only the server administrator can manage Bot connections")
+-    try:
+-        return replace(ctx, user=UserIdentifier(account_id, ctx.user.user_id))
+-    except ValueError as exc:
+-        raise HTTPException(400, "Invalid account ID") from exc
+-
+-
+-async def dispatch(ctx, action, payload=None, connection_id=None, identity=None):
+-    token = os.environ.get("OPENVIKING_BOT_STUDIO_TOKEN") or bot.BOT_API_KEY
+-    if not token:
+-        raise HTTPException(503, "Managed Bot gateway authentication is unavailable")
+-    try:
+-        async with bot._create_bot_proxy_client() as client:
+-            result = await client.post(
+-                bot.get_bot_url() + "/bot/v1/studio/dispatch",
+-                headers={"X-Gateway-Token": token},
+-                timeout=25,
+-                json={
+-                    "account": ctx.account_id,
+-                    "action": action,
+-                    "payload": payload or {},
+-                    "connection_id": connection_id,
+-                    "identity": identity,
+-                },
+-            )
+-        data = result.json()
+-        if result.is_error:
+-            raise HTTPException(result.status_code, data.get("detail", "Bot operation failed"))
+-        return {"status": "ok", "result": data}
+-    except (httpx.HTTPError, ValueError) as exc:
+-        raise HTTPException(502, "Cannot reach the managed Bot gateway") from exc
+-
+-
+-@router.get("/bot/capabilities")
+-async def capabilities(ctx: RequestContext = Depends(get_request_context)):
+-    return {
+-        "status": "ok",
+-        "result": {
+-            "enabled": bot.BOT_API_URL is not None,
+-            "can_manage": ctx.role == Role.ROOT
+-            and bool(os.environ.get("OPENVIKING_BOT_STUDIO_TOKEN") or bot.BOT_API_KEY),
+-        },
+-    }
+-
+-
+-@router.get(ACCOUNT_BOT + "/connections")
+-async def connections(ctx: RequestContext = Depends(manager)):
+-    return await dispatch(ctx, "list")
+-
+-
+-async def account_users(request, ctx, *, expose_key=True):
+-    registry = get_api_key_manager_or_raise(request)
+-    return await list_account_users(registry, ctx.account_id, role="user", expose_key=expose_key)
+-
+-
+-async def selected_identity(request, ctx, user_id):
+-    trusted = _auth_mode(request) == "trusted"
+-    row = pick_account_user(
+-        await account_users(request, ctx, expose_key=not trusted),
+-        user_id,
+-        missing="Select an ordinary user in the current account",
+-        unreadable="This user's credential cannot be bound automatically",
+-        require_key=not trusted,
+-    )
+-    identity = {
+-        "account_id": ctx.account_id,
+-        "user_id": row["user_id"],
+-        "role": "user",
+-        "api_key_type": "root" if trusted else "user",
+-        "agent_id": "vikingbot",
+-        "server_url": get_server_url_from_server_data(getattr(request.app.state, "config", None)),
+-    }
+-    if not trusted:
+-        identity["api_key"] = row["api_key"]
+-    return identity
+-
+-
+-@router.post(ACCOUNT_BOT + "/connections")
+-async def create(
+-    request: Request, body: CreateConnectionRequest, ctx: RequestContext = Depends(manager)
+-):
+-    connection = await selected_identity(request, ctx, body.user_id)
+-    return await dispatch(ctx, "create", body.model_dump(), identity=connection)
+-
+-
+-@router.patch(ACCOUNT_BOT + "/connections/{connection_id}")
+-async def update(
+-    connection_id: str, body: UpdateConnectionRequest, ctx: RequestContext = Depends(manager)
+-):
+-    return await dispatch(
+-        ctx,
+-        "update",
+-        {
+-            "action": "settings"
+-            if body.settings is not None
+-            else ("resume" if body.enabled else "pause"),
+-            "revision": body.revision,
+-            **({"settings": body.settings} if body.settings is not None else {}),
+-        },
+-        connection_id,
+-    )
+-
+-
+-@router.delete(ACCOUNT_BOT + "/connections/{connection_id}")
+-async def delete_connection(
+-    connection_id: str,
+-    revision: int = Query(..., ge=1),
+-    ctx: RequestContext = Depends(manager),
+-):
+-    return await dispatch(ctx, "update", {"action": "delete", "revision": revision}, connection_id)
+-
+-
+-@router.post(ACCOUNT_BOT + "/connections/{connection_id}/credentials")
+-async def update_credentials(
+-    connection_id: str,
+-    body: CredentialsRequest,
+-    request: Request,
+-    ctx: RequestContext = Depends(manager),
+-):
+-    identity = await selected_identity(request, ctx, body.user_id)
+-    return await dispatch(
+-        ctx,
+-        "update",
+-        {
+-            "action": "credentials",
+-            "revision": body.revision,
+-            "credentials": body.credentials,
+-            "identity": identity,
+-        },
+-        connection_id,
+-    )
+-
+-
+-@router.post(ACCOUNT_BOT + "/connections/{connection_id}/verifications")
+-async def verify_connection(
+-    connection_id: str, body: RevisionRequest, ctx: RequestContext = Depends(manager)
+-):
+-    return await dispatch(
+-        ctx,
+-        "update",
+-        {
+-            "action": "verify",
+-            "revision": body.revision,
+-        },
+-        connection_id,
+-    )
+-
+-
+-@router.get(ACCOUNT_BOT + "/connections/{connection_id}/conversations")
+-async def conversations(connection_id: str, ctx: RequestContext = Depends(manager)):
+-    return await dispatch(ctx, "conversations", connection_id=connection_id)
+-
+-
+-@router.get(ACCOUNT_BOT + "/connections/{connection_id}/messages")
+-async def messages(
+-    connection_id: str, conversation: str, before: int = 0, ctx: RequestContext = Depends(manager)
+-):
+-    return await dispatch(
+-        ctx, "messages", {"conversation": conversation, "before": before}, connection_id
+-    )
+-
+-
+-@router.post(ACCOUNT_BOT + "/onboarding-runs")
+-async def start_onboarding(
+-    request: Request, body: StartOnboardingRequest, ctx: RequestContext = Depends(manager)
+-):
+-    identity = await selected_identity(request, ctx, body.user_id)
+-    return await dispatch(ctx, "onboarding_start", body.model_dump(), identity=identity)
+-
+-
+-@router.get(ACCOUNT_BOT + "/onboarding-runs/current")
+-async def current_onboarding(type: str, ctx: RequestContext = Depends(manager)):
+-    return await dispatch(ctx, "onboarding_current", {"type": type})
+-
+-
+-@router.get(ACCOUNT_BOT + "/onboarding-runs/{identifier}")
+-async def get_onboarding(identifier: str, ctx: RequestContext = Depends(manager)):
+-    return await dispatch(ctx, "onboarding_get", {"id": identifier})
+-
+-
+-@router.post(ACCOUNT_BOT + "/onboarding-runs/{identifier}/actions")
+-async def update_onboarding(
+-    identifier: str, body: OnboardingActionRequest, ctx: RequestContext = Depends(manager)
+-):
+-    return await dispatch(ctx, "onboarding_update", {"id": identifier, "action": body.action})
+diff --git a/openviking/server/runtime.py b/openviking/server/runtime.py
+index ed68d1d..69b07a5 100644
+--- a/openviking/server/runtime.py
++++ b/openviking/server/runtime.py
+@@ -79,7 +79,7 @@ class ServerRuntime:
+             require_registered_identity=self.config.get_effective_auth_mode() == "api_key",
+         )
+ 
+-    async def start(self, bot_gateway_token: str) -> None:
++    async def start(self) -> None:
+         from openviking.server.temp_upload_store import TempUploadStore
+ 
+         app, service, config, stack = self.app, self.service, self.config, self._stack
+@@ -88,8 +88,6 @@ class ServerRuntime:
+         service.pack_tasks.full_dump_config = app.state.config.pack
+         set_service(service)
+         await service.initialize()
+-        if config.with_bot:
+-            service.compile.configure_local_backend(config.bot_api_url, bot_gateway_token)
+ 
+         from openviking.metrics.global_api import (
+             init_metrics_from_server_config,
+diff --git a/openviking/service/compile/service.py b/openviking/service/compile/service.py
+index 13fcecd..2a3cfa4 100644
+--- a/openviking/service/compile/service.py
++++ b/openviking/service/compile/service.py
+@@ -324,7 +324,6 @@ class _CompileEndpoint:
+     gateway_token: str
+     http_timeout_seconds: float
+     poll_interval_ms: int
+-    local: bool = False
+ 
+ 
+ class CompileAPIClient:
+@@ -434,7 +433,6 @@ class CompileAPIClient:
+         try:
+             async with httpx.AsyncClient(
+                 timeout=self._endpoint.http_timeout_seconds,
+-                trust_env=not self._endpoint.local,
+                 follow_redirects=False,
+             ) as client:
+                 response = await client.request(
+@@ -537,7 +535,6 @@ class CompileService:
+         self._config = config
+         self._tasks = tasks
+         self._fs = fs
+-        self._local_endpoint: _CompileEndpoint | None = None
+         self._memory_runner: MemoryCompileRunner | None = None
+         self._rules: Any = None
+         self._lifecycle: CompileLifecycle | None = None
+@@ -577,17 +574,6 @@ class CompileService:
+     def serialization_key(self, payload: Mapping[str, Any]) -> str:
+         return payload["to"]
+ 
+-    def configure_local_backend(self, base_url: str, gateway_token: str) -> None:
+-        if self._config.base_url:
+-            return
+-        self._local_endpoint = _CompileEndpoint(
+-            base_url=base_url.rstrip("/"),
+-            gateway_token=gateway_token,
+-            http_timeout_seconds=10.0,
+-            poll_interval_ms=self._config.poll_interval_ms,
+-            local=True,
+-        )
+-
+     def _endpoint(self) -> _CompileEndpoint:
+         if self._config.base_url:
+             return _CompileEndpoint(
+@@ -596,8 +582,6 @@ class CompileService:
+                 http_timeout_seconds=self._config.http_timeout_seconds,
+                 poll_interval_ms=self._config.poll_interval_ms,
+             )
+-        if self._local_endpoint is not None:
+-            return self._local_endpoint
+         raise UnavailableError("compile API", "compile_api.base_url is not configured")
+ 
+     def _client(self) -> CompileAPIClient:
+@@ -608,7 +592,7 @@ class CompileService:
+             endpoint = self._endpoint()
+         except UnavailableError:
+             return {"configured": False, "can_create": False, "reason_code": "NOT_CONFIGURED"}
+-        allowed = endpoint.local or bool(ctx.api_key)
++        allowed = bool(ctx.api_key)
+         return {
+             "configured": True,
+             "can_create": allowed,
+@@ -886,8 +870,8 @@ class CompileService:
+                         existing, locked_record=locked_record, executor_user_id=ctx.user.user_id
+                     )
+                 return existing
+-        endpoint = self._endpoint()
+-        if not endpoint.local and not str(connection.get("api_key") or "").strip():
++        self._endpoint()
++        if not str(connection.get("api_key") or "").strip():
+             raise UnauthenticatedError("Compile requires a forwardable OpenViking API key")
+         normalized = await self._normalize_request(inputs, ctx)
+         assert normalized.to is not None
+diff --git a/openviking_cli/doctor.py b/openviking_cli/doctor.py
+index 764a187..ac3de4e 100644
+--- a/openviking_cli/doctor.py
++++ b/openviking_cli/doctor.py
+@@ -473,124 +473,6 @@ def _load_ovcli_api_key_for_doctor() -> str:
+     return str(getattr(cli_config, "api_key", "") or "").strip()
+ 
+ 
+-def _bot_openviking_server_url(ov_server: dict[str, Any], server: dict[str, Any]) -> str:
+-    configured_url = str(ov_server.get("server_url") or "").strip()
+-    if configured_url:
+-        return configured_url
+-    return get_server_url_from_server_data(server)
+-
+-
+-def check_vikingbot() -> CheckResult:
+-    """Check VikingBot OpenViking Server auth config.
+-
+-    VikingBot is optional, so missing auth configuration is a warning rather
+-    than a hard failure. In api_key mode VikingBot must use a User API key; in
+-    trusted mode it uses a root API key through bot.ov_server.api_key plus
+-    trusted identity headers.
+-    """
+-    config_path = _find_config()
+-    if config_path is None:
+-        return "warn", "Cannot check (no config file)", None
+-
+-    data = _load_config_json(config_path)
+-    if data is None:
+-        return "warn", "Cannot check (config unreadable)", None
+-
+-    server = data.get("server") if isinstance(data.get("server"), dict) else {}
+-    auth_mode = ServerConfig(
+-        auth_mode=server.get("auth_mode"),
+-        root_api_key=server.get("root_api_key"),
+-    ).get_effective_auth_mode()
+-    server_root_api_key = str(server.get("root_api_key") or "").strip()
+-
+-    bot = data.get("bot")
+-    if not isinstance(bot, dict):
+-        bot = {}
+-
+-    ov_server = bot.get("ov_server")
+-    if not isinstance(ov_server, dict):
+-        ov_server = {}
+-
+-    api_key = str(ov_server.get("api_key") or "").strip()
+-    root_api_key = str(ov_server.get("root_api_key") or "").strip()
+-    explicit_api_key_type = str(ov_server.get("api_key_type") or "").strip().lower()
+-    bot_server_url = _bot_openviking_server_url(ov_server, server)
+-    bot_uses_current_server = not str(ov_server.get("server_url") or "").strip()
+-    if explicit_api_key_type:
+-        api_key_type = explicit_api_key_type
+-    elif bot_uses_current_server:
+-        api_key_type = "root" if auth_mode == "trusted" else "user"
+-    else:
+-        api_key_type = "user"
+-
+-    if api_key_type == "root":
+-        if bot_uses_current_server and auth_mode != "trusted":
+-            return (
+-                "warn",
+-                f"bot.ov_server targets {bot_server_url} with api_key_type=root, "
+-                f"but that server is auth_mode={auth_mode}",
+-                f"To use {bot_server_url}, set bot.ov_server.api_key_type to 'user' "
+-                "and configure a User API key in bot.ov_server.api_key or ovcli.conf api_key.\n"
+-                "To use root mode, change that OpenViking server to server.auth_mode='trusted'.\n"
+-                "To use another trusted server, set bot.ov_server.server_url to that server "
+-                "and keep api_key_type='root'.",
+-            )
+-        trusted_root_key = (
+-            server_root_api_key if bot_uses_current_server and auth_mode == "trusted" else api_key
+-        )
+-        if _is_placeholder_secret(trusted_root_key):
+-            if root_api_key:
+-                return (
+-                    "warn",
+-                    "bot.ov_server.root_api_key is deprecated and ignored",
+-                    "Move the root API key to bot.ov_server.api_key and keep "
+-                    "bot.ov_server.api_key_type='root'",
+-                )
+-            if auth_mode == "trusted" and not ov_server:
+-                return (
+-                    "warn",
+-                    "server.auth_mode=trusted without server.root_api_key",
+-                    "Configure server.root_api_key; trusted mode requires it even on localhost",
+-                )
+-            return (
+-                "warn",
+-                "bot.ov_server.api_key_type=root without root API key",
+-                "Configure bot.ov_server.api_key with a root API key for trusted OpenViking access",
+-            )
+-        return "pass", "bot.ov_server configured for trusted OpenViking auth", None
+-
+-    if bot_uses_current_server and auth_mode == "dev":
+-        return "pass", "VikingBot aligned with dev OpenViking auth", None
+-
+-    ovcli_api_key = "" if not _is_placeholder_secret(api_key) else _load_ovcli_api_key_for_doctor()
+-    if not _is_placeholder_secret(api_key):
+-        return "pass", "bot.ov_server.api_key configured for api_key mode", None
+-    if not _is_placeholder_secret(ovcli_api_key):
+-        return "pass", "ovcli.conf api_key configured for VikingBot api_key mode", None
+-
+-    if _is_placeholder_secret(api_key):
+-        if root_api_key:
+-            return (
+-                "warn",
+-                "bot.ov_server.root_api_key is deprecated and ignored",
+-                "Use bot.ov_server.api_key for the active key. In api_key mode configure "
+-                "a User API key in bot.ov_server.api_key or ovcli.conf api_key.",
+-            )
+-        if not bot or not ov_server:
+-            return (
+-                "warn",
+-                "bot.ov_server not configured and ovcli.conf api_key not configured",
+-                "Configure bot.ov_server.api_key or ovcli.conf api_key with an "
+-                "OpenViking User API key",
+-            )
+-        return (
+-            "warn",
+-            "bot.ov_server.api_key and ovcli.conf api_key not configured",
+-            "Create an OpenViking User API key and set bot.ov_server.api_key or ovcli.conf api_key",
+-        )
+-    return "pass", "bot.ov_server.api_key configured for api_key mode", None
+-
+-
+ def check_authentication() -> CheckResult:
+     """Check authentication configuration using auth health checks."""
+     config_path = _find_config()
+@@ -687,7 +569,6 @@ _CHECKS = [
+     ("Embedding", check_embedding),
+     ("VLM", check_vlm),
+     ("Ollama", check_ollama),
+-    ("VikingBot", check_vikingbot),
+     ("Disk", check_disk),
+ ]
+ 
+diff --git a/openviking_cli/utils/ollama.py b/openviking_cli/utils/ollama.py
+index 0d31968..ab8dc31 100644
+--- a/openviking_cli/utils/ollama.py
++++ b/openviking_cli/utils/ollama.py
+@@ -141,27 +141,11 @@ def is_ollama_installed() -> bool:
+ 
+ 
+ def install_ollama() -> bool:
+-    """Install Ollama automatically based on the current platform."""
+-    system = platform.system()
+-
+-    if system == "Darwin":
+-        if shutil.which("brew"):
+-            result = subprocess.run(["brew", "install", "ollama"], check=False)
+-            if result.returncode == 0:
+-                return True
+-        result = subprocess.run(
+-            ["bash", "-c", "curl -fsSL https://ollama.com/install.sh | sh"],
+-            check=False,
+-        )
+-        return result.returncode == 0
+-
+-    elif system == "Linux":
+-        result = subprocess.run(
+-            ["bash", "-c", "curl -fsSL https://ollama.com/install.sh | sh"],
+-            check=False,
+-        )
+-        return result.returncode == 0
++    """Automatic Ollama installation is disabled in the hardened package.
+ 
++    Operators install Ollama through their host package manager instead of a
++    shell-downloaded install script.
++    """
+     return False
+ 
+ 
