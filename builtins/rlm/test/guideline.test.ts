@@ -38,12 +38,12 @@ describe("the guideline's calls (rlm-stop, live acceptance 2026-10-09)", () => {
 	 * status stale) and a cell killed after `rlm.spawn` returned leaves a child with no handle in
 	 * the next kernel. The model was told neither, and had no reason to call `list`.
 	 */
-	it("says what a rebuild leaves, between the transcript rule and the staleness rule", () => {
+	it("says what a rebuild leaves, between the transcript rule and the quiet-notice rule", () => {
 		const transcript = RLM_GUIDELINE.indexOf("lists its earlier children as `gone`");
 		const rebuilt = RLM_GUIDELINE.indexOf("After a kernel rebuild");
-		const stale = RLM_GUIDELINE.indexOf("stops making progress is reported stale");
+		const quiet = RLM_GUIDELINE.indexOf("sends one quiet notice");
 		expect(rebuilt).toBeGreaterThan(transcript);
-		expect(rebuilt).toBeLessThan(stale);
+		expect(rebuilt).toBeLessThan(quiet);
 		expect(RLM_GUIDELINE).toContain("a handle you kept is a snapshot of what the host returned then");
 		expect(RLM_GUIDELINE).toContain("may have left a child whose handle never arrived");
 		expect(RLM_GUIDELINE).toContain("list before concluding that a missing handle means a missing child");
@@ -74,16 +74,16 @@ describe("the guideline's calls (rlm-stop, live acceptance 2026-10-09)", () => {
 		expect(RLM_GUIDELINE).toContain("`await find_models(query)` lists the references");
 	});
 
-	it("keeps both sentences ticket 08 decided, in order, with nothing promised that is absent", () => {
-		const stale = RLM_GUIDELINE.indexOf("stops making progress is reported stale");
+	it("keeps the quiet-notice and stop sentences ticket 08 decided, in order, with nothing promised that is absent", () => {
+		const quiet = RLM_GUIDELINE.indexOf("sends one quiet notice");
 		const stop = RLM_GUIDELINE.indexOf("ends an unwanted child and everything below it");
-		expect(stale).toBeGreaterThan(-1);
-		expect(stop).toBeGreaterThan(stale);
-		// The fields the staleness sentence promises are the ones the handle carries (`stale`,
+		expect(quiet).toBeGreaterThan(-1);
+		expect(stop).toBeGreaterThan(quiet);
+		// The fields the quiet-notice sentence promises are the ones the handle carries (`stale`,
 		// `idle_seconds`, `waiting_on`, `expectation_seconds`) — promised as *words*, since a sentence that
 		// enumerated keys would read like a schema.
 		expect(RLM_GUIDELINE).toContain("how long it has been quiet");
 		expect(RLM_GUIDELINE).toContain("what it is waiting on");
-		expect(RLM_GUIDELINE).toContain("unless it declared how long its work would take");
+		expect(RLM_GUIDELINE).toContain("sends one quiet notice");
 	});
 });

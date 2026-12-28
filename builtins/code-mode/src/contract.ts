@@ -489,6 +489,8 @@ export const BASE_HOST_FNS = [
 	"bg_kill",
 	"bg_list",
 	"bg_extend",
+	"notify_after",
+	"cancel_notify",
 ];
 
 /** The exact surface of a contribution: an unknown field is a typo, and a typo is loud. */

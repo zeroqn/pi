@@ -9,7 +9,6 @@
  */
 import { describe, expect, it } from "bun:test";
 import { delegationHostFns } from "../src/delegation";
-import { WAIT_DEFAULT_SECONDS } from "../src/children";
 import { bind } from "../src/host-util";
 
 /** `bind` is synchronous, so a refusal is caught rather than awaited. */
@@ -43,7 +42,7 @@ describe("bind", () => {
 
 describe("rlm.spawn, whose keywords the child manager never sees when one is misspelled", () => {
 	const spawns: { name?: string; prompt?: string }[] = [];
-	const waits: { selectors: string[]; seconds: number }[] = [];
+	const waits: { selectors: string[] }[] = [];
 	const host = delegationHostFns({
 		manager: {
 			spawn: async (request: { name?: string; prompt?: string }) => {
@@ -55,8 +54,8 @@ describe("rlm.spawn, whose keywords the child manager never sees when one is mis
 			remove: () => null,
 			send: () => null,
 			treeCost: () => 0,
-			wait: async (selectors: string[], seconds: number) => {
-				waits.push({ selectors, seconds });
+			wait: async (selectors: string[]) => {
+				waits.push({ selectors });
 				return [{ child_id: selectors[0] ?? "", status: "done" }] as never;
 			},
 		},
@@ -67,11 +66,14 @@ describe("rlm.spawn, whose keywords the child manager never sees when one is mis
 		ownSurface: () => ["python"],
 	});
 
-	it("joins one name or a list of them, and defaults the patience to the guideline's number", async () => {
+	it("joins one name or a list of them and refuses a timeout parameter", async () => {
 		await host.rlm_wait("child-1");
-		expect(waits.at(-1)).toEqual({ selectors: ["child-1"], seconds: WAIT_DEFAULT_SECONDS });
-		await host.rlm_wait(["child-1", "child-2"], 5);
-		expect(waits.at(-1)).toEqual({ selectors: ["child-1", "child-2"], seconds: 5 });
+		expect(waits.at(-1)).toEqual({ selectors: ["child-1"] });
+		await host.rlm_wait(["child-1", "child-2"]);
+		expect(waits.at(-1)).toEqual({ selectors: ["child-1", "child-2"] });
+		// The timeout is gone from the contract: a keyword or surplus positional fails loud.
+		await expect(host.rlm_wait({ names: ["child-1"], timeout: 5 })).rejects.toThrow(/rlm\.wait has no parameter "timeout"/);
+		await expect(host.rlm_wait(["child-1"], 5)).rejects.toThrow(/rlm\.wait takes at most 1 positional arguments/);
 		// A list with nothing usable in it is a call that cannot mean anything, so it is refused
 		// rather than answered with an empty join.
 		await expect(host.rlm_wait([])).rejects.toThrow(/at least one child/);

@@ -114,14 +114,26 @@ describe.skipIf(!montyReady)("a cell that makes no host call", () => {
 		}
 	});
 
-	it("leaves a sleep loop alone, because the clock does not run while the interpreter is parked", async () => {
+	it("refuses an in-cell sleep loop instead of parking the cell", async () => {
 		const { dir, ctx, kernel } = await kernelWithFeedBudget(1);
 		try {
-			// Three seconds of sleep against a one-second execution budget. This is the non-goal stated
-			// as a test: bounding it would need `maxTotalSleepSecs`, cumulative and uncatchable.
-			const code = ['import time', "for i in range(3):", "    time.sleep(1)", 'print("slept", i)'].join("\n");
+			// The sleep refusal (nonblocking-waits ticket 06) closes the parked-cell shape; the cell
+			// returns immediately with a catchable RuntimeError rather than waiting or timing out.
+			const code = [
+				'import time',
+				'out = []',
+				'for i in range(3):',
+				'    try:',
+				'        time.sleep(1)',
+				'        out.append("slept")',
+				'    except Exception as e:',
+				'        out.append(type(e).__name__)',
+				'print("SLEEP_LOOP", out)',
+			].join("\n");
+			const started = Date.now();
 			const text = textOf(await kernel.execute({ code }, undefined, ctx));
-			expect(text).toContain("slept 2");
+			expect(Date.now() - started).toBeLessThan(1000);
+			expect(text).toContain("SLEEP_LOOP [\'RuntimeError\', \'RuntimeError\', \'RuntimeError\']");
 			expect(text).not.toContain("TimeoutError");
 		} finally {
 			await kernel.shutdown();

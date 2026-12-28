@@ -218,9 +218,9 @@ describe("the child prompt's shapes (v2 ticket 05)", () => {
 		delete process.env.RLM_CHILD_PROMPT;
 		const prompt = childPromptFor({ name: "c", depth: 1 }, 2).join(" ");
 		expect(prompt).toContain("await rlm.note(text, expect_seconds=...)");
-		expect(prompt).toContain("pass a timeout to bash");
+		expect(prompt).toContain("A foreground bash call is capped at 60s");
 		// The consequence is the part a child can act on, and it has to be the true one.
-		expect(prompt).toContain("a parent that hears nothing may decide you are stuck and stop you");
+		expect(prompt).toContain("A parent that hears nothing may decide you are stuck and stop you");
 	});
 
 	it("drops the added sentences under the A/B control, when rlm.json allows it", () => {
@@ -524,9 +524,8 @@ describe("the verdict a read carries (rlm-stop ticket 06)", () => {
 
 		const listed = h.manager.list()[0]!;
 		expect(listed.stale).toBe(true);
-		const joined = await h.manager.wait([handle.child_id], 0.05);
-		expect(joined[0]!.stale).toBe(true);
-		expect(joined[0]!.status).toBe("running");
+		// The join refuses while the child still runs (nonblocking-waits ticket 02): no partial record.
+		await expect(h.manager.wait([handle.child_id])).rejects.toThrow(/is still running/);
 
 		// A terminal child has no clock to read: the fields are absent, not `false`.
 		await h.manager.stop(handle.child_id);
@@ -993,7 +992,7 @@ describe("the join (rlm-wait tickets 01-03)", () => {
 		h.release();
 		await settle();
 
-		const records = await h.manager.wait([handle.child_id], 5);
+		const records = await h.manager.wait([handle.child_id]);
 		expect(records).toHaveLength(1);
 		expect(records[0]!.child_id).toBe(handle.child_id);
 		expect(records[0]!.name).toBe("probe");
@@ -1005,27 +1004,23 @@ describe("the join (rlm-wait tickets 01-03)", () => {
 		expect(h.notices[0]!.cancelled?.()).toBe(true);
 	});
 
-	it("wakes on the transition, not on its deadline", async () => {
+	it("refuses immediately while a named child runs, naming every running child", async () => {
 		const h = managerHarness();
 		const handle = await h.spawn();
 		const started = Date.now();
-		const waiting = h.manager.wait([handle.child_id], 30);
-		setTimeout(() => h.release(), 20);
-		const records = await waiting;
-		expect(records[0]!.status).toBe("done");
-		expect(Date.now() - started).toBeLessThan(5_000);
-	});
+		const outcome = await h.manager.wait([handle.child_id]).then(
+			() => ({ threw: false as const }),
+			(error: Error) => ({ threw: true as const, message: String(error?.message ?? error) }),
+		);
+		expect(outcome.threw).toBe(true);
+		if (outcome.threw) {
+			expect(outcome.message).toBe(
+				`rlm.wait: child "${handle.child_id}" is still running; end the turn and wait for its completion notice, or use rlm.poll()/rlm.list() for status.`,
+			);
+		}
+		expect(Date.now() - started).toBeLessThan(1_000);
 
-	it("returns a running child with no answer when the patience runs out, and leaves its notice alone", async () => {
-		const h = managerHarness();
-		const handle = await h.spawn();
-		const started = Date.now();
-		const records = await h.manager.wait([handle.child_id], 0.05);
-		expect(Date.now() - started).toBeGreaterThanOrEqual(40);
-		expect(records[0]!.status).toBe("running");
-		expect(records[0]!.answer).toBeUndefined();
-
-		// A timed-out join is a status read: the child that finishes afterwards still notifies.
+		// The refusal is not a read: the child that finishes afterwards still notifies.
 		h.release();
 		await settle();
 		expect(h.notices).toHaveLength(1);
@@ -1034,7 +1029,7 @@ describe("the join (rlm-wait tickets 01-03)", () => {
 
 	it("refuses the call when a selector matches nothing, rather than returning a shorter list", async () => {
 		const h = managerHarness();
-		await expect(h.manager.wait(["child-9"], 1)).rejects.toThrow(/no child matches "child-9"/);
+		await expect(h.manager.wait(["child-9"])).rejects.toThrow(/no child matches "child-9"/);
 	});
 
 	it("never withdraws a child's own message, even after the child was read", async () => {

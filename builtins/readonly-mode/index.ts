@@ -109,6 +109,9 @@ const BASE_HOST_CALLS = new Set([
 	// (readonly-guard ticket 10) and refuses `bash_host background=True` while it is on, so there is nothing
 	// here to extend — and an unlisted code-mode name would be refused as an unknown extension capability.
 	"bg_extend",
+	// One-shot wake timers schedule a later notice; they touch nothing in the workspace.
+	"notify_after",
+	"cancel_notify",
 ]);
 
 /**

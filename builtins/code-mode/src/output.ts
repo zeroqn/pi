@@ -1,5 +1,3 @@
-import { watchOutput } from "./watch-output";
-import type { BgHandleInfo, ForegroundTransfer } from "./background";
 /** A cell's output, on its way back to the model: truncation, spilling, and the process
  * runner every host function that shells out goes through. Code mode's, wholesale
  * (ticket 03).
@@ -12,7 +10,7 @@ import { join } from "node:path";
 export const MAX_LINES = 2000;
 export const MAX_BYTES = 50 * 1024;
 
-export type RunResult = { background?: BgHandleInfo; stdout: string; stderr: string; exitCode: number | null; killed: boolean };
+export type RunResult = { stdout: string; stderr: string; exitCode: number | null; killed: boolean };
 
 export function truncate(text: string, maxLines = MAX_LINES, maxBytes = MAX_BYTES) {
 	const lines = text.split("\n");
@@ -55,8 +53,6 @@ export function run(
 	args: string[],
 	options: {
 		cwd?: string;
-		stallSeconds?: number;
-		promote?: (transfer: ForegroundTransfer) => BgHandleInfo;
 		env?: NodeJS.ProcessEnv;
 		timeoutSeconds?: number | null;
 		/**
@@ -97,10 +93,6 @@ export function run(
 			resolvePromise({ stdout: "", stderr: String(error), exitCode: null, killed: false });
 			return;
 		}
-		const started = performance.now();
-		let watch: ReturnType<typeof watchOutput> | undefined;
-		let bytes = 0;
-		let tail = "";
 		let stdout = "";
 		let stderr = "";
 		let killed = false;
@@ -134,7 +126,6 @@ export function run(
 		const witness = options.onSpawn?.(child.pid ?? -1, kill);
 		const release = typeof witness === "function" ? witness : undefined;
 		const cleanup = () => {
-			watch?.stop();
 			if (timer) clearTimeout(timer);
 			if (idleTimer) clearTimeout(idleTimer);
 			options.signal?.removeEventListener("abort", kill);
@@ -158,11 +149,6 @@ export function run(
 			if (exited && stdoutEnded && stderrEnded) finish(exitCode, null);
 		};
 		const collect = (which: "out" | "err") => (chunk: Buffer) => {
-			if (watch) {
-				watch.reset();
-				bytes += chunk.length;
-				tail = (tail + chunk.toString()).slice(-65536);
-			}
 			if (which === "out") {
 				if (stdout.length < 8 * MAX_BYTES) stdout += chunk.toString();
 			} else if (stderr.length < 8 * MAX_BYTES) {
@@ -173,28 +159,8 @@ export function run(
 			if (exited && !settled) armIdle();
 		};
 
-		const out = collect("out");
-		const err = collect("err");
-		child.stdout?.on("data", out);
-		child.stderr?.on("data", err);
-		const promote = options.promote;
-		if (promote && child.pid) {
-			watch = watchOutput(child.pid, options.stallSeconds ?? 60, (stall) => {
-				if (settled || killed || exited || child.exitCode !== null || child.signalCode) return;
-				let background: BgHandleInfo;
-				try {
-					background = promote({ child, started, output: tail, bytes, stall });
-				} catch {
-					// No free background slot. Keep foreground ownership and the existing deadline.
-					return;
-				}
-				settled = true;
-				cleanup();
-				child.stdout?.off("data", out);
-				child.stderr?.off("data", err);
-				resolvePromise({ stdout: "", stderr: "", exitCode: null, killed: false, background });
-			});
-		}
+		child.stdout?.on("data", collect("out"));
+		child.stderr?.on("data", collect("err"));
 		child.stdout?.on("end", () => {
 			stdoutEnded = true;
 			doneIfQuiet();
@@ -205,7 +171,6 @@ export function run(
 		});
 		child.on("error", (error: Error) => finish(null, String(error?.message ?? error)));
 		child.on("exit", (code: number | null) => {
-			if (settled) return;
 			exited = true;
 			exitCode = code;
 			doneIfQuiet();

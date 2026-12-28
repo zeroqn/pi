@@ -90,7 +90,7 @@ describe.skipIf(!montyReady)("the delegation prelude in a real kernel", () => {
 			const listed = await run("len(await rlm.list())", { rlm_list: async () => [{ child_id: "child-1" }] });
 			expect(listed).toBe(1);
 
-			const joined = await run('rows = await rlm.wait(["child-1"], timeout=5)\nrows[0]["status"]', {
+			const joined = await run('rows = await rlm.wait(["child-1"])\nrows[0]["status"]', {
 				rlm_wait: async () => [{ child_id: "child-1", status: "done", answer: "did it" }],
 			});
 			expect(joined).toBe("done");

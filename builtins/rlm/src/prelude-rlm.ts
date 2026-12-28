@@ -36,8 +36,9 @@ export const PRELUDE_TAIL = `class _Rlm:
     def poll(self, selector):
         return rlm_poll(selector)
 
-    def wait(self, names, timeout=180):
-        return rlm_wait(names, timeout)
+    def wait(self, names):
+        """Collect finished children; refuses while any named child is still running."""
+        return rlm_wait(names)
 
     def list(self):
         return rlm_list()

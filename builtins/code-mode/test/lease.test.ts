@@ -123,13 +123,12 @@ describe.skipIf(!montyReady)("a background shell with no declared bound", () => 
 				await kernel.execute(
 					{
 						code: [
-							"import time",
 							's = "running"',
 							"for i in range(40):",
 							'    s = (await bg_poll("bg-1"))["status"]',
 							'    if s != "running":',
 							"        break",
-							"    time.sleep(0.2)",
+							'    await bash("sleep 0.2")',
 							'print(s, (await bg_poll("bg-1"))["reason"])',
 						].join("\n"),
 					},

@@ -198,7 +198,7 @@ describe("a resumed session's children", () => {
 	it("joins immediately: a gone child is terminal, and has no answer to give", async () => {
 		const { manager } = harness();
 		manager.restore([record()]);
-		const waited = await manager.wait(["alpha"], 1);
+		const waited = await manager.wait(["alpha"]);
 		expect(waited[0]!.status).toBe("gone");
 		expect(waited[0]!.answer).toBeUndefined();
 	});

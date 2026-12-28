@@ -77,9 +77,6 @@ export interface Notice {
  */
 export type WaitedChild = ChildHandle & { answer?: string };
 
-/** A join's patience, in seconds: the default the guideline names (`rlm.wait(names, timeout=180)`). */
-export const WAIT_DEFAULT_SECONDS = 180;
-
 export interface ChildKernelContext {
 	id: string;
 	name: string;
@@ -102,8 +99,8 @@ export interface ChildKernelContext {
 	/** Ends it the same way, then forgets the record. */
 	remove: (selector: string) => Promise<ChildHandle>;
 	send: (selector: string, text: string) => Promise<ChildHandle>;
-	/** Join: block until every named child is terminal or the patience runs out (ticket 03). */
-	wait: (selectors: string[], timeoutSeconds: number) => Promise<WaitedChild[]>;
+	/** Join: return every named child's record, refusing while any named child is still running (ticket 02). */
+	wait: (selectors: string[]) => Promise<WaitedChild[]>;
 	findModels: (query?: string, limit?: number) => Promise<Array<Record<string, unknown>>>;
 }
 
@@ -770,11 +767,27 @@ function usageOfRecord(record: ChildRecord): ChildHandle["usage"] | undefined {
  * quarter of a root's context in one message, against the 160-249 KB child transcripts the
  * delegation A/B measured.
  */
+/** A duration for a completion notice: one decimal second below a minute, then `XmYs` / `XhYm`. */
+function durationText(startedAt: string, endedAt: string | null): string | null {
+	if (!endedAt) return null;
+	const started = Date.parse(startedAt);
+	const ended = Date.parse(endedAt);
+	if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) return null;
+	const ms = ended - started;
+	const seconds = ms / 1000;
+	if (seconds < 60) return `${seconds.toFixed(1)}s`;
+	const total = Math.floor(seconds);
+	if (total < 3600) return `${Math.floor(total / 60)}m${total % 60}s`;
+	return `${Math.floor(total / 3600)}h${Math.floor((total % 3600) / 60)}m`;
+}
+
 async function runChildTurn(
 	record: ChildRecord,
 	prompt: string,
 	/** The manager's change signal: this turn's ending is a change in how many children work. */
 	changed: () => void,
+	/** Tells the manager the child is no longer running so its quiet timer is cancelled. */
+	settled: (record: ChildRecord) => void,
 ): Promise<void> {
 	let status: ChildStatus = "done";
 	let reason: string | undefined;
@@ -798,8 +811,10 @@ async function runChildTurn(
 		}
 		record.ended_at = new Date().toISOString();
 		record.usage = usageOfRecord(record);
+		settled(record);
 		changed();
 		const spent = record.usage?.total_tokens ? ` ${record.usage.total_tokens} tokens` : "";
+		const duration = durationText(record.started_at, record.ended_at);
 		// Where the answer is read from (2026-10-10). The join is the primary read: `wait` returns the
 		// child's last assistant text and does not block on a child that has already finished, so the
 		// answer lands in the kernel rather than the transcript. The notice used to name only the stored
@@ -810,14 +825,17 @@ async function runChildTurn(
 		const fallback = record.session_file
 			? ` and only the stored transcript above holds the answer, outside the workspace mount (await bash("cat …"))`
 			: "";
+		const note = record.progress_note
+			? `note: ${record.progress_note.text}${typeof record.progress_note.expect_seconds === "number" ? ` (expected ${record.progress_note.expect_seconds}s)` : ""}`
+			: null;
 		const detail = [
-			`[${record.child_id} "${record.name}"] finished: ${record.status}${spent}`,
-			record.reason ? `— ${record.reason}` : "",
-			record.session_file ? `\nsession: ${record.session_file}` : "",
-			`\nRead the answer with await rlm.wait(["${record.child_id}"]): it returns the child's last assistant text, keeps it in the kernel rather than the transcript, and does not block on a child that has already finished. rlm.poll("${record.child_id}") returns status and usage only, and only in the session that spawned the child — a resumed or forked session has no children, so there wait cannot find it${fallback}.`,
+			`[${record.child_id} "${record.name}"] finished: ${record.status}${spent}${duration ? ` in ${duration}` : ""}${record.reason ? ` — ${record.reason}` : ""}`,
+			note,
+			record.session_file ? `session: ${record.session_file}` : null,
+			`Read the answer with await rlm.wait(["${record.child_id}"]): it returns the child's last assistant text, keeps it in the kernel rather than the transcript, and does not block on a child that has already finished. rlm.poll("${record.child_id}") returns status and usage only, and only in the session that spawned the child — a resumed or forked session has no children, so there wait cannot find it${fallback}.`,
 		]
 			.filter(Boolean)
-			.join(" ");
+			.join("\n");
 		record.ownerDispatch({
 			key: `done:${record.child_id}`,
 			content: detail,
@@ -851,7 +869,7 @@ export function childPromptFor(
 	// child can act on. Inside the droppable set (`RLM_CHILD_PROMPT=none`), because v2's A/B criterion
 	// is that the added sentences do not change the artefact.
 	const declaring =
-		"Before a step that may take more than a few minutes — or a command that can hang — say so with await rlm.note(text, expect_seconds=...), and pass a timeout to bash: a parent that hears nothing may decide you are stuck and stop you.";
+		"Before a step that may take more than a few minutes, say so with await rlm.note(text, expect_seconds=...). A foreground bash call is capped at 60s, so run longer commands with background=True and a timeout; positive sleeps are refused — end the turn for a notice, or use await notify_after(seconds, label) for a timed check. A parent that hears nothing may decide you are stuck and stop you.";
 	if (allowEnvironmentOverride && process.env.RLM_CHILD_PROMPT === "none") return [identity, reporting];
 	return [
 		identity,
@@ -901,13 +919,6 @@ export function createChildManager(deps: ChildManagerDeps) {
 	let counter = 0;
 
 	/**
-	 * The joins currently waiting. A wait registers its own check here and is called on every
-	 * transition — the same signal the status line rides — so a join wakes on the state change that
-	 * matters instead of polling for it.
-	 */
-	const waiters = new Set<() => void>();
-
-	/**
 	 * Every transition that changes how many children are working is announced, so the status line's
 	 * count is live rather than as stale as the last turn boundary. A footer must never break a child,
 	 * so a throwing listener is swallowed — and so is a throwing waiter: a join that is woken too early
@@ -918,13 +929,6 @@ export function createChildManager(deps: ChildManagerDeps) {
 			deps.onChange?.();
 		} catch {
 			/* the status line is not worth a child's turn */
-		}
-		for (const waiter of [...waiters]) {
-			try {
-				waiter();
-			} catch {
-				/* a waiter's own bookkeeping must not fail the transition that woke it */
-			}
 		}
 	}
 
@@ -955,6 +959,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 		}
 		const at = new Date().toISOString();
 		record.progress_note = { text: trimmed.slice(0, 512), at, expect_seconds: expectation };
+		armQuiet(record);
 		const now = Date.now();
 		if (now - lastNoteSignalAt >= NOTE_SIGNAL_INTERVAL_MS) {
 			lastNoteSignalAt = now;
@@ -980,6 +985,119 @@ export function createChildManager(deps: ChildManagerDeps) {
 			{ wall: Date.now(), monotonic: performance.now() },
 			deps.staleAfterSeconds?.() ?? STALE_AFTER_DEFAULT_SECONDS,
 		);
+	}
+
+	type QuietState = {
+		periodId: number;
+		key: string;
+		evidenceMs: number;
+		deadlineMs: number;
+		timer: ReturnType<typeof setTimeout>;
+	};
+	const quietStates = new Map<string, QuietState>();
+	let quietPeriodSeq = 0;
+
+	/** The newest evidence for a quiet period and the deadline it arms (ticket 05). */
+	function quietEvidence(record: ChildRecord): { evidenceMs: number; deadlineMs: number | null } {
+		const stamps: number[] = [];
+		const messageAt = lastMessageAt(record.session);
+		if (messageAt !== null) stamps.push(messageAt);
+		const activity = activityOf(record.session);
+		const oldest = activity?.calls?.[0];
+		const callAt = oldest ? Date.parse(oldest.started_at) : Number.NaN;
+		if (Number.isFinite(callAt)) stamps.push(callAt);
+		const noteAt = record.progress_note ? Date.parse(record.progress_note.at) : Number.NaN;
+		if (Number.isFinite(noteAt)) stamps.push(noteAt);
+		if (stamps.length === 0) {
+			const started = Date.parse(record.started_at);
+			stamps.push(Number.isFinite(started) ? started : Date.now());
+		}
+		const evidenceMs = Math.max(...stamps);
+		const expectation = record.progress_note?.expect_seconds;
+		if (typeof expectation === "number" && Number.isFinite(expectation) && Number.isFinite(noteAt)) {
+			const expectDeadline = noteAt + expectation * 1000;
+			if (expectDeadline > evidenceMs) return { evidenceMs, deadlineMs: expectDeadline };
+		}
+		const threshold = deps.staleAfterSeconds?.() ?? STALE_AFTER_DEFAULT_SECONDS;
+		return { evidenceMs, deadlineMs: threshold > 0 ? evidenceMs + threshold * 1000 : null };
+	}
+
+	function cancelQuiet(record: ChildRecord): void {
+		const state = quietStates.get(record.child_id);
+		if (!state) return;
+		clearTimeout(state.timer);
+		quietStates.delete(record.child_id);
+	}
+
+	function quietContent(record: ChildRecord): string {
+		const stall = stallOf(record);
+		const waiting = stall?.waiting_on ? ` — waiting on ${stall.waiting_on}` : "";
+		const lines = [`[${record.child_id} "${record.name}"] no progress for ${ageText(stall?.idle_seconds ?? 0)}${waiting}`];
+		if (record.progress_note) {
+			const expected =
+				typeof record.progress_note.expect_seconds === "number"
+					? ` (expected ${record.progress_note.expect_seconds}s)`
+					: "";
+			lines.push(`last note: ${record.progress_note.text}${expected}`);
+		}
+		lines.push(`Use rlm.poll("${record.child_id}") to inspect, or rlm.stop("${record.child_id}", reason=...) to stop it.`);
+		return lines.join("\n");
+	}
+
+	function scheduleQuiet(record: ChildRecord, evidenceMs: number, deadlineMs: number): void {
+		const periodId = ++quietPeriodSeq;
+		const key = `quiet:${record.child_id}:${Date.now()}-${periodId}`;
+		const state = { periodId, key, evidenceMs, deadlineMs } as QuietState;
+		const delay = Math.max(0, deadlineMs - Date.now());
+		state.timer = setTimeout(() => onQuietTimer(record, state), delay);
+		state.timer.unref?.();
+		quietStates.set(record.child_id, state);
+	}
+
+	function armQuiet(record: ChildRecord): void {
+		cancelQuiet(record);
+		if (record.status !== "running" || record.deleted) return;
+		const evidence = quietEvidence(record);
+		if (evidence.deadlineMs === null) return;
+		scheduleQuiet(record, evidence.evidenceMs, evidence.deadlineMs);
+	}
+
+	function onQuietTimer(record: ChildRecord, state: QuietState): void {
+		if (quietStates.get(record.child_id) !== state) return;
+		if (record.status !== "running" || record.deleted) {
+			quietStates.delete(record.child_id);
+			return;
+		}
+		const fresh = quietEvidence(record);
+		if (fresh.evidenceMs > state.evidenceMs) {
+			quietStates.delete(record.child_id);
+			if (fresh.deadlineMs !== null) scheduleQuiet(record, fresh.evidenceMs, fresh.deadlineMs);
+			return;
+		}
+		if (fresh.deadlineMs === null) {
+			quietStates.delete(record.child_id);
+			return;
+		}
+		const remaining = fresh.deadlineMs - Date.now();
+		if (remaining > 5) {
+			clearTimeout(state.timer);
+			state.deadlineMs = fresh.deadlineMs;
+			state.timer = setTimeout(() => onQuietTimer(record, state), remaining);
+			state.timer.unref?.();
+			return;
+		}
+		quietStates.delete(record.child_id);
+		const evidenceAt = state.evidenceMs;
+		const content = quietContent(record);
+		record.ownerDispatch({
+			key: state.key,
+			customType: "rlm-child",
+			content,
+			cancelled: () => {
+				if (record.deleted || record.status !== "running") return true;
+				return quietEvidence(record).evidenceMs > evidenceAt;
+			},
+		});
 	}
 
 	/**
@@ -1213,6 +1331,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 		};
 		recordRef.current = record;
 		records.set(id, record);
+		armQuiet(record);
 		changed();
 
 		// The durable half (`.scratch/child-record/`): the id, the name and the child's own transcript,
@@ -1233,7 +1352,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 		if (ownFile && !managerChildren.has(ownFile)) registerManagerView(ownFile, directChildren);
 
 		// Admission-only: the turn runs on its own, and completion is a notice.
-		void runChildTurn(record, request.prompt, changed);
+		void runChildTurn(record, request.prompt, changed, cancelQuiet);
 
 		return handleOf(record);
 	}
@@ -1348,6 +1467,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 			// No notice: the model caused this ending, and a notice is for the endings it was not
 			// watching (ticket 03 §5).
 			member.noticeRead = true;
+			cancelQuiet(member);
 		}
 		changed();
 		const handle = handleOf(record);
@@ -1373,6 +1493,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 		if (record.status === "running") await stop(selector, undefined, askerId);
 		record.deleted = true;
 		record.noticeRead = true;
+		cancelQuiet(record);
 		return handleOf(record);
 	}
 
@@ -1391,6 +1512,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 		}
 		if (record.status === "running") {
 			await record.session?.followUp(text);
+			armQuiet(record);
 		} else {
 			// Resuming a finished child is a fresh turn: clear the previous ending (including
 			// its reason, so a failure cannot bleed into a later success) and run it through
@@ -1399,44 +1521,37 @@ export function createChildManager(deps: ChildManagerDeps) {
 			record.ended_at = null;
 			record.reason = undefined;
 			record.noticeRead = false;
+			armQuiet(record);
 			changed();
-			void runChildTurn(record, text, changed);
+			void runChildTurn(record, text, changed, cancelQuiet);
 		}
 		return handleOf(record);
 	}
 
 	/**
-	 * Join: block until every named child is terminal, or `timeoutSeconds` passes (rlm-wait tickets
-	 * 01-03).
+	 * Join: return every named child's record, refusing while any named child is still running
+	 * (rlm-wait tickets 01-03, amended by nonblocking-waits ticket 02).
 	 *
-	 * An unknown selector **refuses the whole call** — `find` throws, and a typo has to be loud rather
-	 * than a silently shorter list. A timeout is not a failure: whatever is already terminal is
-	 * returned, a child still running comes back with its status and no answer, and its completion
-	 * notice is untouched because `markNoticeReadIfFinished` only reads what has finished. Which is
-	 * also the rule this join obeys: reading a child its completion notice, never the messages it sent.
+	 * An unknown selector refuses the whole call. While any named child is running the whole call
+	 * refuses with a catchable error naming every running child: no partial records, no waiting.
+	 * When all named children are terminal the existing `WaitedChild[]` comes back in named order,
+	 * with answers for `done` only, and each child's completion notice is read.
 	 */
-	async function wait(selectors: string[], timeoutSeconds: number): Promise<WaitedChild[]> {
+	async function wait(selectors: string[]): Promise<WaitedChild[]> {
 		const targets = selectors.map((selector) => find(selector));
-		if (targets.some((record) => record.status === "running")) {
-			await new Promise<void>((resolve) => {
-				let settled = false;
-				const finish = () => {
-					if (settled) return;
-					settled = true;
-					waiters.delete(check);
-					clearTimeout(timer);
-					resolve();
-				};
-				const check = () => {
-					if (targets.every((record) => record.status !== "running")) finish();
-				};
-				const timer = setTimeout(finish, Math.max(0, timeoutSeconds) * 1000);
-				waiters.add(check);
-				check();
-			});
+		const running = targets.filter((record) => record.status === "running");
+		if (running.length > 0) {
+			const ids = running.map((record) => record.child_id);
+			if (ids.length === 1) {
+				throw new Error(
+					`rlm.wait: child "${ids[0]}" is still running; end the turn and wait for its completion notice, or use rlm.poll()/rlm.list() for status.`,
+				);
+			}
+			throw new Error(
+				`rlm.wait: children ${ids.map((id) => `"${id}"`).join(", ")} are still running; end the turn and wait for their completion notices, or use rlm.poll()/rlm.list() for status.`,
+			);
 		}
 		for (const record of targets) markNoticeReadIfFinished(record);
-		// The footer's tree total has just moved if anything finished while we waited.
 		changed();
 		return targets.map((record) => {
 			const usage = usageOfRecord(record);
@@ -1486,6 +1601,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 		 * child a shutdown needs to release.
 		 */
 		async shutdownAll(): Promise<void> {
+			for (const record of records.values()) cancelQuiet(record);
 			const running = [...records.values()].filter((record) => record.status === "running");
 			for (const record of running) {
 				record.status = "stopped";

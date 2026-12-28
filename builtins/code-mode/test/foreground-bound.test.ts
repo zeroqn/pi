@@ -7,8 +7,8 @@
  * it is blocked inside the call — so the one shape where the *automatic* answer is the only answer gets
  * `DEFAULT_FOREGROUND_SECONDS`, with two remedies in the error it produces.
  *
- * Ten minutes in production, one second here: the harness drives the seam
- * (`limits.foregroundSeconds`), the same way the lease's clocks are driven.
+ * Sixty seconds in production (the non-blocking-waits cap), one second here: the harness drives the
+ * seam (`limits.foregroundSeconds`), the same way the lease's clocks are driven.
  *
  *   MONTY_BIN=$(nix build --no-link --print-out-paths /workspace/pi/monty#monty-bin)/bin/monty bun test
  */
@@ -72,8 +72,8 @@ async function harness(foregroundSeconds = 1) {
 }
 
 describe("the default bound, stated once", () => {
-	it("is ten minutes", () => {
-		expect(DEFAULT_FOREGROUND_SECONDS).toBe(600);
+	it("is sixty seconds", () => {
+		expect(DEFAULT_FOREGROUND_SECONDS).toBe(60);
 	});
 
 	it("is what the activity reader publishes for a call that declared nothing", () => {
@@ -104,8 +104,7 @@ describe.skipIf(!montyReady)("a foreground bash call that declared no timeout", 
 			// The call comes back *killed* with no exit code — the same shape a declared bound produces —
 			// and the note is the remedy, because a model that has just lost its build needs the lesson.
 			expect(text).toContain("exit_code: None killed: True");
-			expect(text).toContain("1s is the default bound for a foreground bash call");
-			expect(text).toContain("pass timeout=N for work you know takes longer, or run it with background=True");
+			expect(text).toContain("1s is the foreground bash limit — run longer work with background=True and timeout=N.");
 			const pid = Number(readFileSync(h.pidFile, "utf8").trim());
 			await until(() => !running(pid), 5000);
 			expect(running(pid)).toBe(false);

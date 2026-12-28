@@ -98,12 +98,12 @@ export function ownsProcess(name: string): boolean {
  * callback never makes — `monty/docs/resource-limits.md`). The model is the actor everywhere a notice
  * can reach it; a call it is blocked inside is the one place an automatic bound has to exist.
  *
- * Ten minutes, so a hang costs a retry rather than an afternoon, with two remedies in the error: a
- * declared `timeout=N` for work known to be long, or `background=True` for work that should outlive
- * attention. Nothing may outlive the cell either — its own budget (an hour) ends whatever the cell is
- * waiting on, this bound included.
+ * Sixty seconds, so a long foreground call cannot hold the user message path; longer work runs with
+ * `background=True` and a declared timeout, and an explicit foreground timeout above 60 seconds is
+ * refused before a process spawns. Nothing may outlive the cell either — its own budget (an hour) ends
+ * whatever the cell is waiting on, this bound included.
  */
-export const DEFAULT_FOREGROUND_SECONDS = 600;
+export const DEFAULT_FOREGROUND_SECONDS = 60;
 
 export type TextPart = { type: "text"; text: string };
 export type ImagePart = { type: "image"; data: string; mimeType: string };
@@ -592,7 +592,6 @@ export function makeHost(options: {
 	signal?: AbortSignal;
 	/** The bound an undeclared foreground `bash` is given ({@link DEFAULT_FOREGROUND_SECONDS}). */
 	foregroundSeconds?: number;
-	stallSeconds?: number;
 	/**
 	 * The witness factory: given a call's label, answer the hook that records the process it spawns.
 	 *
@@ -625,26 +624,27 @@ export function makeHost(options: {
 			if (background === true) {
 				return backgroundManager.start(str(command), timeout === null ? null : num(timeout, 0) || null, search);
 			}
-			const startedAt = Date.now();
-			progress?.(`bash: ${str(command).split("\n")[0].slice(0, 100)} — running`);
 			// `None`, `0` and an omitted argument all mean "declared nothing" — the prelude's own wrapper
 			// passes `timeout=None` by default, so the three cannot be told apart at this boundary, and a
 			// bound of zero is not a bound. Any of them gets the default; only a positive number is one.
 			const declared = timeout === null || timeout === undefined ? null : num(timeout, 0) || null;
+			if (declared !== null && declared > 60) {
+				throw new Error(
+					`bash: foreground timeout ${declared}s exceeds the 60s limit; run it with background=True and timeout=${declared} if it needs longer.`,
+				);
+			}
+			const startedAt = Date.now();
+			progress?.(`bash: ${str(command).split("\n")[0].slice(0, 100)} — running`);
 			const requested = declared ?? foregroundSeconds;
 			const bound = search ? Math.min(requested, SEARCH_SECONDS) : requested;
 			const result = await run(SHELL, ["-lc", str(command)], {
 				cwd: root,
 				timeoutSeconds: bound,
-				stallSeconds: options.stallSeconds,
-				promote: search || bound <= (options.stallSeconds ?? 60) ? undefined
-					: transfer => backgroundManager.start(str(command), bound, false, transfer),
 				onSpawn: witness?.(str(command).split("\n")[0]?.slice(0, 120) ?? ""),
 				// The abort kills this call's group (01). A `background=True` call never reaches here,
 				// which is what keeps a handle session-owned.
 				signal,
 			});
-			if (result.background) return result.background;
 			if (search && result.killed && !signal?.aborted) throw searchTimeout(bound);
 			progress?.(`bash: exit ${result.exitCode ?? "?"} after ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 			const combined = result.stdout + (result.stderr ? `\n${result.stderr}` : "");
@@ -663,7 +663,7 @@ export function makeHost(options: {
 				// the only lesson available is "bash is unreliable".
 				note:
 					result.killed && declared === null
-						? `${bound}s is the default bound for a foreground bash call — pass timeout=N for work you know takes longer, or run it with background=True`
+						? `${bound}s is the foreground bash limit — run longer work with background=True and timeout=N.`
 						: null,
 				full_output_path: cut.truncated ? spill(combined, "bash") : null,
 			};

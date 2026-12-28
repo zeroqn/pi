@@ -107,6 +107,23 @@ function spanText(seconds: number): string {
 	return `${Math.round(value / 3600)}h`;
 }
 
+/** A duration for a background completion notice: one decimal second below a minute, then `XmYs` / `XhYm`. */
+function statsDuration(ms: number): string {
+	const seconds = Math.max(0, ms) / 1000;
+	if (seconds < 60) return `${seconds.toFixed(1)}s`;
+	const total = Math.floor(seconds);
+	if (total < 3600) return `${Math.floor(total / 60)}m${total % 60}s`;
+	return `${Math.floor(total / 3600)}h${Math.floor((total % 3600) / 60)}m`;
+}
+
+/** A byte count for a background completion notice: `B`, `KB` or `MB`. */
+function statsBytes(bytes: number): string {
+	const value = Math.max(0, Number(bytes) || 0);
+	if (value < 1024) return `${Math.round(value)} B`;
+	if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+	return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /**
  * How long one **feed** — one cell — may execute before monty stops it. An hour.
  *
@@ -186,7 +203,7 @@ export const CHECKOUT_LIMITS = {
  * {@link MAX_SUSPENSIONS} — the same cost as any other call, and the reason a tight
  * `sleep`-poll loop is a budget matter rather than a free wait.
  */
-export const CHECKOUT_OS_POLICY = { sleepSystemMax: Number.POSITIVE_INFINITY };
+export const CHECKOUT_OS_POLICY = { sleep: "call_host" } as const;
 const MAX_LIVE_BACKGROUND = 8;
 
 /**
@@ -542,17 +559,47 @@ export function createKernel(options: {
 				// Bookkeeping must not fail a handle that started.
 			}
 		},
-		onStall: (record) => raiseNotice({
-			key: `stall:${record.id}`,
-			content: `[${record.id}] ${record.command.split("\n")[0].slice(0, 120)} (pid ${record.pid}). ${record.stall} Use await bg_poll("${record.id}") and await bg_read("${record.id}").`,
-			cancelled: () => !background.list().some(item => item.id === record.id && item.status === "running" && item.stall),
-		}),
-		onFinish: (record) =>
+		onFinish: (record) => {
+			const started = Date.parse(record.started_at);
+			const ended = record.ended_at ? Date.parse(record.ended_at) : Number.NaN;
+			const durationMs = Number.isFinite(started) && Number.isFinite(ended) ? Math.max(0, ended - started) : 0;
+			const head = `[${record.id}] ${record.status}${record.reason ? ` (${record.reason})` : record.exit_code !== null ? ` (exit ${record.exit_code})` : ""} — ${record.command.split("\n")[0]?.slice(0, 120) ?? ""}`;
+			let content = `${head}\n${statsDuration(durationMs)} · ${statsBytes(record.bytes_out ?? 0)}`;
+			if (record.log_path) content += `\noutput: ${record.log_path}`;
+			let output = "";
+			if (record.log_path) {
+				try {
+					output = readFileSync(record.log_path, "utf8");
+				} catch {
+					output = "";
+				}
+			}
+			if (!output) {
+				try {
+					output = background.output(record.id, Number.MAX_SAFE_INTEGER).text ?? "";
+				} catch {
+					output = "";
+				}
+			}
+			if (output.trim().length > 0) {
+				const normalized = output.endsWith("\n") ? output.slice(0, -1) : output;
+				const allLines = normalized.length > 0 ? normalized.split("\n") : [];
+				let omitted = allLines.length > 20;
+				let tail = allLines.slice(-20).join("\n");
+				if (Buffer.byteLength(tail, "utf8") > 2048) {
+					tail = Buffer.from(tail, "utf8").subarray(-2048).toString("utf8");
+					omitted = true;
+				}
+				content += "\ntail (last 20 lines, max 2 KB):";
+				if (omitted) content += `\n… truncated; full log: ${record.log_path}`;
+				if (tail.length > 0) content += `\n${tail}`;
+			}
 			raiseNotice({
 				key: `bg:${record.id}`,
-				content: `[${record.id}] ${record.status}${record.reason ? ` (${record.reason})` : record.exit_code !== null ? ` (exit ${record.exit_code})` : ""} — ${record.command.split("\n")[0]?.slice(0, 120) ?? ""}${record.log_path ? `\noutput: ${record.log_path}` : ""}`,
+				content,
 				cancelled: () => bgReads.has(record.id),
-			}),
+			});
+		},
 		/**
 		 * The lease's announcement (`.scratch/bg-lease/REPORT.md`): the handle is **still running**, and
 		 * the countdown this sentence names has already been armed by the manager — the notice reports a
@@ -596,6 +643,9 @@ export function createKernel(options: {
 	 * itself, so a code-mode-only session still learns that its background handle finished.
 	 */
 	const ownNotices: Notice[] = [];
+	/** One-shot session-local wake timers (`notify_after`), keyed by their `wake-N` id. */
+	const wakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	let wakeCounter = 0;
 	let cellRunning = false;
 	/**
 	 * Whether **monty is executing** — set around the drive itself, not around the queued cell, which is
@@ -1125,6 +1175,9 @@ export function createKernel(options: {
 				],
 				printCallback: silent,
 				externalLookup: replay.host,
+				// Historical sleep cells replay as no-ops; every other OS call keeps today's NOT_HANDLED rule.
+				os: (name: string) =>
+					name === "time.sleep" || name === "asyncio.sleep" ? null : monty.NOT_HANDLED,
 			});
 		} catch (error) {
 			const detail =
@@ -1253,6 +1306,37 @@ export function createKernel(options: {
 				const { id, seconds } = bind(args, ["id", "seconds"], "bg_extend");
 				return background.extend(String(id ?? ""), typeof seconds === "number" ? seconds : Number.NaN);
 			},
+			/** A one-shot session-local wake timer, 1 to 3600 seconds (nonblocking-waits ticket 05). */
+			async notify_after(...args: unknown[]) {
+				const { seconds, label } = bind(args, ["seconds", "label"], "notify_after");
+				if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1 || seconds > 3600) {
+					const error = new Error("notify_after: seconds must be a finite number from 1 to 3600");
+					error.name = "RuntimeError";
+					throw error;
+				}
+				const trimmed = label === null || label === undefined ? "" : String(label).trim().slice(0, 200);
+				const id = `wake-${++wakeCounter}`;
+				const timer = setTimeout(() => {
+					wakeTimers.delete(id);
+					const suffix = trimmed ? ` — ${trimmed}` : "";
+					raiseNotice({
+						key: `wake:${id}`,
+						customType: "rlm-wake",
+						content: `[${id}] timer fired after ${spanText(seconds)}${suffix}`,
+					});
+				}, seconds * 1000);
+				timer.unref?.();
+				wakeTimers.set(id, timer);
+				return id;
+			},
+			async cancel_notify(...args: unknown[]) {
+				const { id } = bind(args, ["id"], "cancel_notify");
+				const timer = wakeTimers.get(String(id ?? ""));
+				if (!timer) return false;
+				clearTimeout(timer);
+				wakeTimers.delete(String(id ?? ""));
+				return true;
+			},
 		};
 	}
 
@@ -1368,13 +1452,27 @@ export function createKernel(options: {
 						hostChain,
 						hostDeclarers(foregroundSeconds),
 					),
-					os: (name: string) => {
+					os: (name: string, args: unknown[] = []) => {
 						if (/getenv|environ/i.test(name)) {
 							const env: Record<string, string> = {};
 							for (const [key, v] of Object.entries(process.env)) {
 								if (key.startsWith("PI_") && v !== undefined) env[key] = v;
 							}
 							return env;
+						}
+						if (name === "time.sleep" || name === "asyncio.sleep") {
+							const delay = Array.isArray(args) ? args[0] : undefined;
+							if (typeof delay !== "number" || !Number.isFinite(delay) || delay < 0) {
+								const error = new Error(`${name}: delay must be a finite, non-negative number`);
+								error.name = "RuntimeError";
+								throw error;
+							}
+							if (delay === 0) return null;
+							const error = new Error(
+								`${name} is not available in a cell; end the turn and wait for a completion notice, or call await notify_after(seconds, label) instead.`,
+							);
+							error.name = "RuntimeError";
+							throw error;
 						}
 						return monty.NOT_HANDLED;
 					},
@@ -1541,6 +1639,8 @@ export function createKernel(options: {
 	}
 
 	async function shutdown(): Promise<void> {
+		for (const timer of wakeTimers.values()) clearTimeout(timer);
+		wakeTimers.clear();
 		await dumpKernel();
 		await background.shutdownAll();
 		// ...and the same for whatever a foreground call is still running: the exit hook covers a process

@@ -99,6 +99,11 @@
  * function`, while module-level `await` still runs. Guideline 5's rule is unchanged and its rationale
  * becomes that refusal, so the first-six and the whole-array hashes move; the description and the
  * snippet keep theirs. Measured at the pinned worker by `test/surface-claims.test.ts`.
+ *
+ * **Then the non-blocking-waits amendment of 2026-12-28** (tickets 02-06): the description's sleep
+ * clause becomes the sleep refusal and `notify_after`/`cancel_notify` sentence, and guideline 10 is
+ * rewritten to forbid waiting in a cell and to carry the 60-second foreground bash cap. Only the
+ * description and the whole-array hash move; the first six and the snippet keep theirs.
  */
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
@@ -108,7 +113,7 @@ const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("
 
 describe("the base surface (acceptance check 2)", () => {
 	it("keeps the pre-split description, minus the three rlm fragments, corrected for monty 1.4", () => {
-		expect(sha(BASE_DESCRIPTION)).toBe("2aedb68ab059ce8bb6f9704ea27aa81c8e5dc8bec735875870c6fcbff4fcf760");
+		expect(sha(BASE_DESCRIPTION)).toBe("3d8f520b43a6b8edca5c19087552388462c76e64336cdcd2b613b6d4b24eb548");
 		expect(BASE_DESCRIPTION).toContain("put throwaway files there rather than under /tmp");
 		expect(BASE_DESCRIPTION).not.toContain("rlm.spawn");
 		expect(BASE_DESCRIPTION).not.toContain("agent_message");
@@ -130,10 +135,10 @@ describe("the base surface (acceptance check 2)", () => {
 	// that had no business being in the foreground.
 	it("carries the four added guidelines, the only lines since the split", () => {
 		expect(BASE_GUIDELINES.length).toBe(10);
-		expect(sha(BASE_GUIDELINES.join("\n"))).toBe("4cbd4fc36f496c7c134762a27c14196b318cc11fbeccae53e841702ed25c781a");
+		expect(sha(BASE_GUIDELINES.join("\n"))).toBe("88430d5a75120ad64565d777095ce64b2afb4a108b452f961ed103953b459441");
 		expect(BASE_GUIDELINES[6]).toStartWith("In python, search file contents with");
 		expect(BASE_GUIDELINES[7]).toStartWith("In python, find paths with");
 		expect(BASE_GUIDELINES[8]).toStartWith("In python, path tests are `os.path.isdir(p)`");
-		expect(BASE_GUIDELINES[9]).toStartWith("In python, bound what you cannot predict");
+		expect(BASE_GUIDELINES[9]).toStartWith("In python, never wait inside a cell");
 	});
 });
