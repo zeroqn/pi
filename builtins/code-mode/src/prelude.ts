@@ -99,6 +99,8 @@ class BgHandle:
 async def bash(command, timeout=None, background=False):
     result = await bash_host(command, timeout, background)
     if isinstance(result, dict) and result.get("id"):
+        if result.get("promoted"):
+            print("Foreground command continues as " + result["id"] + ". " + result["stall"])
         return BgHandle(result["id"])
     return result
 

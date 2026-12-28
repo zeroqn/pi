@@ -542,6 +542,11 @@ export function createKernel(options: {
 				// Bookkeeping must not fail a handle that started.
 			}
 		},
+		onStall: (record) => raiseNotice({
+			key: `stall:${record.id}`,
+			content: `[${record.id}] ${record.command.split("\n")[0].slice(0, 120)} (pid ${record.pid}). ${record.stall} Use await bg_poll("${record.id}") and await bg_read("${record.id}").`,
+			cancelled: () => !background.list().some(item => item.id === record.id && item.status === "running" && item.stall),
+		}),
 		onFinish: (record) =>
 			raiseNotice({
 				key: `bg:${record.id}`,

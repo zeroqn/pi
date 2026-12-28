@@ -592,6 +592,7 @@ export function makeHost(options: {
 	signal?: AbortSignal;
 	/** The bound an undeclared foreground `bash` is given ({@link DEFAULT_FOREGROUND_SECONDS}). */
 	foregroundSeconds?: number;
+	stallSeconds?: number;
 	/**
 	 * The witness factory: given a call's label, answer the hook that records the process it spawns.
 	 *
@@ -635,11 +636,15 @@ export function makeHost(options: {
 			const result = await run(SHELL, ["-lc", str(command)], {
 				cwd: root,
 				timeoutSeconds: bound,
+				stallSeconds: options.stallSeconds,
+				promote: search || bound <= (options.stallSeconds ?? 60) ? undefined
+					: transfer => backgroundManager.start(str(command), bound, false, transfer),
 				onSpawn: witness?.(str(command).split("\n")[0]?.slice(0, 120) ?? ""),
 				// The abort kills this call's group (01). A `background=True` call never reaches here,
 				// which is what keeps a handle session-owned.
 				signal,
 			});
+			if (result.background) return result.background;
 			if (search && result.killed && !signal?.aborted) throw searchTimeout(bound);
 			progress?.(`bash: exit ${result.exitCode ?? "?"} after ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 			const combined = result.stdout + (result.stderr ? `\n${result.stderr}` : "");

@@ -21,12 +21,21 @@
  * past its soft bound (the model is the actor, `long-work` tickets 03/01), it is *announced*, and
  * only a handle nobody grants more time is killed. A declared `timeout=` is untouched by it.
  */
+import { watchOutput } from "./watch-output";
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SEARCH_SECONDS, searchTimeout } from "./search-limit";
 import { SHELL } from "./shell";
 import { probePid, readPidStart } from "./util";
+
+export interface ForegroundTransfer {
+	child: ReturnType<typeof spawn>;
+	started: number;
+	output: string;
+	bytes: number;
+	stall: string;
+}
 
 export type BgStatus = "running" | "done" | "failed" | "killed" | "timeout" | "unverified";
 
@@ -59,6 +68,8 @@ export interface BgHandleInfo {
 	 * extended; a timeout raises the actionable search error rather than returning partial output.
 	 */
 	search?: boolean;
+	promoted?: boolean;
+	stall?: string;
 	/**
 	 * Bytes of output seen **in this process** — a monotonic counter, not a read of `output`, which is
 	 * trimmed to its last 64 KB once it grows. A restored handle counts from zero, and says so.
@@ -84,6 +95,7 @@ export interface BgHandleInfo {
 }
 
 interface BgRecord extends Omit<BgHandleInfo, "age_ms" | "timeout_s" | "lease_s" | "pid_start" | "bytes_out"> {
+	watch?: ReturnType<typeof watchOutput>;
 	child?: ReturnType<typeof spawn>;
 	output: string;
 	timeoutSeconds: number | null;
@@ -133,6 +145,8 @@ export interface BackgroundManagerDeps {
 	cwd: () => string;
 	/** Directory for the output logs; the session must stay readable after resume. */
 	logDir: () => string;
+	stallSeconds?: number;
+	onStall?: (record: BgHandleInfo) => void;
 	onFinish: (record: BgHandleInfo) => void;
 	onRecord?: (record: BgHandleInfo) => void;
 	cap: number;
@@ -156,6 +170,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 	function info(record: BgRecord): BgHandleInfo {
 		const {
 			child: _child,
+			watch: _watch,
 			output: _output,
 			timeoutSeconds,
 			search,
@@ -209,6 +224,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 
 	function finish(record: BgRecord, status: BgStatus, reason?: string, exitCode?: number | null) {
 		if (record.status !== "running") return;
+		record.watch?.stop();
 		record.status = status;
 		record.reason = reason;
 		record.exit_code = exitCode ?? record.exit_code;
@@ -242,7 +258,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 			if (record.status !== "running") return;
 			record.reason = record.search
 				? searchTimeout(reportedSeconds).message
-				: `timed out after ${reportedSeconds}s`;
+				: `timed out after ${reportedSeconds}s${record.stall ? ` — ${record.stall}` : ""}`;
 			killProcess(record);
 			finish(record, "timeout", record.reason, null);
 		}, seconds * 1000);
@@ -277,7 +293,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		record.softTimer.unref?.();
 	}
 
-	function start(command: string, timeoutSeconds: number | null, search = false): BgHandleInfo {
+	function start(command: string, timeoutSeconds: number | null, search = false, transfer?: ForegroundTransfer): BgHandleInfo {
 		const running = [...records.values()].filter((record) => record.status === "running");
 		if (running.length >= deps.cap) {
 			throw new Error(`${running.length} background commands are already running; the limit is ${deps.cap}. Use bg_list() and kill one first.`);
@@ -290,7 +306,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		// It never leases: the fixed limit is the promise, not an announcement to negotiate with.
 		const bound = search ? Math.min(declared ?? SEARCH_SECONDS, SEARCH_SECONDS) : timeoutSeconds;
 		const id = `bg-${++counter}`;
-		const child = spawn(SHELL, ["-lc", command], {
+		const child = transfer?.child ?? spawn(SHELL, ["-lc", command], {
 			cwd: deps.cwd(),
 			detached: true,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -301,22 +317,31 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 			pid: child.pid ?? null,
 			status: "running",
 			exit_code: null,
-			started_at: new Date().toISOString(),
+			started_at: new Date(Date.now() - (transfer ? performance.now() - transfer.started : 0)).toISOString(),
 			ended_at: null,
 			log_path: join(deps.logDir(), `${id}.log`),
 			child,
-			output: "",
+			output: transfer?.output ?? "",
+			...(transfer && { promoted: true, stall: transfer.stall }),
 			timeoutSeconds: bound,
 			search,
-			startedMonotonic: performance.now(),
+			startedMonotonic: transfer?.started ?? performance.now(),
 			leaseKillAtMonotonic: null,
 			leaseWhy: "undeclared",
 			// Read here, at spawn: a start time is fixed at fork, so this is the one moment it is both
 			// available and cheap, and it is what lets a *later* session prove this pid is this process.
 			pidStart: readPidStart(child.pid ?? -1),
-			bytesOut: 0,
+			bytesOut: transfer?.bytes ?? 0,
 		};
+		if (child.pid && !search) {
+			record.watch = watchOutput(child.pid, deps.stallSeconds ?? 60, (detail) => {
+				record.stall = detail;
+				deps.onStall?.(info(record));
+			}, !!transfer);
+		}
 		const append = (chunk: Buffer) => {
+			record.watch?.reset();
+			if (record.stall) delete record.stall;
 			record.bytesOut += chunk.length;
 			record.output += chunk.toString();
 			// Keep memory bounded; the full text is written when the handle finishes.
@@ -341,11 +366,12 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 
 		// A declared bound is a promise and keeps today's hard kill; a shell that declared none gets the
 		// lease, which announces and only then kills (the header). A search always has its hard bound.
-		if (bound !== null && bound > 0) armHardBound(record, bound);
+		if (bound !== null && bound > 0) armHardBound(record, transfer ? Math.max(0, bound - (performance.now() - transfer.started) / 1000) : bound, bound);
 		else armLease(record, softBoundSeconds);
 
 		records.set(id, record);
 		deps.onRecord?.(info(record));
+		if (transfer) deps.onStall?.(info(record));
 		return info(record);
 	}
 
@@ -425,6 +451,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		 */
 		extend(id: string, seconds: number): BgHandleInfo {
 			const record = find(id);
+			if (record.promoted) throw new Error("A promoted command cannot extend its original timeout");
 			if (record.search) {
 				const limit = record.timeoutSeconds ?? SEARCH_SECONDS;
 				const timeout = searchTimeout(limit);
@@ -488,7 +515,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 				const search = record.search === true;
 				const limit = search
 					? Math.min(record.timeout_s && record.timeout_s > 0 ? record.timeout_s : SEARCH_SECONDS, SEARCH_SECONDS)
-					: null;
+					: record.promoted ? record.timeout_s : null;
 				const restored: BgRecord = {
 					...record,
 					search,
@@ -512,14 +539,14 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 				};
 				records.set(record.id, restored);
 				if (verdict === "live") {
-					if (search && limit !== null) {
+					if (limit !== null) {
 						// A restored search gets only what remains of its fixed window, never the lease.
 						const started = Date.parse(record.started_at);
 						const elapsed = Number.isFinite(started) ? Math.max(0, (Date.now() - started) / 1000) : 0;
 						const remaining = Math.max(0, limit - elapsed);
 						if (remaining <= 0) {
 							killProcess(restored);
-							finish(restored, "timeout", searchTimeout(limit).message, null);
+							finish(restored, "timeout", search ? searchTimeout(limit).message : `timed out after ${limit}s`, null);
 						} else {
 							armHardBound(restored, remaining, limit);
 						}

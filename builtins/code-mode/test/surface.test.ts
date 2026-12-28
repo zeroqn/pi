@@ -108,7 +108,7 @@ const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("
 
 describe("the base surface (acceptance check 2)", () => {
 	it("keeps the pre-split description, minus the three rlm fragments, corrected for monty 1.4", () => {
-		expect(sha(BASE_DESCRIPTION)).toBe("e29b18269ea172f6e2ff461b6bcd4b521ff119260f9e1c78d089f00f58c5e651");
+		expect(sha(BASE_DESCRIPTION)).toBe("2aedb68ab059ce8bb6f9704ea27aa81c8e5dc8bec735875870c6fcbff4fcf760");
 		expect(BASE_DESCRIPTION).toContain("put throwaway files there rather than under /tmp");
 		expect(BASE_DESCRIPTION).not.toContain("rlm.spawn");
 		expect(BASE_DESCRIPTION).not.toContain("agent_message");
@@ -130,7 +130,7 @@ describe("the base surface (acceptance check 2)", () => {
 	// that had no business being in the foreground.
 	it("carries the four added guidelines, the only lines since the split", () => {
 		expect(BASE_GUIDELINES.length).toBe(10);
-		expect(sha(BASE_GUIDELINES.join("\n"))).toBe("d9dddea0f354e0dde6a2fd0a649328483f9b30bf58d669666558b3199c11c813");
+		expect(sha(BASE_GUIDELINES.join("\n"))).toBe("4cbd4fc36f496c7c134762a27c14196b318cc11fbeccae53e841702ed25c781a");
 		expect(BASE_GUIDELINES[6]).toStartWith("In python, search file contents with");
 		expect(BASE_GUIDELINES[7]).toStartWith("In python, find paths with");
 		expect(BASE_GUIDELINES[8]).toStartWith("In python, path tests are `os.path.isdir(p)`");
