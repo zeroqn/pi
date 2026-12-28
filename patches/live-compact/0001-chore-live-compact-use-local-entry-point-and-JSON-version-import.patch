@@ -1,0 +1,52 @@
+From ee0ca2687e50f5feb7ff15ff5d08b175ceee5d1f Mon Sep 17 00:00:00 2001
+From: zeroqn <zeroqn@pm.me>
+Date: Mon, 28 Dec 2026 02:52:39 +0000
+Subject: [PATCH 1/5] chore(live-compact): use local entry point and JSON
+ version import
+
+---
+ packages/live-compact/index.js          | 1 +
+ packages/live-compact/package.json      | 4 ++--
+ packages/live-compact/src/telemetry.mjs | 5 +++--
+ 3 files changed, 6 insertions(+), 4 deletions(-)
+ create mode 100644 packages/live-compact/index.js
+
+diff --git a/packages/live-compact/index.js b/packages/live-compact/index.js
+new file mode 100644
+index 0000000..67a1805
+--- /dev/null
++++ b/packages/live-compact/index.js
+@@ -0,0 +1 @@
++export { default } from "./src/extension.js";
+diff --git a/packages/live-compact/package.json b/packages/live-compact/package.json
+index db5e52f..670d477 100644
+--- a/packages/live-compact/package.json
++++ b/packages/live-compact/package.json
+@@ -21,9 +21,9 @@
+     "test:compat": "node test/compat.mjs"
+   },
+   "pi": {
+-    "extensions": ["./src/extension.js"]
++    "extensions": ["./index.js"]
+   },
+   "peerDependencies": {
+-    "@earendil-works/pi-coding-agent": "^1.5.2"
++    "@earendil-works/pi-coding-agent": "*"
+   }
+ }
+diff --git a/packages/live-compact/src/telemetry.mjs b/packages/live-compact/src/telemetry.mjs
+index 38bf9f5..29db95c 100644
+--- a/packages/live-compact/src/telemetry.mjs
++++ b/packages/live-compact/src/telemetry.mjs
+@@ -1,8 +1,9 @@
+-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
++import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, renameSync, writeFileSync } from "node:fs";
+ import { dirname, join } from "node:path";
+ import { homedir } from "node:os";
++import pkg from "../package.json" with { type: "json" };
+ 
+-const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
++const { version } = pkg;
+ const appendFlags = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND
+   | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+ 

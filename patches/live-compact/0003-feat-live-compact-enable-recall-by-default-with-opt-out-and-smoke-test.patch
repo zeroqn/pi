@@ -1,0 +1,408 @@
+From bf5481dcaf9571f5bd00ba583b80ab1b3471eea0 Mon Sep 17 00:00:00 2001
+From: zeroqn <zeroqn@pm.me>
+Date: Mon, 28 Dec 2026 02:52:39 +0000
+Subject: [PATCH 3/5] feat(live-compact): enable recall by default with opt-out
+ and smoke test
+
+---
+ packages/live-compact/README.md               |   4 +-
+ packages/live-compact/package.json            |   1 +
+ packages/live-compact/src/extension.js        |   2 +-
+ packages/live-compact/test/extension.test.mjs |  27 +-
+ packages/live-compact/test/live-smoke.mjs     | 269 ++++++++++++++++++
+ .../live-compact/test/penro-fusion.test.mjs   |   2 +-
+ 6 files changed, 292 insertions(+), 13 deletions(-)
+ create mode 100644 packages/live-compact/test/live-smoke.mjs
+
+diff --git a/packages/live-compact/README.md b/packages/live-compact/README.md
+index a3467a6..082ef00 100644
+--- a/packages/live-compact/README.md
++++ b/packages/live-compact/README.md
+@@ -202,7 +202,7 @@ pi install git:github.com/MerkyorLynn/pi-live-compact
+ 
+ 低于高压线时，如果预计重写量超过整批净节省量的 **8 倍**，L2 会推迟本次回合末剪裁，后续回合重新评估。重写量从第一张替换卡片起算到末尾，后续卡片按替换后的大小计入，整段只算一次。估算包括 shell 输出、分支与压缩摘要、自定义消息及保留的图片（每张 1,200 token）。已排除的 shell 命令计为零，遇到未知消息结构时推迟本次剪裁。例如净省 1,000 token 时，允许重写最多 8,000 token。达到高压线后跳过倍数检查，其他保护仍然生效。日志用 `cache_rewrite` 标记推迟，并记录 `rewriteTokens`、`netSaved` 和 `maxRewriteRatio`。
+ 
+-卡片开头是 `spine-checkpoint`。持久化会话在 `~/.pi/agent/live-compact/shadow/v3/` 下保存原始工具文本和带 SHA256 的元数据（支持无硬链文件系统的独占直写回退）。默认卡片给出备份路径和行数，可用内置 `read` 的 `offset` 与 `limit` 读取；启用 `PI_LIVE_COMPACT_RECALL=1` 时卡片省略宿主机绝对路径，改为引导 `live_compact_recall` 按 `toolCallId` 取回。已有 v2 记录仍可读。**持久化会话默认在备份不可用时拒切（fail-closed）**，需显式设 `PI_LIVE_COMPACT_REQUIRE_BACKUP=0` 才允许无备份切割；内存会话只在当前投影中切割、不落盘原文。同一目标的正文发生变化时拒切。卡片截断保持 UTF-16 代理对完整。`read` 卡片会提示底层文件可能已修改。
++卡片开头是 `spine-checkpoint`。持久化会话在 `~/.pi/agent/live-compact/shadow/v3/` 下保存原始工具文本和带 SHA256 的元数据（支持无硬链文件系统的独占直写回退）。默认卡片省略宿主机绝对路径，改为引导 `live_compact_recall` 按 `toolCallId` 取回；设 `PI_LIVE_COMPACT_RECALL=0` 时改为给出备份路径和行数，可用内置 `read` 的 `offset` 与 `limit` 读取。已有 v2 记录仍可读。**持久化会话默认在备份不可用时拒切（fail-closed）**，需显式设 `PI_LIVE_COMPACT_REQUIRE_BACKUP=0` 才允许无备份切割；内存会话只在当前投影中切割、不落盘原文。同一目标的正文发生变化时拒切。卡片截断保持 UTF-16 代理对完整。`read` 卡片会提示底层文件可能已修改。
+ 
+ POSIX 上备份目录使用 `0700`，文件使用 `0600`。Windows 无 ACL 保护，请把备份放在可信用户目录下。空间不足时按目录修改时间淘汰非活动会话，保护本机 Pi 进程仍在使用的会话。如果活动会话已超过配额，会记录超限并在后续写入时重试。重新打开旧会话时，其卡片引用的文件可能已经被淘汰。
+ 
+@@ -233,7 +233,7 @@ POSIX 上备份目录使用 `0700`，文件使用 `0600`。Windows 无 ACL 保
+ | `PI_LIVE_COMPACT_LOG_MAX_KB` | 1024 | 单个日志文件的轮换阈值，以 KiB 计 |
+ | `PI_LIVE_COMPACT_CUT_FAILED` | 0 | 设为 1 后才考虑切失败结果，卡片含前 6 行、错误行和末 20 行 |
+ | `PI_LIVE_COMPACT_FAILED_MIN` | 4000 | 可切失败结果的最小估算 token 数 |
+-| `PI_LIVE_COMPACT_RECALL` | 0 | 设为 1 时注册 `live_compact_recall`，并隐藏卡片中的宿主机绝对备份路径 |
++| `PI_LIVE_COMPACT_RECALL` | 1 | 默认注册 `live_compact_recall` 并隐藏卡片中的宿主机绝对备份路径；设为 0 时关闭 |
+ | `PI_LIVE_COMPACT_SETTLE_SWEEP` | 0 | 实验开关，设为 1 时在 agent 进入空闲前补评估一次 |
+ 
+ 中文、日文假名和韩文按每字约 1.5 token 估算。失败结果的错误行超过 40 行或卡片超过 6000 字符时保留原文。
+diff --git a/packages/live-compact/package.json b/packages/live-compact/package.json
+index 670d477..19bbe27 100644
+--- a/packages/live-compact/package.json
++++ b/packages/live-compact/package.json
+@@ -18,6 +18,7 @@
+   "files": ["src", "README.md", "README.en.md", "CHANGELOG.md", "LICENSE", "NOTICE", "LICENSE-PENRO"],
+   "scripts": {
+     "test": "node --test test/*.test.mjs",
++    "smoke": "node test/live-smoke.mjs",
+     "test:compat": "node test/compat.mjs"
+   },
+   "pi": {
+diff --git a/packages/live-compact/src/extension.js b/packages/live-compact/src/extension.js
+index be791db..0f2872f 100644
+--- a/packages/live-compact/src/extension.js
++++ b/packages/live-compact/src/extension.js
+@@ -208,7 +208,7 @@ export default function piLiveCompact(pi) {
+   const hybrid = config.ingressOffload || config.stageFold;
+   let state = sessionState();
+   let bridgeSessionId;
+-  const recallEnabled = process.env.PI_LIVE_COMPACT_RECALL === "1";
++  const recallEnabled = !/^(0|false|off)$/i.test(process.env.PI_LIVE_COMPACT_RECALL?.trim() ?? "");
+   const log = (event) => logEvent({ turnIndex: state.turnIndex, ...event });
+   const bridgedTools = new Map();
+   const registerTool = (tool) => {
+diff --git a/packages/live-compact/test/extension.test.mjs b/packages/live-compact/test/extension.test.mjs
+index 0bed100..cafdc65 100644
+--- a/packages/live-compact/test/extension.test.mjs
++++ b/packages/live-compact/test/extension.test.mjs
+@@ -212,16 +212,24 @@ test("strict backup mode stops unavailable cuts", () => {
+   }
+ });
+ 
+-test("settle sweep and recall are opt-in and settle returns only entries", () => {
++test("settle sweep is opt-in, recall is opt-out and settle returns only entries", () => {
++  const previousRecall = process.env.PI_LIVE_COMPACT_RECALL;
+   const tools = [];
+   const handlers = {};
+   const api = { on(name, handler) { handlers[name] = handler; }, registerTool(tool) { tools.push(tool); } };
+-  piLiveCompact(api);
+-  assert.equal(handlers.agent_before_settle, undefined);
+-  assert.deepEqual(tools.map(t => t.name), ["live_compact_context"]);
+-  process.env.PI_LIVE_COMPACT_SETTLE_SWEEP = "1";
+-  process.env.PI_LIVE_COMPACT_RECALL = "1";
+   try {
++    delete process.env.PI_LIVE_COMPACT_RECALL;
++    piLiveCompact(api);
++    assert.equal(handlers.agent_before_settle, undefined);
++    assert.deepEqual(tools.map(t => t.name), ["live_compact_context", "live_compact_recall"]);
++
++    const disabledTools = [];
++    process.env.PI_LIVE_COMPACT_RECALL = "0";
++    piLiveCompact({ on() {}, registerTool(tool) { disabledTools.push(tool); } });
++    assert.deepEqual(disabledTools.map(t => t.name), ["live_compact_context"]);
++
++    process.env.PI_LIVE_COMPACT_SETTLE_SWEEP = "1";
++    delete process.env.PI_LIVE_COMPACT_RECALL;
+     piLiveCompact(api);
+     const { ctx } = setup();
+     const missed = boundary({ message: { stopReason: "length" } });
+@@ -237,7 +245,8 @@ test("settle sweep and recall are opt-in and settle returns only entries", () =>
+     assert.equal(tools.at(-1).name, "live_compact_recall");
+   } finally {
+     delete process.env.PI_LIVE_COMPACT_SETTLE_SWEEP;
+-    delete process.env.PI_LIVE_COMPACT_RECALL;
++    if (previousRecall === undefined) delete process.env.PI_LIVE_COMPACT_RECALL;
++    else process.env.PI_LIVE_COMPACT_RECALL = previousRecall;
+   }
+ });
+ 
+@@ -363,9 +372,9 @@ test("persisted session fails closed when shadow is unavailable unless explicitl
+   });
+ });
+ 
+-test("cards omit absolute shadow path when live_compact_recall is registered", (t) => {
++test("cards omit absolute shadow path by default when live_compact_recall is registered", (t) => {
+   const prev = process.env.PI_LIVE_COMPACT_RECALL;
+-  process.env.PI_LIVE_COMPACT_RECALL = "1";
++  delete process.env.PI_LIVE_COMPACT_RECALL;
+   t.after(() => {
+     if (prev === undefined) delete process.env.PI_LIVE_COMPACT_RECALL;
+     else process.env.PI_LIVE_COMPACT_RECALL = prev;
+diff --git a/packages/live-compact/test/live-smoke.mjs b/packages/live-compact/test/live-smoke.mjs
+new file mode 100644
+index 0000000..d28b23b
+--- /dev/null
++++ b/packages/live-compact/test/live-smoke.mjs
+@@ -0,0 +1,269 @@
++#!/usr/bin/env node
++/**
++ * Live smoke for the code-mode cell route to live-compact's tools.
++ *
++ * Starts a real `pi` host with code-mode, host-bridge, tool-bridge and this package, drives a
++ * scripted local OpenAI SSE model that emits one `python` toolCall, and asserts that a monty cell
++ * can list and call `live_compact_context` and `live_compact_recall` through `await tool(...)`.
++ *
++ *   npm run smoke                 # or: node test/live-smoke.mjs
++ *   PI_SMOKE_BIN=/path/to/pi npm run smoke
++ */
++import assert from "node:assert/strict";
++import { spawn, spawnSync } from "node:child_process";
++import { createServer } from "node:http";
++import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join, resolve } from "node:path";
++import { fileURLToPath } from "node:url";
++import { createInterface } from "node:readline";
++import { rememberOriginal } from "../src/shadow.mjs";
++
++const HERE = dirname(fileURLToPath(import.meta.url));
++const PACKAGE = resolve(HERE, "..");
++const REPO = resolve(PACKAGE, "../..");
++const PI = process.env.PI_SMOKE_BIN || "pi";
++const SESSION_ID = "smoke-session";
++const ARCHIVE_TEXT = "SMOKE_ARCHIVE_TEXT\nsecond line";
++
++const piProbe = spawnSync(PI, ["--version"], { encoding: "utf8" });
++if (piProbe.error) {
++  console.error(`live smoke needs a pi executable (${PI}): ${piProbe.error.message}`);
++  process.exit(2);
++}
++
++function chunk(delta, finish = null) {
++  return `data: ${JSON.stringify({
++    id: "chatcmpl-smoke",
++    object: "chat.completion.chunk",
++    created: 0,
++    model: "fake-model",
++    choices: [{ index: 0, delta, finish_reason: finish }],
++  })}\n\n`;
++}
++
++function textOfContent(content) {
++  if (typeof content === "string") return content;
++  if (Array.isArray(content)) {
++    return content.map((part) => (typeof part === "string" ? part : part?.text ?? "")).join("");
++  }
++  return "";
++}
++
++function cellCode(messages) {
++  for (let index = messages.length - 1; index >= 0; index--) {
++    if (messages[index]?.role !== "user") continue;
++    const text = textOfContent(messages[index].content);
++    const at = text.indexOf("RUN_CELL:");
++    if (at >= 0) return text.slice(at + "RUN_CELL:".length).trim();
++  }
++  return null;
++}
++
++const requests = [];
++const server = createServer((req, res) => {
++  if (req.method === "GET") {
++    res.writeHead(200, { "Content-Type": "application/json" });
++    res.end(JSON.stringify({ object: "list", data: [{ id: "fake-model", object: "model" }] }));
++    return;
++  }
++  const bodyParts = [];
++  req.on("data", (part) => bodyParts.push(part));
++  req.on("end", () => {
++    const body = JSON.parse(Buffer.concat(bodyParts).toString("utf8") || "{}");
++    requests.push(body);
++    const messages = body.messages ?? [];
++    const last = messages.at(-1);
++    const out = [chunk({ role: "assistant", content: "" })];
++    if (last?.role === "tool") {
++      out.push(chunk({ content: `FINAL_RESULT::${textOfContent(last.content).slice(-1200)}` }));
++      out.push(chunk({}, "stop"));
++    } else {
++      const code = cellCode(messages);
++      if (code) {
++        const args = JSON.stringify({ code });
++        out.push(chunk({ tool_calls: [{
++          index: 0,
++          id: `call_${requests.length}`,
++          type: "function",
++          function: { name: "python", arguments: "" },
++        }] }));
++        out.push(chunk({ tool_calls: [{ index: 0, function: { arguments: args } }] }));
++        out.push(chunk({}, "tool_calls"));
++      } else {
++        out.push(chunk({ content: "NO_CELL" }));
++        out.push(chunk({}, "stop"));
++      }
++    }
++    out.push("data: [DONE]\n\n");
++    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
++    res.end(out.join(""));
++  });
++});
++
++const root = mkdtempSync(join(tmpdir(), "lc-live-smoke-"));
++const agent = join(root, "agent");
++const cwd = join(root, "cwd");
++const home = join(root, "home");
++const sessions = join(root, "sessions");
++const shadow = join(root, "shadow");
++for (const dir of [agent, cwd, home, sessions]) mkdirSync(dir, { recursive: true });
++const port = await new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server.address().port)));
++
++const sessionFile = join(sessions, `${SESSION_ID}.jsonl`);
++writeFileSync(sessionFile, `${JSON.stringify({
++  type: "session",
++  version: 3,
++  id: SESSION_ID,
++  timestamp: "2026-01-01T00:00:00.000Z",
++  cwd,
++})}\n`);
++const stored = rememberOriginal({
++  targetId: "ingress:smoke",
++  toolCallId: "ingress:smoke",
++  toolName: "bash",
++  archiveKind: "ingress",
++  text: ARCHIVE_TEXT,
++}, SESSION_ID, shadow);
++assert.equal(stored.status, "stored");
++
++writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fakeprov: {
++  name: "Fake",
++  baseUrl: `http://127.0.0.1:${port}/v1`,
++  api: "openai-completions",
++  apiKey: "test",
++  models: [{ id: "fake-model", name: "Fake", contextWindow: 128000, maxTokens: 8192 }],
++} } }));
++writeFileSync(join(agent, "settings.json"), JSON.stringify({
++  defaultProvider: "fakeprov",
++  defaultModel: "fake-model",
++  extensions: [],
++}));
++
++const env = {
++  ...process.env,
++  PI_CODING_AGENT_DIR: agent,
++  HOME: home,
++  XDG_CONFIG_HOME: join(root, "config"),
++  XDG_DATA_HOME: join(root, "data"),
++  PI_OFFLINE: "1",
++  PI_LIVE_COMPACT_SHADOW: shadow,
++  PI_LIVE_COMPACT_LOG: join(root, "events.jsonl"),
++};
++delete env.PI_LIVE_COMPACT_RECALL;
++
++const args = [
++  "--mode", "rpc",
++  "--no-extensions",
++  "--no-builtin-tools",
++  "--no-context-files",
++  "--no-skills",
++  "--no-prompt-templates",
++  "--no-themes",
++  "--no-mcp",
++  "--offline",
++  "--agent-dir", agent,
++  "--session", sessionFile,
++  "-e", join(REPO, "builtins/code-mode/index.ts"),
++  "-e", join(REPO, "builtins/host-bridge/index.ts"),
++  "-e", join(REPO, "builtins/tool-bridge/index.ts"),
++  "-e", join(PACKAGE, "index.js"),
++];
++const child = spawn(PI, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
++let stderr = "";
++child.stderr.on("data", (data) => { stderr += data.toString(); });
++
++const lines = [];
++const waiters = [];
++let spawnError;
++child.on("error", (error) => { spawnError = error; });
++createInterface({ input: child.stdout }).on("line", (line) => {
++  lines.push(line);
++  let event;
++  try { event = JSON.parse(line); } catch { return; }
++  for (const waiter of [...waiters]) {
++    if (!waiter.predicate(event)) continue;
++    waiters.splice(waiters.indexOf(waiter), 1);
++    waiter.resolve(event);
++  }
++});
++
++function waitFor(predicate, timeout, label) {
++  for (const line of lines) {
++    try {
++      const event = JSON.parse(line);
++      if (predicate(event)) return Promise.resolve(event);
++    } catch { /* non-JSON line */ }
++  }
++  return new Promise((resolvePromise, rejectPromise) => {
++    const waiter = { predicate, resolve: undefined, timer: undefined };
++    waiter.timer = setTimeout(() => {
++      const index = waiters.indexOf(waiter);
++      if (index >= 0) waiters.splice(index, 1);
++      const cause = spawnError ? `\nspawn error: ${spawnError.message}` : "";
++      rejectPromise(new Error(
++        `timeout waiting for ${label}${cause}\nstderr:\n${stderr}\nstdout tail:\n${lines.slice(-12).join("\n")}`,
++      ));
++    }, timeout);
++    const done = resolvePromise;
++    waiter.resolve = (event) => { clearTimeout(waiter.timer); done(event); };
++    waiters.push(waiter);
++  });
++}
++
++function send(message) {
++  child.stdin.write(`${JSON.stringify(message)}\n`);
++}
++
++let failure;
++try {
++  send({ id: "state", type: "get_state" });
++  const state = await waitFor((event) => event.type === "response" && event.id === "state", 20000, "get_state");
++  assert.equal(state.success, true);
++
++  const code = [
++    'listing = await tool()',
++    'context = await tool("live_compact_context", action="read", target="ingress:smoke")',
++    'recall = await tool("live_compact_recall", toolCallId="ingress:smoke")',
++    'print("LISTING::" + str(listing).replace("\\n", " | "))',
++    'print("CONTEXT::" + str(context))',
++    'print("RECALL::" + str(recall))',
++  ].join("\n");
++  send({ id: "prompt", type: "prompt", message: `RUN_CELL: ${code}` });
++  await waitFor((event) => event.type === "agent_settled", 60000, "agent_settled");
++
++  const entries = readFileSync(sessionFile, "utf8").trim().split("\n")
++    .map((line) => { try { return JSON.parse(line); } catch { return null; } });
++  const toolResults = entries.filter((entry) =>
++    entry?.type === "message" && entry.message?.role === "toolResult" && entry.message?.toolName === "python");
++  assert.equal(toolResults.length, 1, "expected one python tool result");
++  assert.equal(toolResults[0].message.isError, false);
++  const output = textOfContent(toolResults[0].message.content);
++  assert.match(output, /LISTING::/);
++  assert.match(output, /live_compact_context/);
++  assert.match(output, /live_compact_recall/);
++  assert.match(output, /CONTEXT::/);
++  assert.match(output, /RECALL::/);
++  assert.match(output, /SMOKE_ARCHIVE_TEXT/);
++  assert.equal(requests.length, 2, "expected the scripted cell turn and its final answer");
++  console.log("ok: live-compact tools are callable from a monty code-mode cell");
++} catch (error) {
++  failure = error;
++} finally {
++  try { process.kill(-child.pid, "SIGTERM"); } catch { /* already gone */ }
++  await Promise.race([
++    new Promise((done) => child.once("exit", done)),
++    new Promise((done) => setTimeout(done, 2000)),
++  ]);
++  if (child.exitCode === null) {
++    try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
++  }
++  await new Promise((done) => server.close(done));
++  rmSync(root, { recursive: true, force: true });
++}
++
++if (failure) {
++  console.error(failure instanceof Error ? failure.message : String(failure));
++  if (stderr) console.error(`pi stderr:\n${stderr}`);
++  process.exit(1);
++}
+diff --git a/packages/live-compact/test/penro-fusion.test.mjs b/packages/live-compact/test/penro-fusion.test.mjs
+index 60d7269..2240948 100644
+--- a/packages/live-compact/test/penro-fusion.test.mjs
++++ b/packages/live-compact/test/penro-fusion.test.mjs
+@@ -71,7 +71,7 @@ function setup(t, env = {}) {
+ }
+ 
+ test("Classic registers only original hooks and preserves the adaptive task boundary", t => {
+-  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false" });
++  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false", RECALL: "0" });
+   assert.equal(f.hooks.tool_result, undefined);
+   assert.equal(f.hooks.context, undefined);
+   assert.deepEqual(f.tools, {});

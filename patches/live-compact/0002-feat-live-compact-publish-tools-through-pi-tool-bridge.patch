@@ -1,0 +1,485 @@
+From 3e984cbad65a20b17c9f06c3d38ca3feeca93907 Mon Sep 17 00:00:00 2001
+From: zeroqn <zeroqn@pm.me>
+Date: Mon, 28 Dec 2026 02:52:39 +0000
+Subject: [PATCH 2/5] feat(live-compact): publish tools through pi-tool-bridge
+
+---
+ packages/live-compact/src/context-tool.mjs    |   4 +-
+ packages/live-compact/src/extension.js        |  90 ++++++-
+ packages/live-compact/src/penro-fold.js       |   5 +-
+ packages/live-compact/src/penro-session.js    |   8 +-
+ packages/live-compact/src/pi-compaction.js    |   2 +-
+ .../live-compact/test/tool-bridge.test.mjs    | 241 ++++++++++++++++++
+ 6 files changed, 339 insertions(+), 11 deletions(-)
+ create mode 100644 packages/live-compact/test/tool-bridge.test.mjs
+
+diff --git a/packages/live-compact/src/context-tool.mjs b/packages/live-compact/src/context-tool.mjs
+index 5a1fa9a..182e1bd 100644
+--- a/packages/live-compact/src/context-tool.mjs
++++ b/packages/live-compact/src/context-tool.mjs
+@@ -57,7 +57,7 @@ export function contextTool(access) {
+         override: { [kind]: "Boolean", type: "boolean", description: "Experimental only. Permit a non-shrinking rewrite of one summary in place." },
+       }, ["start_id", "text"])),
+     }, ["action"]),
+-    async execute(callId, args, signal, _onUpdate, ctx) {
++    async execute(callId, args, signal, _onUpdate, ctx, bridged = false) {
+       signal?.throwIfAborted();
+       const { state, controller, items, blocked, persisted } = access(ctx, args.action);
+       const sessionId = persisted ? state.sessionId : undefined;
+@@ -76,7 +76,7 @@ export function contextTool(access) {
+       }
+       if (!["fold", "replace"].includes(args.action) || !controller.settings.stageFold) throw Error("Stage fold disabled");
+       if (blocked) throw Error(blocked);
+-      return reply(controller.queue(callId, args.changes, items, state));
++      return reply(controller.queue(callId, args.changes, items, state, bridged));
+     },
+   };
+ }
+diff --git a/packages/live-compact/src/extension.js b/packages/live-compact/src/extension.js
+index 6f22177..be791db 100644
+--- a/packages/live-compact/src/extension.js
++++ b/packages/live-compact/src/extension.js
+@@ -11,6 +11,53 @@ import { createRecallTool } from "./recall.mjs";
+ import { loadPreferences, vaultDirectory, hasShadowSession, isPersisted, pinShadowSession, pruneShadow, rememberOriginal, shadowRoot, shadowTarget } from "./shadow.mjs";
+ import { logEvent } from "./telemetry.mjs";
+ 
++const BRIDGE_OWNERS_SYMBOL = Symbol.for("pi-tool-bridge:owners");
++
++function bridgeOwnersSlot() {
++  const holder = globalThis;
++  const existing = holder[BRIDGE_OWNERS_SYMBOL];
++  if (existing instanceof Map) return existing;
++  const created = new Map();
++  holder[BRIDGE_OWNERS_SYMBOL] = created;
++  return created;
++}
++
++function isChildContext(ctx) {
++  try {
++    const detector = globalThis[Symbol.for("pi-host-bridge:child-detector")]?.current;
++    if (typeof detector === "function" && detector(ctx) === true) return true;
++  } catch {
++    // A detector that cannot answer does not turn a root session into a child.
++  }
++  try {
++    const entries = ctx?.sessionManager?.getEntries?.() ?? [];
++    if (Array.isArray(entries) && entries.some((entry) => entry?.type === "custom" && entry?.customType === "rlm-child")) {
++      return true;
++    }
++  } catch {
++    // Unreadable provenance cannot claim a root session.
++  }
++  return false;
++}
++
++function activeOuterToolCallId(ctx) {
++  const projection = ctx?.sessionManager?.buildSessionProjection?.();
++  const entries = Array.isArray(projection?.entries) ? projection.entries : [];
++  const items = itemsFromProjection(entries);
++  const results = new Set();
++  for (const { message } of items) {
++    if (message?.role === "toolResult" && typeof message.toolCallId === "string") results.add(message.toolCallId);
++  }
++  let active;
++  for (const { message } of items) {
++    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
++    for (const block of message.content) {
++      if (block?.type === "toolCall" && typeof block.id === "string" && !results.has(block.id)) active = block.id;
++    }
++  }
++  return active;
++}
++
+ function itemsFromProjection(entries) {
+   const items = [];
+   for (const entry of entries) {
+@@ -160,8 +207,14 @@ export default function piLiveCompact(pi) {
+   const config = settings();
+   const hybrid = config.ingressOffload || config.stageFold;
+   let state = sessionState();
++  let bridgeSessionId;
+   const recallEnabled = process.env.PI_LIVE_COMPACT_RECALL === "1";
+   const log = (event) => logEvent({ turnIndex: state.turnIndex, ...event });
++  const bridgedTools = new Map();
++  const registerTool = (tool) => {
++    bridgedTools.set(tool.name, tool);
++    pi.registerTool(tool);
++  };
+ 
+   function controller(ctx) {
+     state.penro ??= new PenroSessionController({ ...config, preset: state.preset ?? config.preset }, log);
+@@ -191,6 +244,7 @@ export default function piLiveCompact(pi) {
+     const manager = ctx?.sessionManager;
+     const id = sessionIdOf(manager);
+     state = sessionState(id);
++    bridgeSessionId = id;
+     if (!manager) return;
+     const { forked, isolated } = forkInfo(manager, event);
+     state.unsafeFork = forked && !isolated;
+@@ -388,7 +442,7 @@ export default function piLiveCompact(pi) {
+         log({ event: "notice_failed", error: error.code || error.name });
+       }
+     });
+-    pi.registerTool(contextTool(access));
++    registerTool(contextTool(access));
+   }
+ 
+   function boundary(event, ctx, kind) {
+@@ -523,10 +577,42 @@ export default function piLiveCompact(pi) {
+   if (process.env.PI_LIVE_COMPACT_SETTLE_SWEEP === "1") {
+     pi.on("agent_before_settle", (event, ctx) => boundary(event, ctx, "settle"));
+   }
+-  if (recallEnabled) pi.registerTool(createRecallTool((target, ctx, source) => {
++  if (recallEnabled) registerTool(createRecallTool((target, ctx, source) => {
+     if (!current(ctx).owner && !sessionPaused(state)) state.penro.recordRecall(target, source);
+   }, ctx => {
+     syncSession(ctx);
+     return !state.unsafeFork;
+   }));
++
++  const servesBridgeContext = (ctx) => {
++    if (!ctx || typeof ctx !== "object" || isChildContext(ctx)) return false;
++    const id = sessionIdOf(ctx.sessionManager);
++    const expected = bridgeSessionId ?? state.sessionId;
++    if (expected && id !== expected) return false;
++    if (!expected && id) bridgeSessionId = id;
++    return true;
++  };
++  const refusal = (text) => ({ content: [{ type: "text", text }], details: {}, isError: true });
++  const bridgeEntries = () => [...bridgedTools.values()].map((tool) => ({
++    name: tool.name,
++    description: tool.description,
++    snippet: tool.promptSnippet ?? tool.description,
++    parameters: tool.parameters,
++  }));
++  bridgeOwnersSlot().set("pi-live-compact", {
++    owner: "live-compact",
++    apiVersion: 1,
++    catalogue: (ctx) => servesBridgeContext(ctx) ? bridgeEntries() : [],
++    execute: async (name, params, ctx) => {
++      if (!servesBridgeContext(ctx)) return refusal(`${name}: live-compact does not serve this session`);
++      const tool = bridgedTools.get(name);
++      if (!tool) return refusal(`${name}: live-compact has no such tool in this session`);
++      if (name === "live_compact_context") {
++        const action = params?.action;
++        const callId = action === "fold" || action === "replace" ? activeOuterToolCallId(ctx) : undefined;
++        return tool.execute(callId, params, undefined, undefined, ctx, true);
++      }
++      return tool.execute(undefined, params, undefined, undefined, ctx);
++    },
++  });
+ }
+diff --git a/packages/live-compact/src/penro-fold.js b/packages/live-compact/src/penro-fold.js
+index 1f96961..72cdc08 100644
+--- a/packages/live-compact/src/penro-fold.js
++++ b/packages/live-compact/src/penro-fold.js
+@@ -317,10 +317,11 @@ export function groupsOf(items, log) {
+ 
+ export const activeUser = groups => groups.findLast(g => g.kind === "user")?.id;
+ 
+-export function soloCall(groups, callId, completed = false) {
++export function soloCall(groups, callId, completed = false, bridged = false) {
+   const group = groups.at(-1);
+   const outer = calls(group?.messages[0]);
+-  if (!callId || outer.length !== 1 || outer[0].id !== callId || outer[0].name !== "live_compact_context" ||
++  if (!callId || outer.length !== 1 || outer[0].id !== callId ||
++      (!bridged && outer[0].name !== "live_compact_context") ||
+       group.messages.length !== (completed ? 2 : 1) ||
+       (completed && (!group.complete || group.messages[1].isError)) ||
+       groups.slice(0, -1).some(g => !g.complete && calls(g.messages[0]).length && g.messages.length <= calls(g.messages[0]).length)) {
+diff --git a/packages/live-compact/src/penro-session.js b/packages/live-compact/src/penro-session.js
+index c7b2c0b..352b88b 100644
+--- a/packages/live-compact/src/penro-session.js
++++ b/packages/live-compact/src/penro-session.js
+@@ -388,11 +388,11 @@ export class PenroSessionController {
+     }
+   }
+ 
+-  queue(callId, changes, items, state) {
++  queue(callId, changes, items, state, bridged = false) {
+     if (this.foldPaused()) throw Error(PAUSED);
+     const groups = groupsOf(items);
+     try {
+-      const active = soloCall(groups, callId);
++      const active = soloCall(groups, callId, false, bridged);
+       if (this.intent || !this.grant || this.grant.key !== prefixKey(groups.slice(0, -1))) throw Error("No current fold notice");
+       const plans = planFold(groups, this.grant, changes);
+       const receipt = { queued: plans.map(plan => plan.target), boundary: "turn_end" };
+@@ -404,7 +404,7 @@ export class PenroSessionController {
+         throw Error("Insufficient net saving after maintenance exchange");
+       }
+       archivePlans(plans, state);
+-      this.intent = { callId, active: active.id, plans, key: this.grant.key, exchangeBudget };
++      this.intent = { callId, active: active.id, plans, key: this.grant.key, bridged, exchangeBudget };
+       this.grant = undefined;
+       return receipt;
+     } catch (error) {
+@@ -417,7 +417,7 @@ export class PenroSessionController {
+     const intent = this.intent;
+     this.invalidate();
+     const groups = groupsOf(items);
+-    const active = soloCall(groups, intent.callId, true);
++    const active = soloCall(groups, intent.callId, true, intent.bridged);
+     if (intent.active !== active.id || event.messageEntryId !== active.ids[0] ||
+         event.toolResultEntryIds.length !== 1 || event.toolResultEntryIds[0] !== active.ids[1] ||
+         event.outcome !== "completed" || intent.key !== prefixKey(groups.slice(0, -1)) ||
+diff --git a/packages/live-compact/src/pi-compaction.js b/packages/live-compact/src/pi-compaction.js
+index 5f3f465..9ba13b9 100644
+--- a/packages/live-compact/src/pi-compaction.js
++++ b/packages/live-compact/src/pi-compaction.js
+@@ -33,7 +33,7 @@ export function deferStaleThreshold(event, receipts) {
+     if (entry.type === "compaction") return false;
+     const m = entry.message;
+     if (m?.role !== "assistant" || !m.usage || ["error", "aborted"].includes(m.stopReason)) continue;
+-    return blocks(m).some(b => b.type === "toolCall" && b.name === "live_compact_context" && receipts.has(b.id));
++    return blocks(m).some(b => b.type === "toolCall" && receipts.has(b.id));
+   }
+   return false;
+ }
+diff --git a/packages/live-compact/test/tool-bridge.test.mjs b/packages/live-compact/test/tool-bridge.test.mjs
+new file mode 100644
+index 0000000..8aee9ed
+--- /dev/null
++++ b/packages/live-compact/test/tool-bridge.test.mjs
+@@ -0,0 +1,241 @@
++import assert from "node:assert/strict";
++import { existsSync, mkdtempSync, rmSync } from "node:fs";
++import { registerHooks } from "node:module";
++import { tmpdir } from "node:os";
++import { dirname, join, resolve } from "node:path";
++import { fileURLToPath } from "node:url";
++import test from "node:test";
++import piLiveCompact from "../src/extension.js";
++import { rememberOriginal } from "../src/shadow.mjs";
++import { textOf } from "../src/plan.mjs";
++
++registerHooks({
++  resolve(specifier, context, nextResolve) {
++    if ((specifier.startsWith(".") || specifier.startsWith("/")) && !/\.[a-zA-Z0-9]+$/.test(specifier)) {
++      const base = specifier.startsWith("/")
++        ? specifier
++        : resolve(dirname(fileURLToPath(context.parentURL)), specifier);
++      for (const ext of [".ts", ".js", ".mjs"]) {
++        if (existsSync(base + ext)) return nextResolve(specifier + ext, context);
++      }
++    }
++    return nextResolve(specifier, context);
++  },
++});
++const { gatherToolBridge } = await import("../../../builtins/tool-bridge/src/adapter.ts");
++
++const OWNERS_SYMBOL = Symbol.for("pi-tool-bridge:owners");
++const text = (value) => [{ type: "text", text: value }];
++const call = (id, name = "bash") => ({ type: "toolCall", id, name, arguments: {} });
++const raw = "numbered line\n".repeat(6000);
++
++function setup(t, env = {}) {
++  const root = mkdtempSync(join(tmpdir(), "lc-bridge-"));
++  const shadow = join(root, "vault");
++  const log = join(root, "events");
++  const initial = { ...process.env };
++  for (const key of Object.keys(initial)) if (key.startsWith("PI_LIVE_COMPACT_")) delete process.env[key];
++  for (const [key, value] of Object.entries({ SHADOW: shadow, LOG: log, ...env })) {
++    process.env["PI_LIVE_COMPACT_" + key] = value;
++  }
++  const hooks = {};
++  const tools = {};
++  piLiveCompact({
++    on(name, handler) { hooks[name] = handler; },
++    registerTool(tool) { tools[tool.name] = tool; },
++    getAllTools: () => [],
++    getCommands: () => [],
++  });
++  const entries = [];
++  const ctx = {
++    model: { id: "glm-5.3-flash", api: "openai-completions" },
++    getContextUsage: () => ({ tokens: 198000, contextWindow: 200000 }),
++    sessionManager: {
++      getSessionId: () => "bridge-root",
++      getEntries: () => [],
++      isPersisted: () => true,
++      buildSessionProjection: () => ({ entries }),
++    },
++  };
++  const add = (id, message) => entries.push({ sourceEntry: { id }, messages: [message] });
++  const user = (id) => add(id, { role: "user", content: id });
++  const assistant = (id, content) => add(id, { role: "assistant", content });
++  const result = (id, content, name = "bash") => add("res" + id, {
++    role: "toolResult", toolCallId: id, toolName: name, content, isError: false,
++  });
++  const round = (id, content = text(raw)) => {
++    assistant(id, [call(id)]);
++    result(id, content);
++  };
++  const notice = () => hooks.context({ messages: entries.flatMap((entry) => entry.messages) }, ctx)?.messages.at(-1)?.content;
++  const publication = () => globalThis[OWNERS_SYMBOL]?.get("pi-live-compact");
++  t.after(() => {
++    hooks.session_shutdown?.({}, ctx);
++    for (const key of Object.keys(process.env)) if (key.startsWith("PI_LIVE_COMPACT_")) delete process.env[key];
++    for (const [key, value] of Object.entries(initial)) if (key.startsWith("PI_LIVE_COMPACT_")) process.env[key] = value;
++    rmSync(root, { recursive: true, force: true });
++  });
++  return { root, shadow, log, hooks, tools, entries, ctx, add, user, assistant, result, round, notice, publication };
++}
++
++function history(f) {
++  f.user("old");
++  f.round("item0");
++  f.user("current");
++}
++
++test("publishes live_compact_context and default-on recall through tool-bridge before session_start", (t) => {
++  const f = setup(t);
++  const slot = globalThis[OWNERS_SYMBOL];
++  assert.ok(slot instanceof Map);
++  const publication = slot.get("pi-live-compact");
++  assert.ok(publication);
++  assert.equal(publication.owner, "live-compact");
++  assert.equal(publication.apiVersion, 1);
++
++  const entries = publication.catalogue(f.ctx);
++  assert.deepEqual(entries.map((entry) => entry.name), ["live_compact_context", "live_compact_recall"]);
++  for (const entry of entries) {
++    assert.equal(typeof entry.description, "string");
++    assert.equal(typeof entry.snippet, "string");
++    assert.equal(typeof entry.parameters, "object");
++  }
++
++  const gathered = gatherToolBridge(f.ctx);
++  const names = gathered.tools
++    .filter((tool) => tool.owner === "live-compact")
++    .map((tool) => tool.entry.name);
++  assert.deepEqual(names, ["live_compact_context", "live_compact_recall"]);
++});
++
++test("omits live_compact_recall from tool-bridge when PI_LIVE_COMPACT_RECALL=0", (t) => {
++  const f = setup(t, { RECALL: "0" });
++  assert.deepEqual(f.publication().catalogue(f.ctx).map((entry) => entry.name),
++    ["live_compact_context"]);
++  const names = gatherToolBridge(f.ctx).tools
++    .filter((tool) => tool.owner === "live-compact")
++    .map((tool) => tool.entry.name);
++  assert.deepEqual(names, ["live_compact_context"]);
++});
++
++test("catalogue returns [] for another session and for a child session", (t) => {
++  const f = setup(t);
++  const publication = f.publication();
++  assert.ok(publication.catalogue(f.ctx).length);
++  const other = {
++    ...f.ctx,
++    sessionManager: { ...f.ctx.sessionManager, getSessionId: () => "bridge-other" },
++  };
++  assert.deepEqual(publication.catalogue(other), []);
++  f.hooks.session_start({}, f.ctx);
++  assert.deepEqual(publication.catalogue(other), []);
++  const child = {
++    ...f.ctx,
++    sessionManager: {
++      ...f.ctx.sessionManager,
++      getEntries: () => [{ type: "custom", customType: "rlm-child", data: { depth: 1 } }],
++    },
++  };
++  assert.deepEqual(publication.catalogue(child), []);
++});
++
++test("bridged read calls the registered tool's execute path", async (t) => {
++  const f = setup(t);
++  f.hooks.session_start({}, f.ctx);
++  const stored = rememberOriginal({
++    targetId: "ingress:bridge-read",
++    toolCallId: "ingress:bridge-read",
++    toolName: "bash",
++    archiveKind: "ingress",
++    text: "bridged archive line",
++  }, "bridge-root", f.shadow);
++  assert.equal(stored.status, "stored");
++  const response = await f.publication().execute("live_compact_context",
++    { action: "read", target: "ingress:bridge-read" }, f.ctx);
++  assert.match(textOf(response.content), /bridged archive line/);
++  assert.equal(response.details.toolCallId, "ingress:bridge-read");
++});
++
++test("bridged recall retrieves archived output through tool-bridge by default", async (t) => {
++  const f = setup(t);
++  f.hooks.session_start({}, f.ctx);
++  const stored = rememberOriginal({
++    targetId: "ingress:bridge-recall",
++    toolCallId: "ingress:bridge-recall",
++    toolName: "bash",
++    archiveKind: "ingress",
++    text: "bridged recall line",
++  }, "bridge-root", f.shadow);
++  assert.equal(stored.status, "stored");
++  const response = await f.publication().execute("live_compact_recall",
++    { toolCallId: "ingress:bridge-recall" }, f.ctx);
++  assert.match(textOf(response.content), /bridged recall line/);
++});
++
++test("bridged fold queues and commits at turn_end using a python outer call id", async (t) => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  f.hooks.session_start({}, f.ctx);
++  history(f);
++  assert.match(f.notice(), /ritem0/);
++
++  const assistantMessage = {
++    role: "assistant",
++    content: [call("py-call", "python")],
++    usage: { input: 100, cacheRead: 300, output: 125 },
++  };
++  f.add("py-assistant", assistantMessage);
++
++  const publication = f.publication();
++  const response = await publication.execute("live_compact_context", {
++    action: "fold",
++    changes: [{ start_id: "ritem0", text: "Completed prior work." }],
++  }, f.ctx);
++  assert.equal(response.details.boundary, "turn_end");
++  assert.equal(response.details.queued.length, 1);
++
++  const resultMessage = {
++    role: "toolResult",
++    toolCallId: "py-call",
++    toolName: "python",
++    content: response.content,
++    isError: false,
++  };
++  f.add("py-result", resultMessage);
++
++  const drafts = f.hooks.turn_end({
++    outcome: "completed",
++    turnIndex: 2,
++    messageEntryId: "py-assistant",
++    message: assistantMessage,
++    entries: [],
++    toolResultEntryIds: ["py-result"],
++    context: { contextEntries: f.entries },
++  }, f.ctx).entries;
++  assert.deepEqual(drafts.map((draft) => draft.targetId), ["item0", "resitem0"]);
++  assert.match(textOf(drafts[0].replacement.content), /^Completed prior work\./);
++  assert.equal(drafts[1].replacement, null);
++
++  for (const draft of drafts) {
++    const entry = f.entries.find((candidate) => candidate.sourceEntry.id === draft.targetId);
++    entry.messages = draft.replacement ? [{ ...entry.messages[0], content: draft.replacement.content }] : [];
++  }
++  assert.deepEqual(f.hooks.session_before_compact({
++    reason: "threshold",
++    branchEntries: [{ type: "message", message: assistantMessage }],
++  }, f.ctx), { cancel: true });
++});
++
++test("bridged fold still rejects multiple outer tool calls", async (t) => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  f.hooks.session_start({}, f.ctx);
++  history(f);
++  assert.match(f.notice(), /ritem0/);
++  f.add("py-assistant", {
++    role: "assistant",
++    content: [call("py-call-1", "python"), call("py-call-2", "bash")],
++  });
++  await assert.rejects(f.publication().execute("live_compact_context", {
++    action: "fold",
++    changes: [{ start_id: "ritem0", text: "Completed prior work." }],
++  }, f.ctx), /Fold must be called alone/);
++});

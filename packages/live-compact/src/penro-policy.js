@@ -312,7 +312,9 @@ export class PolicyController {
     if (decision.urgent) this.lastUrgentHeadroom = decision.urgentHeadroom;
   }
 
-  decide(nodes, latestTokens, { quiet = false, allowUrgent = true, minimumRelief = 0, deferNotice = false } = {}) {
+  decide(nodes, latestTokens, {
+    quiet = false, allowUrgent = true, minimumRelief = 0, deferNotice = false, foldPressure,
+  } = {}) {
     // Keep observing growth and rent without consuming a suppressed trigger.
     const postCompactionCooldown = this.justCompacted || quiet;
     this.justCompacted = false;
@@ -631,6 +633,11 @@ export class PolicyController {
       }
     }
 
+    if (mode === "none" && foldPressure && !postCompactionCooldown && !hardUrgent && netDone > 0) {
+      mode = "done";
+      selected = inv.completedNodes;
+    }
+
     if (mode === "fold") this.foldOnlyLatch = true;
     else if (mode !== "none") this.foldOnlyLatch = false;
 
@@ -673,6 +680,7 @@ export class PolicyController {
       shouldNotify,
       mode: shouldNotify ? mode : "none",
       urgent: shouldNotify && hardUrgent,
+      foldPressure: mode === "done" && shouldNotify && !hardUrgent ? foldPressure : undefined,
       urgentHeadroom: shouldNotify && hardUrgent ? hardHeadroom : undefined,
       piggybackFold: shouldNotify && piggybackFold,
       emergencyTailRelaxed,

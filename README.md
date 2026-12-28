@@ -97,26 +97,58 @@ pi install .                   # this repo's root: disk-loaded extensions, plus 
 
 ### live-compact
 
-`packages/live-compact/` is a vendored tree imported from
-[MerkyorLynn/pi-live-compact](https://github.com/MerkyorLynn/pi-live-compact), upstream `main` (v0.3.4).
-Sync with Git's subtree merge, which preserves the local edits:
+`packages/live-compact/` is a vendored tree from
+[MerkyorLynn/pi-live-compact](https://github.com/MerkyorLynn/pi-live-compact), currently upstream
+[v0.3.5](https://github.com/MerkyorLynn/pi-live-compact/releases/tag/v0.3.5) (`0875a1f64de0a72628c2db0bf6f1e7ff5250c459`)
+plus five local patches. Local patches stay applied in `packages/live-compact/`. Their exported
+snapshots live in [`patches/live-compact/`](patches/live-compact/), in series order (`0001` to `0005`)
+against pristine v0.3.5. `patches/live-compact/UPSTREAM` records the upstream tag and commit.
+
+`main` and upstream have no merge base: earlier syncs were one-parent file copies, and the initial
+`--squash` import was moved from `builtins/live-compact` to `packages/live-compact`. Plain subtree
+merges therefore refuse the histories, and `git-subtree` is not installed here. The snapshot series
+rebases cleanly instead. It uses Git's 3-way rebase on a temporary branch, then writes the merged tree
+back to `packages/live-compact/` and exports fresh `.patch` snapshots. Nothing is stripped from `main`.
+
+Check that the snapshots match the applied tree at any time (offline, no worktree edits):
 
 ```bash
-git fetch https://github.com/MerkyorLynn/pi-live-compact.git main
-git merge -Xsubtree=packages/live-compact --squash FETCH_HEAD
+patches/sync-live-compact.sh check
 ```
 
-Local changes: `index.js` re-exports the upstream entry and both manifests point to it, so `pi config`
-names the extension `live-compact/index.js`; `src/telemetry.mjs` imports `../package.json` as a JSON
-module instead of reading it from `import.meta.url`; the peer range for
-`@earendil-works/pi-coding-agent` is `*` so the workspace reuses the host copy rather than resolving a
-second install; `PI_LIVE_COMPACT_RECALL` is opt-out (registered by default, disabled with `0`/`false`/`off`);
-and `src/extension.js` publishes the tools it registers (`live_compact_context` and, unless opted out,
-`live_compact_recall`) into tool-bridge's `pi-tool-bridge:owners` slot under slot key
-`pi-live-compact` / owner `live-compact`, with bridged folds committing at `turn_end` against the outer
-cell tool call id. `packages/live-compact/test/live-smoke.mjs` (`npm run smoke` in the package) boots a
-real `pi` host with code-mode and tool-bridge and drives a scripted model through one monty cell that
-lists and calls both tools. It is shipped from disk for now, not compiled in.
+To update to a new upstream release, extract its pristine package source (for example from
+`https://codeload.github.com/MerkyorLynn/pi-live-compact/tar.gz/refs/tags/<tag>`), then run:
+
+```bash
+patches/sync-live-compact.sh rebase /path/to/extracted/pi-live-compact-<tag> v0.3.6 <upstream-commit>
+```
+
+If the rebase conflicts, the script leaves `packages/live-compact/` and the current snapshots
+unchanged and prints the temporary worktree path. Resolve conflicts in that worktree, run
+`git add -u && git rebase --continue` inside it, run the tests there, and run the printed `export`
+command to adopt the merged tree and re-export snapshots. Clean up the temporary worktree afterwards.
+
+Local changes carried by the five snapshots:
+- `0001`: `index.js` re-exports the upstream entry; `package.json` points `pi.extensions` to
+  `./index.js` and sets the `@earendil-works/pi-coding-agent` peer range to `*` so the workspace reuses
+  the host copy; `src/telemetry.mjs` imports `../package.json` as a JSON module.
+- `0002`: `src/extension.js` publishes registered tools (`live_compact_context` and, when enabled,
+  `live_compact_recall`) into tool-bridge's `pi-tool-bridge:owners` slot under slot key
+  `pi-live-compact` / owner `live-compact`; bridged folds commit at `turn_end` against the outer cell
+  tool call id (`src/penro-session.js`, `src/penro-fold.js`, `src/context-tool.mjs`,
+  `src/pi-compaction.js`, `test/tool-bridge.test.mjs`).
+- `0003`: `PI_LIVE_COMPACT_RECALL` is opt-out (enabled by default; `0`, `false`, or `off` disables it).
+  Adds `npm run smoke` (`test/live-smoke.mjs`), which boots a real `pi` host with code-mode and
+  tool-bridge and drives a scripted model through one monty cell calling both tools. Shipped from
+  disk for now, not compiled in.
+- `0004`: Solo folds ignore unexecuted tool calls from stopped (`aborted`/`error`/`length`) assistant
+  turns and turns before the last user message.
+- `0005` (formerly `live-compact-folds.patch`): adds the `PI_LIVE_COMPACT_FOLD_TARGET` soft context
+  target (default `30%`). Drop this patch alone if upstream adopts an equivalent feature.
+
+Run `cd packages/live-compact && node --test test/*.test.mjs` after any change (or `npm run smoke`
+for the live host smoke test). Commit the package tree, `patches/live-compact/`, and
+`patches/sync-live-compact.sh` together when you commit the sync.
 
 ### magic-context
 

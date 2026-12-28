@@ -1,0 +1,100 @@
+From c5b50e1d713cda8191b6c6afd49e5bb92cb3c19a Mon Sep 17 00:00:00 2001
+From: zeroqn <zeroqn@pm.me>
+Date: Mon, 28 Dec 2026 02:52:40 +0000
+Subject: [PATCH 4/5] fix(live-compact): do not block solo folds on stopped or
+ historical tool calls
+
+---
+ packages/live-compact/src/penro-fold.js       |  7 ++--
+ .../live-compact/test/penro-fusion.test.mjs   | 35 +++++++++++++++++--
+ 2 files changed, 38 insertions(+), 4 deletions(-)
+
+diff --git a/packages/live-compact/src/penro-fold.js b/packages/live-compact/src/penro-fold.js
+index 72cdc08..670fe79 100644
+--- a/packages/live-compact/src/penro-fold.js
++++ b/packages/live-compact/src/penro-fold.js
+@@ -8,6 +8,7 @@ import { RECALL_MAX_BYTES, rememberOriginal, sha256 } from "./shadow.mjs";
+ 
+ const calls = m => m?.role === "assistant" && Array.isArray(m.content)
+   ? m.content.filter(b => b.type === "toolCall") : [];
++const stoppedBeforeTools = m => ["aborted", "error", "length"].includes(m?.stopReason);
+ const minimumSaving = tokens => Math.max(256, Math.ceil(tokens * 0.01));
+ function cue(text) {
+   // Usually the first 128 characters already supply the entire title.
+@@ -286,7 +287,7 @@ export function groupsOf(items, log) {
+     const maintenance = tools.length > 0 && tools.every(c => c.name === "live_compact_context");
+     const pending = new Map(tools.map(c => [c.id, c.name]));
+     let complete = message.role === "assistant" && Array.isArray(message.content)
+-      && pending.size === tools.length && !["aborted", "error", "length"].includes(message.stopReason);
++      && pending.size === tools.length && !stoppedBeforeTools(message);
+     if (message.role === "assistant") {
+       while (items[i + 1]?.message.role === "toolResult") {
+         const result = items[++i];
+@@ -320,11 +321,13 @@ export const activeUser = groups => groups.findLast(g => g.kind === "user")?.id;
+ export function soloCall(groups, callId, completed = false, bridged = false) {
+   const group = groups.at(-1);
+   const outer = calls(group?.messages[0]);
++  const lastUser = groups.findLastIndex(g => g.kind === "user");
+   if (!callId || outer.length !== 1 || outer[0].id !== callId ||
+       (!bridged && outer[0].name !== "live_compact_context") ||
+       group.messages.length !== (completed ? 2 : 1) ||
+       (completed && (!group.complete || group.messages[1].isError)) ||
+-      groups.slice(0, -1).some(g => !g.complete && calls(g.messages[0]).length && g.messages.length <= calls(g.messages[0]).length)) {
++      groups.slice(lastUser + 1, -1).some(g => !g.complete && !stoppedBeforeTools(g.messages[0]) &&
++        calls(g.messages[0]).length && g.messages.length <= calls(g.messages[0]).length)) {
+     throw Error("Fold must be called alone");
+   }
+   return group;
+diff --git a/packages/live-compact/test/penro-fusion.test.mjs b/packages/live-compact/test/penro-fusion.test.mjs
+index 2240948..66e4dc6 100644
+--- a/packages/live-compact/test/penro-fusion.test.mjs
++++ b/packages/live-compact/test/penro-fusion.test.mjs
+@@ -847,15 +847,46 @@ test("one fold cannot cross two user tasks, even if both ends are shown", async
+ test("incomplete call sets are never offered and cannot authorize a solo fold", async t => {
+   const f = setup(t);
+   f.user("old");
+-  f.assistant("partial", [call("a"), call("b")]);
+-  f.result("a", text(raw));
+   f.round("good");
+   f.user("current");
++  f.assistant("partial", [call("a"), call("b")]);
++  f.result("a", text(raw));
+   assert.doesNotMatch(f.notice() ?? "", /rpartial/);
+   f.assistant("tool", [call("tool", toolName)]);
+   await assert.rejects(f.execute(fold("rgood"), "tool"), /alone/);
+ });
+ 
++test("historical error and aborted turns with unexecuted calls do not block solo fold", async t => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  f.user("old");
++  f.round("good");
++  f.assistant("refused", [call("ghost", "python")], { stopReason: "error", errorMessage: "flagged" });
++  f.assistant("stopped", [call("ghost2", "python")], { stopReason: "aborted" });
++  f.user("current");
++  const notice = f.notice();
++  assert.match(notice ?? "", /rgood/);
++  assert.doesNotMatch(notice ?? "", /rrefused|rstopped/);
++  f.assistant("tool", [call("tool", toolName)]);
++  const response = await f.execute(fold("rgood"), "tool");
++  assert.equal(response.details.queued.length, 1);
++  assert.match(response.details.queued[0], /^fold:/);
++});
++
++test("historical toolUse turns with unexecuted calls do not block solo fold", async t => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  f.user("old");
++  f.round("good");
++  f.assistant("orphan", [call("ghost", "python")], { stopReason: "toolUse" });
++  f.user("current");
++  const notice = f.notice();
++  assert.match(notice ?? "", /rgood/);
++  assert.doesNotMatch(notice ?? "", /rorphan/);
++  f.assistant("tool", [call("tool", toolName)]);
++  const response = await f.execute(fold("rgood"), "tool");
++  assert.equal(response.details.queued.length, 1);
++  assert.match(response.details.queued[0], /^fold:/);
++});
++
+ test("L2 proportional rent retirement and repeated context callbacks do not count extra steps", () => {
+   const c = new PenroSessionController(settings(), () => {}).configure({ getContextUsage: () => ({ tokens: 30000, contextWindow: 200000 }) });
+   const items = [

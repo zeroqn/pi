@@ -9,7 +9,7 @@ import { inventoryContext, PolicyController, resolveModelConservatism, resolvePr
 import { archivePlans, foldDrafts, groupsOf, makeGrant, planFold, planUrgentWork, prefixKey, soloCall } from "./penro-fold.js";
 import { estimateTokens, textOf } from "./plan.mjs";
 
-export const PAUSED = "Stage fold paused after repeated rejections; do not retry fold—continue the task normally (automatic compaction remains active)";
+export const PAUSED = "Stage fold paused after repeated rejections. Do not retry fold. Continue the task normally.";
 const URGENT_GAP = 4;
 const POST_FOLD_GAP = 8;
 const MIN_URGENT_RELIEF = 256;
@@ -54,13 +54,17 @@ export class PenroSessionController {
   configure(ctx, piSettings = ctx.settings) {
     const { id, provider, api, cost, contextWindow } = ctx.model ?? {};
     const usage = ctx.getContextUsage?.();
-    const window = usage?.contextWindow || contextWindow || 200000;
+    this.foldWindow = usage?.contextWindow || contextWindow;
+    const window = this.foldWindow || 200000;
     this.window = window;
     this.room = compactionRoom(ctx.model, piSettings, usage);
     const reserve = reserveTokens(ctx.model, piSettings);
     this.reserve = reserve;
     const route = JSON.stringify([provider, api, id, window, reserve]);
-    if (route !== this.route) this.invalidate();
+    if (route !== this.route) {
+      this.invalidate();
+      this.highPressure = false;
+    }
     this.route = route;
     if (Number.isSafeInteger(usage?.tokens) && usage.tokens >= 0) this.latest = usage.tokens;
     this.stats.peak = Math.max(this.stats.peak, this.latest);
@@ -92,7 +96,8 @@ export class PenroSessionController {
 
   resetIgnores() {
     this.noticeDelivered = false;
-    this.ignoreStreak = this.noticeCooldown = this.urgentCooldown = 0;
+    this.ignoreStreak = 0;
+    this.ignoredAt = undefined;
   }
 
   resetRejections() {
@@ -101,6 +106,7 @@ export class PenroSessionController {
     this.exchangeTokens = 0;
     this.strikes = this.consecutive = this.cooldown = 0;
     this.paused = false;
+    this.pauseNotified = false;
   }
 
   foldPaused() {
@@ -127,6 +133,8 @@ export class PenroSessionController {
     this.resetIgnores();
     this.strikes = 0;
     this.paused = false;
+    // A cooldown spanning user turns is still the same pause.
+    if (!this.foldPaused()) this.pauseNotified = false;
     this.lastRead.clear();
     this.recalledThisTurn.clear();
     this.reviewSummary = true;
@@ -137,6 +145,7 @@ export class PenroSessionController {
   onNativeCompacted() {
     this.prepared = undefined;
     this.stats.native++;
+    this.highPressure = false;
     this.receipts.clear();
     this.invalidate();
     this.proposed = undefined;
@@ -226,11 +235,11 @@ export class PenroSessionController {
     if (this.grant && rejected) this.rejectAttempt("Invalid fold arguments", calls.length === 1 && anchor);
 
     this.steps++;
+    if (!this.foldPaused()) this.pauseNotified = false;
     if (this.noticeDelivered && !this.intent) {
       const scope = this.grant;
       this.ignoreStreak++;
-      this.noticeCooldown = this.steps + Math.min(32, 8 * 2 ** (this.ignoreStreak - 1));
-      this.urgentCooldown = this.steps + URGENT_GAP;
+      this.ignoredAt = this.steps;
       this.invalidate();
       // A successful solitary search may use the original invitation on
       // the next step. It never reissues the notice or renews a retry.
@@ -328,6 +337,17 @@ export class PenroSessionController {
     this.log({ event: "local_prune", delta, ...savings });
   }
 
+  foldPressure(tokens) {
+    const target = this.settings.foldTarget;
+    if (!target || !Number.isSafeInteger(this.foldWindow) || this.foldWindow <= 0) return;
+    const percent = tokens * 100 / this.foldWindow;
+    if (percent >= target + 10) this.highPressure = true;
+    else if (percent <= target) this.highPressure = false;
+    if (this.highPressure) return percent >= target + 30 ? "rapid" : "high";
+    if (percent >= target) return "target";
+    if (percent >= target - 5) return "proactive";
+  }
+
   notice(items) {
     if (!this.settings.stageFold || this.foldPaused()) return;
     if (this.intent || this.followUp?.step > this.steps) return;
@@ -346,11 +366,16 @@ export class PenroSessionController {
     this.invalidate();
     this.lastRequest = { step: this.steps, key };
     const measured = groups.reduce((sum, g) => sum + g.tokens, 0);
-    const quiet = this.steps < Math.max(this.noticeCooldown, this.postFoldUntil);
-    const allowUrgent = this.steps >= this.urgentCooldown;
+    const tokens = Math.max(measured, this.latest);
+    const foldPressure = this.foldPressure(tokens);
+    const gap = foldPressure === "rapid" ? URGENT_GAP : foldPressure === "high" ? 8 : 32;
+    const backoff = Math.min(gap, 8 * 2 ** (this.ignoreStreak - 1));
+    const elapsed = this.ignoredAt === undefined ? Infinity : this.steps - this.ignoredAt;
+    const quiet = this.steps < this.postFoldUntil || elapsed < backoff;
+    const allowUrgent = elapsed >= URGENT_GAP;
     const minimumRelief = this.steps < this.postFoldUntil ? this.exchangeTokens + MIN_URGENT_RELIEF : 0;
-    const decision = this.policy.decide(groups, Math.max(measured, this.latest), {
-      quiet, allowUrgent, minimumRelief, deferNotice: true,
+    const decision = this.policy.decide(groups, tokens, {
+      quiet, allowUrgent, minimumRelief, deferNotice: true, foldPressure,
     });
     const anchor = groups.at(-1);
     if (follow && (follow.step !== this.steps || follow.anchor !== anchor?.id || !anchor.complete || !anchor.maintenance)) return;

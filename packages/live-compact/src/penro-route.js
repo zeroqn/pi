@@ -1,5 +1,12 @@
 import { DEFAULT_ACTIVE_WORK_HYSTERESIS, resolvePreset } from "./penro-presets.js";
 
+function foldTarget(value) {
+  const raw = value?.trim().toLowerCase();
+  if (raw === "off" || raw === "0" || raw === "0%") return 0;
+  const percent = Number(/^(\d+(?:\.\d+)?)%$/.exec(raw)?.[1]);
+  return percent > 0 && percent <= 100 ? percent : 30;
+}
+
 // Adapted from DSH Live Compact for Pi's projected AssistantMessage blocks.
 export function settings(env = process.env) {
   const enabled = key => !/^(0|false|off)$/i.test(env["PI_LIVE_COMPACT_" + key]?.trim());
@@ -16,6 +23,7 @@ export function settings(env = process.env) {
     ingressOffload: enabled("INGRESS_OFFLOAD"),
     ingressMinTokens: Number.isSafeInteger(floor) && floor > 0 ? floor : 0,
     stageFold: enabled("STAGE_FOLD"),
+    foldTarget: foldTarget(env.PI_LIVE_COMPACT_FOLD_TARGET),
     foldConservatism: ["light", "standard"].includes(level) ? level
       : Number.isFinite(+level) && +level > 0 ? +level : "auto",
     appendOnlyGuard: ["on", "off"].includes(mode) ? mode : "auto",
