@@ -366,7 +366,7 @@ set and a `OnceLock`; the highlight bench measured 37-98 ms wall including proce
   prints pi's own help.
 - The AOT executable on its own: `pi -ne --mode rpc` answers `get_state`.
 - `aot-host --plugins`: 15 extensions compiled in (275 MB), `PI_TIMING=1` load 41 ms, `get_commands` answers
-  with `/advisor`, `/btw`, `/rsi`, `/zg-*`, `/fff-*`, `/readonly`, `/ssh-grant`, and no load failures.
+  with `/advisor`, `/btw`, `/rsi`, `/zg-*`, `/readonly`, `/ssh-grant`, and no load failures.
 - The split, on a host built from `builtins/`: with an agent directory whose discovery is `magic-context` alone
   (the shape `pi.extensions` now describes), magic-context loads from disk (157 ms import, 46 ms factory) and
   the fifteen run from the image — `TOTAL: 226ms` — and a live turn in the kernel answers (`42 ok`).

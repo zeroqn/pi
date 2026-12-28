@@ -22,6 +22,17 @@ out over several workspaces in one call, each run in its own directory.
 `refresh` (`off` / `wait` / `background`) and `mode` (`direct` / `server` / `auto`) are passed straight
 to `zg`, whose defaults differ per mode — in server mode a stale index is refreshed in the background.
 
+## The 60-second search limit
+
+Both search functions have a **hard, non-extendable 60-second limit** covering the whole call, including
+the CLI style probe and any `roots=[…]` fan-out. At the deadline the process group is terminated and the
+call raises an actionable `RuntimeError`; no partial output is returned from any root, and the timed-out
+search is never retried or turned into an index build. The error and the model-visible guidance say not
+to retry the same search and instead narrow the query, path, glob or `-g`/`-t` filter, split the search by
+directory or roots, or use the other route (`zvec_grep_rg` for exact matches, `zvec_grep_search` for
+conceptual searches). The other timeouts stay where they were: the version probe at 15 s, status and
+server at 30 s, and indexing is not a search and keeps its hour-long budget.
+
 ## The shared daemon
 
 `zg` has a resident daemon (`zg --server run`), and this extension uses it by default: at session
@@ -79,7 +90,8 @@ index at all.
 - **The return is text** — what `zg` printed, bounded at 80 000 characters, with a `### <root>` header
   per root when more than one ran.
 - **A partial failure is text** that names the roots that failed, with their exit codes. Only when
-  **every** root fails does the call raise `RuntimeError`.
+  **every** root fails does the call raise `RuntimeError` — except a timeout, which is always a whole-call
+  `RuntimeError` with no partial results (see above).
 - **`excluded_file_types` needs a filter the Rust `zg` cannot build.** The pinned zvec release — the
   storage engine both generations ship — rejects the `NOT LIKE` clause the CLI derives from `-T`, which
   upstream's own test states as a fact (`zg-engine/src/storage/fragments/tests.rs`,

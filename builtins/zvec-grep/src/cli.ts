@@ -12,8 +12,10 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 
 export const VERSION_TIMEOUT_MS = 15_000;
-export const SEARCH_TIMEOUT_MS = 10 * 60 * 1000;
-export const RG_TIMEOUT_MS = 2 * 60 * 1000;
+/** The hard, non-extendable ceiling for either search route (`zvec_grep_search`, `zvec_grep_rg`). */
+export const MAX_SEARCH_TIMEOUT_MS = 60_000;
+export const SEARCH_TIMEOUT_MS = MAX_SEARCH_TIMEOUT_MS;
+export const RG_TIMEOUT_MS = MAX_SEARCH_TIMEOUT_MS;
 export const INDEX_TIMEOUT_MS = 60 * 60 * 1000;
 export const STATUS_TIMEOUT_MS = 30 * 1000;
 export const SERVER_TIMEOUT_MS = 30 * 1000;
@@ -25,7 +27,7 @@ const MAX_STREAM_CHARS = MAX_OUTPUT_CHARS * 4;
 
 export type CliStyle = "modern" | "legacy";
 
-export type ExecResult = { stdout: string; stderr: string; code: number };
+export type ExecResult = { stdout: string; stderr: string; code: number; timedOut?: boolean };
 export type ExecOptions = { cwd: string; timeout: number; signal?: AbortSignal };
 export type Exec = (command: string, args: string[], options: ExecOptions) => Promise<ExecResult>;
 
@@ -47,11 +49,12 @@ export const spawnExec: Exec = (command, args, options) =>
 		}
 		let stdout = "";
 		let stderr = "";
+		let timedOut = false;
 		child.stdout?.on("data", (chunk: Buffer) => {
-			if (stdout.length < MAX_STREAM_CHARS) stdout += chunk.toString();
+			if (!timedOut && stdout.length < MAX_STREAM_CHARS) stdout += chunk.toString();
 		});
 		child.stderr?.on("data", (chunk: Buffer) => {
-			if (stderr.length < MAX_STREAM_CHARS) stderr += chunk.toString();
+			if (!timedOut && stderr.length < MAX_STREAM_CHARS) stderr += chunk.toString();
 		});
 		let done = false;
 		let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -65,8 +68,14 @@ export const spawnExec: Exec = (command, args, options) =>
 			// `code ?? 128+signal` since 1.6.0 (before that, `code ?? 0`), and a `killed` flag nobody
 			// reads; either way a timed-out search must not look like a successful short one, and a
 			// cell sees the code and not the signal, so a plain 1 is the failure here (ticket 03
-			// records the deliberate divergence).
-			settle({ stdout, stderr, code: code ?? (signal ? 1 : 0) });
+			// records the deliberate divergence). A timed-out process returns no partial result: the
+			// caller gets `timedOut` and empty stdout, never what the process managed to print before
+			// the deadline.
+			settle(
+				timedOut
+					? { stdout: "", stderr: `timed out after ${options.timeout} ms`, code: 1, timedOut: true }
+					: { stdout, stderr, code: code ?? (signal ? 1 : 0) },
+			);
 		};
 		const kill = () => {
 			try {
@@ -84,7 +93,15 @@ export const spawnExec: Exec = (command, args, options) =>
 				}
 			}, 5000);
 		};
-		const timer = options.timeout > 0 ? setTimeout(kill, options.timeout) : undefined;
+		const timer =
+			options.timeout > 0
+				? setTimeout(() => {
+						timedOut = true;
+						stdout = "";
+						stderr = "";
+						kill();
+					}, options.timeout)
+				: undefined;
 		if (options.signal) {
 			if (options.signal.aborted) kill();
 			else options.signal.addEventListener("abort", kill, { once: true });
@@ -293,18 +310,107 @@ export function lastNonEmptyLine(text: string): string {
 
 export type RootRun = { root: string; result: ExecResult };
 
+/**
+ * Bound a search timeout by the hard ceiling while preserving any stricter bound a caller asked for.
+ * A non-positive or missing timeout means the ceiling, never "unbounded": the search routes cannot be
+ * extended past 60 seconds.
+ */
+export function clampSearchTimeout(timeout?: number): number {
+	if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0) {
+		return MAX_SEARCH_TIMEOUT_MS;
+	}
+	return Math.min(timeout, MAX_SEARCH_TIMEOUT_MS);
+}
+
+/** Whether a failed result is a timeout, including results handed back by another executor. */
+export function isTimeoutResult(result: ExecResult): boolean {
+	if (result.timedOut === true) return true;
+	return result.code !== 0 && /\btimed?\s*out\b|\btimeout\b|deadline exceeded/i.test(`${result.stderr}\n${result.stdout}`);
+}
+
+/** The actionable error a timed-out search route raises (monty maps `.name` to Python's RuntimeError). */
+export function searchTimeoutError(
+	limitMs = MAX_SEARCH_TIMEOUT_MS,
+	route = "Search",
+): Error {
+	const limit =
+		limitMs === MAX_SEARCH_TIMEOUT_MS ? "60 seconds" : `${limitMs} ms`;
+	const error = new Error(
+		`${route} exceeded the ${limit} search limit (a hard, non-extendable limit) and was terminated. ` +
+			"Do not retry the same search, and no partial results were returned. " +
+			"Narrow the query, path, glob or -g/-t filter, split the search by directory or roots, or use the other route — " +
+			"zvec_grep_rg for exact matches and zvec_grep_search for conceptual searches.",
+	);
+	error.name = "RuntimeError";
+	return error;
+}
+
+/**
+ * Run search work under a hard deadline. The promised work is raced against the deadline so a slow
+ * executor (or a process the executor failed to reap) still settles within the limit; the executor's
+ * own `timeout` is what terminates the process group. The caller's signal is left untouched, so the
+ * executor receives the same `AbortSignal` it always did.
+ */
+export async function withSearchLimit<T>(
+	work: () => Promise<T>,
+	options: { timeout?: number; route?: string } = {},
+): Promise<T> {
+	const limit = clampSearchTimeout(options.timeout);
+	let timedOut = false;
+	let rejectDeadline!: (error: Error) => void;
+	const deadline = new Promise<never>((_, reject) => {
+		rejectDeadline = reject;
+	});
+	const timer = setTimeout(() => {
+		timedOut = true;
+		rejectDeadline(searchTimeoutError(limit, options.route));
+	}, limit);
+	const running = work();
+	// If the deadline wins, the abandoned executor may still settle; it must not surface as an
+	// unhandled rejection.
+	running.catch(() => {});
+	try {
+		return await Promise.race([running, deadline]);
+	} catch (error) {
+		if (
+			timedOut ||
+			(error instanceof Error &&
+				error.name === "RuntimeError" &&
+				error.message.includes("search limit"))
+		) {
+			throw searchTimeoutError(limit, options.route);
+		}
+		throw error;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export async function runAcrossRoots(
 	cli: ZgCli,
 	roots: readonly string[],
 	args: readonly string[],
 	signal: AbortSignal | undefined,
 	timeout: number,
+	route = "Search",
 ): Promise<RootRun[]> {
-	return Promise.all(
-		roots.map(async (root) => ({
-			root,
-			result: await cli.run([...args], { cwd: root, signal, timeout }),
-		})),
+	const limit = clampSearchTimeout(timeout);
+	return withSearchLimit(
+		async () => {
+			const outcomes = await Promise.all(
+				roots.map(async (root) => ({
+					root,
+					result: await cli.run([...args], { cwd: root, signal, timeout: limit }),
+				})),
+			);
+			// A timeout in any root is a whole-call failure: no partial result from another root is
+			// returned, and no timed-out root is retried.
+			if (outcomes.some(({ result }) => isTimeoutResult(result))) {
+				throw searchTimeoutError(limit, route);
+			}
+			return outcomes;
+		},
+		{ timeout: limit, route },
 	);
 }
 

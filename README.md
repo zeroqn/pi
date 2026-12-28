@@ -1,7 +1,7 @@
 # pi-extensions
 
 My personal [pi](https://github.com/earendil-works/pi-coding-agent) extensions. Mostly mine;
-two are forks, and one is vendored from upstream.
+one is a fork, and one is vendored from upstream.
 
 | Extension | |
 | --- | --- |
@@ -12,7 +12,6 @@ two are forks, and one is vendored from upstream.
 | [`rsi`](builtins/rsi) | Background loop learns reusable skills from sessions and maintains them. |
 | [`web-access`](builtins/web-access) | `web_search`/`fetch_content` host functions for the kernel, plus the untrusted-web-content guard. |
 | [`zvec-grep`](builtins/zvec-grep) | `zvec_grep_search`/`zvec_grep_rg` host functions for the kernel, plus the `/zg-*` index commands. |
-| [`fff-search`](builtins/fff-search) | [FFF](https://github.com/dmtrKovalenko/fff)'s index behind a cell's `grep`/`find`, when a cell asks for it (`fuzzy=True`). |
 | [`advisor`](builtins/advisor) | `advisor()` in a cell: escalate to a stronger reviewer model, ported from rpiv-advisor. `/advisor` picks the model. |
 | [`btw`](builtins/btw) | `btw(question)` in a cell: this session's side thread, ported from @narumitw/pi-btw. Nothing it says enters the main conversation. |
 | [`ask-user-question`](builtins/ask-user-question) | `ask_user_question()` in a cell: the questionnaire, ported from rpiv-ask-user-question. Root sessions only. |
@@ -22,27 +21,24 @@ two are forks, and one is vendored from upstream.
 | [`mcp-lazy`](builtins/mcp-lazy) | Replaces pi's MCP extension: a server connects only when a cell names one of its tools. |
 | [`live-compact`](packages/live-compact) | Vendored. [pi-live-compact](https://github.com/MerkyorLynn/pi-live-compact)'s live context compaction, loaded from disk — see below. |
 | [`magic-context`](packages/magic-context) | Forked. Cross-session memory and context management for pi. **Prebuilt, and the one loaded from disk** — see below. |
-| [`pi-fff`](builtins/pi-fff) | Forked. [FFF](https://github.com/dmtrKovalenko/fff)'s indexed search, with the finder published for a cell's `grep`/`find`. **Prebuilt, compiled in** — see below. |
 
-Thirteen of them compose into one code-mode runtime, and `tree-nav` stands alone. `code-mode` owns the kernel and the `python` tool, and
+Most of them compose into one code-mode runtime, and `tree-nav` stands alone. `code-mode` owns the kernel and the `python` tool, and
 `host-bridge` is the composition root — the one client of code-mode's registry, and what asks each
-contributor for a session. `rlm`, `skill-bridge`, `tool-bridge`, `web-access`, `zvec-grep`, `advisor`, `btw`,
-`ask-user-question` and `fff-search` register with it, a contract rather than an import, and each *contributes* the host
+contributor for a session. `rlm`, `skill-bridge`, `tool-bridge`, `web-access`, `zvec-grep`, `advisor`, `btw`
+and `ask-user-question` register with it, a contract rather than an import, and each *contributes* the host
 functions, prelude lines and sentences it is responsible for; `readonly-mode` registers to contribute the
 policy that governs a cell; `rsi` reaches the same client only to hold a kernel handle, and contributes
 nothing. `tool-bridge` also carries the reconciler that keeps pi's active set to the tools a cell cannot
 stand in for, and `mcp-lazy` registers for `childFactories` alone — it adds nothing to the kernel's
 surface; its registration is what gives a spawned child the same lazy MCP loader a root session has.
 Uninstall any contributor and the kernel still runs, with fewer names in it; uninstall
-`code-mode` and the others say so instead of half-working. The other three — `magic-context`, `live-compact` and `pi-fff` —
-are independent: they are vendored from somebody else's package, and one of them (`pi-fff`) is a *supplier*
-rather than a contributor, publishing the finder another package turns into a cell's engine.
+`code-mode` and the others say so instead of half-working. `magic-context` and `live-compact` run independently.
 
 ## `builtins/` and `packages/`
 
 The two directories are the split between compiled and loaded, and nothing else:
 
-- **`builtins/`** holds the eighteen extensions the AOT host compiles into its executable. Their names are
+- **`builtins/`** holds the sixteen extensions the AOT host compiles into its executable. Their names are
   `builtin:<name>` inside that host, `-builtin:<name>` disables one, and they cost no module load at start.
   They are **not** in `pi.extensions`, so a stock `pi` does not see them at all: this repository's
   extensions are supported on the AOT host, which is what `tui/` builds.
@@ -85,7 +81,7 @@ from above, so those tests would run without the preload that keeps them off the
 `bunfig.toml` scopes a stray bare run to `packages/` and `builtins/`.
 
 Installation is for the disk-loaded part only. `pi install .` from this repository's root installs
-`magic-context`, `live-compact` and `pstack`, the extensions `pi.extensions` names; the eighteen in
+`magic-context`, `live-compact` and `pstack`, the extensions `pi.extensions` names; the sixteen in
 `builtins/` are compiled into the AOT host instead (`tui/nix/aot-plugins.txt`), so there is nothing for
 pi to install:
 
@@ -170,26 +166,6 @@ the built plugin has to live somewhere git actually delivers — CI
 ([`.github/workflows/magic-context.yml`](.github/workflows/magic-context.yml)) rebuilds it from the
 submodule and commits the result. Do not edit it by hand. It is not installable on its own: the fork
 ships source, not a build.
-
-### pi-fff
-
-`vendor/fff` is a submodule of [zeroqn/fff](https://github.com/zeroqn/fff), branch `pi` —
-[dmtrKovalenko/fff](https://github.com/dmtrKovalenko/fff) plus two commits: one publishes the process-global
-finder slot (`Symbol.for("pi-fff:finder")`) that another package turns into a code-mode session's search
-engine, and one adds the `engine-only` mode that registers no pi tool at all. Rebase onto upstream with:
-
-```bash
-git -C vendor/fff fetch upstream main
-git -C vendor/fff rebase FETCH_HEAD
-```
-
-**`builtins/pi-fff/` is generated from it**, by
-[`.github/workflows/fff.yml`](.github/workflows/fff.yml), for the same reason magic-context's is: a git
-install never initialises submodules. The build is one `bun build` bundle with the native SDK left
-external, and the workflow refuses to commit a bundle that does not carry the finder slot. Its `version`
-is upstream's own rule for a commit that is not a release tag — the patch in `crates/fff-core/Cargo.toml`
-bumped, plus the commit, e.g. `0.11.1-nightly.2c45bec` — because a fork carries no tags. Do not edit the
-directory by hand.
 
 ## Licence
 

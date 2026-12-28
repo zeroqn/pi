@@ -33,6 +33,7 @@ import {
 	runAcrossRoots,
 	startIndexBuild,
 	tokenizeRgCommand,
+	withSearchLimit,
 	type IndexBuildOutcome,
 	type SearchParams,
 	type ZgCli,
@@ -253,6 +254,10 @@ export function createZvecGrepHost(context: ZvecGrepHostContext): {
 		].join("\n");
 	}
 
+	/** What is left of the route's hard 60-second budget, never less than 1 ms. */
+	const remaining = (startedAt: number, limit: number): number =>
+		Math.max(1, limit - (Date.now() - startedAt));
+
 	async function zvec_grep_search(...args: unknown[]): Promise<string> {
 		const bound = bind(args, "zvec_grep_search", SEARCH_SPECS, "query");
 		const params = searchParams(bound);
@@ -260,36 +265,50 @@ export function createZvecGrepHost(context: ZvecGrepHostContext): {
 			throw fail("ValueError", "zvec_grep_search needs at least one of query, queries, fts or vector");
 		}
 		const roots = resolveTargetRoots(context.cwd, bound.roots as string[] | undefined, bound.root as string | undefined);
-		const style = await cli.style(context.cwd);
-		const argv = buildSearchArgs(style, params);
-		context.progress?.(roots.length > 1 ? `Searching ${roots.length} workspaces…` : "Searching the indexed workspace…");
-		// The bound is this host function's own; the signal is the run's, and killing the group is
-		// `spawnExec`'s job (it escalates SIGTERM to SIGKILL after five seconds, as pi's exec does).
-		const outcomes = await runAcrossRoots(cli, roots, argv, context.signal?.(), SEARCH_TIMEOUT_MS);
-		const { text, failed } = formatRootResults("zvec-grep search", outcomes, { header: roots.length > 1 });
-		// A workspace with no usable index is the one failure a caller cannot fix by rewording the
-		// query, so it is repaired rather than reported: the build is requested from here (through the
-		// shared daemon when it is up), and the answer says what happened.
-		const repairs: Array<{ root: string; repair: { rebuild: boolean } }> = [];
-		if (autoIndex()) {
-			for (const outcome of outcomes) {
-				if (outcome.result.code === 0) continue;
-				const repair = indexRepairFor(`${outcome.result.stderr}\n${outcome.result.stdout}`);
-				if (repair) repairs.push({ root: outcome.root, repair });
-			}
-		}
-		if (repairs.length === 0) {
-			if (failed === outcomes.length) throw fail("RuntimeError", text);
-			return text;
-		}
-		if (repairs.some(({ root }) => !builds.has(root))) context.progress?.("Starting an index build…");
-		const notes: string[] = [];
-		for (const { root, repair } of repairs) notes.push(await indexNote(root, repair));
-		const note = notes.join("\n\n");
-		// Every failure was a missing/unusable index: the note is the whole answer, and the failure
-		// text under it would only repeat what the note already said.
-		if (failed === outcomes.length && repairs.length === outcomes.length) return note;
-		return `${text}\n\n${note}`;
+		return withSearchLimit(
+			async () => {
+				const startedAt = Date.now();
+				const style = await cli.style(context.cwd);
+				const argv = buildSearchArgs(style, params);
+				context.progress?.(roots.length > 1 ? `Searching ${roots.length} workspaces…` : "Searching the indexed workspace…");
+				// The bound is this host function's own; the signal is the run's, and killing the group is
+				// `spawnExec`'s job (it escalates SIGTERM to SIGKILL after five seconds, as pi's exec does).
+				// A first-call style probe is part of the same budget, so the executor gets what remains.
+				const outcomes = await runAcrossRoots(
+					cli,
+					roots,
+					argv,
+					context.signal?.(),
+					remaining(startedAt, SEARCH_TIMEOUT_MS),
+					"zvec_grep_search",
+				);
+				const { text, failed } = formatRootResults("zvec-grep search", outcomes, { header: roots.length > 1 });
+				// A workspace with no usable index is the one failure a caller cannot fix by rewording the
+				// query, so it is repaired rather than reported: the build is requested from here (through the
+				// shared daemon when it is up), and the answer says what happened.
+				const repairs: Array<{ root: string; repair: { rebuild: boolean } }> = [];
+				if (autoIndex()) {
+					for (const outcome of outcomes) {
+						if (outcome.result.code === 0) continue;
+						const repair = indexRepairFor(`${outcome.result.stderr}\n${outcome.result.stdout}`);
+						if (repair) repairs.push({ root: outcome.root, repair });
+					}
+				}
+				if (repairs.length === 0) {
+					if (failed === outcomes.length) throw fail("RuntimeError", text);
+					return text;
+				}
+				if (repairs.some(({ root }) => !builds.has(root))) context.progress?.("Starting an index build…");
+				const notes: string[] = [];
+				for (const { root, repair } of repairs) notes.push(await indexNote(root, repair));
+				const note = notes.join("\n\n");
+				// Every failure was a missing/unusable index: the note is the whole answer, and the failure
+				// text under it would only repeat what the note already said.
+				if (failed === outcomes.length && repairs.length === outcomes.length) return note;
+				return `${text}\n\n${note}`;
+			},
+			{ timeout: SEARCH_TIMEOUT_MS, route: "zvec_grep_search" },
+		);
 	}
 
 	async function zvec_grep_rg(...args: unknown[]): Promise<string> {
@@ -298,12 +317,25 @@ export function createZvecGrepHost(context: ZvecGrepHostContext): {
 		const { args: rgArgs, head } = tokenizeRgCommand(command ?? "");
 		if (rgArgs.length === 0) throw fail("ValueError", "zvec_grep_rg needs a ripgrep command");
 		const roots = resolveTargetRoots(context.cwd, bound.roots as string[] | undefined, bound.root as string | undefined);
-		const style = await cli.style(context.cwd);
-		const argv = buildRgArgs(style, rgArgs);
-		const outcomes = await runAcrossRoots(cli, roots, argv, context.signal?.(), RG_TIMEOUT_MS);
-		const { text, failed } = formatRootResults("zvec-grep rg", outcomes, { header: roots.length > 1, head });
-		if (failed === outcomes.length) throw fail("RuntimeError", text);
-		return text;
+		return withSearchLimit(
+			async () => {
+				const startedAt = Date.now();
+				const style = await cli.style(context.cwd);
+				const argv = buildRgArgs(style, rgArgs);
+				const outcomes = await runAcrossRoots(
+					cli,
+					roots,
+					argv,
+					context.signal?.(),
+					remaining(startedAt, RG_TIMEOUT_MS),
+					"zvec_grep_rg",
+				);
+				const { text, failed } = formatRootResults("zvec-grep rg", outcomes, { header: roots.length > 1, head });
+				if (failed === outcomes.length) throw fail("RuntimeError", text);
+				return text;
+			},
+			{ timeout: RG_TIMEOUT_MS, route: "zvec_grep_rg" },
+		);
 	}
 
 	return { zvec_grep_search, zvec_grep_rg };

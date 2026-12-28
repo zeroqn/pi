@@ -39,7 +39,7 @@ afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-type Reply = { stdout?: string; stderr?: string; code?: number };
+type Reply = { stdout?: string; stderr?: string; code?: number; timedOut?: boolean };
 
 function harness(
 	options: {
@@ -56,7 +56,12 @@ function harness(
 		if (args[0] === "--version") return { stdout: "zvec-grep 0.2.0", stderr: "", code: 0 };
 		calls.push({ args, cwd: execOptions.cwd, timeout: execOptions.timeout, signal: execOptions.signal });
 		const reply = options.perRoot?.[execOptions.cwd] ?? options.reply ?? {};
-		return { stdout: reply.stdout ?? "", stderr: reply.stderr ?? "", code: reply.code ?? 0 };
+		return {
+			stdout: reply.stdout ?? "",
+			stderr: reply.stderr ?? "",
+			code: reply.code ?? 0,
+			...(reply.timedOut ? { timedOut: true } : {}),
+		};
 	};
 	const cli = createZgCli({ exec, env: { ZVEC_GREP_CLI_STYLE: options.style ?? "legacy" } });
 	const progress: string[] = [];
@@ -228,6 +233,66 @@ describe("zvec_grep_rg", () => {
 	test("no command at all is refused", async () => {
 		const { host } = harness();
 		expect((await raised(() => host.zvec_grep_rg({} as never))).name).toBe("ValueError");
+	});
+});
+
+describe("the 60-second search limit", () => {
+	test("zvec_grep_search raises an actionable RuntimeError, returned no partial results, and did not retry or start a build", async () => {
+		const { builds, calls, host } = harness({
+			reply: { stdout: "partial hits from a slow index", stderr: "timed out after 60000 ms", code: 1, timedOut: true },
+		});
+		const error = await raised(() => host.zvec_grep_search({ query: "x" } as never));
+		expect(error.name).toBe("RuntimeError");
+		expect(error.message).toContain("60 seconds");
+		expect(error.message).toContain("Do not retry the same search");
+		expect(error.message).toContain("no partial results");
+		expect(error.message).toContain("zvec_grep_search");
+		expect(error.message).not.toContain("partial hits");
+		expect(calls).toHaveLength(1);
+		expect(builds).toHaveLength(0);
+	});
+
+	test("a timeout in one root beats another root's success, with no partial text", async () => {
+		const { host } = harness({
+			perRoot: {
+				"/fast": { stdout: "hit-a", code: 0 },
+				"/slow": { stdout: "slow partial", code: 1, timedOut: true },
+			},
+		});
+		const error = await raised(() =>
+			host.zvec_grep_search({ query: "x", roots: ["/fast", "/slow"] } as never),
+		);
+		expect(error.name).toBe("RuntimeError");
+		expect(error.message).not.toContain("hit-a");
+		expect(error.message).not.toContain("slow partial");
+	});
+
+	test("zvec_grep_rg meets the same ceiling, error and no-retry rule", async () => {
+		const { calls, host } = harness({
+			reply: { stdout: "partial line", stderr: "timed out after 60000 ms", code: 1, timedOut: true },
+		});
+		const error = await raised(() => host.zvec_grep_rg("rg -n -F x" as never));
+		expect(error.name).toBe("RuntimeError");
+		expect(error.message).toContain("60 seconds");
+		expect(error.message).toContain("Do not retry the same search");
+		expect(error.message).toContain("zvec_grep_rg");
+		expect(error.message).not.toContain("partial line");
+		expect(calls).toHaveLength(1);
+	});
+
+	test("both routes hand the executor the 60-second bound", async () => {
+		const { calls, host } = harness({ reply: { stdout: "hit" } });
+		await host.zvec_grep_search({ query: "x" } as never);
+		await host.zvec_grep_rg("rg -n -F x" as never);
+		expect(calls.map((call) => call.timeout)).toEqual([SEARCH_TIMEOUT_MS, RG_TIMEOUT_MS]);
+		expect(SEARCH_TIMEOUT_MS).toBe(60_000);
+		expect(RG_TIMEOUT_MS).toBe(60_000);
+	});
+
+	test("the model-visible guidance states the non-extendable 60-second limit and no-retry rule", () => {
+		expect(ZVEC_GREP_GUIDELINES.join(" ")).toContain("60-second");
+		expect(ZVEC_GREP_GUIDELINES.join(" ")).toContain("do not retry");
+		expect(ZVEC_GREP_GUIDELINES.join(" ")).toContain("zvec_grep_rg");
 	});
 });
 

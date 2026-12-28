@@ -1,12 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
+	INDEX_TIMEOUT_MS,
 	MAX_OUTPUT_CHARS,
+	MAX_SEARCH_TIMEOUT_MS,
 	RG_TIMEOUT_MS,
 	SEARCH_TIMEOUT_MS,
+	SERVER_TIMEOUT_MS,
+	STATUS_TIMEOUT_MS,
+	VERSION_TIMEOUT_MS,
 	type Exec,
 	boundOutput,
 	buildRgArgs,
 	buildSearchArgs,
+	clampSearchTimeout,
 	createZgCli,
 	daemonPid,
 	ensureServer,
@@ -18,10 +24,12 @@ import {
 	lastNonEmptyLine,
 	parseIndexArgs,
 	runAcrossRoots,
+	searchTimeoutError,
 	serverAction,
 	spawnExec,
 	styleForVersion,
 	tokenizeRgCommand,
+	withSearchLimit,
 } from "../src/cli.ts";
 
 /** A `zg` that answers `--version` and records everything it was asked to do. */
@@ -202,6 +210,57 @@ describe("runAcrossRoots / formatRootResults", () => {
 		expect(total.text).toBe("zvec-grep rg failed (exit 1).\nboom");
 	});
 
+	test("a non-search timeout is clamped down to the 60s ceiling, not extended", async () => {
+		const { exec, runs } = fakeZg({ stdout: "hit" });
+		const cli = createZgCli({ exec, env: { ZVEC_GREP_CLI_STYLE: "modern" } });
+		await runAcrossRoots(cli, ["/a"], ["--rg", "x"], undefined, 600_000);
+		expect(runs()[0]?.timeout).toBe(60_000);
+	});
+
+	test("a timeout in any root throws RuntimeError with no partial result and no retry", async () => {
+		const calls: string[] = [];
+		const exec: Exec = async (_command, _args, options) => {
+			calls.push(options.cwd);
+			if (options.cwd === "/slow") return { stdout: "slow partial", stderr: "", code: 1, timedOut: true };
+			return { stdout: "hit-a", stderr: "", code: 0 };
+		};
+		const cli = createZgCli({ exec, env: { ZVEC_GREP_CLI_STYLE: "modern" } });
+		let error: Error | undefined;
+		try {
+			await runAcrossRoots(cli, ["/fast", "/slow"], ["--rg", "x"], undefined, SEARCH_TIMEOUT_MS);
+		} catch (caught) {
+			error = caught as Error;
+		}
+		expect(error?.name).toBe("RuntimeError");
+		expect(error?.message).toContain("60 seconds");
+		expect(error?.message).not.toContain("hit-a");
+		expect(error?.message).not.toContain("slow partial");
+		expect(calls).toEqual(["/fast", "/slow"]);
+	});
+
+	test("the deadline rejects even when an executor ignores its timeout", async () => {
+		let calls = 0;
+		const exec: Exec = async () => {
+			calls += 1;
+			return new Promise(() => {});
+		};
+		const cli = createZgCli({ exec, env: { ZVEC_GREP_CLI_STYLE: "modern" } });
+		const started = Date.now();
+		let error: Error | undefined;
+		try {
+			await withSearchLimit(() => cli.run(["--rg", "x"], { cwd: "/a", timeout: 60_000 }), {
+				timeout: 40,
+				route: "zvec_grep_rg",
+			});
+		} catch (caught) {
+			error = caught as Error;
+		}
+		expect(error?.name).toBe("RuntimeError");
+		expect(error?.message).toContain("zvec_grep_rg");
+		expect(Date.now() - started).toBeLessThan(2_000);
+		expect(calls).toBe(1);
+	});
+
 	test("an empty success is a result, not an error", () => {
 		const { text, failed } = formatRootResults(
 			"zvec-grep search",
@@ -268,9 +327,40 @@ describe("spawnExec", () => {
 		expect(result.code).not.toBe(0);
 	});
 
-	test("the search and rg timeouts are the ones the old tools used", () => {
-		expect(SEARCH_TIMEOUT_MS).toBe(10 * 60 * 1000);
-		expect(RG_TIMEOUT_MS).toBe(2 * 60 * 1000);
+	test("a timed-out process returns no partial stdout and is marked timedOut", async () => {
+		const result = await spawnExec(
+			process.execPath,
+			["-e", "process.stdout.write('partial result'); setTimeout(() => {}, 60000)"],
+			{ cwd: process.cwd(), timeout: 150 },
+		);
+		expect(result.code).not.toBe(0);
+		expect(result.timedOut).toBe(true);
+		expect(result.stdout).toBe("");
+	});
+
+	test("both search routes are capped at 60 seconds and stricter timeouts are preserved", () => {
+		expect(SEARCH_TIMEOUT_MS).toBe(60_000);
+		expect(RG_TIMEOUT_MS).toBe(60_000);
+		expect(MAX_SEARCH_TIMEOUT_MS).toBe(60_000);
+		expect(clampSearchTimeout()).toBe(60_000);
+		expect(clampSearchTimeout(0)).toBe(60_000);
+		expect(clampSearchTimeout(10 * 60_000)).toBe(60_000);
+		expect(clampSearchTimeout(300)).toBe(300);
+		expect(VERSION_TIMEOUT_MS).toBe(15_000);
+		expect(STATUS_TIMEOUT_MS).toBe(30_000);
+		expect(SERVER_TIMEOUT_MS).toBe(30_000);
+		expect(INDEX_TIMEOUT_MS).toBe(60 * 60 * 1000);
+	});
+
+	test("the timeout error is an actionable RuntimeError", () => {
+		const error = searchTimeoutError();
+		expect(error.name).toBe("RuntimeError");
+		expect(error.message).toContain("60 seconds");
+		expect(error.message).toContain("Do not retry the same search");
+		expect(error.message).toContain("no partial results");
+		expect(error.message).toContain("zvec_grep_rg");
+		expect(error.message).toContain("zvec_grep_search");
+		expect(error.message).toContain("Narrow");
 	});
 });
 

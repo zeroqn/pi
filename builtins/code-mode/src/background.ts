@@ -24,6 +24,7 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { SEARCH_SECONDS, searchTimeout } from "./search-limit";
 import { SHELL } from "./shell";
 import { probePid, readPidStart } from "./util";
 
@@ -53,6 +54,11 @@ export interface BgHandleInfo {
 	 * knows its own expected duration, so this is the only field an age can be read *against*.
 	 */
 	timeout_s: number | null;
+	/**
+	 * True for a search shell. Its `timeout_s` is capped at {@link SEARCH_SECONDS} and cannot be
+	 * extended; a timeout raises the actionable search error rather than returning partial output.
+	 */
+	search?: boolean;
 	/**
 	 * Bytes of output seen **in this process** — a monotonic counter, not a read of `output`, which is
 	 * trimmed to its last 64 KB once it grows. A restored handle counts from zero, and says so.
@@ -98,6 +104,8 @@ interface BgRecord extends Omit<BgHandleInfo, "age_ms" | "timeout_s" | "lease_s"
 	/** `null` for a restored record: the process it describes did not run here. */
 	startedMonotonic: number | null;
 	bytesOut: number;
+	/** Always set on a live record; exposed only when true so ordinary handles keep their shape. */
+	search: boolean;
 }
 
 /**
@@ -150,6 +158,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 			child: _child,
 			output: _output,
 			timeoutSeconds,
+			search,
 			timer: _timer,
 			// Every internal field is destructured away here, not merely typed out of the record: the
 			// spread below is what the model sees through `bg_list`, and a `setTimeout` handle in it is a
@@ -171,6 +180,8 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		const now = performance.now();
 		return {
 			...(rest as Omit<BgHandleInfo, "age_ms" | "timeout_s" | "lease_s" | "bytes_out">),
+			// Only search handles carry the marker (restored records from before it existed do not).
+			...(search ? { search: true } : {}),
 			age_ms:
 				record.status === "running" && startedMonotonic !== null
 					? Math.max(0, Math.round(now - startedMonotonic))
@@ -203,6 +214,9 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		record.exit_code = exitCode ?? record.exit_code;
 		record.ended_at = new Date().toISOString();
 		clearTimers(record);
+		// A search that ran past its limit has no result to read: discard what it printed so neither
+		// output() nor the log file can hand back a partial answer.
+		if (record.search && status === "timeout") record.output = "";
 		try {
 			if (record.log_path) {
 				mkdirSync(deps.logDir(), { recursive: true });
@@ -223,10 +237,12 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 	}
 
 	/** A declared bound, and the grant `extend` turns a lease into: one kill, one status, one reason. */
-	function armHardBound(record: BgRecord, seconds: number): void {
+	function armHardBound(record: BgRecord, seconds: number, reportedSeconds = seconds): void {
 		record.timer = setTimeout(() => {
 			if (record.status !== "running") return;
-			record.reason = `timed out after ${seconds}s`;
+			record.reason = record.search
+				? searchTimeout(reportedSeconds).message
+				: `timed out after ${reportedSeconds}s`;
 			killProcess(record);
 			finish(record, "timeout", record.reason, null);
 		}, seconds * 1000);
@@ -261,11 +277,18 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		record.softTimer.unref?.();
 	}
 
-	function start(command: string, timeoutSeconds: number | null): BgHandleInfo {
+	function start(command: string, timeoutSeconds: number | null, search = false): BgHandleInfo {
 		const running = [...records.values()].filter((record) => record.status === "running");
 		if (running.length >= deps.cap) {
 			throw new Error(`${running.length} background commands are already running; the limit is ${deps.cap}. Use bg_list() and kill one first.`);
 		}
+		const declared =
+			timeoutSeconds !== null && Number.isFinite(timeoutSeconds) && timeoutSeconds > 0
+				? timeoutSeconds
+				: null;
+		// A search is hard-bounded at SEARCH_SECONDS, and a declared bound may only tighten that cap.
+		// It never leases: the fixed limit is the promise, not an announcement to negotiate with.
+		const bound = search ? Math.min(declared ?? SEARCH_SECONDS, SEARCH_SECONDS) : timeoutSeconds;
 		const id = `bg-${++counter}`;
 		const child = spawn(SHELL, ["-lc", command], {
 			cwd: deps.cwd(),
@@ -283,7 +306,8 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 			log_path: join(deps.logDir(), `${id}.log`),
 			child,
 			output: "",
-			timeoutSeconds,
+			timeoutSeconds: bound,
+			search,
 			startedMonotonic: performance.now(),
 			leaseKillAtMonotonic: null,
 			leaseWhy: "undeclared",
@@ -316,8 +340,8 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		});
 
 		// A declared bound is a promise and keeps today's hard kill; a shell that declared none gets the
-		// lease, which announces and only then kills (the header).
-		if (timeoutSeconds !== null && timeoutSeconds > 0) armHardBound(record, timeoutSeconds);
+		// lease, which announces and only then kills (the header). A search always has its hard bound.
+		if (bound !== null && bound > 0) armHardBound(record, bound);
 		else armLease(record, softBoundSeconds);
 
 		records.set(id, record);
@@ -357,15 +381,29 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		return { text, truncated, log_path: record.log_path };
 	}
 
+	/**
+	 * A search that ran past its fixed limit exposes the actionable RuntimeError through every read:
+	 * there is no status to settle for and no partial output to inspect.
+	 */
+	function throwIfSearchTimedOut(record: BgRecord): void {
+		if (record.search && record.status === "timeout") {
+			throw searchTimeout(record.timeoutSeconds ?? SEARCH_SECONDS);
+		}
+	}
+
 	return {
 		start,
 
 		poll(id: string): BgHandleInfo {
-			return info(find(id));
+			const record = find(id);
+			throwIfSearchTimedOut(record);
+			return info(record);
 		},
 
 		output(id: string, tailBytes?: number) {
-			return tail(find(id), tailBytes);
+			const record = find(id);
+			throwIfSearchTimedOut(record);
+			return tail(record, tailBytes);
 		},
 
 		kill(id: string): BgHandleInfo {
@@ -387,6 +425,15 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		 */
 		extend(id: string, seconds: number): BgHandleInfo {
 			const record = find(id);
+			if (record.search) {
+				const limit = record.timeoutSeconds ?? SEARCH_SECONDS;
+				const timeout = searchTimeout(limit);
+				const error = new Error(
+					`Background search handles cannot be extended; the ${limit}s search limit is fixed. ${timeout.message}`,
+				);
+				error.name = "RuntimeError";
+				throw error;
+			}
 			if (record.status !== "running") return info(record);
 			const granted = Math.floor(seconds);
 			if (!Number.isFinite(granted) || granted <= 0) {
@@ -438,8 +485,13 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 				if (Number.isFinite(suffix) && suffix > counter) counter = suffix;
 				const running = record.status === "running";
 				const verdict = running ? probeRestored(record) : "gone";
+				const search = record.search === true;
+				const limit = search
+					? Math.min(record.timeout_s && record.timeout_s > 0 ? record.timeout_s : SEARCH_SECONDS, SEARCH_SECONDS)
+					: null;
 				const restored: BgRecord = {
 					...record,
+					search,
 					status: running ? (verdict === "live" ? "running" : verdict === "unverified" ? "unverified" : "killed") : record.status,
 					reason: !running
 						? record.reason
@@ -449,7 +501,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 								? `a process with pid ${record.pid} is alive, and this session cannot prove it is the one this record describes`
 								: "the process did not survive the session that started it",
 					output: "",
-					timeoutSeconds: null,
+					timeoutSeconds: limit,
 					// Nothing here ran in this process: no duration to report, no bytes watched, and no
 					// lease yet — a verified orphan is armed below, an unverified one never is.
 					startedMonotonic: null,
@@ -459,7 +511,22 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 					bytesOut: 0,
 				};
 				records.set(record.id, restored);
-				if (verdict === "live") armLease(restored, 0, "orphan");
+				if (verdict === "live") {
+					if (search && limit !== null) {
+						// A restored search gets only what remains of its fixed window, never the lease.
+						const started = Date.parse(record.started_at);
+						const elapsed = Number.isFinite(started) ? Math.max(0, (Date.now() - started) / 1000) : 0;
+						const remaining = Math.max(0, limit - elapsed);
+						if (remaining <= 0) {
+							killProcess(restored);
+							finish(restored, "timeout", searchTimeout(limit).message, null);
+						} else {
+							armHardBound(restored, remaining, limit);
+						}
+					} else {
+						armLease(restored, 0, "orphan");
+					}
+				}
 			}
 		},
 

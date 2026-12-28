@@ -20,9 +20,7 @@ advisor	builtins/advisor/index.ts
 ask-user-question	builtins/ask-user-question/index.ts
 btw	builtins/btw/index.ts
 code-mode	builtins/code-mode/index.ts
-fff-search	builtins/fff-search/index.ts
 mcp-lazy	builtins/mcp-lazy/index.ts
-pi-fff	builtins/pi-fff/index.js
 readonly-mode	builtins/readonly-mode/index.ts
 rlm	builtins/rlm/index.ts
 session-search	builtins/session-search/index.ts

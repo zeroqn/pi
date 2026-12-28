@@ -14,8 +14,9 @@
  * was a notification with no veto, and this is a decision that runs before the call.)
  */
 import { existsSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { run, spill, truncate } from "./output";
+import { limitedSearch, SEARCH_SECONDS, searchTimeout } from "./search-limit";
 import { SHELL } from "./shell";
 import { bool, num, str } from "./util";
 import {
@@ -229,6 +230,55 @@ function badArgument(message: string): Error {
 	const error = new Error(message);
 	error.name = "ValueError";
 	return error;
+}
+
+// Catch accidental scans in direct shell commands. This is not a shell interpreter or a security boundary.
+function shellSearch(command: string, root?: string): boolean {
+	let search = false;
+	let cwd = root ?? ".";
+	let piped = false;
+	let words: string[] = [];
+	for (const token of (command + "\n").match(/(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s;|&'"\\]+)+|&&|\|\||[;|&\n]/g) ?? []) {
+		if (!/^(?:&&|\|\||[;|&\n])$/.test(token)) {
+			words.push(token.replace(/"([^"]*)"|'([^']*)'/g, "$1$2"));
+			continue;
+		}
+		let offset = 0;
+		while (words[offset] && /^(?:[A-Za-z_]\w*=|(?:command|exec|env|time)$)/.test(words[offset])) offset++;
+		const [program, ...args] = words.slice(offset);
+		if (program === "cd" && args[0]) cwd = resolve(cwd, args[0]);
+		if (program && /^(grep|egrep|fgrep|rg|find|fd)$/.test(basename(program))) {
+			if (!root) return true;
+			search = true;
+			const tool = basename(program);
+			let recursive = !tool.endsWith("grep");
+			let needsPattern = tool !== "find";
+			let options = true;
+			const paths: string[] = [];
+			for (let i = 0; i < args.length; i++) {
+				const arg = args[i];
+				if (options && arg.startsWith("-") && arg !== "-") {
+					if (arg === "--") options = false;
+					if (["--version", "--help", "--type-list"].includes(arg)) {
+						recursive = false;
+						break;
+					}
+					if (tool === "find" && !["-H", "-L", "-P", "--"].includes(arg)) break;
+					if (arg === "--recursive" || arg === "--dereference-recursive" || /^-[a-zA-Z]*[rR]/.test(arg)) recursive = true;
+					if (tool !== "fd" && /^(--files|--regexp|--file)(=|$)|^-[ef]/.test(arg)) needsPattern = false;
+					if (/^(-[efgABCmtTj]|--(regexp|file|glob|include|exclude|exclude-dir|context|max-count|type|type-not|max-depth))$/.test(arg)) i++;
+				} else if (needsPattern) needsPattern = false;
+				else paths.push(arg);
+			}
+			const implicitRoot = !paths.length && cwd === root && !(piped && tool === "rg");
+			if (recursive && (implicitRoot || paths.some(path => resolve(cwd, path) === root || resolve(cwd, path) === join(root, "*")))) {
+				throw badArgument("Recursive shell search at the workspace root. Specify a subdirectory or file, or use grep(..., path=...), find(..., path=...), or zvec_grep_search(...).");
+			}
+		}
+		words = [];
+		piped = token === "|";
+	}
+	return search;
 }
 
 /** The arguments monty handed over: the positionals, and Python's keyword arguments as one trailing
@@ -512,7 +562,8 @@ export function hostDeclarers(foregroundSeconds = DEFAULT_FOREGROUND_SECONDS): R
 				const { command, timeout, background } = bind(args, ["command", "timeout", "background"], "bash");
 				const declared = timeout === null || timeout === undefined ? null : num(timeout, 0) || null;
 				return {
-					timeout_s: background === true ? declared : (declared ?? foregroundSeconds),
+					timeout_s: shellSearch(str(command)) ? Math.min(declared ?? SEARCH_SECONDS, SEARCH_SECONDS)
+						: background === true ? declared : (declared ?? foregroundSeconds),
 					detail: str(command).split("\n")[0]?.slice(0, 120),
 				};
 			} catch {
@@ -569,8 +620,9 @@ export function makeHost(options: {
 			// What this call is (its bound, its command) is published by `HOST_DECLARERS`, read from these
 			// same arguments by the counter before the call runs — deliberately not written here, because a
 			// guard's async prologue puts this body a microtask after the counter's slot closed.
+			const search = shellSearch(str(command), root);
 			if (background === true) {
-				return backgroundManager.start(str(command), timeout === null ? null : num(timeout, 0) || null);
+				return backgroundManager.start(str(command), timeout === null ? null : num(timeout, 0) || null, search);
 			}
 			const startedAt = Date.now();
 			progress?.(`bash: ${str(command).split("\n")[0].slice(0, 100)} — running`);
@@ -578,7 +630,8 @@ export function makeHost(options: {
 			// passes `timeout=None` by default, so the three cannot be told apart at this boundary, and a
 			// bound of zero is not a bound. Any of them gets the default; only a positive number is one.
 			const declared = timeout === null || timeout === undefined ? null : num(timeout, 0) || null;
-			const bound = declared === null ? foregroundSeconds : declared;
+			const requested = declared ?? foregroundSeconds;
+			const bound = search ? Math.min(requested, SEARCH_SECONDS) : requested;
 			const result = await run(SHELL, ["-lc", str(command)], {
 				cwd: root,
 				timeoutSeconds: bound,
@@ -587,6 +640,7 @@ export function makeHost(options: {
 				// which is what keeps a handle session-owned.
 				signal,
 			});
+			if (search && result.killed && !signal?.aborted) throw searchTimeout(bound);
 			progress?.(`bash: exit ${result.exitCode ?? "?"} after ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 			const combined = result.stdout + (result.stderr ? `\n${result.stderr}` : "");
 			const cut = truncate(combined);
@@ -610,7 +664,7 @@ export function makeHost(options: {
 			};
 		},
 
-		async find(...args: unknown[]) {
+		find: limitedSearch(signal, async (signal, check, ...args) => {
 			const bound = bind(args, ["pattern", "path", "limit", "max_depth", "type", "fuzzy", "index"], "find");
 			const query: FindQuery = {
 				pattern: str(bound.pattern),
@@ -626,10 +680,10 @@ export function makeHost(options: {
 			// ranking (`fuzzy`) — sorting a ranked answer would throw away the reason to ask for one.
 			if (engine && (query.index || query.fuzzy)) {
 				try {
-					const found = await engine.find(query);
+					const found = await engine.find(query, signal);
 					return query.fuzzy ? found.slice(0, query.limit) : [...found].sort().slice(0, query.limit);
 				} catch {
-					/* the fallback is the rule, not a failure path */
+					check();
 				}
 			}
 			const result = await run(FIND, findArgv(FIND_KIND, query), {
@@ -647,9 +701,9 @@ export function makeHost(options: {
 			// the alphabetically first ones. fd stops early (`--max-results`); find has no such flag,
 			// so there the walk is whole and the cut is the first ones, at the cost the flag avoids.
 			return parseFindOutput(FIND_KIND, result.stdout).sort().slice(0, query.limit);
-		},
+		}),
 
-		async grep(...args: unknown[]): Promise<Match[]> {
+		grep: limitedSearch(signal, async (signal, check, ...args): Promise<Match[]> => {
 			const bound = bind(
 				args,
 				["pattern", "path", "glob", "ignore_case", "literal", "context", "limit", "fuzzy", "index"],
@@ -679,11 +733,11 @@ export function makeHost(options: {
 			// index does not walk — so the exact lane sorts by path then line, as `find` already does.
 			if (engine && (query.index || query.fuzzy)) {
 				try {
-					const found = await engine.grep(query);
+					const found = await engine.grep(query, signal);
 					const ordered = query.fuzzy ? found : [...found].sort(compareMatches);
 					return ordered.slice(0, limit);
 				} catch {
-					/* the fallback is the rule, not a failure path */
+					check();
 				}
 			}
 			const result = await run(GREP, grepArgv(GREP_KIND, query), {
@@ -697,7 +751,7 @@ export function makeHost(options: {
 			// there: an empty result, not a failure. Anything else silent is a failure, and says so.
 			if (result.exitCode === 1) return [];
 			throw new Error(`grep failed: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
-		},
+		}),
 
 		async read_image(...args: unknown[]) {
 			const { path } = bind(args, ["path"], "read_image");

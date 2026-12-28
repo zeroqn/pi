@@ -106,9 +106,12 @@ export const ZVEC_GREP_DESCRIPTION =
 	" zvec_grep_rg(command) for exhaustive managed ripgrep, which needs no index and takes the ripgrep" +
 	` command you would otherwise run — e.g. await zvec_grep_rg("rg -n -F loadTheme -g '*.ts' src | head -40").` +
 	" Both return what zg printed, as text bounded at 80 000 characters, and raise RuntimeError only when" +
-	" every root failed; root defaults to this session's directory, and roots=[…] fans out over several" +
-	" workspaces. zg must be on PATH (or ZVEC_GREP_BIN must point at it) and the workspace needs an index" +
-	" (/zg-index builds one). Read-only mode permits both calls.";
+	" every root failed; both also have a hard, non-extendable 60-second search limit, so a call that runs" +
+	" past it is terminated and raises an actionable RuntimeError with no partial results (do not retry the" +
+	" same search; narrow the query, path or globs, split the search by directory or roots, or use the other" +
+	" route). root defaults to this session's directory, and roots=[…] fans out over several workspaces." +
+	" zg must be on PATH (or ZVEC_GREP_BIN must point at it) and the workspace needs an index (/zg-index" +
+	" builds one). Read-only mode permits both calls.";
 
 export const ZVEC_GREP_GUIDELINES = [
 	"Use await zvec_grep_search(query=…) when the answer is grounded in this workspace but the exact wording or location is unknown, or when semantic, fuzzy, relationship, chronology, causality, comparison or cross-file synthesis is needed; it needs a built index.",
@@ -117,6 +120,7 @@ export const ZVEC_GREP_GUIDELINES = [
 	"Its arguments are snake_case (file_types, excluded_file_types, symbol_type, prefer_symbol, modified_after, modified_before); the old camelCase spellings still bind. An unknown parameter raises ValueError and nothing runs, on purpose — a misspelled argument is meant to be loud.",
 	"excluded_file_types needs a filter the Rust zg's storage engine cannot parse; express an exclusion as a negated glob instead, e.g. globs=[\"!*.ts\"].",
 	"A search in a workspace with no usable index does not fail: it starts the index build in the background and says so. Retry it in about a minute instead of indexing by hand, and use zvec_grep_rg in the meantime.",
+	"Both zvec_grep_search and zvec_grep_rg have a hard, non-extendable 60-second search limit. A call that exceeds it is terminated with an actionable RuntimeError and no partial results — do not retry the same search; narrow the query, path, glob or -g/-t filter, split the search by directory or roots, or use the other route (zvec_grep_rg for exact matches, zvec_grep_search for conceptual searches).",
 ];
 
 /** What this package contributes to one session. It does not branch on `isChild`: a delegated coding task wants search as much as its spawner does, and there is no UI to gate on. */

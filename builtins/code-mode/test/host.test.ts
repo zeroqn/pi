@@ -379,3 +379,25 @@ describe("the arguments a cell hands over (bind)", () => {
 		expect((failure as Error).message).toContain('"pattern" was given twice');
 	});
 });
+
+describe("workspace shell searches", () => {
+	const root = mkdtempSync(join(tmpdir(), "code-mode-search-"));
+	mkdirSync(join(root, "src"));
+	writeFileSync(join(root, "src/a"), "needle\n");
+	const { bash_host } = makeHost({ root, attachments: [], extra: {}, background: {} as never });
+
+	it("rejects root scans before foreground or background dispatch", async () => {
+		for (const command of ["grep -Rn 'two words' . | head", "grep -r needle", `grep --recursive needle '${root}'`, "rg needle", "find . -name a", "fd needle", "grep -r -e needle ./*"]) {
+			for (const background of [false, true]) {
+				await expect(bash_host(command, null, background)).rejects.toThrow("workspace root");
+			}
+		}
+	});
+
+	it("allows scoped paths, scoped working directories and pipeline filters", async () => {
+		for (const command of ["grep -r needle src", "grep -r '.' src/a", "cd src && grep -r needle .", "printf needle | grep needle"]) {
+			const result = await bash_host(command);
+			expect(result).toMatchObject({ exit_code: 0 });
+		}
+	});
+});

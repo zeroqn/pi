@@ -192,8 +192,8 @@ export type FindQuery = {
  * older shape sees `false` and answers exactly as it did.
  */
 export type SearchEngine = {
-	grep(query: GrepQuery): Promise<Match[]>;
-	find(query: FindQuery): Promise<string[]>;
+	grep(query: GrepQuery, signal?: AbortSignal): Promise<Match[]>;
+	find(query: FindQuery, signal?: AbortSignal): Promise<string[]>;
 };
 
 export type Contribution = {

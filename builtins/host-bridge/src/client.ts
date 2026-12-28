@@ -141,8 +141,8 @@ export type KernelFindQuery = {
  * than 3 refuses the whole contribution rather than half-applying it.
  */
 export type KernelSearchEngine = {
-	grep(query: KernelGrepQuery): Promise<KernelMatch[]>;
-	find(query: KernelFindQuery): Promise<string[]>;
+	grep(query: KernelGrepQuery, signal?: AbortSignal): Promise<KernelMatch[]>;
+	find(query: KernelFindQuery, signal?: AbortSignal): Promise<string[]>;
 };
 
 /**

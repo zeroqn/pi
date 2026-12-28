@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBackgroundManager, type BgHandleInfo } from "../src/background";
+import { SEARCH_SECONDS } from "../src/search-limit";
 
 function harness(cap = 8, limits: { softBoundSeconds?: number; leaseGraceSeconds?: number } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "rlm-bg-test-"));
@@ -487,3 +488,103 @@ function restoredRecord(id: string, pid: number, pidStart: number | null): BgHan
 		bytes_out: 0,
 	};
 }
+
+describe("a search handle has a fixed, non-extendable limit", () => {
+	it("caps the bound at SEARCH_SECONDS, never leases, and refuses extension", async () => {
+		const h = harness(8, { softBoundSeconds: 1, leaseGraceSeconds: 1 });
+		try {
+			const unbounded = h.manager.start("sleep 30", null, true);
+			const raised = h.manager.start("sleep 30", 3600, true);
+			const tightened = h.manager.start("sleep 30", 5, true);
+			expect(unbounded.search).toBe(true);
+			expect(unbounded.timeout_s).toBe(SEARCH_SECONDS);
+			expect(raised.timeout_s).toBe(SEARCH_SECONDS);
+			expect(tightened.timeout_s).toBe(5);
+			expect(unbounded.lease_s).toBeNull();
+			// Even past the soft bound a search is not leased or announced.
+			await new Promise((resolve) => setTimeout(resolve, 1200));
+			expect(h.leases.length).toBe(0);
+			expect(h.manager.poll(unbounded.id).status).toBe("running");
+
+			let failure: unknown;
+			try {
+				h.manager.extend(unbounded.id, 120);
+			} catch (error) {
+				failure = error;
+			}
+			expect(failure).toBeInstanceOf(Error);
+			expect((failure as Error).name).toBe("RuntimeError");
+			expect((failure as Error).message).toContain("cannot be extended");
+			expect((failure as Error).message).toContain("Do not retry the same search");
+			expect(h.manager.poll(unbounded.id).status).toBe("running");
+			h.manager.kill(unbounded.id);
+			h.manager.kill(raised.id);
+			h.manager.kill(tightened.id);
+		} finally {
+			await h.manager.shutdownAll();
+			h.done();
+		}
+	});
+
+	it("kills a search past its limit and exposes the RuntimeError with no partial output", async () => {
+		const h = harness();
+		const alive = (pid: number | null): boolean => {
+			if (pid === null) return false;
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		try {
+			const handle = h.manager.start("printf partial-result; sleep 30", 1, true);
+			expect(handle.timeout_s).toBe(1);
+			await until(() => h.manager.list()[0]!.status !== "running", 8000);
+
+			const listed = h.manager.list()[0]!;
+			expect(listed.status).toBe("timeout");
+			expect(listed.reason).toContain("Do not retry the same search");
+			expect(h.finished.length).toBe(1);
+			expect(h.finished[0]!.status).toBe("timeout");
+			expect(h.finished[0]!.reason).toContain("Search exceeded 1 seconds");
+
+			let pollError: unknown;
+			try {
+				h.manager.poll(handle.id);
+			} catch (error) {
+				pollError = error;
+			}
+			expect((pollError as Error | undefined)?.name).toBe("RuntimeError");
+			expect((pollError as Error | undefined)?.message).toContain("Do not retry the same search");
+
+			let outputError: unknown;
+			try {
+				h.manager.output(handle.id);
+			} catch (error) {
+				outputError = error;
+			}
+			expect((outputError as Error | undefined)?.name).toBe("RuntimeError");
+			expect((outputError as Error | undefined)?.message).toContain("Do not retry the same search");
+			expect(readFileSync(handle.log_path!, "utf8")).toBe("");
+
+			await until(() => !alive(handle.pid), 4000);
+		} finally {
+			await h.manager.shutdownAll();
+			h.done();
+		}
+	});
+
+	it("returns normal status and output when a search finishes within its limit", async () => {
+		const h = harness();
+		try {
+			const handle = h.manager.start("printf found", 5, true);
+			await until(() => h.manager.poll(handle.id).status !== "running");
+			expect(h.manager.poll(handle.id).status).toBe("done");
+			expect(h.manager.output(handle.id).text).toBe("found");
+		} finally {
+			await h.manager.shutdownAll();
+			h.done();
+		}
+	});
+});

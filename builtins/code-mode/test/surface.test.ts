@@ -130,7 +130,7 @@ describe("the base surface (acceptance check 2)", () => {
 	// that had no business being in the foreground.
 	it("carries the four added guidelines, the only lines since the split", () => {
 		expect(BASE_GUIDELINES.length).toBe(10);
-		expect(sha(BASE_GUIDELINES.join("\n"))).toBe("e538d805f1bd59e792134e4401e961d0d866e247c933c50b208b6be1e6f32ae6");
+		expect(sha(BASE_GUIDELINES.join("\n"))).toBe("d9dddea0f354e0dde6a2fd0a649328483f9b30bf58d669666558b3199c11c813");
 		expect(BASE_GUIDELINES[6]).toStartWith("In python, search file contents with");
 		expect(BASE_GUIDELINES[7]).toStartWith("In python, find paths with");
 		expect(BASE_GUIDELINES[8]).toStartWith("In python, path tests are `os.path.isdir(p)`");
