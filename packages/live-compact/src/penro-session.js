@@ -28,6 +28,7 @@ export class PenroSessionController {
   receipts = new Set();
   stats = { peak: 0, saved: 0, input: 0, cached: 0, cuts: 0, folds: 0, native: 0, offloads: 0, miss: 0, reread: 0 };
   lastRead = new Map();
+  bridgeCalls = new Map();
   latest = 0;
 
   constructor(settings, log) {
@@ -44,6 +45,7 @@ export class PenroSessionController {
     this.policy = this.proposed = undefined;
     this.steps = 0;
     this.resetRejections();
+    this.bridgeCalls.clear();
     this.pending.clear();
     this.resolved.clear();
     this.receipts.clear();
@@ -149,6 +151,7 @@ export class PenroSessionController {
     this.receipts.clear();
     this.invalidate();
     this.proposed = undefined;
+    this.bridgeCalls.clear();
     this.latest = 0;
     this.resetRejections();
     this.policy?.resetStepBaseline();
@@ -214,6 +217,12 @@ export class PenroSessionController {
     this.stats.peak = Math.max(this.stats.peak, input);
   }
 
+  recordBridgeCall(sourceId, call, action) {
+    if (!sourceId || !call?.id) return;
+    this.bridgeCalls.set(sourceId, { id: call.id, name: call.name, action });
+    if (this.bridgeCalls.size > 1024) this.bridgeCalls.delete(this.bridgeCalls.keys().next().value);
+  }
+
   rejectAttempt(reason, anchor) {
     // queue() runs before observe(). Remove the live grant immediately so
     // a matching error result cannot be charged a second time.
@@ -243,8 +252,11 @@ export class PenroSessionController {
       this.invalidate();
       // A successful solitary search may use the original invitation on
       // the next step. It never reissues the notice or renews a retry.
-      const search = contextCalls[0];
-      if (anchor && calls.length === 1 && search?.arguments?.action === "find" &&
+      const search = calls[0];
+      const bridge = this.bridgeCalls.get(entryId);
+      const isFind = search?.name === "live_compact_context" ? search.arguments?.action === "find" :
+        bridge?.action === "find" && bridge.id === search?.id && bridge.name === search.name;
+      if (anchor && calls.length === 1 && isFind &&
           !failed.has(search.id) && scope && !scope.retry) {
         this.followUp = { kind: "search", scope: followUpScope(scope), anchor, step: this.steps };
       }
@@ -321,7 +333,7 @@ export class PenroSessionController {
 
   onLocalPrune(cuts, items) {
     this.invalidateProjection();
-    const inv = inventoryContext(groupsOf(items));
+    const inv = inventoryContext(groupsOf(items, undefined, this.bridgeCalls));
     const latestUser = items.findLastIndex(item => item.message.role === "user");
     const savings = { active: 0, done: 0 };
     for (const cut of cuts) {
@@ -351,7 +363,7 @@ export class PenroSessionController {
   notice(items) {
     if (!this.settings.stageFold || this.foldPaused()) return;
     if (this.intent || this.followUp?.step > this.steps) return;
-    const groups = groupsOf(items, this.log);
+    const groups = groupsOf(items, this.log, this.bridgeCalls);
     const key = prefixKey(groups);
     // configure() refreshes pressure and peak usage independently. A second
     // callback cannot create another economic step or replace a scoped offer.
@@ -411,9 +423,10 @@ export class PenroSessionController {
 
   queue(callId, changes, items, state, bridged = false) {
     if (this.foldPaused()) throw Error(PAUSED);
-    const groups = groupsOf(items);
+    const groups = groupsOf(items, undefined, this.bridgeCalls);
     try {
       const active = soloCall(groups, callId, false, bridged);
+      if (bridged) this.recordBridgeCall(active.ids[0], active.messages[0].content.find(b => b.type === "toolCall"), "fold");
       if (this.intent || !this.grant || this.grant.key !== prefixKey(groups.slice(0, -1))) throw Error("No current fold notice");
       const plans = planFold(groups, this.grant, changes);
       const receipt = { queued: plans.map(plan => plan.target), boundary: "turn_end" };
@@ -437,7 +450,7 @@ export class PenroSessionController {
   commit(event, items, state) {
     const intent = this.intent;
     this.invalidate();
-    const groups = groupsOf(items);
+    const groups = groupsOf(items, undefined, this.bridgeCalls);
     const active = soloCall(groups, intent.callId, true, intent.bridged);
     if (intent.active !== active.id || event.messageEntryId !== active.ids[0] ||
         event.toolResultEntryIds.length !== 1 || event.toolResultEntryIds[0] !== active.ids[1] ||

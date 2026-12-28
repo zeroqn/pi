@@ -1,4 +1,4 @@
-From bf5481dcaf9571f5bd00ba583b80ab1b3471eea0 Mon Sep 17 00:00:00 2001
+From af9581b0375f4a65ed285bdf0fed0a165a5b0f89 Mon Sep 17 00:00:00 2001
 From: zeroqn <zeroqn@pm.me>
 Date: Mon, 28 Dec 2026 02:52:39 +0000
 Subject: [PATCH 3/5] feat(live-compact): enable recall by default with opt-out
@@ -49,10 +49,10 @@ index 670d477..19bbe27 100644
    },
    "pi": {
 diff --git a/packages/live-compact/src/extension.js b/packages/live-compact/src/extension.js
-index be791db..0f2872f 100644
+index 10dd18e..ee2116d 100644
 --- a/packages/live-compact/src/extension.js
 +++ b/packages/live-compact/src/extension.js
-@@ -208,7 +208,7 @@ export default function piLiveCompact(pi) {
+@@ -205,7 +205,7 @@ export default function piLiveCompact(pi) {
    const hybrid = config.ingressOffload || config.stageFold;
    let state = sessionState();
    let bridgeSessionId;

@@ -1,4 +1,4 @@
-From 47bdd6b69fa687174e656994f6db67d55493d41b Mon Sep 17 00:00:00 2001
+From 79543369f540298a4ecdc3ce6cfa6980468b1e6b Mon Sep 17 00:00:00 2001
 From: zeroqn <zeroqn@pm.me>
 Date: Mon, 28 Dec 2026 02:52:40 +0000
 Subject: [PATCH 5/5] feat(live-compact): add soft fold target pressure
@@ -60,10 +60,10 @@ index 082ef00..c02a92b 100644
  | `PI_LIVE_COMPACT_APPEND_ONLY_GUARD` | auto | `auto`、`on` 或 `off` |
  | `PI_LIVE_COMPACT_START` | 自动（`min(48k, 25%)`） | 起切线，支持绝对 token 数（如 `20000`）或窗口百分比（如 `10%`） |
 diff --git a/packages/live-compact/src/penro-fold.js b/packages/live-compact/src/penro-fold.js
-index 670fe79..656c8ff 100644
+index c87f498..8e50c89 100644
 --- a/packages/live-compact/src/penro-fold.js
 +++ b/packages/live-compact/src/penro-fold.js
-@@ -485,6 +485,13 @@ function noticeEntry(first, last, tokens, title) {
+@@ -487,6 +487,13 @@ function noticeEntry(first, last, tokens, title) {
    return `${ids} (${tokens} tokens, ${first.kind}${title ? ": " + title : ""})`;
  }
  
@@ -77,7 +77,7 @@ index 670fe79..656c8ff 100644
  function renderNotice(entries, { work, summaries, tail }, decision, tier) {
    return [
      "<live_compact_notice>",
-@@ -492,6 +499,7 @@ function renderNotice(entries, { work, summaries, tail }, decision, tier) {
+@@ -494,6 +501,7 @@ function renderNotice(entries, { work, summaries, tail }, decision, tier) {
      "Protected tail: " + (tail ?? "latest user request") + ".",
      "Each listed entry is a separate block. Never span across listed entries or user/protected turns.",
      ...(decision.urgent ? ["Low headroom. Fold now."] : []),
@@ -146,10 +146,10 @@ index 26e4f67..0c29b2c 100644
        : Number.isFinite(+level) && +level > 0 ? +level : "auto",
      appendOnlyGuard: ["on", "off"].includes(mode) ? mode : "auto",
 diff --git a/packages/live-compact/src/penro-session.js b/packages/live-compact/src/penro-session.js
-index 352b88b..7db3483 100644
+index fd998b5..c264ca4 100644
 --- a/packages/live-compact/src/penro-session.js
 +++ b/packages/live-compact/src/penro-session.js
-@@ -54,13 +54,17 @@ export class PenroSessionController {
+@@ -56,13 +56,17 @@ export class PenroSessionController {
    configure(ctx, piSettings = ctx.settings) {
      const { id, provider, api, cost, contextWindow } = ctx.model ?? {};
      const usage = ctx.getContextUsage?.();
@@ -169,7 +169,7 @@ index 352b88b..7db3483 100644
      this.route = route;
      if (Number.isSafeInteger(usage?.tokens) && usage.tokens >= 0) this.latest = usage.tokens;
      this.stats.peak = Math.max(this.stats.peak, this.latest);
-@@ -92,7 +96,8 @@ export class PenroSessionController {
+@@ -94,7 +98,8 @@ export class PenroSessionController {
  
    resetIgnores() {
      this.noticeDelivered = false;
@@ -179,7 +179,7 @@ index 352b88b..7db3483 100644
    }
  
    resetRejections() {
-@@ -140,6 +145,7 @@ export class PenroSessionController {
+@@ -142,6 +147,7 @@ export class PenroSessionController {
    onNativeCompacted() {
      this.prepared = undefined;
      this.stats.native++;
@@ -187,7 +187,7 @@ index 352b88b..7db3483 100644
      this.receipts.clear();
      this.invalidate();
      this.proposed = undefined;
-@@ -233,8 +239,7 @@ export class PenroSessionController {
+@@ -242,8 +248,7 @@ export class PenroSessionController {
      if (this.noticeDelivered && !this.intent) {
        const scope = this.grant;
        this.ignoreStreak++;
@@ -197,7 +197,7 @@ index 352b88b..7db3483 100644
        this.invalidate();
        // A successful solitary search may use the original invitation on
        // the next step. It never reissues the notice or renews a retry.
-@@ -332,6 +337,17 @@ export class PenroSessionController {
+@@ -344,6 +349,17 @@ export class PenroSessionController {
      this.log({ event: "local_prune", delta, ...savings });
    }
  
@@ -215,7 +215,7 @@ index 352b88b..7db3483 100644
    notice(items) {
      if (!this.settings.stageFold || this.foldPaused()) return;
      if (this.intent || this.followUp?.step > this.steps) return;
-@@ -350,11 +366,16 @@ export class PenroSessionController {
+@@ -362,11 +378,16 @@ export class PenroSessionController {
      this.invalidate();
      this.lastRequest = { step: this.steps, key };
      const measured = groups.reduce((sum, g) => sum + g.tokens, 0);

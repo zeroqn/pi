@@ -1,32 +1,47 @@
-From 3e984cbad65a20b17c9f06c3d38ca3feeca93907 Mon Sep 17 00:00:00 2001
+From f33907e927c500586025515cde67e310688b6547 Mon Sep 17 00:00:00 2001
 From: zeroqn <zeroqn@pm.me>
 Date: Mon, 28 Dec 2026 02:52:39 +0000
 Subject: [PATCH 2/5] feat(live-compact): publish tools through pi-tool-bridge
 
 ---
- packages/live-compact/src/context-tool.mjs    |   4 +-
- packages/live-compact/src/extension.js        |  90 ++++++-
- packages/live-compact/src/penro-fold.js       |   5 +-
- packages/live-compact/src/penro-session.js    |   8 +-
+ packages/live-compact/src/context-tool.mjs    |   7 +-
+ packages/live-compact/src/extension.js        |  86 ++++-
+ packages/live-compact/src/penro-fold.js       |  11 +-
+ packages/live-compact/src/penro-session.js    |  33 +-
  packages/live-compact/src/pi-compaction.js    |   2 +-
- .../live-compact/test/tool-bridge.test.mjs    | 241 ++++++++++++++++++
- 6 files changed, 339 insertions(+), 11 deletions(-)
+ .../live-compact/test/tool-bridge.test.mjs    | 337 ++++++++++++++++++
+ 6 files changed, 456 insertions(+), 20 deletions(-)
  create mode 100644 packages/live-compact/test/tool-bridge.test.mjs
 
 diff --git a/packages/live-compact/src/context-tool.mjs b/packages/live-compact/src/context-tool.mjs
-index 5a1fa9a..182e1bd 100644
+index 5a1fa9a..2db0c5d 100644
 --- a/packages/live-compact/src/context-tool.mjs
 +++ b/packages/live-compact/src/context-tool.mjs
-@@ -57,7 +57,7 @@ export function contextTool(access) {
+@@ -21,7 +21,7 @@ function findGroups(items, controller, args) {
+   if (!Array.isArray(queries) || !queries.length || queries.length > 8 ||
+       queries.some(q => typeof q !== "string" || !q.trim() || q.length > 512)) throw Error("Expected 1–8 literal queries");
+   const paper = controller.settings.preset === "paper-v1";
+-  const groups = groupsOf(items);
++  const groups = groupsOf(items, undefined, controller.bridgeCalls);
+   const latest = groups.findLastIndex(g => g.kind === "user");
+   const matches = [];
+   for (const [index, group] of groups.entries()) {
+@@ -57,12 +57,13 @@ export function contextTool(access) {
          override: { [kind]: "Boolean", type: "boolean", description: "Experimental only. Permit a non-shrinking rewrite of one summary in place." },
        }, ["start_id", "text"])),
      }, ["action"]),
 -    async execute(callId, args, signal, _onUpdate, ctx) {
-+    async execute(callId, args, signal, _onUpdate, ctx, bridged = false) {
++    async execute(callId, args, signal, _onUpdate, ctx, bridged = false, outer) {
        signal?.throwIfAborted();
        const { state, controller, items, blocked, persisted } = access(ctx, args.action);
        const sessionId = persisted ? state.sessionId : undefined;
-@@ -76,7 +76,7 @@ export function contextTool(access) {
+       const reply = details => ({ content: [{ type: "text", text: JSON.stringify(details) }], details });
+       if (args.action === "read" || args.action === "find") {
++        if (bridged && outer && !blocked) controller.recordBridgeCall(outer.sourceId, outer.call, args.action);
+         if (args.action === "find" && !args.target) {
+           if (args.queries) return reply(findGroups(items, controller, args));
+           return reply(withHint(recallShadow({ pattern: args.query, limit: args.limit }, sessionId, state.shadowPath), controller, args.limit !== undefined));
+@@ -76,7 +77,7 @@ export function contextTool(access) {
        }
        if (!["fold", "replace"].includes(args.action) || !controller.settings.stageFold) throw Error("Stage fold disabled");
        if (blocked) throw Error(blocked);
@@ -36,10 +51,10 @@ index 5a1fa9a..182e1bd 100644
    };
  }
 diff --git a/packages/live-compact/src/extension.js b/packages/live-compact/src/extension.js
-index 6f22177..be791db 100644
+index 6f22177..10dd18e 100644
 --- a/packages/live-compact/src/extension.js
 +++ b/packages/live-compact/src/extension.js
-@@ -11,6 +11,53 @@ import { createRecallTool } from "./recall.mjs";
+@@ -11,6 +11,50 @@ import { createRecallTool } from "./recall.mjs";
  import { loadPreferences, vaultDirectory, hasShadowSession, isPersisted, pinShadowSession, pruneShadow, rememberOriginal, shadowRoot, shadowTarget } from "./shadow.mjs";
  import { logEvent } from "./telemetry.mjs";
  
@@ -72,7 +87,7 @@ index 6f22177..be791db 100644
 +  return false;
 +}
 +
-+function activeOuterToolCallId(ctx) {
++function activeOuterToolCall(ctx) {
 +  const projection = ctx?.sessionManager?.buildSessionProjection?.();
 +  const entries = Array.isArray(projection?.entries) ? projection.entries : [];
 +  const items = itemsFromProjection(entries);
@@ -80,20 +95,17 @@ index 6f22177..be791db 100644
 +  for (const { message } of items) {
 +    if (message?.role === "toolResult" && typeof message.toolCallId === "string") results.add(message.toolCallId);
 +  }
-+  let active;
-+  for (const { message } of items) {
-+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
-+    for (const block of message.content) {
-+      if (block?.type === "toolCall" && typeof block.id === "string" && !results.has(block.id)) active = block.id;
-+    }
-+  }
-+  return active;
++  const last = items.at(-1);
++  if (last?.message?.role !== "assistant" || !Array.isArray(last.message.content)) return;
++  const calls = last.message.content.filter(block => block?.type === "toolCall");
++  if (calls.length !== 1 || typeof calls[0].id !== "string" || results.has(calls[0].id)) return;
++  return { sourceId: last.sourceId, call: calls[0] };
 +}
 +
  function itemsFromProjection(entries) {
    const items = [];
    for (const entry of entries) {
-@@ -160,8 +207,14 @@ export default function piLiveCompact(pi) {
+@@ -160,8 +204,14 @@ export default function piLiveCompact(pi) {
    const config = settings();
    const hybrid = config.ingressOffload || config.stageFold;
    let state = sessionState();
@@ -108,7 +120,7 @@ index 6f22177..be791db 100644
  
    function controller(ctx) {
      state.penro ??= new PenroSessionController({ ...config, preset: state.preset ?? config.preset }, log);
-@@ -191,6 +244,7 @@ export default function piLiveCompact(pi) {
+@@ -191,6 +241,7 @@ export default function piLiveCompact(pi) {
      const manager = ctx?.sessionManager;
      const id = sessionIdOf(manager);
      state = sessionState(id);
@@ -116,7 +128,7 @@ index 6f22177..be791db 100644
      if (!manager) return;
      const { forked, isolated } = forkInfo(manager, event);
      state.unsafeFork = forked && !isolated;
-@@ -388,7 +442,7 @@ export default function piLiveCompact(pi) {
+@@ -388,7 +439,7 @@ export default function piLiveCompact(pi) {
          log({ event: "notice_failed", error: error.code || error.name });
        }
      });
@@ -125,7 +137,7 @@ index 6f22177..be791db 100644
    }
  
    function boundary(event, ctx, kind) {
-@@ -523,10 +577,42 @@ export default function piLiveCompact(pi) {
+@@ -523,10 +574,41 @@ export default function piLiveCompact(pi) {
    if (process.env.PI_LIVE_COMPACT_SETTLE_SWEEP === "1") {
      pi.on("agent_before_settle", (event, ctx) => boundary(event, ctx, "settle"));
    }
@@ -161,19 +173,44 @@ index 6f22177..be791db 100644
 +      const tool = bridgedTools.get(name);
 +      if (!tool) return refusal(`${name}: live-compact has no such tool in this session`);
 +      if (name === "live_compact_context") {
-+        const action = params?.action;
-+        const callId = action === "fold" || action === "replace" ? activeOuterToolCallId(ctx) : undefined;
-+        return tool.execute(callId, params, undefined, undefined, ctx, true);
++        const outer = activeOuterToolCall(ctx);
++        return tool.execute(outer?.call.id, params, undefined, undefined, ctx, true, outer);
 +      }
 +      return tool.execute(undefined, params, undefined, undefined, ctx);
 +    },
 +  });
  }
 diff --git a/packages/live-compact/src/penro-fold.js b/packages/live-compact/src/penro-fold.js
-index 1f96961..72cdc08 100644
+index 1f96961..6753fc7 100644
 --- a/packages/live-compact/src/penro-fold.js
 +++ b/packages/live-compact/src/penro-fold.js
-@@ -317,10 +317,11 @@ export function groupsOf(items, log) {
+@@ -276,14 +276,14 @@ function splitRun(run, urgent, est, tailForWork, views = new Map(), cache) {
+ 
+ const archiveBytes = messages => Buffer.byteLength(JSON.stringify(messages));
+ 
+-export function groupsOf(items, log) {
++export function groupsOf(items, log, bridgeCalls) {
+   const groups = [];
+   for (let i = 0; i < items.length; i++) {
+     const { message, sourceId } = items[i];
+     const ids = [sourceId];
+     const messages = [message];
+     const tools = calls(message);
+-    const maintenance = tools.length > 0 && tools.every(c => c.name === "live_compact_context");
++    const direct = tools.length > 0 && tools.every(c => c.name === "live_compact_context");
+     const pending = new Map(tools.map(c => [c.id, c.name]));
+     let complete = message.role === "assistant" && Array.isArray(message.content)
+       && pending.size === tools.length && !["aborted", "error", "length"].includes(message.stopReason);
+@@ -298,6 +298,8 @@ export function groupsOf(items, log) {
+     }
+     complete &&= pending.size === 0 && ids.every(Boolean) &&
+       messages.every(m => Array.isArray(m.content) && !m.content.some(b => b.type === "image"));
++    const bridge = complete && tools.length === 1 && bridgeCalls?.get(sourceId);
++    const maintenance = direct || Boolean(bridge && bridge.id === tools[0].id && bridge.name === tools[0].name);
+     const kind = message.role === "user" ? "user" : checkpointId(message) ? "summary" : "work";
+     const tokens = messages.reduce((sum, m) => sum + estimateTokens(typeof m.content === "string"
+       ? m.content : (m.content ?? []).map(b => b.type === "text" ? b.text : JSON.stringify(b)).join("\n")), 0);
+@@ -317,10 +319,11 @@ export function groupsOf(items, log) {
  
  export const activeUser = groups => groups.findLast(g => g.kind === "user")?.id;
  
@@ -188,24 +225,95 @@ index 1f96961..72cdc08 100644
        (completed && (!group.complete || group.messages[1].isError)) ||
        groups.slice(0, -1).some(g => !g.complete && calls(g.messages[0]).length && g.messages.length <= calls(g.messages[0]).length)) {
 diff --git a/packages/live-compact/src/penro-session.js b/packages/live-compact/src/penro-session.js
-index c7b2c0b..352b88b 100644
+index c7b2c0b..fd998b5 100644
 --- a/packages/live-compact/src/penro-session.js
 +++ b/packages/live-compact/src/penro-session.js
-@@ -388,11 +388,11 @@ export class PenroSessionController {
+@@ -28,6 +28,7 @@ export class PenroSessionController {
+   receipts = new Set();
+   stats = { peak: 0, saved: 0, input: 0, cached: 0, cuts: 0, folds: 0, native: 0, offloads: 0, miss: 0, reread: 0 };
+   lastRead = new Map();
++  bridgeCalls = new Map();
+   latest = 0;
+ 
+   constructor(settings, log) {
+@@ -44,6 +45,7 @@ export class PenroSessionController {
+     this.policy = this.proposed = undefined;
+     this.steps = 0;
+     this.resetRejections();
++    this.bridgeCalls.clear();
+     this.pending.clear();
+     this.resolved.clear();
+     this.receipts.clear();
+@@ -143,6 +145,7 @@ export class PenroSessionController {
+     this.receipts.clear();
+     this.invalidate();
+     this.proposed = undefined;
++    this.bridgeCalls.clear();
+     this.latest = 0;
+     this.resetRejections();
+     this.policy?.resetStepBaseline();
+@@ -208,6 +211,12 @@ export class PenroSessionController {
+     this.stats.peak = Math.max(this.stats.peak, input);
+   }
+ 
++  recordBridgeCall(sourceId, call, action) {
++    if (!sourceId || !call?.id) return;
++    this.bridgeCalls.set(sourceId, { id: call.id, name: call.name, action });
++    if (this.bridgeCalls.size > 1024) this.bridgeCalls.delete(this.bridgeCalls.keys().next().value);
++  }
++
+   rejectAttempt(reason, anchor) {
+     // queue() runs before observe(). Remove the live grant immediately so
+     // a matching error result cannot be charged a second time.
+@@ -238,8 +247,11 @@ export class PenroSessionController {
+       this.invalidate();
+       // A successful solitary search may use the original invitation on
+       // the next step. It never reissues the notice or renews a retry.
+-      const search = contextCalls[0];
+-      if (anchor && calls.length === 1 && search?.arguments?.action === "find" &&
++      const search = calls[0];
++      const bridge = this.bridgeCalls.get(entryId);
++      const isFind = search?.name === "live_compact_context" ? search.arguments?.action === "find" :
++        bridge?.action === "find" && bridge.id === search?.id && bridge.name === search.name;
++      if (anchor && calls.length === 1 && isFind &&
+           !failed.has(search.id) && scope && !scope.retry) {
+         this.followUp = { kind: "search", scope: followUpScope(scope), anchor, step: this.steps };
+       }
+@@ -316,7 +328,7 @@ export class PenroSessionController {
+ 
+   onLocalPrune(cuts, items) {
+     this.invalidateProjection();
+-    const inv = inventoryContext(groupsOf(items));
++    const inv = inventoryContext(groupsOf(items, undefined, this.bridgeCalls));
+     const latestUser = items.findLastIndex(item => item.message.role === "user");
+     const savings = { active: 0, done: 0 };
+     for (const cut of cuts) {
+@@ -335,7 +347,7 @@ export class PenroSessionController {
+   notice(items) {
+     if (!this.settings.stageFold || this.foldPaused()) return;
+     if (this.intent || this.followUp?.step > this.steps) return;
+-    const groups = groupsOf(items, this.log);
++    const groups = groupsOf(items, this.log, this.bridgeCalls);
+     const key = prefixKey(groups);
+     // configure() refreshes pressure and peak usage independently. A second
+     // callback cannot create another economic step or replace a scoped offer.
+@@ -388,11 +400,12 @@ export class PenroSessionController {
      }
    }
  
 -  queue(callId, changes, items, state) {
 +  queue(callId, changes, items, state, bridged = false) {
      if (this.foldPaused()) throw Error(PAUSED);
-     const groups = groupsOf(items);
+-    const groups = groupsOf(items);
++    const groups = groupsOf(items, undefined, this.bridgeCalls);
      try {
 -      const active = soloCall(groups, callId);
 +      const active = soloCall(groups, callId, false, bridged);
++      if (bridged) this.recordBridgeCall(active.ids[0], active.messages[0].content.find(b => b.type === "toolCall"), "fold");
        if (this.intent || !this.grant || this.grant.key !== prefixKey(groups.slice(0, -1))) throw Error("No current fold notice");
        const plans = planFold(groups, this.grant, changes);
        const receipt = { queued: plans.map(plan => plan.target), boundary: "turn_end" };
-@@ -404,7 +404,7 @@ export class PenroSessionController {
+@@ -404,7 +417,7 @@ export class PenroSessionController {
          throw Error("Insufficient net saving after maintenance exchange");
        }
        archivePlans(plans, state);
@@ -214,11 +322,13 @@ index c7b2c0b..352b88b 100644
        this.grant = undefined;
        return receipt;
      } catch (error) {
-@@ -417,7 +417,7 @@ export class PenroSessionController {
+@@ -416,8 +429,8 @@ export class PenroSessionController {
+   commit(event, items, state) {
      const intent = this.intent;
      this.invalidate();
-     const groups = groupsOf(items);
+-    const groups = groupsOf(items);
 -    const active = soloCall(groups, intent.callId, true);
++    const groups = groupsOf(items, undefined, this.bridgeCalls);
 +    const active = soloCall(groups, intent.callId, true, intent.bridged);
      if (intent.active !== active.id || event.messageEntryId !== active.ids[0] ||
          event.toolResultEntryIds.length !== 1 || event.toolResultEntryIds[0] !== active.ids[1] ||
@@ -238,10 +348,10 @@ index 5f3f465..9ba13b9 100644
  }
 diff --git a/packages/live-compact/test/tool-bridge.test.mjs b/packages/live-compact/test/tool-bridge.test.mjs
 new file mode 100644
-index 0000000..8aee9ed
+index 0000000..82b9ea4
 --- /dev/null
 +++ b/packages/live-compact/test/tool-bridge.test.mjs
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,337 @@
 +import assert from "node:assert/strict";
 +import { existsSync, mkdtempSync, rmSync } from "node:fs";
 +import { registerHooks } from "node:module";
@@ -482,4 +592,100 @@ index 0000000..8aee9ed
 +    action: "fold",
 +    changes: [{ start_id: "ritem0", text: "Completed prior work." }],
 +  }, f.ctx), /Fold must be called alone/);
++});
++
++function endPython(f, id, content, isError = false) {
++  const message = f.entries.at(-1).messages[0];
++  f.add("res" + id, { role: "toolResult", toolCallId: id, toolName: "python", content, isError });
++  return f.hooks.turn_end({
++    outcome: "completed", messageEntryId: id, message, entries: [],
++    toolResultEntryIds: ["res" + id], context: { contextEntries: f.entries },
++  }, f.ctx);
++}
++
++async function rejectBridgedRange(f, action = "fold") {
++  f.hooks.session_start({}, f.ctx);
++  f.user("old");
++  f.round("left", text("a".repeat(8000)));
++  f.add("gap", { role: "custom", customType: "rlm-child", content: "child report" });
++  f.round("right", text("b".repeat(16000)));
++  f.user("current");
++  assert.match(f.notice(), /rleft[\s\S]*rright/);
++  f.assistant("attempt", [call("attempt", "python")]);
++  await assert.rejects(f.publication().execute("live_compact_context", {
++    action, changes: [{ start_id: "rleft", end_id: "rright", text: "Both blocks." }],
++  }, f.ctx), /Protected range/);
++  endPython(f, "attempt", text("Rejected"), true);
++}
++
++test("a rejected bridged fold can immediately retry one legal block and commit", async (t) => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  await rejectBridgedRange(f);
++  const retry = f.notice();
++  assert.match(retry, /rright/);
++  assert.equal(f.notice(), retry);
++  f.assistant("retry", [call("retry", "python")]);
++  const result = await f.publication().execute("live_compact_context", {
++    action: "fold", changes: [{ start_id: "rright", text: "Right block done." }],
++  }, f.ctx);
++  assert.equal(result.details.boundary, "turn_end");
++  const { entries } = endPython(f, "retry", result.content);
++  assert.deepEqual(entries.map(e => e.targetId), ["right", "resright"]);
++  assert.match(textOf(entries[0].replacement.content), /^Right block done\./);
++  assert.equal(entries[1].replacement, null);
++});
++
++test("a bridged replace retries only unchanged groups and a second rejection pauses folding", async (t) => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  await rejectBridgedRange(f, "replace");
++  f.entries.find(e => e.sourceEntry.id === "resleft").messages[0].content = text("different".repeat(1000));
++  const retry = f.notice();
++  assert.match(retry, /rright/);
++  assert.doesNotMatch(retry, /rleft/);
++  f.assistant("retry", [call("retry", "python")]);
++  const args = { action: "replace", changes: [{ start_id: "rleft", text: "Changed." }] };
++  await assert.rejects(f.publication().execute("live_compact_context", args, f.ctx), /Protected/);
++  endPython(f, "retry", text("Rejected"), true);
++  assert.equal(f.notice(), undefined);
++  f.assistant("third", [call("third", "python")]);
++  await assert.rejects(f.publication().execute("live_compact_context", args, f.ctx), /Stage fold paused/);
++});
++
++test("a different Python call at the same entry cannot claim the retry", async (t) => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  await rejectBridgedRange(f);
++  f.entries.at(-2).messages[0].content[0].id = "unrelated";
++  f.entries.at(-1).messages[0].toolCallId = "unrelated";
++  assert.equal(f.notice(), undefined);
++});
++
++test("only the dispatched Python entry is maintenance, not a lookalike or a reused call ID", async (t) => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  await rejectBridgedRange(f);
++  f.entries.at(-1).messages[0].content = text(raw);
++  f.assistant("work", [{ ...call("attempt", "python"), arguments: { code: 'print("live_compact_context")' } }]);
++  f.add("reswork", { role: "toolResult", toolCallId: "attempt", toolName: "python", content: text(raw), isError: false });
++  f.user("next");
++  f.hooks.before_agent_start({}, f.ctx);
++  const notice = f.notice();
++  assert.match(notice, /rwork/);
++  assert.doesNotMatch(notice, /rattempt/);
++});
++
++test("a successful bridged find keeps one silent fold opportunity", async (t) => {
++  const f = setup(t, { LOCAL_CUT: "0" });
++  f.hooks.session_start({}, f.ctx);
++  history(f);
++  assert.match(f.notice(), /ritem0/);
++  f.assistant("search", [call("search", "python")]);
++  const found = await f.publication().execute("live_compact_context", {
++    action: "find", queries: ["numbered"],
++  }, f.ctx);
++  endPython(f, "search", found.content);
++  assert.equal(f.notice(), undefined);
++  f.assistant("after", [call("after", "python")]);
++  const result = await f.publication().execute("live_compact_context", {
++    action: "fold", changes: [{ start_id: "ritem0", text: "Done." }],
++  }, f.ctx);
++  assert.deepEqual(endPython(f, "after", result.content).entries.map(e => e.targetId), ["item0", "resitem0"]);
 +});

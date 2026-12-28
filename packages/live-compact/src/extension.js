@@ -40,7 +40,7 @@ function isChildContext(ctx) {
   return false;
 }
 
-function activeOuterToolCallId(ctx) {
+function activeOuterToolCall(ctx) {
   const projection = ctx?.sessionManager?.buildSessionProjection?.();
   const entries = Array.isArray(projection?.entries) ? projection.entries : [];
   const items = itemsFromProjection(entries);
@@ -48,14 +48,11 @@ function activeOuterToolCallId(ctx) {
   for (const { message } of items) {
     if (message?.role === "toolResult" && typeof message.toolCallId === "string") results.add(message.toolCallId);
   }
-  let active;
-  for (const { message } of items) {
-    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (block?.type === "toolCall" && typeof block.id === "string" && !results.has(block.id)) active = block.id;
-    }
-  }
-  return active;
+  const last = items.at(-1);
+  if (last?.message?.role !== "assistant" || !Array.isArray(last.message.content)) return;
+  const calls = last.message.content.filter(block => block?.type === "toolCall");
+  if (calls.length !== 1 || typeof calls[0].id !== "string" || results.has(calls[0].id)) return;
+  return { sourceId: last.sourceId, call: calls[0] };
 }
 
 function itemsFromProjection(entries) {
@@ -608,9 +605,8 @@ export default function piLiveCompact(pi) {
       const tool = bridgedTools.get(name);
       if (!tool) return refusal(`${name}: live-compact has no such tool in this session`);
       if (name === "live_compact_context") {
-        const action = params?.action;
-        const callId = action === "fold" || action === "replace" ? activeOuterToolCallId(ctx) : undefined;
-        return tool.execute(callId, params, undefined, undefined, ctx, true);
+        const outer = activeOuterToolCall(ctx);
+        return tool.execute(outer?.call.id, params, undefined, undefined, ctx, true, outer);
       }
       return tool.execute(undefined, params, undefined, undefined, ctx);
     },

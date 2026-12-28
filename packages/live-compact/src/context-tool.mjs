@@ -21,7 +21,7 @@ function findGroups(items, controller, args) {
   if (!Array.isArray(queries) || !queries.length || queries.length > 8 ||
       queries.some(q => typeof q !== "string" || !q.trim() || q.length > 512)) throw Error("Expected 1–8 literal queries");
   const paper = controller.settings.preset === "paper-v1";
-  const groups = groupsOf(items);
+  const groups = groupsOf(items, undefined, controller.bridgeCalls);
   const latest = groups.findLastIndex(g => g.kind === "user");
   const matches = [];
   for (const [index, group] of groups.entries()) {
@@ -57,12 +57,13 @@ export function contextTool(access) {
         override: { [kind]: "Boolean", type: "boolean", description: "Experimental only. Permit a non-shrinking rewrite of one summary in place." },
       }, ["start_id", "text"])),
     }, ["action"]),
-    async execute(callId, args, signal, _onUpdate, ctx, bridged = false) {
+    async execute(callId, args, signal, _onUpdate, ctx, bridged = false, outer) {
       signal?.throwIfAborted();
       const { state, controller, items, blocked, persisted } = access(ctx, args.action);
       const sessionId = persisted ? state.sessionId : undefined;
       const reply = details => ({ content: [{ type: "text", text: JSON.stringify(details) }], details });
       if (args.action === "read" || args.action === "find") {
+        if (bridged && outer && !blocked) controller.recordBridgeCall(outer.sourceId, outer.call, args.action);
         if (args.action === "find" && !args.target) {
           if (args.queries) return reply(findGroups(items, controller, args));
           return reply(withHint(recallShadow({ pattern: args.query, limit: args.limit }, sessionId, state.shadowPath), controller, args.limit !== undefined));

@@ -277,14 +277,14 @@ function splitRun(run, urgent, est, tailForWork, views = new Map(), cache) {
 
 const archiveBytes = messages => Buffer.byteLength(JSON.stringify(messages));
 
-export function groupsOf(items, log) {
+export function groupsOf(items, log, bridgeCalls) {
   const groups = [];
   for (let i = 0; i < items.length; i++) {
     const { message, sourceId } = items[i];
     const ids = [sourceId];
     const messages = [message];
     const tools = calls(message);
-    const maintenance = tools.length > 0 && tools.every(c => c.name === "live_compact_context");
+    const direct = tools.length > 0 && tools.every(c => c.name === "live_compact_context");
     const pending = new Map(tools.map(c => [c.id, c.name]));
     let complete = message.role === "assistant" && Array.isArray(message.content)
       && pending.size === tools.length && !stoppedBeforeTools(message);
@@ -299,6 +299,8 @@ export function groupsOf(items, log) {
     }
     complete &&= pending.size === 0 && ids.every(Boolean) &&
       messages.every(m => Array.isArray(m.content) && !m.content.some(b => b.type === "image"));
+    const bridge = complete && tools.length === 1 && bridgeCalls?.get(sourceId);
+    const maintenance = direct || Boolean(bridge && bridge.id === tools[0].id && bridge.name === tools[0].name);
     const kind = message.role === "user" ? "user" : checkpointId(message) ? "summary" : "work";
     const tokens = messages.reduce((sum, m) => sum + estimateTokens(typeof m.content === "string"
       ? m.content : (m.content ?? []).map(b => b.type === "text" ? b.text : JSON.stringify(b)).join("\n")), 0);

@@ -135,8 +135,10 @@ Local changes carried by the five snapshots:
 - `0002`: `src/extension.js` publishes registered tools (`live_compact_context` and, when enabled,
   `live_compact_recall`) into tool-bridge's `pi-tool-bridge:owners` slot under slot key
   `pi-live-compact` / owner `live-compact`; bridged folds commit at `turn_end` against the outer cell
-  tool call id (`src/penro-session.js`, `src/penro-fold.js`, `src/context-tool.mjs`,
-  `src/pi-compaction.js`, `test/tool-bridge.test.mjs`).
+  tool call id, and the bridge remembers maintenance calls by source entry and call id so a rejected
+  bridged fold can retry immediately and a successful bridged `find` keeps the silent follow-up
+  (`src/penro-session.js`, `src/penro-fold.js`, `src/context-tool.mjs`, `src/pi-compaction.js`,
+  `test/tool-bridge.test.mjs`).
 - `0003`: `PI_LIVE_COMPACT_RECALL` is opt-out (enabled by default; `0`, `false`, or `off` disables it).
   Adds `npm run smoke` (`test/live-smoke.mjs`), which boots a real `pi` host with code-mode and
   tool-bridge and drives a scripted model through one monty cell calling both tools. Shipped from

@@ -239,3 +239,99 @@ test("bridged fold still rejects multiple outer tool calls", async (t) => {
     changes: [{ start_id: "ritem0", text: "Completed prior work." }],
   }, f.ctx), /Fold must be called alone/);
 });
+
+function endPython(f, id, content, isError = false) {
+  const message = f.entries.at(-1).messages[0];
+  f.add("res" + id, { role: "toolResult", toolCallId: id, toolName: "python", content, isError });
+  return f.hooks.turn_end({
+    outcome: "completed", messageEntryId: id, message, entries: [],
+    toolResultEntryIds: ["res" + id], context: { contextEntries: f.entries },
+  }, f.ctx);
+}
+
+async function rejectBridgedRange(f, action = "fold") {
+  f.hooks.session_start({}, f.ctx);
+  f.user("old");
+  f.round("left", text("a".repeat(8000)));
+  f.add("gap", { role: "custom", customType: "rlm-child", content: "child report" });
+  f.round("right", text("b".repeat(16000)));
+  f.user("current");
+  assert.match(f.notice(), /rleft[\s\S]*rright/);
+  f.assistant("attempt", [call("attempt", "python")]);
+  await assert.rejects(f.publication().execute("live_compact_context", {
+    action, changes: [{ start_id: "rleft", end_id: "rright", text: "Both blocks." }],
+  }, f.ctx), /Protected range/);
+  endPython(f, "attempt", text("Rejected"), true);
+}
+
+test("a rejected bridged fold can immediately retry one legal block and commit", async (t) => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  await rejectBridgedRange(f);
+  const retry = f.notice();
+  assert.match(retry, /rright/);
+  assert.equal(f.notice(), retry);
+  f.assistant("retry", [call("retry", "python")]);
+  const result = await f.publication().execute("live_compact_context", {
+    action: "fold", changes: [{ start_id: "rright", text: "Right block done." }],
+  }, f.ctx);
+  assert.equal(result.details.boundary, "turn_end");
+  const { entries } = endPython(f, "retry", result.content);
+  assert.deepEqual(entries.map(e => e.targetId), ["right", "resright"]);
+  assert.match(textOf(entries[0].replacement.content), /^Right block done\./);
+  assert.equal(entries[1].replacement, null);
+});
+
+test("a bridged replace retries only unchanged groups and a second rejection pauses folding", async (t) => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  await rejectBridgedRange(f, "replace");
+  f.entries.find(e => e.sourceEntry.id === "resleft").messages[0].content = text("different".repeat(1000));
+  const retry = f.notice();
+  assert.match(retry, /rright/);
+  assert.doesNotMatch(retry, /rleft/);
+  f.assistant("retry", [call("retry", "python")]);
+  const args = { action: "replace", changes: [{ start_id: "rleft", text: "Changed." }] };
+  await assert.rejects(f.publication().execute("live_compact_context", args, f.ctx), /Protected/);
+  endPython(f, "retry", text("Rejected"), true);
+  assert.equal(f.notice(), undefined);
+  f.assistant("third", [call("third", "python")]);
+  await assert.rejects(f.publication().execute("live_compact_context", args, f.ctx), /Stage fold paused/);
+});
+
+test("a different Python call at the same entry cannot claim the retry", async (t) => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  await rejectBridgedRange(f);
+  f.entries.at(-2).messages[0].content[0].id = "unrelated";
+  f.entries.at(-1).messages[0].toolCallId = "unrelated";
+  assert.equal(f.notice(), undefined);
+});
+
+test("only the dispatched Python entry is maintenance, not a lookalike or a reused call ID", async (t) => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  await rejectBridgedRange(f);
+  f.entries.at(-1).messages[0].content = text(raw);
+  f.assistant("work", [{ ...call("attempt", "python"), arguments: { code: 'print("live_compact_context")' } }]);
+  f.add("reswork", { role: "toolResult", toolCallId: "attempt", toolName: "python", content: text(raw), isError: false });
+  f.user("next");
+  f.hooks.before_agent_start({}, f.ctx);
+  const notice = f.notice();
+  assert.match(notice, /rwork/);
+  assert.doesNotMatch(notice, /rattempt/);
+});
+
+test("a successful bridged find keeps one silent fold opportunity", async (t) => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.hooks.session_start({}, f.ctx);
+  history(f);
+  assert.match(f.notice(), /ritem0/);
+  f.assistant("search", [call("search", "python")]);
+  const found = await f.publication().execute("live_compact_context", {
+    action: "find", queries: ["numbered"],
+  }, f.ctx);
+  endPython(f, "search", found.content);
+  assert.equal(f.notice(), undefined);
+  f.assistant("after", [call("after", "python")]);
+  const result = await f.publication().execute("live_compact_context", {
+    action: "fold", changes: [{ start_id: "ritem0", text: "Done." }],
+  }, f.ctx);
+  assert.deepEqual(endPython(f, "after", result.content).entries.map(e => e.targetId), ["item0", "resitem0"]);
+});
