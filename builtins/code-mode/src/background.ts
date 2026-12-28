@@ -106,6 +106,8 @@ interface BgRecord extends Omit<BgHandleInfo, "age_ms" | "timeout_s" | "lease_s"
 	bytesOut: number;
 	/** Always set on a live record; exposed only when true so ordinary handles keep their shape. */
 	search: boolean;
+	/** True once the in-memory tail rolled excess output into the log file. */
+	logFlushed?: boolean;
 }
 
 /**
@@ -157,6 +159,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		const {
 			child: _child,
 			output: _output,
+			logFlushed: _logFlushed,
 			timeoutSeconds,
 			search,
 			timer: _timer,
@@ -216,11 +219,15 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		clearTimers(record);
 		// A search that ran past its limit has no result to read: discard what it printed so neither
 		// output() nor the log file can hand back a partial answer.
-		if (record.search && status === "timeout") record.output = "";
+		if (record.search && status === "timeout") {
+			record.output = "";
+			record.logFlushed = false;
+		}
 		try {
 			if (record.log_path) {
 				mkdirSync(deps.logDir(), { recursive: true });
-				writeFileSync(record.log_path, record.output);
+				if (record.logFlushed) appendFileSync(record.log_path, record.output);
+				else writeFileSync(record.log_path, record.output);
 			}
 		} catch {
 			// Losing the log must not lose the record.
@@ -324,6 +331,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 				try {
 					mkdirSync(deps.logDir(), { recursive: true });
 					appendFileSync(record.log_path!, record.output.slice(0, record.output.length - MAX_MEMORY_OUTPUT));
+					record.logFlushed = true;
 				} catch {
 					/* the log is best effort */
 				}

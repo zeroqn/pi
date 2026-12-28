@@ -510,6 +510,7 @@ export function createKernel(options: {
 	let starting: Promise<void> | null = null;
 	let journalPath = "";
 	let dumpPath = "";
+	let preludeDigest = "";
 	let journal: CellRecord[] = [];
 	let restored: RestoreReport | null = null;
 	let currentProgress: ((text: string) => void) | undefined;
@@ -587,7 +588,10 @@ export function createKernel(options: {
 				let omitted = allLines.length > 20;
 				let tail = allLines.slice(-20).join("\n");
 				if (Buffer.byteLength(tail, "utf8") > 2048) {
-					tail = Buffer.from(tail, "utf8").subarray(-2048).toString("utf8");
+					const bytes = Buffer.from(tail, "utf8").subarray(-2048);
+					let start = 0;
+					while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1;
+					tail = bytes.subarray(start).toString("utf8");
 					omitted = true;
 				}
 				content += "\ntail (last 20 lines, max 2 KB):";
@@ -646,6 +650,7 @@ export function createKernel(options: {
 	/** One-shot session-local wake timers (`notify_after`), keyed by their `wake-N` id. */
 	const wakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	let wakeCounter = 0;
+	let sessionClosed = false;
 	let cellRunning = false;
 	/**
 	 * Whether **monty is executing** — set around the drive itself, not around the queued cell, which is
@@ -855,11 +860,13 @@ export function createKernel(options: {
 		currentProgress = undefined;
 		// The window closes with the kernel: the prelude is fed once, so a contribution that
 		// arrived later could only half-arrive (ticket 01 §4).
+		const preludeText = prelude(cwd, scratch) + ledger.preludeTail();
+		preludeDigest = createHash("sha256").update(preludeText).digest("hex");
 		ledger.close();
 		// The dump fast path must come first: `loadSession` refuses a session that has already
 		// been fed, and a matching dump already contains the prelude's state.
 		if (await restoreFromDump(ctx)) return;
-		await session.feedRun(prelude(cwd, scratch) + ledger.preludeTail(), { mount: [first.mount, scratchMount] });
+		await session.feedRun(preludeText, { mount: [first.mount, scratchMount] });
 		await restoreFromJournal(ctx, cwd);
 	}
 
@@ -899,8 +906,12 @@ export function createKernel(options: {
 				client?: string;
 				cells?: number;
 				schema?: number;
+				prelude?: string;
 			};
 			if (meta.schema !== undefined && meta.schema !== 1) return false;
+			// A dump carries the prelude state it was taken with. A prelude change (for example a
+			// changed rlm wrapper) makes the old dump stale: replay rebuilds with the current one.
+			if (meta.prelude !== preludeDigest) return false;
 			// `cells` is what the kernel held when the dump was written, so a dump from a
 			// partially rebuilt kernel (or from before a fork's fragment existed) is stale
 			// here and replay is the honest path.
@@ -943,7 +954,7 @@ export function createKernel(options: {
 			writeFileSync(dumpPath, bytes as Uint8Array);
 			writeFileSync(
 				`${dumpPath}.json`,
-				JSON.stringify({ schema: 1, client: clientVersion(), cells: journal.length, at: new Date().toISOString() }),
+				JSON.stringify({ schema: 1, client: clientVersion(), prelude: preludeDigest, cells: journal.length, at: new Date().toISOString() }),
 			);
 		} catch {
 			// A dump is an optimisation; failing to write one must never fail a turn.
@@ -1157,8 +1168,15 @@ export function createKernel(options: {
 		const replay = replayHost(records.flatMap((record) => record.hostCalls));
 		const silent = new monty.CollectStreams();
 		let failure: string | null = null;
+		// Historical cells may call the old rlm.wait(..., timeout=...) signature. Replay ignores the
+		// removed timeout for that cell only, then restores the current wrapper so live calls still
+		// reject a timeout argument.
+		const waitShim = ledger.preludeTail().includes("class _Rlm:")
+			? "class _ReplayRlm(_Rlm):\n    def wait(self, names, timeout=None):\n        return rlm_wait(names)\nrlm = _ReplayRlm()\n"
+			: "";
+		const restoreWait = waitShim ? "rlm = _Rlm()\n" : "";
 		try {
-			await session?.feedRun(records.map((record) => record.code).join("\n"), {
+			await session?.feedRun(waitShim + records.map((record) => record.code).join("\n") + (restoreWait ? `\n${restoreWait}` : ""), {
 				mount: [
 					new monty.MountDir({
 						hostPath: cwd,
@@ -1309,15 +1327,21 @@ export function createKernel(options: {
 			/** A one-shot session-local wake timer, 1 to 3600 seconds (nonblocking-waits ticket 05). */
 			async notify_after(...args: unknown[]) {
 				const { seconds, label } = bind(args, ["seconds", "label"], "notify_after");
+				if (sessionClosed) {
+					const error = new Error("notify_after: the session is closed");
+					error.name = "RuntimeError";
+					throw error;
+				}
 				if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1 || seconds > 3600) {
 					const error = new Error("notify_after: seconds must be a finite number from 1 to 3600");
 					error.name = "RuntimeError";
 					throw error;
 				}
-				const trimmed = label === null || label === undefined ? "" : String(label).trim().slice(0, 200);
-				const id = `wake-${++wakeCounter}`;
+				const trimmed = label === null || label === undefined ? "" : Array.from(String(label).trim()).slice(0, 200).join("");
+				const id = `wake-${Date.now().toString(36)}-${++wakeCounter}`;
 				const timer = setTimeout(() => {
 					wakeTimers.delete(id);
+					if (sessionClosed) return;
 					const suffix = trimmed ? ` — ${trimmed}` : "";
 					raiseNotice({
 						key: `wake:${id}`,
@@ -1609,6 +1633,7 @@ export function createKernel(options: {
 
 	async function startSession(ctx: unknown): Promise<string[]> {
 		sessionCtx = ctx;
+		sessionClosed = false;
 		// Background handles are restored read-only: nothing is ever re-executed.
 		try {
 			const entries: any[] = (ctx as any)?.sessionManager?.getEntries?.() ?? [];
@@ -1639,6 +1664,7 @@ export function createKernel(options: {
 	}
 
 	async function shutdown(): Promise<void> {
+		sessionClosed = true;
 		for (const timer of wakeTimers.values()) clearTimeout(timer);
 		wakeTimers.clear();
 		await dumpKernel();

@@ -90,7 +90,7 @@ export interface ChildKernelContext {
 	 */
 	note: (text: string, expectSeconds?: number | null) => { ok: true; at: string; expect_seconds: number | null };
 	/** Spawns a grandchild through the same manager, one level deeper. */
-	spawn: (request: Omit<SpawnRequest, "depth" | "ownerDispatch">) => Promise<ChildHandle>;
+	spawn: (request: Omit<SpawnRequest, "depth" | "ownerDispatch"> & { ownerDispatch?: SpawnRequest["ownerDispatch"] }) => Promise<ChildHandle>;
 	/** The registry lives in the root, so a child reads it through the manager. */
 	poll: (selector: string) => ChildHandle;
 	list: () => ChildHandle[];
@@ -189,6 +189,10 @@ interface ChildRecord extends ChildHandle {
 	deleted: boolean;
 	/** Where this child's notices go — retained so a resumed turn can still notify. */
 	ownerDispatch: (notice: Notice) => void;
+	/** True while `runChildTurn` awaits the initial prompt, so its finally owns that ending. */
+	promptInFlight?: boolean;
+	/** Session event listener for wake-triggered turns after the initial prompt returns. */
+	unsubscribeSession?: () => void;
 	cost: CostTotals;
 	countedIds: Set<string>;
 }
@@ -594,6 +598,23 @@ function lastMessageAt(session: unknown): number | null {
 	return null;
 }
 
+/** The newest child model message; a parent follow-up is not child progress evidence. */
+function lastAssistantMessageAt(session: unknown): number | null {
+	const messages: any[] = Array.isArray((session as { messages?: unknown })?.messages)
+		? ((session as { messages: any[] }).messages ?? [])
+		: [];
+	for (let index = messages.length - 1; index >= 0; index -= 1) {
+		if (messages[index]?.role !== "assistant") continue;
+		const stamp = messages[index]?.timestamp;
+		if (typeof stamp === "number" && Number.isFinite(stamp)) return stamp;
+		if (typeof stamp === "string") {
+			const parsed = Date.parse(stamp);
+			if (Number.isFinite(parsed)) return parsed;
+		}
+	}
+	return null;
+}
+
 /**
  * What the child's kernel is waiting on, read through host-bridge's view of the registry (ticket 05).
  *
@@ -791,6 +812,7 @@ async function runChildTurn(
 ): Promise<void> {
 	let status: ChildStatus = "done";
 	let reason: string | undefined;
+	record.promptInFlight = true;
 	try {
 		await record.session?.prompt(prompt);
 		const stop = lastAssistantStopReason(record.session);
@@ -802,46 +824,58 @@ async function runChildTurn(
 		status = "failed";
 		reason = error instanceof Error ? error.message : String(error);
 	} finally {
-		// A teardown that already stopped this child owns the ending (seen live 2026-09-30: the
-		// parent's shutdown aborted an in-flight child, whose resolved `prompt()` then rewrote
-		// `stopped` to `done` and notified the parent with no answer).
-		if (record.status === "running") {
-			record.status = status;
-			record.reason = reason;
-		}
-		record.ended_at = new Date().toISOString();
-		record.usage = usageOfRecord(record);
-		settled(record);
-		changed();
-		const spent = record.usage?.total_tokens ? ` ${record.usage.total_tokens} tokens` : "";
-		const duration = durationText(record.started_at, record.ended_at);
-		// Where the answer is read from (2026-10-10). The join is the primary read: `wait` returns the
-		// child's last assistant text and does not block on a child that has already finished, so the
-		// answer lands in the kernel rather than the transcript. The notice used to name only the stored
-		// transcript, read through `cat` — and a child's session file is 160-249 KB in the delegation
-		// A/B, which `bash` truncates at 50 KB, a quarter of a root's context in one message. It survives
-		// as the fallback for the one session `wait` cannot reach: a resumed or forked session has no
-		// children at all.
-		const fallback = record.session_file
-			? ` and only the stored transcript above holds the answer, outside the workspace mount (await bash("cat …"))`
-			: "";
-		const note = record.progress_note
-			? `note: ${record.progress_note.text}${typeof record.progress_note.expect_seconds === "number" ? ` (expected ${record.progress_note.expect_seconds}s)` : ""}`
-			: null;
-		const detail = [
-			`[${record.child_id} "${record.name}"] finished: ${record.status}${spent}${duration ? ` in ${duration}` : ""}${record.reason ? ` — ${record.reason}` : ""}`,
-			note,
-			record.session_file ? `session: ${record.session_file}` : null,
-			`Read the answer with await rlm.wait(["${record.child_id}"]): it returns the child's last assistant text, keeps it in the kernel rather than the transcript, and does not block on a child that has already finished. rlm.poll("${record.child_id}") returns status and usage only, and only in the session that spawned the child — a resumed or forked session has no children, so there wait cannot find it${fallback}.`,
-		]
-			.filter(Boolean)
-			.join("\n");
-		record.ownerDispatch({
-			key: `done:${record.child_id}`,
-			content: detail,
-			cancelled: () => record.noticeRead,
-		});
+		record.promptInFlight = false;
+		settleChildTurn(record, status, reason, changed, settled);
 	}
+}
+
+/** Mark one child turn ended, cancel its quiet timer and dispatch the completion notice. */
+function settleChildTurn(
+	record: ChildRecord,
+	status: ChildStatus,
+	reason: string | undefined,
+	changed: () => void,
+	settled: (record: ChildRecord) => void,
+): void {
+	// A teardown that already stopped this child owns the ending (seen live 2026-09-30: the
+	// parent's shutdown aborted an in-flight child, whose resolved `prompt()` then rewrote
+	// `stopped` to `done` and notified the parent with no answer).
+	if (record.status === "running") {
+		record.status = status;
+		record.reason = reason;
+	}
+	record.ended_at = new Date().toISOString();
+	record.usage = usageOfRecord(record);
+	settled(record);
+	changed();
+	const spent = record.usage?.total_tokens ? ` ${record.usage.total_tokens} tokens` : "";
+	const duration = durationText(record.started_at, record.ended_at);
+	// Where the answer is read from (2026-10-10). The join is the primary read: `wait` returns the
+	// child's last assistant text and does not block on a child that has already finished, so the
+	// answer lands in the kernel rather than the transcript. The notice used to name only the stored
+	// transcript, read through `cat` — and a child's session file is 160-249 KB in the delegation
+	// A/B, which `bash` truncates at 50 KB, a quarter of a root's context in one message. It survives
+	// as the fallback for the one session `wait` cannot reach: a resumed or forked session has no
+	// children at all.
+	const fallback = record.session_file
+		? ` and only the stored transcript above holds the answer, outside the workspace mount (await bash("cat …"))`
+		: "";
+	const note = record.progress_note
+		? `note: ${record.progress_note.text}${typeof record.progress_note.expect_seconds === "number" ? ` (expected ${record.progress_note.expect_seconds}s)` : ""}`
+		: null;
+	const detail = [
+		`[${record.child_id} "${record.name}"] finished: ${record.status}${spent}${duration ? ` in ${duration}` : ""}${record.reason ? ` — ${record.reason}` : ""}`,
+		note,
+		record.session_file ? `session: ${record.session_file}` : null,
+		`Read the answer with await rlm.wait(["${record.child_id}"]): it returns the child's last assistant text, keeps it in the kernel rather than the transcript, and does not block on a child that has already finished. rlm.poll("${record.child_id}") returns status and usage only, and only in the session that spawned the child — a resumed or forked session has no children, so there wait cannot find it${fallback}.`,
+	]
+		.filter(Boolean)
+		.join("\n");
+	record.ownerDispatch({
+		key: `done:${record.child_id}`,
+		content: detail,
+		cancelled: () => record.noticeRead,
+	});
 }
 
 /**
@@ -991,16 +1025,22 @@ export function createChildManager(deps: ChildManagerDeps) {
 		periodId: number;
 		key: string;
 		evidenceMs: number;
-		deadlineMs: number;
+		deadlineMs: number | null;
+		fired: boolean;
 		timer: ReturnType<typeof setTimeout>;
 	};
 	const quietStates = new Map<string, QuietState>();
+	const quietEvidenceHigh = new Map<string, number>();
 	let quietPeriodSeq = 0;
+	let quietKeyStamp = 0;
+	/** Evidence is sampled while a child is idle: a message or a short call that ends before the
+	 * current deadline must still reset the period, and a fired period must notice new evidence. */
+	const QUIET_POLL_MS = 50;
 
 	/** The newest evidence for a quiet period and the deadline it arms (ticket 05). */
 	function quietEvidence(record: ChildRecord): { evidenceMs: number; deadlineMs: number | null } {
 		const stamps: number[] = [];
-		const messageAt = lastMessageAt(record.session);
+		const messageAt = lastAssistantMessageAt(record.session);
 		if (messageAt !== null) stamps.push(messageAt);
 		const activity = activityOf(record.session);
 		const oldest = activity?.calls?.[0];
@@ -1008,10 +1048,9 @@ export function createChildManager(deps: ChildManagerDeps) {
 		if (Number.isFinite(callAt)) stamps.push(callAt);
 		const noteAt = record.progress_note ? Date.parse(record.progress_note.at) : Number.NaN;
 		if (Number.isFinite(noteAt)) stamps.push(noteAt);
-		if (stamps.length === 0) {
-			const started = Date.parse(record.started_at);
-			stamps.push(Number.isFinite(started) ? started : Date.now());
-		}
+		const started = Date.parse(record.started_at);
+		if (Number.isFinite(started)) stamps.push(started);
+		if (stamps.length === 0) stamps.push(Date.now());
 		const evidenceMs = Math.max(...stamps);
 		const expectation = record.progress_note?.expect_seconds;
 		if (typeof expectation === "number" && Number.isFinite(expectation) && Number.isFinite(noteAt)) {
@@ -1044,12 +1083,26 @@ export function createChildManager(deps: ChildManagerDeps) {
 		return lines.join("\n");
 	}
 
+	function newQuietKey(record: ChildRecord): string {
+		const stamp = Math.max(Date.now(), quietKeyStamp + 1);
+		quietKeyStamp = stamp;
+		return `quiet:${record.child_id}:${stamp}`;
+	}
+
+	/** Read the newest evidence and remember the high-water mark so a held notice stays cancelled
+	 * even after the call that cleared it has finished. */
+	function observeQuiet(record: ChildRecord): { evidenceMs: number; deadlineMs: number | null } {
+		const fresh = quietEvidence(record);
+		const prev = quietEvidenceHigh.get(record.child_id) ?? 0;
+		if (fresh.evidenceMs > prev) quietEvidenceHigh.set(record.child_id, fresh.evidenceMs);
+		return fresh;
+	}
+
 	function scheduleQuiet(record: ChildRecord, evidenceMs: number, deadlineMs: number): void {
 		const periodId = ++quietPeriodSeq;
-		const key = `quiet:${record.child_id}:${Date.now()}-${periodId}`;
-		const state = { periodId, key, evidenceMs, deadlineMs } as QuietState;
-		const delay = Math.max(0, deadlineMs - Date.now());
-		state.timer = setTimeout(() => onQuietTimer(record, state), delay);
+		const key = newQuietKey(record);
+		const state = { periodId, key, evidenceMs, deadlineMs, fired: false } as QuietState;
+		state.timer = setTimeout(() => onQuietTick(record, state), QUIET_POLL_MS);
 		state.timer.unref?.();
 		quietStates.set(record.child_id, state);
 	}
@@ -1057,47 +1110,42 @@ export function createChildManager(deps: ChildManagerDeps) {
 	function armQuiet(record: ChildRecord): void {
 		cancelQuiet(record);
 		if (record.status !== "running" || record.deleted) return;
-		const evidence = quietEvidence(record);
+		const evidence = observeQuiet(record);
 		if (evidence.deadlineMs === null) return;
 		scheduleQuiet(record, evidence.evidenceMs, evidence.deadlineMs);
 	}
 
-	function onQuietTimer(record: ChildRecord, state: QuietState): void {
+	function onQuietTick(record: ChildRecord, state: QuietState): void {
 		if (quietStates.get(record.child_id) !== state) return;
 		if (record.status !== "running" || record.deleted) {
 			quietStates.delete(record.child_id);
 			return;
 		}
-		const fresh = quietEvidence(record);
+		const fresh = observeQuiet(record);
 		if (fresh.evidenceMs > state.evidenceMs) {
-			quietStates.delete(record.child_id);
-			if (fresh.deadlineMs !== null) scheduleQuiet(record, fresh.evidenceMs, fresh.deadlineMs);
-			return;
-		}
-		if (fresh.deadlineMs === null) {
-			quietStates.delete(record.child_id);
-			return;
-		}
-		const remaining = fresh.deadlineMs - Date.now();
-		if (remaining > 5) {
-			clearTimeout(state.timer);
+			state.evidenceMs = fresh.evidenceMs;
 			state.deadlineMs = fresh.deadlineMs;
-			state.timer = setTimeout(() => onQuietTimer(record, state), remaining);
-			state.timer.unref?.();
-			return;
+			state.fired = false;
+			state.periodId = ++quietPeriodSeq;
+			state.key = newQuietKey(record);
 		}
-		quietStates.delete(record.child_id);
-		const evidenceAt = state.evidenceMs;
-		const content = quietContent(record);
-		record.ownerDispatch({
-			key: state.key,
-			customType: "rlm-child",
-			content,
-			cancelled: () => {
-				if (record.deleted || record.status !== "running") return true;
-				return quietEvidence(record).evidenceMs > evidenceAt;
-			},
-		});
+		if (state.deadlineMs !== null && !state.fired && Date.now() >= state.deadlineMs) {
+			state.fired = true;
+			const evidenceAt = state.evidenceMs;
+			const content = quietContent(record);
+			record.ownerDispatch({
+				key: state.key,
+				customType: "rlm-child",
+				content,
+				cancelled: () => {
+					if (record.deleted || record.status !== "running") return true;
+					if ((quietEvidenceHigh.get(record.child_id) ?? evidenceAt) > evidenceAt) return true;
+					return quietEvidence(record).evidenceMs > evidenceAt;
+				},
+			});
+		}
+		state.timer = setTimeout(() => onQuietTick(record, state), QUIET_POLL_MS);
+		state.timer.unref?.();
 	}
 
 	/**
@@ -1231,7 +1279,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 					// Provenance matters: a grandchild must record *its* parent, or an
 					// owner seam cannot bind it (ticket 16).
 					parentSessionFile: inner.parentSessionFile,
-					ownerDispatch: request.ownerDispatch,
+					ownerDispatch: inner.ownerDispatch ?? request.ownerDispatch,
 				}),
 			poll,
 			list,
@@ -1331,6 +1379,29 @@ export function createChildManager(deps: ChildManagerDeps) {
 		};
 		recordRef.current = record;
 		records.set(id, record);
+		if (typeof session.subscribe === "function") {
+			record.unsubscribeSession = session.subscribe((event: any) => {
+				if (record.deleted || record.status === "stopped" || record.status === "gone") return;
+				if (event?.type === "agent_start") {
+					if (record.status !== "running") {
+						record.status = "running";
+						record.ended_at = null;
+						record.reason = undefined;
+						record.noticeRead = false;
+						record.started_at = new Date().toISOString();
+						record.startedMonotonic = performance.now();
+						armQuiet(record);
+						changed();
+					}
+				} else if (event?.type === "agent_settled") {
+					if (record.status === "running" && !record.promptInFlight) {
+						const stop = lastAssistantStopReason(record.session);
+						const failed = stop === "aborted" || stop === "error";
+						settleChildTurn(record, failed ? "failed" : "done", failed ? stop : undefined, changed, cancelQuiet);
+					}
+				}
+			});
+		}
 		armQuiet(record);
 		changed();
 
@@ -1432,6 +1503,8 @@ export function createChildManager(deps: ChildManagerDeps) {
 	async function teardown(members: ChildRecord[]): Promise<void> {
 		for (const member of members) {
 			try {
+				member.unsubscribeSession?.();
+				member.unsubscribeSession = undefined;
 				await disposeChildSession(member.session);
 			} catch {
 				/* a stop is never allowed to fail */
@@ -1493,6 +1566,8 @@ export function createChildManager(deps: ChildManagerDeps) {
 		if (record.status === "running") await stop(selector, undefined, askerId);
 		record.deleted = true;
 		record.noticeRead = true;
+		record.unsubscribeSession?.();
+		record.unsubscribeSession = undefined;
 		cancelQuiet(record);
 		return handleOf(record);
 	}
@@ -1512,7 +1587,6 @@ export function createChildManager(deps: ChildManagerDeps) {
 		}
 		if (record.status === "running") {
 			await record.session?.followUp(text);
-			armQuiet(record);
 		} else {
 			// Resuming a finished child is a fresh turn: clear the previous ending (including
 			// its reason, so a failure cannot bleed into a later success) and run it through

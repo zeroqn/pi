@@ -78,6 +78,7 @@ export function delegationHostFns(deps: DelegationDeps): Record<string, (...args
 				parentSessionFile: deps.sessionFile(),
 				spawnCell: deps.currentCell(),
 				surface: deps.ownSurface(),
+				ownerDispatch: deps.ownerDispatch,
 			});
 		}
 		return deps.manager!.spawn({

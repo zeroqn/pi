@@ -555,12 +555,18 @@ export type HostDeclarer = (args: unknown[]) => CallDeclaration | undefined;
  * none), and the kernel's own seam has to be able to change that number for a test. A background call
  * declares nothing here — its bound belongs to the handle, which reports its own `timeout_s`/`lease_s`.
  */
+function timeoutSeconds(value: unknown): number | null {
+	if (value === null || value === undefined) return null;
+	const numeric = typeof value === "bigint" ? Number(value) : value;
+	return num(numeric, 0) || null;
+}
+
 export function hostDeclarers(foregroundSeconds = DEFAULT_FOREGROUND_SECONDS): Record<string, HostDeclarer> {
 	return {
 		bash_host: (args) => {
 			try {
 				const { command, timeout, background } = bind(args, ["command", "timeout", "background"], "bash");
-				const declared = timeout === null || timeout === undefined ? null : num(timeout, 0) || null;
+				const declared = timeoutSeconds(timeout);
 				return {
 					timeout_s: shellSearch(str(command)) ? Math.min(declared ?? SEARCH_SECONDS, SEARCH_SECONDS)
 						: background === true ? declared : (declared ?? foregroundSeconds),
@@ -622,15 +628,16 @@ export function makeHost(options: {
 			// guard's async prologue puts this body a microtask after the counter's slot closed.
 			const search = shellSearch(str(command), root);
 			if (background === true) {
-				return backgroundManager.start(str(command), timeout === null ? null : num(timeout, 0) || null, search);
+				return backgroundManager.start(str(command), timeoutSeconds(timeout), search);
 			}
 			// `None`, `0` and an omitted argument all mean "declared nothing" — the prelude's own wrapper
 			// passes `timeout=None` by default, so the three cannot be told apart at this boundary, and a
 			// bound of zero is not a bound. Any of them gets the default; only a positive number is one.
-			const declared = timeout === null || timeout === undefined ? null : num(timeout, 0) || null;
+			const declared = timeoutSeconds(timeout);
 			if (declared !== null && declared > 60) {
+				const timeoutText = typeof timeout === "bigint" ? timeout.toString() : String(declared);
 				throw new Error(
-					`bash: foreground timeout ${declared}s exceeds the 60s limit; run it with background=True and timeout=${declared} if it needs longer.`,
+					`bash: foreground timeout ${timeoutText}s exceeds the 60s limit; run it with background=True and timeout=${timeoutText} if it needs longer.`,
 				);
 			}
 			const startedAt = Date.now();

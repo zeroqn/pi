@@ -152,6 +152,33 @@ describe.skipIf(!montyReady)("resume", () => {
 		}
 	});
 
+	it("falls back to journal replay when the dump sidecar has no matching prelude digest", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "cm-resume-"));
+		const sessionFile = sessionFileIn(dir, "oldprelude");
+		try {
+			const a = mountKernel(dir, sessionFile);
+			await a.kernel.startSession(a.ctx);
+			await a.kernel.execute({ code: "kept = 41\nprint(kept)" }, undefined, a.ctx);
+			await a.kernel.shutdown();
+			const sidecar = `${sessionFile}.rlm-dump.bin.json`;
+			const meta = JSON.parse(readFileSync(sidecar, "utf8"));
+			expect(typeof meta.prelude).toBe("string");
+			delete meta.prelude;
+			writeFileSync(sidecar, JSON.stringify(meta));
+
+			const b = mountKernel(dir, sessionFile);
+			await b.kernel.startSession(b.ctx);
+			const r = await attempt(b.kernel, b.ctx, "print(kept + 1)");
+			expect(r.threw).toBeUndefined();
+			expect(r.text).toContain("# kernel rebuilt from journal: replayed 1 cells");
+			expect(r.text).not.toContain("restored from a dump");
+			expect(r.text.trimEnd().endsWith("\n42")).toBe(true);
+			await b.kernel.shutdown();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("does not cache a failed start", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "cm-resume-"));
 		const sessionFile = sessionFileIn(dir, "blocked");

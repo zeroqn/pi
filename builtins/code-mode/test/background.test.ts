@@ -117,6 +117,21 @@ describe("a background handle", () => {
 			h.done();
 		}
 	});
+
+	it("keeps the full log after the in-memory tail rolls output to disk", async () => {
+		const h = harness();
+		try {
+			const handle = h.manager.start("printf 'BEGIN\\n'; head -c 300000 /dev/zero | tr '\\0' x; printf '\\nEND\\n'", null);
+			await until(() => h.manager.poll(handle.id).status !== "running", 15_000);
+			const log = readFileSync(handle.log_path!, "utf8");
+			expect(log.length).toBe(300011);
+			expect(log.startsWith("BEGIN\n")).toBe(true);
+			expect(log.endsWith("\nEND\n")).toBe(true);
+		} finally {
+			await h.manager.shutdownAll();
+			h.done();
+		}
+	}, 20_000);
 });
 
 describe("restoring after a resume", () => {
