@@ -16,7 +16,10 @@ export type RestoreReport = { cells: number; hostCalls: number; partial: boolean
 
 export function appendJournal(path: string, record: CellRecord): void {
 	try {
-		appendFileSync(path, `${JSON.stringify(record)}\n`);
+		// Monty hands oversized Python integers to host functions as JS bigint; JSON.stringify cannot
+		// encode that value and used to drop the whole successfully completed cell from the journal.
+		const line = JSON.stringify(record, (_key, value) => (typeof value === "bigint" ? value.toString() : value));
+		appendFileSync(path, `${line}\n`);
 	} catch {
 		// A failed journal write must never fail the cell that succeeded.
 	}

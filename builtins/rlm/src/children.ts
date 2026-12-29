@@ -191,6 +191,8 @@ interface ChildRecord extends ChildHandle {
 	ownerDispatch: (notice: Notice) => void;
 	/** True while `runChildTurn` awaits the initial prompt, so its finally owns that ending. */
 	promptInFlight?: boolean;
+	/** Incremented at each turn boundary so a queued notice from an earlier turn cannot revive. */
+	noticeEpoch?: number;
 	/** Session event listener for wake-triggered turns after the initial prompt returns. */
 	unsubscribeSession?: () => void;
 	cost: CostTotals;
@@ -750,6 +752,9 @@ function handleOf(record: ChildRecord): ChildHandle {
 		ownerDispatch: _ownerDispatch,
 		cost: _cost,
 		countedIds: _countedIds,
+		promptInFlight: _promptInFlight,
+		unsubscribeSession: _unsubscribeSession,
+		noticeEpoch: _noticeEpoch,
 		// The tree edge is the manager's, not the model's: no surface decided to publish it, and
 		// `handleOf` is structural, so an internal field would otherwise ride out on every read.
 		parent_session_file: _parentSessionFile,
@@ -871,10 +876,11 @@ function settleChildTurn(
 	]
 		.filter(Boolean)
 		.join("\n");
+	const epoch = (record.noticeEpoch = (record.noticeEpoch ?? 0) + 1);
 	record.ownerDispatch({
 		key: `done:${record.child_id}`,
 		content: detail,
-		cancelled: () => record.noticeRead,
+		cancelled: () => record.noticeRead || (record.noticeEpoch ?? 0) !== epoch,
 	});
 }
 
@@ -1040,6 +1046,8 @@ export function createChildManager(deps: ChildManagerDeps) {
 	/** The newest evidence for a quiet period and the deadline it arms (ticket 05). */
 	function quietEvidence(record: ChildRecord): { evidenceMs: number; deadlineMs: number | null } {
 		const stamps: number[] = [];
+		const started = Date.parse(record.started_at);
+		if (Number.isFinite(started)) stamps.push(started);
 		const messageAt = lastAssistantMessageAt(record.session);
 		if (messageAt !== null) stamps.push(messageAt);
 		const activity = activityOf(record.session);
@@ -1049,10 +1057,11 @@ export function createChildManager(deps: ChildManagerDeps) {
 		if (typeof activity?.last_call_at === "number" && Number.isFinite(activity.last_call_at)) {
 			stamps.push(activity.last_call_at);
 		}
-		const noteAt = record.progress_note ? Date.parse(record.progress_note.at) : Number.NaN;
+		const rawNoteAt = record.progress_note ? Date.parse(record.progress_note.at) : Number.NaN;
+		// A note from an earlier turn is not evidence for the fresh turn's expectation; only a note
+		// written at or after the current turn's start can arm its quiet deadline.
+		const noteAt = Number.isFinite(rawNoteAt) && (!Number.isFinite(started) || rawNoteAt >= started) ? rawNoteAt : Number.NaN;
 		if (Number.isFinite(noteAt)) stamps.push(noteAt);
-		const started = Date.parse(record.started_at);
-		if (Number.isFinite(started)) stamps.push(started);
 		if (stamps.length === 0) stamps.push(Date.now());
 		const evidenceMs = Math.max(...stamps);
 		const expectation = record.progress_note?.expect_seconds;
@@ -1387,6 +1396,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 				if (record.deleted || record.status === "stopped" || record.status === "gone") return;
 				if (event?.type === "agent_start") {
 					if (record.status !== "running") {
+						record.noticeEpoch = (record.noticeEpoch ?? 0) + 1;
 						record.status = "running";
 						record.ended_at = null;
 						record.reason = undefined;
@@ -1566,12 +1576,22 @@ export function createChildManager(deps: ChildManagerDeps) {
 	async function remove(selector: string, askerId?: string): Promise<ChildHandle> {
 		const record = find(selector);
 		mayStop(record, askerId, "rlm.remove");
+		// A finished child's session is still alive (only stop disposes running children), so its
+		// kernel can hold a wake timer or other extension timers. Remember to dispose it below.
+		const finishedSession = record.status === "done" || record.status === "failed";
 		if (record.status === "running") await stop(selector, undefined, askerId);
 		record.deleted = true;
 		record.noticeRead = true;
 		record.unsubscribeSession?.();
 		record.unsubscribeSession = undefined;
 		cancelQuiet(record);
+		if (finishedSession) {
+			try {
+				await teardown([record]);
+			} catch {
+				/* remove must still forget the record */
+			}
+		}
 		return handleOf(record);
 	}
 
@@ -1595,6 +1615,7 @@ export function createChildManager(deps: ChildManagerDeps) {
 			// its reason, so a failure cannot bleed into a later success) and run it through
 			// the same path a spawn takes, notice and all. The fresh turn's start is its first
 			// evidence, so prior-turn timestamps cannot fire an immediate quiet notice.
+			record.noticeEpoch = (record.noticeEpoch ?? 0) + 1;
 			record.status = "running";
 			record.ended_at = null;
 			record.reason = undefined;

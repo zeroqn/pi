@@ -103,8 +103,14 @@ export function protocolProblem(clientRelease: string | null, workerReport: stri
 function spanText(seconds: number): string {
 	const value = Math.max(0, Math.round(seconds));
 	if (value < 60) return `${value}s`;
-	if (value < 3600) return `${Math.round(value / 60)}m`;
-	return `${Math.round(value / 3600)}h`;
+	if (value < 3600) {
+		const minutes = Math.floor(value / 60);
+		const remainder = value % 60;
+		return remainder > 0 ? `${minutes}m${remainder}s` : `${minutes}m`;
+	}
+	const hours = Math.floor(value / 3600);
+	const minutes = Math.floor((value % 3600) / 60);
+	return minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`;
 }
 
 /** A duration for a background completion notice: one decimal second below a minute, then `XmYs` / `XhYm`. */
@@ -1141,6 +1147,127 @@ export function createKernel(options: {
 		}
 	}
 
+	/** Find the closing paren of a call whose opening paren is at `open`, respecting strings and nesting. */
+	function matchingParen(code: string, open: number): number {
+		let depth = 0;
+		let quote: string | null = null;
+		let triple = false;
+		for (let i = open; i < code.length; i += 1) {
+			const ch = code[i];
+			if (quote) {
+				if (ch === "\\" && !triple) {
+					i += 1;
+					continue;
+				}
+				if (triple) {
+					if (code.slice(i, i + 3) === quote) {
+						quote = null;
+						triple = false;
+						i += 2;
+					}
+				} else if (ch === quote) {
+					quote = null;
+				}
+				continue;
+			}
+			if (ch === "'" || ch === '"') {
+				quote = ch;
+				triple = code.slice(i, i + 3) === ch.repeat(3);
+				if (triple) i += 2;
+				continue;
+			}
+			if (ch === "(") depth += 1;
+			else if (ch === ")") {
+				depth -= 1;
+				if (depth === 0) return i;
+			}
+		}
+		return code.length;
+	}
+
+	/** Split a call's argument list at top-level commas, respecting strings and nested brackets. */
+	function splitArgs(inner: string): string[] {
+		const args: string[] = [];
+		let depth = 0;
+		let quote: string | null = null;
+		let triple = false;
+		let start = 0;
+		for (let i = 0; i < inner.length; i += 1) {
+			const ch = inner[i];
+			if (quote) {
+				if (ch === "\\" && !triple) {
+					i += 1;
+					continue;
+				}
+				if (triple) {
+					if (inner.slice(i, i + 3) === quote) {
+						quote = null;
+						triple = false;
+						i += 2;
+					}
+				} else if (ch === quote) quote = null;
+				continue;
+			}
+			if (ch === "'" || ch === '"') {
+				quote = ch;
+				triple = inner.slice(i, i + 3) === ch.repeat(3);
+				if (triple) i += 2;
+				continue;
+			}
+			if ("([{".includes(ch)) depth += 1;
+			else if (")]}".includes(ch)) depth -= 1;
+			if (ch === "," && depth === 0) {
+				args.push(inner.slice(start, i));
+				start = i + 1;
+			}
+		}
+		if (inner.slice(start).trim().length > 0) args.push(inner.slice(start));
+		return args;
+	}
+
+	/**
+	 * Historical cells called the old rlm.wait(names, timeout=...) wrapper (journaled host calls carry
+	 * two arguments). Strip that removed timeout from the replay source itself, never from the live
+	 * wrapper: a current cell catching TypeError keeps its behavior, and no replay shim/alias survives.
+	 */
+	function replayCellCode(record: CellRecord): string {
+		const oldWaits = record.hostCalls.filter((call) => call.name === "rlm_wait" && Array.isArray(call.args) && call.args.length >= 2).length;
+		if (oldWaits === 0) return record.code;
+		const code = record.code;
+		const re = /\brlm\s*\.\s*wait\s*\(/g;
+		let out = "";
+		let last = 0;
+		let transformed = 0;
+		let match: RegExpExecArray | null;
+		while ((match = re.exec(code)) !== null) {
+			if (transformed >= oldWaits) break;
+			const open = match.index + match[0].length - 1;
+			const close = matchingParen(code, open);
+			const inner = code.slice(open + 1, close);
+			const args = splitArgs(inner);
+			const hasTimeout = args.some((arg) => /^\s*timeout\s*=/.test(arg));
+			const hasExtraPositional = args.filter((arg) => !/^\s*\w+\s*=/.test(arg)).length > 1;
+			if (!hasTimeout && !hasExtraPositional) continue;
+			const kept: string[] = [];
+			let positional = 0;
+			for (const arg of args) {
+				if (/^\s*timeout\s*=/.test(arg)) continue;
+				const keyword = /^\s*\w+\s*=/.test(arg);
+				if (!keyword) {
+					positional += 1;
+					if (positional > 1) continue;
+				}
+				kept.push(arg);
+			}
+			out += code.slice(last, match.index) + `rlm.wait(${kept.join(",")})`;
+			last = close + 1;
+			transformed += 1;
+			re.exec(code);
+			re.lastIndex = last;
+		}
+		return out + code.slice(last);
+	}
+
 	/**
 	 * Journal-and-replay. Replay is *reconstruction*: every journaled cell runs as ONE
 	 * composite feed over `overlay` mounts — so it cannot write to the host — while host
@@ -1189,15 +1316,8 @@ export function createKernel(options: {
 			}),
 		];
 		let failure: string | null = null;
-		// Historical cells may call the old rlm.wait(..., timeout=...) signature. Replay ignores the
-		// removed timeout for that cell only, then restores the current wrapper so live calls still
-		// reject a timeout argument.
-		const waitShim = ledger.preludeTail().includes("class _Rlm:")
-			? "class _ReplayRlm(_Rlm):\n    def wait(self, names, timeout=None):\n        return rlm_wait(names)\nrlm = _ReplayRlm()\n"
-			: "";
-		const restoreWait = waitShim ? "rlm = _Rlm()\n" : "";
 		try {
-			await session?.feedRun(waitShim + records.map((record) => record.code).join("\n") + (restoreWait ? `\n${restoreWait}` : ""), {
+			await session?.feedRun(records.map(replayCellCode).join("\n"), {
 				mount: replayMounts,
 				printCallback: silent,
 				externalLookup: replay.host,
@@ -1212,16 +1332,6 @@ export function createKernel(options: {
 					: errorText(error);
 			failure = detail.split("\n")[0] ?? "replay failed";
 		}
-		// A failed composite feed stops before the trailing restore line. Put the current wrapper
-		// back in a separate feed so a partially rebuilt kernel still refuses a live timeout.
-		if (failure && restoreWait) {
-			try {
-				await session?.feedRun(restoreWait, { mount: replayMounts, printCallback: silent });
-			} catch {
-				/* best effort; the partial rebuild already carries the failure note */
-			}
-		}
-
 		const consumed = replay.consumed();
 		let seen = 0;
 		let failedCell: number | null = null;
@@ -1475,6 +1585,20 @@ export function createKernel(options: {
 					foregroundSeconds,
 					witness: witnessFor,
 				});
+				// A guard-held call that resolves after shutdown must not start work in a closed session.
+				const closedHostFns: HostFns = {};
+				for (const [name, fn] of Object.entries(hostFns)) {
+					const wrapper = (...args: unknown[]) => {
+						if (sessionClosed) {
+							const error = new Error("the session is closed — check out a new one");
+							error.name = "RuntimeError";
+							return Promise.reject(error);
+						}
+						return fn(...args);
+					};
+					Object.defineProperty(wrapper, "name", { value: name });
+					closedHostFns[name] = wrapper;
+				}
 				const feedOptions = {
 					mount: [resolved.mount, scratchMount],
 					printCallback: streams,
@@ -1485,7 +1609,7 @@ export function createKernel(options: {
 					// would have written `[{}, {}]` where the cell passed `[{"content": …}]`, while the
 					// counter still has to hand monty the very promise its driver registers.
 					externalLookup: countHostCalls(
-						plainArgs(recordingHost(hostFns, (name, args, result, error) => {
+						plainArgs(recordingHost(closedHostFns, (name, args, result, error) => {
 							// A call that raised is journaled too, so the cell that caught it replays
 							// (rlm-web ticket 11) instead of stopping the rebuild.
 							cellCalls.push(error ? { name, args, error } : { name, args, result });

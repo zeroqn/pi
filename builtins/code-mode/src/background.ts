@@ -24,6 +24,7 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { SEARCH_SECONDS, searchTimeout } from "./search-limit";
 import { SHELL } from "./shell";
 import { probePid, readPidStart } from "./util";
@@ -154,6 +155,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 	const softBoundSeconds = deps.softBoundSeconds ?? SOFT_BOUND_SECONDS;
 	const leaseGraceSeconds = deps.leaseGraceSeconds ?? LEASE_GRACE_SECONDS;
 	let counter = 0;
+	let closed = false;
 
 	function info(record: BgRecord): BgHandleInfo {
 		const {
@@ -285,6 +287,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 	}
 
 	function start(command: string, timeoutSeconds: number | null, search = false): BgHandleInfo {
+		if (closed) throw new Error("the session is closed — no new background handle can start");
 		const running = [...records.values()].filter((record) => record.status === "running");
 		if (running.length >= deps.cap) {
 			throw new Error(`${running.length} background commands are already running; the limit is ${deps.cap}. Use bg_list() and kill one first.`);
@@ -323,9 +326,9 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 			pidStart: readPidStart(child.pid ?? -1),
 			bytesOut: 0,
 		};
-		const append = (chunk: Buffer) => {
-			record.bytesOut += chunk.length;
-			record.output += chunk.toString();
+		const appendText = (text: string) => {
+			if (!text) return;
+			record.output += text;
 			// Keep memory bounded; the full text is written when the handle finishes.
 			if (record.output.length > MAX_MEMORY_OUTPUT * 2) {
 				try {
@@ -338,11 +341,21 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 				record.output = record.output.slice(-MAX_MEMORY_OUTPUT);
 			}
 		};
-		child.stdout?.on("data", append);
-		child.stderr?.on("data", append);
+		// A multibyte UTF-8 code point can split across pipe chunks: decode each stream through its own
+		// stateful decoder so the log and tail never acquire a replacement character.
+		const outDecoder = new StringDecoder("utf8");
+		const errDecoder = new StringDecoder("utf8");
+		const append = (chunk: Buffer, decoder: StringDecoder) => {
+			record.bytesOut += chunk.length;
+			appendText(decoder.write(chunk));
+		};
+		child.stdout?.on("data", (chunk: Buffer) => append(chunk, outDecoder));
+		child.stderr?.on("data", (chunk: Buffer) => append(chunk, errDecoder));
 		child.on("error", (error) => finish(record, "failed", error.message));
 		child.on("close", (code, signal) => {
 			if (record.status !== "running") return;
+			appendText(outDecoder.end());
+			appendText(errDecoder.end());
 			if (signal) finish(record, "killed", `signal ${signal}`, null);
 			else finish(record, code === 0 ? "done" : "failed", code === 0 ? undefined : `exit ${code}`, code);
 		});
@@ -546,6 +559,7 @@ export function createBackgroundManager(deps: BackgroundManagerDeps) {
 		 * is a parameter for the same caller: "the session ended" would be a lie there.
 		 */
 		async shutdownAll(reason = "the session ended"): Promise<string[]> {
+			closed = true;
 			const killed: string[] = [];
 			for (const record of records.values()) {
 				if (record.status !== "running") continue;

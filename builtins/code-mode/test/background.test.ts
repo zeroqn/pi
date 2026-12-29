@@ -118,6 +118,22 @@ describe("a background handle", () => {
 		}
 	});
 
+	it("decodes a multibyte UTF-8 character split across pipe chunks", async () => {
+		const h = harness();
+		try {
+			const handle = h.manager.start(
+				"python3 -c 'import os,time; os.write(1,bytes.fromhex(\"41e2\")); time.sleep(.25); os.write(1,bytes.fromhex(\"82ac420a\"))'",
+				null,
+			);
+			await until(() => h.manager.poll(handle.id).status !== "running", 10_000);
+			expect(readFileSync(handle.log_path!).toString("hex")).toBe("41e282ac420a");
+			expect(h.manager.output(handle.id).text).toBe("A€B\n");
+		} finally {
+			await h.manager.shutdownAll();
+			h.done();
+		}
+	}, 15_000);
+
 	it("keeps the full log after the in-memory tail rolls output to disk", async () => {
 		const h = harness();
 		try {
