@@ -2,13 +2,13 @@ import { appendOnlyReason, sessionPaused, settings } from "./penro-route.js";
 import { PenroSessionController } from "./penro-session.js";
 import { offload } from "./penro-ingress.js";
 import { contextTool } from "./context-tool.mjs";
-import { applyShadowGate, estimateTokens, isCard, renderCut, resolveGuardUserSpans, resolveMaxRewriteRatio, resolvePressureTokens, resolveRequireBackup, resolveStartTokens, safeSliceStart, selectCuts, textOf } from "./plan.mjs";
+import { applyShadowGate, estimateTokens, isCard, isGenuineUserMessage, renderCut, resolveGuardUserSpans, resolveMaxRewriteRatio, resolvePressureTokens, resolveRequireBackup, resolveStartTokens, safeSliceStart, selectCuts, textOf } from "./plan.mjs";
 import { clearUi, refreshUi, registerControls } from "./pi-ui.js";
 import { forkInfo, sessionIdOf } from "./pi-session.js";
 import { deferStaleThreshold, hasRoom, phantomLengthThreshold, reserveTokens } from "./pi-compaction.js";
 import { peerOwner } from "./owner.mjs";
 import { createRecallTool } from "./recall.mjs";
-import { loadPreferences, vaultDirectory, hasShadowSession, isPersisted, pinShadowSession, pruneShadow, rememberOriginal, shadowRoot, shadowTarget } from "./shadow.mjs";
+import { loadCounters, saveCounters, loadPreferences, vaultDirectory, hasShadowSession, isPersisted, pinShadowSession, pruneShadow, rememberOriginal, shadowRoot, shadowTarget } from "./shadow.mjs";
 import { logEvent } from "./telemetry.mjs";
 
 const BRIDGE_OWNERS_SYMBOL = Symbol.for("pi-tool-bridge:owners");
@@ -139,15 +139,24 @@ function sessionState(sessionId) {
   return { sessionId, unsupported: false, skipAfterCompact: false, appendOnly: undefined, turnIndex: null, unread: [], pending: [], missed: new Map(), excluded: new Set() };
 }
 
-function evaluate(event, ctx, items, state, log, isTurn, recallEnabled) {
+function evaluate(event, ctx, items, state, log, isTurn, recallEnabled, deferL2) {
   if (event.entries.some((entry) => entry.type === "compaction")) return { reason: "proposed_compaction" };
-  const usage = ctx.getContextUsage?.();
+  const reported = ctx.getContextUsage?.();
   if (!items.length) return { reason: "empty_projection" };
-  if (!usage || !Number.isFinite(usage.tokens) || !Number.isFinite(usage.contextWindow)) return { reason: "usage_unknown" };
-  const startTokens = resolveStartTokens(usage.contextWindow);
+  if (!Number.isFinite(reported?.tokens) || !Number.isFinite(reported.contextWindow)) return { reason: "usage_unknown" };
+  const penro = state.penro;
+  const usage = penro.projectedUsage(reported);
+  const { usableWindow, brakingMargin } = penro;
+  const l3Active = penro.settings.stageFold && !penro.foldPaused() && !!state.releaseShadow;
+  const braking = usableWindow - brakingMargin;
+  const urgent = usage.tokens >= braking;
+  const startTokens = penro.unmetered ? braking : resolveStartTokens(usableWindow, process.env, { brakingMargin, l3Active });
+  if (usage.tokens >= usableWindow) return { reason: "window_limit", usage, startTokens };
+  if (penro.unmetered && l3Active) return { reason: "local_l3", usage, startTokens };
+  if (!urgent && deferL2) return { reason: "l3_cooldown", usage, startTokens };
   if (usage.tokens < startTokens) return { reason: "below_start", usage, startTokens };
   const compacted = projectionHasCompaction(event.context.contextEntries, items);
-  if (compacted && !items.some(({ message }) => message.role === "user")) {
+  if (compacted && !items.some(({ message }) => isGenuineUserMessage(message))) {
     return { reason: "compacted_no_user", usage, startTokens };
   }
   if (isTurn && state.skipAfterCompact) {
@@ -158,13 +167,10 @@ function evaluate(event, ctx, items, state, log, isTurn, recallEnabled) {
   for (const entry of event.entries) {
     if (entry.type === "context_edit") excluded.add(entry.targetId);
   }
-  const pressureTokens = resolvePressureTokens(usage.contextWindow, startTokens);
-  const guardUserSpans = resolveGuardUserSpans(process.env, {
-    totalTokens: usage.tokens, contextWindow: usage.contextWindow, startTokens,
-  });
+  const pressureTokens = Math.min(braking, resolvePressureTokens(usableWindow, startTokens));
+  const guardUserSpans = resolveGuardUserSpans(process.env, { totalTokens: usage.tokens, usableWindow });
   const candidates = selectCuts(items, {
-    totalTokens: usage.tokens, contextWindow: usage.contextWindow, startTokens, guardUserSpans,
-    bigGate: Infinity, compacted, excluded,
+    totalTokens: usage.tokens, usableWindow, startTokens, guardUserSpans, compacted, excluded,
   });
   const persisted = isPersisted(ctx.sessionManager);
   if (!state.releaseShadow && candidates.length) {
@@ -214,22 +220,36 @@ export default function piLiveCompact(pi) {
   };
 
   function controller(ctx) {
-    state.penro ??= new PenroSessionController({ ...config, preset: state.preset ?? config.preset }, log);
-    return state.penro.configure(ctx, pi.getSettings?.() ?? ctx.settings);
+    if (!state.penro) {
+      state.penro = new PenroSessionController({ ...config, preset: state.preset ?? config.preset }, log);
+      if (!state.unsafeFork && isPersisted(ctx.sessionManager)) {
+        const { sessionId, shadowPath } = state;
+        Object.assign(state.penro.stats, loadCounters(sessionId, shadowPath));
+        state.penro.persistCounters = () => {
+          if (state.releaseShadow && !state.owner && state.shadowPath === shadowPath && state.sessionId === sessionId) {
+            saveCounters(sessionId, shadowPath, state.penro.stats);
+          }
+        };
+      }
+    }
+    return state.penro.configure(ctx, pi);
   }
 
   function refresh(ctx) {
     refreshUi(ctx, state);
     const penro = state.penro;
-    if (state.owner || sessionPaused(state) || !penro?.foldPaused() || penro.pauseNotified) return;
+    if (state.owner || sessionPaused(state) || !penro) return;
+    const paused = penro.foldPaused();
+    if (paused ? penro.pauseNotified : !penro.stalled() || penro.stallNotified) return;
     try {
       if (ctx?.hasUI === false || typeof ctx?.ui?.notify !== "function") return;
       // latest can retain an earlier measurement when Pi reports unknown usage.
-      const usage = ctx.getContextUsage?.();
-      if (!Number.isFinite(usage?.tokens) ||
-          usage.tokens < resolvePressureTokens(usage.contextWindow, resolveStartTokens(usage.contextWindow))) return;
-      ctx.ui.notify("L3 stage fold is temporarily paused under high context pressure. Run /compact manually if needed. Automatic compaction will take over if enabled.", "warning");
-      penro.pauseNotified = true;
+      if (!penro.underPressure(ctx.getContextUsage?.())) return;
+      const message = paused ? "L3 stage fold is temporarily paused under high context pressure."
+        : "Live Compact has made no progress for " + penro.idleTurns + " turns under high context pressure.";
+      ctx.ui.notify(message + " Run /compact manually if needed. Automatic compaction will take over if enabled.", "warning");
+      if (paused) penro.pauseNotified = true;
+      else penro.stallNotified = true;
     } catch (error) {
       log({ event: "pause_notice_failed", error: error?.code || error?.name || "unknown" });
     }
@@ -270,11 +290,10 @@ export default function piLiveCompact(pi) {
       log({ event: "ownership", owner: owner === "penro-loop" || state.unsafeFork ? owner : owner ? "billion" : "live_compact", reason: owner ?? "peer_absent" });
       if (owner) {
         clearUi(ctx?.ui, state);
-        state.penro?.invalidate();
         if (state.penro) {
+          state.penro.cancelPendingEdits();
+          state.penro.resetProgress();
           state.penro.prepared = undefined;
-          state.penro.proposed = undefined;
-          state.penro.receipts.clear();
         }
         state.pending = [];
         state.awaitLocalTurn = true;
@@ -327,12 +346,16 @@ export default function piLiveCompact(pi) {
       const penro = state.penro;
       if (items.length) penro.reconcile(items);
       if (!messages.length || protectedReason(ctx, messages)) return;
-      // Pi resolves model overrides before preparing compaction. A model switch
-      // can leave the previous window in the last usage snapshot.
-      const window = ctx.model?.contextWindow ?? penro.window;
+      // Pi reports the last physical route, not necessarily the next destination.
+      const { api, provider, contextWindow } = ctx.model ?? {};
+      if (api === "pi-virtual" || provider === "virtual" ||
+          !Number.isSafeInteger(contextWindow) || contextWindow <= 0) return;
+      // configure() caps the selected window at the reported window when available.
+      const { window } = penro;
       const compaction = event.preparation?.settings ?? event.compactionSettings ??
         event.settings ?? ctx.compactionSettings;
-      const reserve = reserveTokens(ctx.model, compaction, penro.reserve);
+      const reserve = reserveTokens(ctx.model, compaction, penro.hostReserve);
+      if (penro.latest > window - reserve) return;
       if ((deferStaleThreshold(event, penro.receipts) && hasRoom(messages, window, reserve)) ||
           phantomLengthThreshold(messages, window, reserve)) {
         log({ event: "defer_threshold" });
@@ -391,6 +414,14 @@ export default function piLiveCompact(pi) {
       penro.onUserTurn();
       if (wasPaused) refresh(ctx);
     });
+    pi.on("message_start", ({ message }, ctx) => {
+      if (!isGenuineUserMessage(message)) return;
+      const { penro, owner } = current(ctx);
+      // The initial prompt was already handled by before_agent_start.
+      if (owner || sessionPaused(state) || !penro.paused) return;
+      penro.onUserTurn();
+      refresh(ctx);
+    });
     if (config.ingressOffload) pi.on("tool_result", (event, ctx) => {
       try {
         syncSession(ctx);
@@ -446,7 +477,7 @@ export default function piLiveCompact(pi) {
     try {
       if (current(ctx).owner) return;
       const penro = state.penro;
-      if (kind === "turn") penro.recordUsage(event.message);
+      if (kind === "turn") penro.recordUsage(event.message, !event.outcome || event.outcome === "completed");
       if (sessionPaused(state)) {
         if (kind === "turn") state.unread = [...(event.toolResultEntryIds ?? [])];
         return;
@@ -459,6 +490,7 @@ export default function piLiveCompact(pi) {
       if (!Array.isArray(event?.entries) || !Array.isArray(projection)
         || (isTurn && !Array.isArray(event.toolResultEntryIds))) {
         state.unsupported = true;
+        penro.resetProgress();
         log({ event: "unsupported_host", reason: "missing_boundary_fields", boundary: kind });
         return;
       }
@@ -475,6 +507,8 @@ export default function piLiveCompact(pi) {
         list.push(item.message);
       }
       if (isTurn && event.toolResultEntryIds.some((id) => !projection.some((entry) => (entry.sourceEntry?.id || entry.sourceId) === id))) {
+        penro.resetProgress();
+        penro.invalidate();
         log({ event: "shape_mismatch", reason: "tool_result_not_projected", boundary: kind });
         return;
       }
@@ -505,7 +539,8 @@ export default function piLiveCompact(pi) {
 
       if (isTurn) {
         if (turnSkipReason) {
-          state.penro?.invalidate();
+          penro.invalidate();
+          penro.resetProgress();
           log({ event: "turn", result: "skip", reason: turnSkipReason });
           return;
         }
@@ -513,6 +548,9 @@ export default function piLiveCompact(pi) {
         return;
       }
 
+      const hadNotice = penro.noticeDelivered;
+      // observe() revokes a grant at turn end, before L2 evaluates this projection.
+      const { deferL2 } = penro;
       if (isTurn && hybrid) {
         const results = event.toolResults ?? event.toolResultEntryIds.flatMap(id => byId.get(id) ?? []);
         penro.observe(event.message, results, vaultDirectory(state.sessionId, state.shadowPath), event.messageEntryId);
@@ -520,22 +558,29 @@ export default function piLiveCompact(pi) {
       const guard = protectedReason(ctx, [...items.map(item => item.message), event.message]);
       state.appendOnly = guard || undefined;
       if (guard) {
-        penro?.invalidate();
+        penro.invalidate();
+        if (isTurn && (config.localCut || config.stageFold)) penro.trackProgress(ctx.getContextUsage?.(), hadNotice);
         log({ event: "append_only", reason: guard });
         return;
       }
       if (isTurn && penro?.intent) return penro.commit(event, items, state);
-      if (!config.localCut) return;
+      if (!config.localCut) {
+        if (isTurn && config.stageFold) penro.trackProgress(ctx.getContextUsage?.(), hadNotice);
+        return;
+      }
       const started = performance.now();
       const { reason, usage, startTokens, pressureTokens, guardUserSpans, candidates = 0, accepted = [],
-        tails, tailTokens, netSaved, rewriteTokens, maxRewriteRatio } = evaluate(event, ctx, items, state, log, isTurn, recallEnabled);
+        tails, tailTokens, netSaved, rewriteTokens, maxRewriteRatio } = evaluate(event, ctx, items, state, log, isTurn, recallEnabled, deferL2);
       log({
         event: kind, result: reason, reason, tokens: usage?.tokens ?? null, contextWindow: usage?.contextWindow ?? null,
         startTokens: startTokens ?? null, pressureTokens: Number.isFinite(pressureTokens) ? pressureTokens : null,
         guardUserSpans: guardUserSpans ?? null, candidates, accepted: accepted.length, tailTokens, netSaved, rewriteTokens, maxRewriteRatio,
         elapsedMs: performance.now() - started,
       });
-      if (!accepted.length) return;
+      if (!accepted.length) {
+        if (isTurn) penro.trackProgress(usage, hadNotice);
+        return;
+      }
 
       for (const cut of accepted) {
         log({
@@ -545,8 +590,12 @@ export default function piLiveCompact(pi) {
       }
       if (penro) {
         penro.invalidateProjection();
-        penro.proposed = { cuts: accepted.map(({ targetId, cardText, tokens, cardTokens }) =>
-          ({ targetId, cardText, tokens, cardTokens })) };
+        // Wait for Pi's projection before counting a proposed turn as idle.
+        penro.proposed = {
+          turnUsage: isTurn && !hadNotice ? usage : undefined,
+          cuts: accepted.map(({ targetId, cardText, tokens, cardTokens }) =>
+            ({ targetId, cardText, tokens, cardTokens })),
+        };
       }
       state.pending = accepted.map((cut) => cut.targetId);
       return {
@@ -557,6 +606,8 @@ export default function piLiveCompact(pi) {
     } catch (error) {
       log({ event: "error", boundary: kind, error: error?.code || error?.name || "unknown" });
     } finally {
+      // Even unsupported or interrupted turn boundaries consume a queued fold.
+      if (kind === "turn" && state.penro?.intent) state.penro.invalidate();
       refresh(ctx);
     }
   }

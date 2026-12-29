@@ -343,21 +343,27 @@ export function rememberOriginal(cut, sessionId, root = shadowRoot(), { turnInde
     return { status };
   }
   if (!targetId || !sessionId) return unavailable("unavailable", !targetId ? "missing_target" : "missing_session");
+  if (Buffer.byteLength(cut.text) > RECALL_MAX_BYTES) return unavailable("full", "archive_limit");
 
   const base = resolve(root);
   const { dir, key, path } = shadowTarget(sessionId, targetId, base);
   const body = Buffer.from(cut.text);
   const checksum = sha256(body);
+  function verify(record) {
+    if (record?.sha256 !== checksum) throw new InvalidRecord("changed_body");
+    if (record.toolCallId !== (cut.toolCallId || "") || record.archiveKind !== cut.archiveKind) {
+      throw new InvalidRecord("changed_identity");
+    }
+  }
   try {
     makePrivateDirectory(base);
     const folder = join(base, "v3");
     makePrivateDirectory(folder);
     makePrivateDirectory(dir);
     const ref = { dir, key, version: "v3" };
-    const maxBytes = Math.max(META_MAX_BYTES, body.length);
-    const prior = readShadowRecord(ref, sessionId, { maxBytes });
+    const prior = readShadowRecord(ref, sessionId);
     if (prior) {
-      if (prior.sha256 !== checksum) throw new InvalidRecord("changed_body");
+      verify(prior);
       return { status: "exists", path: prior.path };
     }
 
@@ -369,15 +375,10 @@ export function rememberOriginal(cut, sessionId, root = shadowRoot(), { turnInde
       if (old && old.sha256 !== checksum) throw new InvalidRecord("changed_body");
     }
 
-    if (cut.archiveKind && (body.length > RECALL_MAX_BYTES ||
-        directoryBytes(dir, directoryInfo(dir), true, Date.now()) + body.length + 2048 > shadowMaxBytes())) {
+    if (cut.archiveKind && directoryBytes(dir, directoryInfo(dir), true, Date.now()) + body.length + 2048 > shadowMaxBytes()) {
       return unavailable("full", "archive_limit");
     }
     const metaPath = join(dir, `${key}.meta.json`);
-    if (!writeNewFile(path, body)) {
-      const existing = readRegularFile(path, body.length);
-      if (!existing || sha256(existing) !== checksum) throw new InvalidRecord("changed_body");
-    }
     const meta = {
       targetId,
       ...(cut.archiveKind ? { archiveKind: cut.archiveKind } : {}),
@@ -390,8 +391,14 @@ export function rememberOriginal(cut, sessionId, root = shadowRoot(), { turnInde
       ts: new Date().toISOString(),
       ...(typeof cut.fullOutputPath === "string" && cut.fullOutputPath.length <= 4096 ? { fullOutputPath: cut.fullOutputPath } : {}),
     };
-    const stored = writeNewFile(metaPath, JSON.stringify(meta));
-    if (!stored && readShadowRecord(ref, sessionId, { maxBytes })?.sha256 !== checksum) throw new InvalidRecord("changed_body");
+    const metadata = JSON.stringify(meta);
+    if (Buffer.byteLength(metadata) > META_MAX_BYTES) return unavailable("full", "archive_limit");
+    if (!writeNewFile(path, body)) {
+      const existing = readRegularFile(path, body.length);
+      if (!existing || sha256(existing) !== checksum) throw new InvalidRecord("changed_body");
+    }
+    const stored = writeNewFile(metaPath, metadata);
+    if (!stored || !cut.archiveKind) verify(readShadowRecord(ref, sessionId));
     if (!deferPrune) pruneShadow(base, sessionId, turnIndex);
     return { status: stored ? "stored" : "exists", path };
   } catch (error) {
@@ -438,4 +445,46 @@ export function savePreferences(id, root, { preset, frozen, enabled, panel, stat
 
 export function vaultDirectory(id, root = shadowRoot()) {
   return join(resolve(root), "v3", sessionKey(id));
+}
+
+// Adapted from Penro Loop v1.2.1 integrations/pi-cache.ts. Counters are
+// auxiliary. A failed write must never change the outcome of a projected edit.
+const counterFields = ["saved", "cuts", "folds", "foldCalls", "native", "offloads"];
+
+function countersOf(value) {
+  if (!counterFields.every(k => Number.isSafeInteger(value?.[k]) && value[k] >= 0) ||
+      value.foldCalls > value.folds || (value.foldCalls === 0 && value.folds !== 0)) return;
+  return Object.fromEntries(counterFields.map(k => [k, value[k]]));
+}
+
+export function loadCounters(id, root = shadowRoot()) {
+  if (!id) return;
+  try {
+    const dir = sessionDirectory(root, "v3", sessionKey(id));
+    if (!dir) return;
+    const bytes = readRegularFile(join(dir, "counters.json"), META_MAX_BYTES);
+    if (!bytes) return;
+    const data = JSON.parse(bytes.toString("utf8"));
+    if (data?.version === 1 && data.session === id) return countersOf(data.value);
+  } catch { /* Invalid counters never block a session. */ }
+}
+
+export function saveCounters(id, root, stats) {
+  if (!id || !root) return false;
+  const value = countersOf(stats);
+  if (!value) return false;
+  const dir = vaultDirectory(id, root);
+  const target = join(dir, "counters.json");
+  const staging = target + "." + randomUUID();
+  try {
+    const bytes = JSON.stringify({ version: 1, session: id, value });
+    if (Buffer.byteLength(bytes) > META_MAX_BYTES) return false;
+    makePrivateDirectory(root);
+    makePrivateDirectory(join(root, "v3"));
+    makePrivateDirectory(dir);
+    writeFileSync(staging, bytes, { mode: 0o600, flag: "wx" });
+    try { renameSync(staging, target); }
+    finally { rmSync(staging, { force: true }); }
+    return true;
+  } catch { return false; }
 }

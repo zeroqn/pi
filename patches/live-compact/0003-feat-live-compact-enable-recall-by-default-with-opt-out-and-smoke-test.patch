@@ -1,7 +1,7 @@
-From af9581b0375f4a65ed285bdf0fed0a165a5b0f89 Mon Sep 17 00:00:00 2001
+From ca7477688ab655861468a4364376a857980949df Mon Sep 17 00:00:00 2001
 From: zeroqn <zeroqn@pm.me>
 Date: Mon, 28 Dec 2026 02:52:39 +0000
-Subject: [PATCH 3/5] feat(live-compact): enable recall by default with opt-out
+Subject: [PATCH 3/3] feat(live-compact): enable recall by default with opt-out
  and smoke test
 
 ---
@@ -15,10 +15,10 @@ Subject: [PATCH 3/5] feat(live-compact): enable recall by default with opt-out
  create mode 100644 packages/live-compact/test/live-smoke.mjs
 
 diff --git a/packages/live-compact/README.md b/packages/live-compact/README.md
-index a3467a6..082ef00 100644
+index 184540e..6526365 100644
 --- a/packages/live-compact/README.md
 +++ b/packages/live-compact/README.md
-@@ -202,7 +202,7 @@ pi install git:github.com/MerkyorLynn/pi-live-compact
+@@ -219,7 +219,7 @@ pi install git:github.com/MerkyorLynn/pi-live-compact
  
  低于高压线时，如果预计重写量超过整批净节省量的 **8 倍**，L2 会推迟本次回合末剪裁，后续回合重新评估。重写量从第一张替换卡片起算到末尾，后续卡片按替换后的大小计入，整段只算一次。估算包括 shell 输出、分支与压缩摘要、自定义消息及保留的图片（每张 1,200 token）。已排除的 shell 命令计为零，遇到未知消息结构时推迟本次剪裁。例如净省 1,000 token 时，允许重写最多 8,000 token。达到高压线后跳过倍数检查，其他保护仍然生效。日志用 `cache_rewrite` 标记推迟，并记录 `rewriteTokens`、`netSaved` 和 `maxRewriteRatio`。
  
@@ -27,7 +27,7 @@ index a3467a6..082ef00 100644
  
  POSIX 上备份目录使用 `0700`，文件使用 `0600`。Windows 无 ACL 保护，请把备份放在可信用户目录下。空间不足时按目录修改时间淘汰非活动会话，保护本机 Pi 进程仍在使用的会话。如果活动会话已超过配额，会记录超限并在后续写入时重试。重新打开旧会话时，其卡片引用的文件可能已经被淘汰。
  
-@@ -233,7 +233,7 @@ POSIX 上备份目录使用 `0700`，文件使用 `0600`。Windows 无 ACL 保
+@@ -252,7 +252,7 @@ POSIX 上备份目录使用 `0700`，文件使用 `0600`。Windows 无 ACL 保
  | `PI_LIVE_COMPACT_LOG_MAX_KB` | 1024 | 单个日志文件的轮换阈值，以 KiB 计 |
  | `PI_LIVE_COMPACT_CUT_FAILED` | 0 | 设为 1 后才考虑切失败结果，卡片含前 6 行、错误行和末 20 行 |
  | `PI_LIVE_COMPACT_FAILED_MIN` | 4000 | 可切失败结果的最小估算 token 数 |
@@ -37,7 +37,7 @@ index a3467a6..082ef00 100644
  
  中文、日文假名和韩文按每字约 1.5 token 估算。失败结果的错误行超过 40 行或卡片超过 6000 字符时保留原文。
 diff --git a/packages/live-compact/package.json b/packages/live-compact/package.json
-index 670d477..19bbe27 100644
+index 5c80a36..a6711c6 100644
 --- a/packages/live-compact/package.json
 +++ b/packages/live-compact/package.json
 @@ -18,6 +18,7 @@
@@ -49,10 +49,10 @@ index 670d477..19bbe27 100644
    },
    "pi": {
 diff --git a/packages/live-compact/src/extension.js b/packages/live-compact/src/extension.js
-index 10dd18e..ee2116d 100644
+index 2c9c276..e74faa3 100644
 --- a/packages/live-compact/src/extension.js
 +++ b/packages/live-compact/src/extension.js
-@@ -205,7 +205,7 @@ export default function piLiveCompact(pi) {
+@@ -211,7 +211,7 @@ export default function piLiveCompact(pi) {
    const hybrid = config.ingressOffload || config.stageFold;
    let state = sessionState();
    let bridgeSessionId;
@@ -62,7 +62,7 @@ index 10dd18e..ee2116d 100644
    const bridgedTools = new Map();
    const registerTool = (tool) => {
 diff --git a/packages/live-compact/test/extension.test.mjs b/packages/live-compact/test/extension.test.mjs
-index 0bed100..cafdc65 100644
+index 53980b7..7397d4d 100644
 --- a/packages/live-compact/test/extension.test.mjs
 +++ b/packages/live-compact/test/extension.test.mjs
 @@ -212,16 +212,24 @@ test("strict backup mode stops unavailable cuts", () => {
@@ -394,15 +394,15 @@ index 0000000..d28b23b
 +  process.exit(1);
 +}
 diff --git a/packages/live-compact/test/penro-fusion.test.mjs b/packages/live-compact/test/penro-fusion.test.mjs
-index 60d7269..2240948 100644
+index 60fcdf0..f74d0b9 100644
 --- a/packages/live-compact/test/penro-fusion.test.mjs
 +++ b/packages/live-compact/test/penro-fusion.test.mjs
 @@ -71,7 +71,7 @@ function setup(t, env = {}) {
  }
  
  test("Classic registers only original hooks and preserves the adaptive task boundary", t => {
--  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false" });
-+  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false", RECALL: "0" });
+-  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false", KEEP_ROUNDS: "0", GUARD_USER_SPANS: "1" });
++  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false", KEEP_ROUNDS: "0", GUARD_USER_SPANS: "1", RECALL: "0" });
    assert.equal(f.hooks.tool_result, undefined);
    assert.equal(f.hooks.context, undefined);
    assert.deepEqual(f.tools, {});

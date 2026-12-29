@@ -13,7 +13,7 @@ function lines(state, compact = false) {
   const mode = !settings.ingressOffload && !settings.stageFold ? "classic" : settings.localCut ? "hybrid" : "penro";
   const badge = state.owner ? "standby" : state.enabled === false ? "disabled" : state.frozen ? "frozen" : state.appendOnly ? "append-only" : grant ? "notice" : mode;
   const title = "Live Compact [" + mode + "/" + settings.preset + "]" + (badge === mode ? "" : " " + badge) +
-    (state.penro.foldPaused() ? " L3-paused" : "");
+    (state.penro.foldPaused() ? " L3-paused" : state.penro.stalled() ? " no-progress" : "");
   const cache = stats.input ? Math.round(100 * stats.cached / stats.input) + "%" : "—";
   if (compact) return [
     title.replace("Live Compact ", "LC"),
@@ -25,7 +25,7 @@ function lines(state, compact = false) {
   return [
     title + " · active " + tokens(latest) + "/" + tokens(window) + " (peak " + tokens(stats.peak) +
       ") · saved " + tokens(stats.saved) + " · cache " + cache,
-    "L2 cuts " + stats.cuts + " · L3 folds " + stats.folds + " · native " + stats.native + " · L1 offload " + stats.offloads,
+    "L2 cuts " + stats.cuts + " · L3 folds " + stats.folds + " (" + stats.foldCalls + (stats.foldCalls === 1 ? " call)" : " calls)") + " · native " + stats.native + " · L1 offload " + stats.offloads,
     "τ=" + policy.getReuseTau().toFixed(1) + " · offload_q=" + policy.getOffloadPrior().toFixed(4) +
       " · miss=" + stats.miss + " · reread=" + stats.reread,
   ];
@@ -85,6 +85,7 @@ export function registerControls(pi, access) {
             message = "Live Compact " + (state.frozen ? "frozen" : "unfrozen");
           }
           state.penro.invalidate();
+          state.penro.resetProgress();
           state.penro.prepared = undefined;
           state.penro.lastRead.clear();
           state.pending = [];

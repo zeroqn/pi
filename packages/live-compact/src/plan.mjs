@@ -1,5 +1,7 @@
 import { tmpdir } from "node:os";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { brakingBounds } from "./penro-estimators.js";
+import { RECALL_MAX_BYTES } from "./shadow.mjs";
 
 export const CHUNK_MIN = 1000;
 export const POINTER_TOKENS = 32000;
@@ -19,7 +21,14 @@ const FAILED_MIN = 4000;
 const FAILED_CARD_MAX = 6000;
 const MIN_SAVED_TOKENS = 200;
 
-export function resolveStartTokens(contextWindow, env = process.env) {
+export function hybridL2Start(usableWindow, brakingMargin) {
+  return Math.min(Math.max(1024, usableWindow - brakingMargin),
+    Math.max(Math.min(48000, Math.floor(0.55 * usableWindow)), Math.floor(0.30 * usableWindow)));
+}
+
+export function resolveStartTokens(contextWindow, env = process.env, {
+  brakingMargin = 0, l3Active = !/^(0|false|off)$/i.test(env.PI_LIVE_COMPACT_STAGE_FOLD?.trim()),
+} = {}) {
   const setting = env.PI_LIVE_COMPACT_START;
   const configured = Number(setting);
   if (Number.isFinite(configured) && configured >= CHUNK_MIN) return configured;
@@ -27,7 +36,8 @@ export function resolveStartTokens(contextWindow, env = process.env) {
     const percent = /^\s*(\d+(?:\.\d+)?|\.\d+)%\s*$/.exec(setting ?? "");
     const ratio = percent ? Number(percent[1]) / 100 : 0;
     if (ratio > 0 && ratio <= 1) return Math.max(CHUNK_MIN, Math.floor(contextWindow * ratio));
-    return Math.min(URGENT_TOKENS, Math.max(CHUNK_MIN, Math.floor(contextWindow * 0.25)));
+    return l3Active ? hybridL2Start(contextWindow, brakingMargin)
+      : Math.min(contextWindow - brakingMargin, Math.max(48000, Math.floor(0.15 * contextWindow)));
   }
   return URGENT_TOKENS;
 }
@@ -52,15 +62,19 @@ export function resolveMaxRewriteRatio(env = process.env) {
   return raw && Number.isFinite(ratio) && ratio >= 0 ? ratio : 8;
 }
 
-export function resolveGuardUserSpans(env = process.env, { totalTokens, contextWindow, startTokens } = {}) {
+export function resolveGuardUserSpans(env = process.env, {
+  totalTokens, contextWindow, usableWindow = contextWindow,
+} = {}) {
   const raw = String(env.PI_LIVE_COMPACT_GUARD_USER_SPANS ?? "").trim();
   if (raw) {
     const configured = Number(raw);
     if (Number.isFinite(configured) && configured >= 0) return Math.floor(configured);
   }
-  if (Number.isFinite(contextWindow) && contextWindow > 0 && Number.isFinite(totalTokens)) {
-    const start = startTokens ?? resolveStartTokens(contextWindow, env);
-    return totalTokens < resolvePressureTokens(contextWindow, start, env) ? 1 : 0;
+  if (Number.isFinite(usableWindow) && usableWindow > 0 && Number.isFinite(totalTokens)) {
+    // A burst can age out of the rolling estimator while occupancy is rising.
+    // Release the last guard at the fixed inner edge of the braking band.
+    if (totalTokens >= usableWindow - brakingBounds(usableWindow).floor) return 0;
+    return totalTokens < 0.75 * usableWindow ? 2 : 1;
   }
   return 0;
 }
@@ -159,6 +173,19 @@ export function textOf(content) {
     .filter((block) => block && block.type === "text" && typeof block.text === "string")
     .map((block) => block.text)
     .join("\n");
+}
+
+// Only a typed, single-text status from this exact adapter is transparent.
+// Unknown sources, plain user lookalikes and mixed payloads stay protected.
+export function isGenuineUserMessage(message) {
+  if (message?.role !== "user") return false;
+  const { source, content } = message;
+  if (source?.kind !== "plugin:windows-computer-use" || source.form !== "working-anchor") return true;
+  if (typeof content === "string") return !content.trim();
+  if (!Array.isArray(content) || content.length !== 1) return true;
+  const block = content[0];
+  return block?.type !== "text" || typeof block.text !== "string" || !block.text.trim() ||
+    Object.keys(block).some(key => key !== "type" && key !== "text");
 }
 
 export function isCard(content) {
@@ -260,7 +287,7 @@ export function roundsFromProjection(entries) {
       current.end = index;
       return;
     }
-    if (message.role === "user" || message.role === "assistant" || isCard(message.content)) {
+    if (message.role === "user" ? isGenuineUserMessage(message) : message.role === "assistant" || isCard(message.content)) {
       if (current) {
         rounds.push(current);
         current = null;
@@ -274,6 +301,8 @@ export function roundsFromProjection(entries) {
 function resultView(entry) {
   const message = entry.message;
   const text = textOf(message.content);
+  // L2 stores the joined text verbatim, including separators between blocks.
+  if (Buffer.byteLength(text) > RECALL_MAX_BYTES || !text.isWellFormed()) return;
   const images = Array.isArray(message.content)
     ? message.content.filter((block) => block?.type === "image")
     : [];
@@ -296,11 +325,7 @@ export function shouldDrain(totalTokens, drain = false, startTokens = URGENT_TOK
 }
 
 export function lastUserIndex(entries) {
-  let found = -1;
-  entries.forEach((entry, index) => {
-    if (entry.message?.role === "user") found = index;
-  });
-  return found;
+  return entries.findLastIndex(entry => isGenuineUserMessage(entry.message));
 }
 
 function retainedRounds(rounds, keepRounds, keepTokens) {
@@ -319,7 +344,8 @@ function retainedRounds(rounds, keepRounds, keepTokens) {
 
 export function selectCuts(entries, options = {}) {
   const totalTokens = options.totalTokens ?? 0;
-  const bigGate = options.bigGate ?? BIG_GATE;
+  const usableWindow = options.usableWindow ?? options.contextWindow;
+  const bigGate = options.bigGate ?? usableWindow ?? BIG_GATE;
   if (totalTokens >= bigGate) return [];
   if (!shouldDrain(totalTokens, options.drain, options.startTokens ?? URGENT_TOKENS)) return [];
   if (options.compacted === true && lastUserIndex(entries) < 0) return [];
@@ -331,23 +357,27 @@ export function selectCuts(entries, options = {}) {
   const rounds = roundsFromProjection(entries);
   const finished = rounds.filter((round) => round.results.length > 0);
   const guardUserSpans = options.guardUserSpans ?? resolveGuardUserSpans(process.env, {
-    totalTokens, contextWindow: options.contextWindow, startTokens: options.startTokens,
+    totalTokens, usableWindow,
   });
-  const userIndices = entries.flatMap((entry, index) => entry.message?.role === "user" ? [index] : []);
-  const guardAt = guardUserSpans > 0 && userIndices.length >= guardUserSpans
-    ? userIndices[userIndices.length - guardUserSpans]
+  const userIndices = entries.flatMap((entry, index) => isGenuineUserMessage(entry.message) ? [index] : []);
+  const guardAt = guardUserSpans > 0 && userIndices.length
+    ? userIndices[Math.max(0, userIndices.length - guardUserSpans)]
     : -1;
   const closed = guardAt < 0 ? finished : finished.filter((round) => round.end < guardAt);
   const explicitKeep = Boolean(options.settings || String(process.env.PI_LIVE_COMPACT_KEEP_ROUNDS ?? "").trim() || settings.keepTokens > 0);
-  const retain = guardAt >= 0 && !explicitKeep ? 0 : retainedRounds(closed, settings.keepRounds, settings.keepTokens);
-  const candidates = closed.slice(0, closed.length - retain);
+  const retainTotal = retainedRounds(finished, settings.keepRounds, settings.keepTokens);
+  const guardedRounds = finished.length - closed.length;
+  const retain = explicitKeep
+    ? retainedRounds(closed, settings.keepRounds, settings.keepTokens)
+    : Math.max(0, retainTotal - guardedRounds);
+  const candidates = closed.slice(0, Math.max(0, closed.length - retain));
   const cuts = [];
   for (const round of candidates) {
     if (round.end <= floor) continue;
     for (const entry of round.results) {
       if (entry.index <= floor) continue;
       const view = resultView(entry);
-      if (!view.targetId || view.card || options.excluded?.has(view.targetId)) continue;
+      if (!view?.targetId || view.card || options.excluded?.has(view.targetId)) continue;
       if (view.tokens < settings.chunkMin) continue;
       if (view.isError && (!settings.cutFailed || view.tokens < settings.failedMin)) continue;
       const call = round.calls.find((candidate) => candidate.id === view.toolCallId);
@@ -373,8 +403,8 @@ export function applyShadowGate(cuts, remember, requireBackup = resolveRequireBa
   const accepted = [];
   for (const cut of cuts) {
     const backup = remember(cut);
-    if (backup.status === "mismatch" || (requireBackup && backup.status === "unavailable")) continue;
-    accepted.push({ ...cut, backup });
+    const readable = backup.status === "stored" || backup.status === "exists";
+    if (readable || (!requireBackup && backup.status === "unavailable")) accepted.push({ ...cut, backup });
   }
   return accepted;
 }

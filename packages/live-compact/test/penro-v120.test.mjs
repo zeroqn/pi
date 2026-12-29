@@ -27,6 +27,8 @@ test("preset priority, aliases, model transitions, immutable paper settings and 
       assert.equal(c.policy.settings.activeWorkHysteresis, 3.5);
     }
     c.configure({ model: { ...model, id: "Pro" } });
+    assert.equal(c.policy.settings.lambda, 2);
+    c.configure({ model: { ...model, id: "deepseek-v4-pro" } });
     assert.equal(c.policy.settings.lambda, 1);
   }
   c.recordOffload("ingress:prior", 12);
@@ -50,6 +52,22 @@ test("Pi reserve follows provider/model then global then 16384, including explic
   assert.equal(reserveTokens({ ...model, provider: "other" }, { compaction }), 23000);
   assert.equal(reserveTokens(model, { compaction: { reserveTokens: 0 } }), 0);
   assert.equal(reserveTokens(model, { compaction: { reserveTokens: -1 } }), 16384);
+});
+
+test("v1.2.1 latest keeps archive misses, done compactions and tau cumulative", () => {
+  const c = controller("latest");
+  const { est } = c.policy;
+  c.reread("fold:one");
+  est.doneCompactions = 3;
+  const tau = est.getTau();
+  for (let turn = 0; turn < 10; turn++) {
+    c.policy.decide([], 10000);
+    c.onUserTurn();
+  }
+  assert.equal(est.archiveMisses, 1);
+  assert.equal(est.doneCompactions, 3);
+  assert.equal(est.getDoneMissRate(), 1 / 3);
+  assert.equal(est.getTau(), tau);
 });
 
 test("experimental misses decay, quiet turns restore tau and compaction intervals set carry", () => {
@@ -155,4 +173,33 @@ test("readable transcript preserves whitespace, duplicate JSON keys, large numbe
   assert.match(directory(messages, "fold:abc").transcript, /@@json-layout/);
   assert.doesNotMatch(directory(messages, "fold:abc", false).transcript, /@@json-layout/);
   assert.equal(recoverBody(readable("@@continued 8")), "@@continued 8");
+});
+
+test("PowerShell tracks literal reads across drive-letter case and ignores non-read operands", () => {
+  const root = "C:\\user data\\vault", name = "a".repeat(32) + ".txt";
+  const file = "'c:\\user data\\vault\\" + name + "'";
+  const read = command => readTargets("powershell", JSON.stringify({ command }), root);
+  for (const command of ["Get-Content -LiteralPath", "GC -path", "cat -Raw", "get-content -Encoding utf8 -Path"]) {
+    assert.deepEqual(read(command + " " + file + " | Select-Object -First 2"), [name]);
+  }
+  for (const command of ["Set-Content -Path", "Out-File", "echo", "Remove-Item", "Get-Content input >", "Write-Host"]) {
+    assert.deepEqual(read(command + " " + file), []);
+  }
+  const files = new Set();
+  readTargets("pwsh", JSON.stringify({ cmd: 'gc -LiteralPath "c:\\repo\\src.js" -Tail 10' }), root, files);
+  assert.deepEqual([...files], ["C:/repo/src.js"]);
+});
+
+test("PowerShell single quotes preserve dollar signs and decode doubled apostrophes", () => {
+  const name = "b".repeat(32) + ".txt";
+  for (const folder of ["$data", "O'Brien", "O'Brien $data"]) {
+    const root = "C:\\" + folder + "\\vault";
+    const path = root + "\\" + name;
+    const command = "Get-Content -LiteralPath '" + path.replaceAll("'", "''") + "'";
+    assert.deepEqual(readTargets("powershell", JSON.stringify({ command }), root), [name], folder);
+  }
+  const files = new Set();
+  const cmd = "gc 'c:\\$data\\O''Brien.txt' | cat; gc \"C:\\$data\\other.txt\"; gc $dynamic";
+  readTargets("pwsh", JSON.stringify({ cmd }), undefined, files);
+  assert.deepEqual([...files], ["C:/$data/O'Brien.txt"]);
 });

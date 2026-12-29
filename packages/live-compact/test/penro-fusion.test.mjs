@@ -8,7 +8,7 @@ import { CARD_HEADER, estimateTokens, resolveMaxRewriteRatio, textOf, tokenQuart
 import { appendOnlyReason, settings } from "../src/penro-route.js";
 import { checkpointMinima, checkpointMinimum, directory, directoryText } from "../src/penro-directory.js";
 import { foldDrafts, groupsOf, makeGrant, planFold, planUrgentWork } from "../src/penro-fold.js";
-import { deletionBoundaryError, PolicyController } from "../src/penro-policy.js";
+import { deletionBoundaryError, inventoryContext, PolicyController } from "../src/penro-policy.js";
 import { PAUSED, PenroSessionController } from "../src/penro-session.js";
 import { jsonArraySamples, jsonPreview } from "../src/penro-structure-view.js";
 import { hasRoom } from "../src/pi-compaction.js";
@@ -46,13 +46,13 @@ function setup(t, env = {}) {
   });
   const ctx = {
     model: { id: "glm-5.3-flash", api: "openai-completions" },
-    getContextUsage: () => ({ tokens: 198000, contextWindow: 200000 }),
+    getContextUsage: () => ({ tokens: 182000, contextWindow: 200000 }),
     sessionManager: { getSessionId: () => "test", buildSessionProjection: () => ({ entries }) },
   };
   const add = (id, message) => entries.push({ sourceEntry: { id }, messages: [message] });
   const user = id => add(id, { role: "user", content: id });
   const assistant = (id, content, extra = {}) => add(id, { role: "assistant", content, ...extra });
-  const result = (id, content, name = "bash") => add("res" + id, { role: "toolResult", toolCallId: id, toolName: name, content });
+  const result = (id, content, name = "bash", toolCallId = id) => add("res" + id, { role: "toolResult", toolCallId, toolName: name, content });
   const round = (id, content = text(raw)) => { assistant(id, [call(id)]); result(id, content); };
   const boundary = (id, args = {}) => hooks.turn_end({
     messageEntryId: id, message: entries.find(e => e.sourceEntry.id === id)?.messages[0],
@@ -71,7 +71,7 @@ function setup(t, env = {}) {
 }
 
 test("Classic registers only original hooks and preserves the adaptive task boundary", t => {
-  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false", RECALL: "0" });
+  const f = setup(t, { INGRESS_OFFLOAD: "0", STAGE_FOLD: "false", KEEP_ROUNDS: "0", GUARD_USER_SPANS: "1", RECALL: "0" });
   assert.equal(f.hooks.tool_result, undefined);
   assert.equal(f.hooks.context, undefined);
   assert.deepEqual(f.tools, {});
@@ -332,6 +332,31 @@ test("L1 switches between frozen paper-v1 formatting and verbatim JSON and NDJSO
   }
 });
 
+test("L1 scalar JSON error previews preserve the whole lexeme or mark it partial", async t => {
+  const f = setup(t);
+  const big = "900719925474099312345";
+  const pad = " ".repeat(50000);
+  for (const preset of ["latest", "experimental"]) {
+    await f.command("preset " + preset);
+    const check = (id, source, expected, isError = true) => {
+      const input = event(preset + id, source + pad, { isError, toolName: "read" });
+      const result = f.hooks.tool_result(input, f.ctx);
+      assert.equal(result.isError, isError);
+      const body = textOf(result.content).split("\n[shadow:")[0];
+      assert.equal(body, expected);
+      assert.ok(body.isWellFormed() && !body.includes("\uFFFD"));
+    };
+    check("clipped", " ".repeat(1491) + big, "[partial]");
+    check("big", big, big);
+    check("exponent", "-2.50E-03", "-2.50E-03", false);
+    check("long", big.repeat(100), "[partial]");
+    check("emoji", JSON.stringify("x".repeat(1498) + "😀 error"), "[partial]");
+    for (const [id, token] of [["string", '"😀"'], ["true", "true"], ["false", "false"], ["null", "null"]]) {
+      check(id, token, token);
+    }
+  }
+});
+
 test("L1 configured floor and fast path, storage failure leaves original intact", t => {
   const f = setup(t, { INGRESS_MIN_TOKENS: "100000" });
   assert.equal(f.hooks.tool_result(event("small"), f.ctx), undefined);
@@ -345,7 +370,7 @@ test("L1 configured floor and fast path, storage failure leaves original intact"
 });
 
 test("L2 retains ingress pointers and retires only confirmed net reductions before L3", async t => {
-  const f = setup(t, { CHUNK_MIN: "200" });
+  const f = setup(t, { CHUNK_MIN: "200", GUARD_USER_SPANS: "1", KEEP_ROUNDS: "0" });
   f.ctx.getContextUsage = () => ({ tokens: 75000, contextWindow: 200000 });
   f.user("old");
   const preview = f.hooks.tool_result(event("one", "x".repeat(100000)), f.ctx);
@@ -385,7 +410,7 @@ test("L2 rewrite ratio accepts zero and positive overrides and defaults to eight
 });
 
 function longRewrite(t, count) {
-  const f = setup(t, { GUARD_USER_SPANS: "1", STAGE_FOLD: "0" });
+  const f = setup(t, { GUARD_USER_SPANS: "1", STAGE_FOLD: "0", KEEP_ROUNDS: "0" });
   const usage = { tokens: 200000, contextWindow: 1000000 };
   f.ctx.getContextUsage = () => usage;
   f.user("old");
@@ -635,9 +660,12 @@ test("only a confirmed fold clears ignores and starts an eight-step quiet window
   assert.ok(c.notice(items));
   c.observe({ content: [call("continue")] });
   assert.equal(c.ignoreStreak, 1);
-  const proposed = { callId: "fold", plans: [{ ids: ["old"], summary: null, observation: {
-    kind: "delete", pool: "done", removedTokens: 1000, summaryTokens: 0, removedSummaryCount: 0,
-  } }] };
+  const proposed = {
+    callId: "fold", exchangeIds: ["request", "result"], minimumSaving: 1,
+    plans: [{ ids: ["old"], summary: null, observation: {
+      kind: "delete", pool: "done", removedTokens: 1000, summaryTokens: 0, removedSummaryCount: 0,
+    } }],
+  };
   c.proposed = proposed;
   c.reconcile(items);
   assert.equal(c.ignoreStreak, 1);
@@ -650,7 +678,10 @@ test("only a confirmed fold clears ignores and starts an eight-step quiet window
   }
   assert.ok(c.notice(items));
   c.proposed = proposed;
-  c.reconcile(items.slice(1));
+  c.reconcile([...items.slice(1),
+    { sourceId: "request", message: { role: "assistant", content: [call("fold", toolName)] } },
+    { sourceId: "result", message: { role: "toolResult", toolName, toolCallId: "fold", content: text("ok") } },
+  ]);
   assert.equal(c.ignoreStreak, 0);
   assert.equal(c.stats.folds, 1);
   decision.urgent = false;
@@ -664,28 +695,9 @@ test("only a confirmed fold clears ignores and starts an eight-step quiet window
   assert.equal(c.postFoldUntil, 0);
 });
 
-test("the proactive fold brings a growing projection below 30% without native compaction", async t => {
-  const f = setup(t, { LOCAL_CUT: "0", FOLD_CONSERVATISM: "100000" });
-  f.ctx.compact = () => assert.fail("the soft target must not request native compaction");
-  const tokens = () => groupsOf(f.entries.flatMap(e => e.messages.map(message => ({
-    sourceId: e.sourceEntry.id, message,
-  })))).reduce((sum, group) => sum + group.tokens, 0);
-  f.ctx.getContextUsage = () => ({ tokens: tokens(), contextWindow: 200000 });
-  history(f, 2);
-  f.round("recent", text("a".repeat(40000)));
-  assert.ok(tokens() >= 50000 && tokens() < 60000);
-  assert.match(f.notice(), /Approaching/);
-  const { drafts } = await submit(f, [{ start_id: "ritem0", end_id: "ritem1", text: "Earlier tasks complete." }]);
-  assert.deepEqual(drafts.map(d => d.targetId), ["item0", "resitem0", "item1", "resitem1"]);
-  f.apply(drafts);
-  f.round("next", text("b".repeat(40000)));
-  f.boundary("next");
-  assert.ok(tokens() < 60000);
-  assert.match(await f.command("status"), /L3 folds 1/);
-});
-
 test("an urgent fold remains available immediately after a confirmed commit", async t => {
   const f = setup(t, { LOCAL_CUT: "0" });
+  f.ctx.getContextUsage = () => ({ tokens: 198000, contextWindow: 200000 });
   history(f, 2);
   assert.match(f.notice(), /ritem0\.\.ritem1/);
   const { drafts } = await submit(f, fold().changes);
@@ -867,44 +879,13 @@ test("one fold cannot cross two user tasks, even if both ends are shown", async 
 test("incomplete call sets are never offered and cannot authorize a solo fold", async t => {
   const f = setup(t);
   f.user("old");
-  f.round("good");
-  f.user("current");
   f.assistant("partial", [call("a"), call("b")]);
   f.result("a", text(raw));
+  f.round("good");
+  f.user("current");
   assert.doesNotMatch(f.notice() ?? "", /rpartial/);
   f.assistant("tool", [call("tool", toolName)]);
   await assert.rejects(f.execute(fold("rgood"), "tool"), /alone/);
-});
-
-test("historical error and aborted turns with unexecuted calls do not block solo fold", async t => {
-  const f = setup(t, { LOCAL_CUT: "0" });
-  f.user("old");
-  f.round("good");
-  f.assistant("refused", [call("ghost", "python")], { stopReason: "error", errorMessage: "flagged" });
-  f.assistant("stopped", [call("ghost2", "python")], { stopReason: "aborted" });
-  f.user("current");
-  const notice = f.notice();
-  assert.match(notice ?? "", /rgood/);
-  assert.doesNotMatch(notice ?? "", /rrefused|rstopped/);
-  f.assistant("tool", [call("tool", toolName)]);
-  const response = await f.execute(fold("rgood"), "tool");
-  assert.equal(response.details.queued.length, 1);
-  assert.match(response.details.queued[0], /^fold:/);
-});
-
-test("historical toolUse turns with unexecuted calls do not block solo fold", async t => {
-  const f = setup(t, { LOCAL_CUT: "0" });
-  f.user("old");
-  f.round("good");
-  f.assistant("orphan", [call("ghost", "python")], { stopReason: "toolUse" });
-  f.user("current");
-  const notice = f.notice();
-  assert.match(notice ?? "", /rgood/);
-  assert.doesNotMatch(notice ?? "", /rorphan/);
-  f.assistant("tool", [call("tool", toolName)]);
-  const response = await f.execute(fold("rgood"), "tool");
-  assert.equal(response.details.queued.length, 1);
-  assert.match(response.details.queued[0], /^fold:/);
 });
 
 test("L2 proportional rent retirement and repeated context callbacks do not count extra steps", () => {
@@ -921,7 +902,7 @@ test("L2 proportional rent retirement and repeated context callbacks do not coun
   c.onLocalPrune([{ targetId: "a", tokens: 2000, cardTokens: 1000 }], items);
   assert.equal(c.policy.rentDone, rent / 2);
   assert.equal(c.policy.est.prevLatest, 29000);
-  assert.equal(c.latest, 30000);
+  assert.equal(c.latest, 29000);
 });
 
 test("read-only in-memory host never creates an archive or issues a fold notice", async t => {
@@ -961,10 +942,10 @@ test("small adjacent groups may fund one summary while both IDs remain visible",
 });
 
 const summary = (id, length = 100) => text("fact ".repeat(length) + "\n[shadow:fold:" + id + "]\n<penro_directory>\n</penro_directory>");
-async function submit(f, changes, id = "tool") {
-  f.assistant(id, [call(id, toolName)]);
-  const response = await f.execute({ action: "fold", changes }, id);
-  f.result(id, response.content, toolName);
+async function submit(f, changes, id = "tool", callId = id) {
+  f.assistant(id, [call(callId, toolName)]);
+  const response = await f.execute({ action: "fold", changes }, callId);
+  f.result(id, response.content, toolName, callId);
   const assistant = f.entries.at(-2).messages[0];
   assistant.usage = { input: 100, cacheRead: 300, output: 125 };
   return { drafts: f.boundary(id).entries, queued: response.details.queued, assistant };
@@ -1073,7 +1054,7 @@ test("notice filters unprofitable and over-budget blocks without granting hidden
   const groups = groupsOf(items);
   const work = groups.filter(g => g.kind === "work").map(g => g.id);
   const summaries = ["xfirst", "xlast"];
-  const decision = { authorizedIds: [...summaries, ...work], authorizedWorkIds: work, authorizedSummaryIds: summaries };
+  const decision = { urgent: true, authorizedIds: [...summaries, ...work], authorizedWorkIds: work, authorizedSummaryIds: summaries };
   const grant = makeGrant(groups, decision, { preset: "latest", fidelityContract: true });
   assert.ok(estimateTokens(grant.notice) <= 800);
   const blocks = grant.notice.match(/ra\d\.\.rb\d/g);
@@ -1220,12 +1201,15 @@ test("pure deletion archives all messages, charges projected savings and guards 
   assert.deepEqual(JSON.parse(readShadowRecord(ref, "test").text), original);
   assert.ok((await f.execute({ action: "read", target: queued[0] + "#L1-L8" })).details.bytes);
   f.apply(drafts);
+  f.ctx.model.contextWindow = 200000;
   const guard = (reason, ...entries) => f.hooks.session_before_compact({
-    reason, branchEntries: [{ type: "message", message: assistant }, ...entries],
+    reason, branchEntries: [{ type: "message", id: "tool", message: assistant }, ...entries],
   }, f.ctx);
   assert.equal(guard("manual"), undefined);
   assert.equal(guard("overflow"), undefined);
   assert.deepEqual(guard("threshold"), { cancel: true });
+  assert.equal(guard("threshold", { type: "message", id: "other", message: structuredClone(assistant) }), undefined);
+  assert.equal(guard("threshold", { type: "message", message: assistant }), undefined);
   f.ctx.settings = { compaction: { reserveTokens: 195000 } };
   assert.equal(guard("threshold"), undefined, "a confirmed receipt cannot override the native reserve");
   delete f.ctx.settings;
@@ -1348,7 +1332,8 @@ test("L3-paused stays visible across cooldown and warns once at the configured p
   await f.command("enable");
   await f.command("unfreeze");
   f.hooks.before_agent_start({}, f.ctx);
-  const usage = { tokens: 198999, contextWindow: 200000 };
+  const warnAt = Math.floor(0.995 * (200000 - 16384));
+  const usage = { tokens: warnAt - 1, contextWindow: 200000 };
   f.ctx.getContextUsage = () => usage;
   assert.equal(f.notice(), undefined);
   assert.match(status.at(-1), /L3-paused/);
@@ -1360,7 +1345,7 @@ test("L3-paused stays visible across cooldown and warns once at the configured p
   assert.match(warnings[0], /L3 stage fold.*paused.*high context pressure.*\/compact.*automatic compaction.*if enabled/i);
   f.hooks.before_agent_start({}, f.ctx);
   for (let i = 0; i < 7; i++) {
-    usage.tokens = i === 1 ? 198999 : 199000;
+    usage.tokens = i === 1 ? warnAt - 1 : warnAt;
     assert.equal(f.notice(), undefined);
     assert.equal(f.notice(), undefined);
     f.round("step" + i, text("ok"));
@@ -1597,7 +1582,7 @@ test("Classic mode still cuts completed work with the status bar disabled", t =>
 });
 
 test("freeze survives restart, preserves projected cards and pauses all three layers", async t => {
-  const f = setup(t);
+  const f = setup(t, { GUARD_USER_SPANS: "1", KEEP_ROUNDS: "0" });
   history(f);
   const preview = f.hooks.tool_result(event("earlier"), f.ctx);
   assert.ok(preview);
@@ -1711,7 +1696,8 @@ test("threshold cancellation ignores an unprojected deletion and near-full lengt
   history(f);
   f.notice();
   const { assistant } = await submit(f, [{ start_id: "ritem0", text: null }]);
-  const threshold = () => f.hooks.session_before_compact({ reason: "threshold", branchEntries: [{ message: assistant }] }, f.ctx);
+  f.ctx.model.contextWindow = 200000;
+  const threshold = () => f.hooks.session_before_compact({ reason: "threshold", branchEntries: [{ id: "tool", message: assistant }] }, f.ctx);
   assert.equal(threshold(), undefined);
   f.assistant("empty", []);
   f.entries.at(-1).messages[0].stopReason = "length";
@@ -1785,7 +1771,7 @@ test("v0.3.2 ignores plain openai-completions reasoning field names in thinkingS
     assert.equal(check({ type: "thinking", thinking: "x", thinkingSignature: sig }, { api: "openai-completions" }), "protected-replay");
   }
   // End-to-end: openai-completions model with reasoning_content runs L2 cuts + L3 fold normally, while guarded route surfaces append-only badge.
-  const f = setup(t);
+  const f = setup(t, { GUARD_USER_SPANS: "1", KEEP_ROUNDS: "0" });
   const { status } = observeUi(f);
   f.ctx.model = { id: "hy4-flash", provider: "openai", api: "openai-completions", contextWindow: 200000 };
   f.ctx.getContextUsage = () => ({ tokens: 75000, contextWindow: 200000 });
@@ -1805,7 +1791,7 @@ test("v0.3.2 ignores plain openai-completions reasoning field names in thinkingS
 });
 
 test("#168 a late guard or stop retains only the cut that Pi actually committed", async t => {
-  const f = setup(t);
+  const f = setup(t, { GUARD_USER_SPANS: "1", KEEP_ROUNDS: "0" });
   f.ctx.getContextUsage = () => ({ tokens: 75000, contextWindow: 200000 });
   history(f, 2);
   f.round("tail");
@@ -1831,7 +1817,7 @@ test("#168 a late guard or stop retains only the cut that Pi actually committed"
 });
 
 test("#155 latest counts archive bodies once across aliases, pages, find and both recall tools", async t => {
-  const f = setup(t, { RECALL: "1" });
+  const f = setup(t, { RECALL: "1", GUARD_USER_SPANS: "1", KEEP_ROUNDS: "0" });
   history(f, 2);
   assert.ok(f.notice());
   const { queued: [target] } = await submit(f, fold().changes);
@@ -1855,6 +1841,8 @@ test("#155 latest counts archive bodies once across aliases, pages, find and bot
   await read(target);
   assert.match(await f.command("status"), /miss=2/);
 
+  f.ctx.getContextUsage = () => ({ tokens: 48000, contextWindow: 200000 });
+  for (let i = 0; i < 4; i++) f.boundary("idle", { toolResultEntryIds: [], message: {} });
   f.ctx.getContextUsage = () => ({ tokens: 75000, contextWindow: 200000 });
   f.round("tail");
   assert.ok(f.boundary("tail").entries.length);
@@ -2028,7 +2016,15 @@ test("#161 disable cancels a queued fold without changing its archive or resurre
   await f.command("enable");
   assert.equal(f.boundary("tool"), undefined);
   assert.ok((await f.execute({ action: "read", target: response.details.queued[0] })).details.bytes);
-  assert.ok(f.notice());
+  // The canceled exchange was step one. Re-enabling cannot bypass the
+  // remaining backoff, and a new grant is available once it expires.
+  for (let step = 1; step < 32; step++) {
+    assert.equal(f.notice(), undefined);
+    f.assistant("step" + step, text("ok"));
+    f.boundary("step" + step, { toolResultEntryIds: [] });
+  }
+  assert.equal([...shadowRecords("test", f.shadow)].length, 1);
+  assert.match(f.notice(), /ritem0/);
   assert.ok((await submit(f, fold().changes, "fresh")).drafts.length);
 });
 
@@ -2064,7 +2060,8 @@ const contextCall = (id, args) => ({ ...call(id, toolName), arguments: args });
 
 function pressureSession(tokens, preset = "latest") {
   const usage = { tokens, contextWindow: 200000 };
-  const ctx = { getContextUsage: () => usage };
+  // The 800-token notice fixtures use the standard contract of a listed model.
+  const ctx = { model: { id: "gpt-5.4" }, getContextUsage: () => usage };
   const c = new PenroSessionController({ ...settings(), preset }, () => {}).configure(ctx);
   const items = [
     { sourceId: "old", message: { role: "assistant", content: text("old work".repeat(500)) } },
@@ -2105,6 +2102,7 @@ test("P0-1 a short length stop cannot cancel threshold compaction over system se
   const system = { role: "system", content: "base" };
   f.entries.push({ sourceEntry: { id: "system" }, messages: [system] });
   f.assistant("empty", [], { stopReason: "length" });
+  f.ctx.model.contextWindow = 200000;
   const check = () => f.hooks.session_before_compact({ reason: "threshold", branchEntries: [] }, f.ctx);
   assert.deepEqual(check(), { cancel: true });
   system.sections = { first: "s".repeat(4 * 100000), removed: null, second: "s".repeat(4 * 86147) };
@@ -2128,6 +2126,7 @@ test("P0-C retained user, custom and toolResult images prevent phantom length ca
   f.entries.push({ sourceEntry: { id: "system" }, messages: [system] },
     { sourceEntry: { id: "images" }, messages: [message] });
   f.assistant("empty", [], { stopReason: "length" });
+  f.ctx.model.contextWindow = 200000;
   const check = () => f.hooks.session_before_compact({ reason: "threshold", branchEntries: [] }, f.ctx);
   const png = { type: "image", mimeType: "image/png",
     data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
@@ -2162,6 +2161,7 @@ test("P0-C small-window length stop respects Pi reserve after a model switch", t
   f.entries[2].messages[0].content = [...text("q".repeat(19000 * 4)), { type: "image", mimeType: "image/png",
     data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }];
   f.assistant("short", [], { stopReason: "length" });
+  f.ctx.model.contextWindow = 200000;
   const check = preparation => f.hooks.session_before_compact({ reason: "threshold", branchEntries: [], preparation }, f.ctx);
   assert.deepEqual(check(), { cancel: true });
   f.ctx.model = { provider: "test", id: "small", contextWindow: 32768 };
@@ -2212,7 +2212,7 @@ function separatedWork(bTokens) {
   items.unshift({ sourceId: "a", message: { role: "assistant", content: text("a".repeat(320 * 4)) } },
     { sourceId: "huge", message: sizedWork(9, 1000) },
     { sourceId: "b", message: { role: "assistant", content: text("b".repeat(bTokens * 4)) } });
-  c.postFoldUntil = 8;
+  c.lastL3Step = 0;
   c.exchangeTokens = 150;
   return { c, items, groups: groupsOf(items) };
 }
@@ -2271,7 +2271,7 @@ const workItem = (sourceId, tokens) => ({
 
 test("P0-B at 172800 the 1840-token offer before a barrier cannot stop relaxation at B", () => {
   const { c, items } = pressureSession(172800);
-  c.postFoldUntil = 8;
+  c.lastL3Step = 0;
   c.exchangeTokens = 1700;
   items.splice(0, 1, workItem("A", 2000), { sourceId: "huge", message: sizedWork(9, 1000) });
   items.push(workItem("B", 1000), workItem("C", 5000), workItem("tail", 100));
@@ -2327,7 +2327,7 @@ function summaryPair(barrier) {
 function postFoldSession(exchangeTokens = 1700) {
   const session = pressureSession(172800);
   session.items.shift();
-  session.c.postFoldUntil = 8;
+  session.c.lastL3Step = 0;
   session.c.exchangeTokens = exchangeTokens;
   return session;
 }
@@ -3032,7 +3032,7 @@ test("P0-1 / P1-6 a 9 MiB completed group cannot crowd out 104000 active tokens 
 
 test("P0-1 urgent folds cannot recycle their own exchanges or promote the last real work", async t => {
   const f = setup(t, { LOCAL_CUT: "0" });
-  f.ctx.getContextUsage = () => ({ tokens: 176004, contextWindow: 200000 });
+  f.ctx.getContextUsage = () => ({ tokens: 198000, contextWindow: 200000 });
   history(f, 2);
   f.round("protected", text("last work".repeat(2000)));
   const targets = [];
@@ -3057,6 +3057,7 @@ test("P0-1 urgent folds cannot recycle their own exchanges or promote the last r
 
 test("P0-1 post-fold relief includes the prior maintenance exchange and actual new call", async t => {
   const f = setup(t, { LOCAL_CUT: "0" });
+  f.ctx.getContextUsage = () => ({ tokens: 198000, contextWindow: 200000 });
   f.user("old");
   f.round("big");
   f.assistant("small", text("a".repeat(1600)));
@@ -3081,6 +3082,7 @@ test("P0-1 post-fold relief includes the prior maintenance exchange and actual n
 
 test("P0-1 an expanded final maintenance receipt cannot turn an urgent bypass into a net loss", async t => {
   const f = setup(t, { LOCAL_CUT: "0" });
+  f.ctx.getContextUsage = () => ({ tokens: 198000, contextWindow: 200000 });
   history(f, 2);
   assert.ok(f.notice());
   f.apply((await submit(f, fold().changes)).drafts);
@@ -3097,7 +3099,7 @@ test("P0-1 an experimental append cannot claim the retained summary as urgent re
   const { c, items } = pressureSession(198000, "experimental");
   items[0].message.content = summary("abc", 3000);
   items.splice(1, 0, { sourceId: "second", message: { role: "assistant", content: summary("def", 3000) } });
-  c.postFoldUntil = 8;
+  c.lastL3Step = 0;
   assert.match(c.notice(items), /xold\.\.xsecond/);
   const args = { action: "fold", changes: [{ start_id: "xold", text: "A correction", correction: true }] };
   items.push({ sourceId: "tool", message: { role: "assistant", content: [contextCall("call", args)] } });
@@ -3157,6 +3159,7 @@ test("P0-3 a later done decision protects the full active tail after emergency u
   assert.ok(urgent.urgent && urgent.emergencyTailRelaxed);
   assert.ok(urgent.authorizedWorkIds.includes("ra0"));
   for (let i = 0; i < 37; i++) items.push(work("b" + i));
+  items[0] = workItem("old", 16000); // The new done pool clears the routine relief floor.
   const groups = groupsOf(items);
   const decision = p.decide(groups, 172801);
   assert.equal(decision.mode, "done");
@@ -3179,6 +3182,7 @@ test("P0-3 a duplicate last ra0 cannot move the protected boundary past stale ur
   assert.deepEqual(urgent.authorizedWorkIds, ["rold", "ra0", "ra1"]);
   for (let i = 0; i < 36; i++) items.push(workItem("b" + i, 1000));
   items.push(workItem("a0", 1000));
+  items[0] = workItem("old", 16000); // The new done pool clears the routine relief floor.
   const groups = groupsOf(items);
   const decision = p.decide(groups, 172801);
   assert.equal(decision.mode, "done");
@@ -3297,8 +3301,7 @@ test("P0-4 refreshed usage replays the same retry and never charges another step
     assert.equal(c.notice(items), undefined);
     assert.equal(c.grant, undefined);
   }
-  // Cross the proactive threshold on a refresh, not on a new step.
-  const { c, items, usage, ctx } = pressureSession(49999);
+  const { c, items, usage, ctx } = pressureSession(168000);
   assert.equal(c.notice(items), undefined);
   const rent = c.policy.rentDone;
   usage.tokens++;
@@ -3342,8 +3345,8 @@ test("P1-5 pre-execute schema errors count as rejections for fold and replace, o
   assert.ok(c.notice(items));
 });
 
-test("P1-5 a real concurrent L2 cut narrows the retry to unchanged work", async t => {
-  const f = setup(t, { GUARD_USER_SPANS: "1" });
+async function retryAfterConcurrentCut(t, urgent) {
+  const f = setup(t, { GUARD_USER_SPANS: "1", KEEP_ROUNDS: "0" });
   f.user("old");
   f.assistant("unchanged", text("a".repeat(4000)));
   f.round("cut");
@@ -3357,12 +3360,22 @@ test("P1-5 a real concurrent L2 cut narrows the retry to unchanged work", async 
   const edits = f.boundary("bad").entries;
   assert.deepEqual(edits.map(e => e.targetId), ["rescut"]);
   f.apply(edits);
+  // Without a new host sample the 21K cut takes the projection out of the braking band.
+  if (urgent) f.ctx.getContextUsage = () => ({ tokens: 183000, contextWindow: 200000 });
   const retry = f.notice();
+  if (!urgent) {
+    assert.equal(retry, undefined);
+    assert.equal(f.notice(), undefined);
+    return;
+  }
   assert.match(retry, /runchanged/);
   assert.doesNotMatch(retry, /rcut/);
   assert.equal(f.notice(), retry);
   await assert.rejects(submit(f, fold("rcut").changes), /unauthorized/);
-});
+}
+
+test("P1-5 a concurrent L2 cut narrows an urgent retry to unchanged work", t => retryAfterConcurrentCut(t, true));
+test("a concurrent L2 cut suppresses a retry once the cut relieves physical pressure", t => retryAfterConcurrentCut(t, false));
 
 test("P1-5 an empty fingerprint intersection suppresses a fresh urgent invitation", () => {
   const { c, items } = pressureSession(198000);
@@ -3581,7 +3594,7 @@ test("P1-8 two independent merges keep separate links, ambiguous recipients are 
   const { groups, grant } = rangeFixture([
     ...Array.from({ length: 2 }, () => ({ role: "assistant", content: text("w".repeat(4000)) })),
     ...["abc", "def", "aaa"].map(id => ({ role: "assistant", content: summary(id, 1000) })),
-  ]);
+  ], { urgent: true });
   const changes = [
     { start_id: "r000001", text: null }, { start_id: "r000002", text: "w".repeat(5000) },
     { start_id: "x000003", text: null }, { start_id: "x000004", text: "State" },
@@ -3635,4 +3648,556 @@ test("P1-9 retained images count once in the rewrite, including images on the fi
   assert.equal(f.turn().tailTokens, tailTokens - 6000);
   assert.equal(f.turn().netSaved, netSaved);
   assert.equal(f.turn().rewriteTokens, rewriteTokens);
+});
+
+test("L2 refuses 8 MiB + 1 UTF-8 byte even without required backup and both tools read through the limit", async t => {
+  const f = setup(t, { RECALL: "1", REQUIRE_BACKUP: "0", KEEP_ROUNDS: "0" });
+  const over = "€".repeat(2796203);
+  assert.equal(Buffer.byteLength(over), 8388609);
+  f.user("old");
+  f.round("over", text(over));
+  f.round("limit", text("x".repeat(8388608 - 5) + "\nlast"));
+  f.round("normal", text("row\n".repeat(2200)));
+  f.user("next");
+  f.round("new", text("ok"));
+  const { entries } = f.boundary("new");
+  assert.deepEqual(entries.map(e => e.targetId), ["reslimit", "resnormal"]);
+  f.apply(entries);
+  assert.equal([...shadowRecords("test", f.shadow)].length, 2);
+  assert.equal(textOf(f.entries[2].messages[0].content), over);
+  for (const [id, offset, expected, bytes] of [["limit", 2, "last", 8388608], ["normal", 1, "row\n".repeat(2200), 8800]]) {
+    for (const read of [await f.execute({ action: "read", target: id, offset }),
+      await f.execute({ toolCallId: id, offset }, "legacy", "live_compact_recall")]) {
+      assert.equal(read.details.bytes, bytes);
+      assert.equal(textOf(read.content).split("\n\n").slice(1).join("\n\n"), expected);
+    }
+  }
+  assert.equal((await f.execute({ action: "find", query: "last" })).details.skipped, 0);
+});
+
+test("JSON errors and array-shaped NDJSON never expose a clipped integer", t => {
+  const f = setup(t);
+  const number = "900719925474099312345";
+  const pad = " ".repeat(90000);
+  for (const [id, payload, isError] of [
+    ["jsonerr", '{"value":' + " ".repeat(1483) + number + "}" + pad, true],
+    ["records", "[" + " ".repeat(1491) + number + "]\n[0]" + pad, false],
+    ["recorderr", "[" + number + "]\n[0]" + pad, true],
+  ]) {
+    const result = f.hooks.tool_result(event(id, payload, { isError }), f.ctx);
+    const preview = textOf(result.content);
+    assert.equal(result.isError, isError);
+    assert.match(preview, id === "jsonerr" ? /JSON object/ : /NDJSON \(2 records\)/);
+    assert.ok(preview.includes(id === "recorderr" ? number : "[partial]"));
+    assert.doesNotMatch(preview.replaceAll(number, ""), /90071992/);
+  }
+});
+
+test("fork with invalid parentSession still refuses a reused previousSessionFile ID", async t => {
+  const f = setup(t, { RECALL: "1" });
+  assert.ok(f.hooks.tool_result(event("historic"), f.ctx));
+  const previousSessionFile = join(f.root, "source.jsonl");
+  writeFileSync(previousSessionFile, JSON.stringify({ type: "session", id: "test" }));
+  const parentSession = join(f.root, "invalid.jsonl");
+  f.ctx.sessionManager.getHeader = () => ({ id: "test", parentSession });
+  history(f, 5);
+  for (const invalid of [undefined, "not JSON", '{"type":"session","id":""}']) {
+    if (invalid) writeFileSync(parentSession, invalid);
+    f.hooks.session_start({ reason: "fork", previousSessionFile }, f.ctx);
+    assert.equal(f.hooks.tool_result(event("new"), f.ctx), undefined);
+    assert.equal(f.boundary("item4"), undefined);
+    assert.equal(f.notice(), undefined);
+    assert.ok((await f.execute({ action: "read", target: "ingress:historic" })).details.error);
+    assert.ok((await f.execute({ toolCallId: "historic" }, "read", "live_compact_recall")).details.error);
+  }
+  assert.equal([...shadowRecords("test", f.shadow)].length, 1);
+});
+
+const workingAnchor = () => ({
+  role: "user", source: { kind: "plugin:windows-computer-use", form: "working-anchor" },
+  content: text("[Working Anchor] current window"),
+});
+
+test("verified working anchors leave work active, preserve pairs and pass through an L3 range untouched", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.user("request");
+  f.round("a");
+  f.entries.push({ sourceEntry: { id: "anchor" }, messages: [workingAnchor()] });
+  f.assistant("b", [call("b")]);
+  f.entries.push({ sourceEntry: { id: "during" }, messages: [workingAnchor()] });
+  f.result("b", text(raw));
+  f.entries.push({ sourceEntry: { id: "after" }, messages: [workingAnchor()] });
+  const groups = groupsOf(f.entries.map(e => ({ sourceId: e.sourceEntry.id, message: e.messages[0] })));
+  const inventory = inventoryContext(groups);
+  assert.deepEqual(inventory.completedNodes, []);
+  assert.deepEqual(inventory.activeWorkNodes.map(g => g.id), ["ra", "rb"]);
+  f.user("next");
+  assert.match(f.notice(), /ra\.\.rb/);
+  const { drafts } = await submit(f, [{ start_id: "ra", end_id: "rb", text: "done" }]);
+  assert.deepEqual(drafts.map(e => e.targetId), ["a", "resa", "b", "resb"]);
+});
+
+test("L3 protects user lookalikes, unknown plugin sources and mixed anchors", () => {
+  const work = { role: "assistant", content: text("x".repeat(5000)) };
+  for (const message of [
+    { role: "user", content: "[Working Anchor]" },
+    { ...workingAnchor(), source: { kind: "plugin:other", form: "working-anchor" } },
+    { ...workingAnchor(), source: { kind: "plugin:windows-computer-use", form: "other" } },
+    { ...workingAnchor(), content: [...workingAnchor().content, ...text("real request")] },
+    { ...workingAnchor(), content: [{ type: "image" }] },
+  ]) {
+    const { groups, grant } = rangeFixture([work, message, work]);
+    assert.equal(groups[1].kind, "user");
+    assert.throws(() => planFold(groups, grant, [{ start_id: "r000001", end_id: "r000003", text: null }]), /user turn/);
+  }
+});
+
+for (const role of ["system", "custom"]) {
+  test("a historical " + role + " between call and result isolates only that pair", async t => {
+    const f = setup(t, { LOCAL_CUT: "0" });
+    f.user("first");
+    f.round("a");
+    f.assistant("b", [call("b")]);
+    f.entries.push({ sourceEntry: { id: "note" }, messages: [{ role, content: "note" }] });
+    f.result("b", text(raw));
+    f.round("c");
+    f.user("next");
+    const notice = f.notice();
+    assert.match(notice, /ra \(/);
+    assert.match(notice, /rc \(/);
+    assert.doesNotMatch(notice, /rb \(/);
+    const { drafts } = await submit(f, ["ra", "rc"].map(start_id => ({ start_id, text: null })));
+    assert.deepEqual(drafts.map(d => d.targetId), ["a", "resa", "c", "resc"]);
+  });
+}
+
+test("a result with the wrong tool name cannot release an interrupted call", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.user("first");
+  f.assistant("b", [call("b")]);
+  f.entries.push({ sourceEntry: { id: "note" }, messages: [{ role: "system", content: "note" }] });
+  f.result("b", text(raw), "read");
+  f.round("a");
+  f.user("next");
+  assert.match(f.notice(), /ra \(/);
+  await assert.rejects(submit(f, [{ start_id: "ra", text: null }]), /alone/);
+});
+
+for (const failure of ["dropped edits", "custom_message", "expanded receipt",
+  "missing projected result", "vetoed result", "aborted turn"]) {
+  test("L3 backs off for 30 steps after " + failure + " while leaving new work eligible", async t => {
+    const f = setup(t, { LOCAL_CUT: "0" });
+    history(f);
+    let invites = 0;
+    for (let step = 0; step < 30; step++) {
+      const id = "step" + step;
+      f.ctx.getContextUsage = () => ({ tokens: 198000 + step, contextWindow: 200000 });
+      const notice = f.notice();
+      if (!notice) {
+        f.assistant(id, text("ok"));
+        f.boundary(id, { toolResultEntryIds: [] });
+        continue;
+      }
+      assert.match(notice, /ritem0/);
+      invites++;
+      f.assistant(id, [contextCall(id, fold())]);
+      const response = await f.execute(fold(), id);
+      f.result(id, failure === "expanded receipt" ? text(raw + raw) : response.content, toolName);
+      const entries = failure === "custom_message" ? [{ type: "custom_message", content: "status", display: true }] : [];
+      // A later handler can omit the result at turn_end even though the
+      // complete pair is in the next request's session projection.
+      const contextEntries = f.entries.slice();
+      if (failure === "missing projected result") contextEntries.pop();
+      if (failure === "vetoed result") contextEntries.push({ ...contextEntries.pop(), messages: [] });
+      const outcome = failure === "aborted turn" ? "aborted" : "completed";
+      const drafts = f.boundary(id, { entries, context: { contextEntries }, outcome });
+      if (failure === "dropped edits") assert.ok(drafts.entries.length);
+      else assert.equal(drafts, undefined);
+      // Pi's next projection deliberately contains none of the proposed edits.
+    }
+    assert.equal(invites, 1);
+    assert.equal([...shadowRecords("test", f.shadow)].length, 1);
+    const backoffs = readFileSync(f.log, "utf8").trim().split("\n").map(JSON.parse).filter(e => e.event === "fold_backoff");
+    assert.deepEqual(backoffs.map(e => e.ranges), [1]);
+    assert.match(await f.command("status"), /saved 0.*\nL2 cuts 0 · L3 folds 0/);
+    f.entries[2].messages[0].content = text("changed " + raw);
+    assert.match(f.notice(), /ritem0/);
+  });
+}
+
+for (const stage of ["queued", "proposed"]) {
+  test("L3 retains " + stage + " fold backoff only for the abandoned preset and budget", async t => {
+    const f = setup(t, { LOCAL_CUT: "0" });
+    history(f);
+    assert.match(f.notice(), /ritem0/);
+    f.assistant("tool", [contextCall("tool", fold())]);
+    const response = await f.execute(fold(), "tool");
+    f.result("tool", response.content, toolName);
+    if (stage === "proposed") assert.ok(f.boundary("tool").entries.length);
+    await f.command("preset experimental");
+    assert.match(f.notice(), /ritem0/);
+    await f.command("preset latest");
+    assert.equal(f.notice(), undefined);
+    assert.equal([...shadowRecords("test", f.shadow)].length, 1);
+    f.ctx.getContextUsage = () => ({ tokens: 198000, contextWindow: 201000 });
+    assert.match(f.notice(), /ritem0/);
+  });
+}
+
+test("L3 rejects a net-negative first fold including thinking before writing an archive", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.user("old");
+  f.assistant("work", text("a".repeat(4008)));
+  f.user("now");
+  assert.match(f.notice(), /rwork/);
+  const args = fold("rwork");
+  f.assistant("fold", [{ type: "thinking", thinking: "x".repeat(8000) }, contextCall("fold", args)]);
+  await assert.rejects(f.execute(args, "fold"), /maintenance exchange/);
+  f.result("fold", text("rejected"), toolName);
+  assert.equal(f.boundary("fold"), undefined);
+  assert.equal(f.notice(), undefined);
+  assert.equal([...shadowRecords("test", f.shadow)].length, 0);
+  assert.match(await f.command("status"), /saved 0.*\nL2 cuts 0 · L3 folds 0/);
+});
+
+test("L3 reports only net savings after a successful first exchange", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.user("old");
+  f.assistant("work", text("a".repeat(4008)));
+  f.user("now");
+  assert.match(f.notice(), /rwork/);
+  const { drafts } = await submit(f, fold("rwork").changes);
+  const [exchange] = groupsOf(f.entries.slice(-2).map(e => ({ sourceId: e.sourceEntry.id, message: e.messages[0] })));
+  const saved = 1002 - estimateTokens(textOf(drafts[0].replacement.content)) - exchange.tokens;
+  f.apply(drafts);
+  f.hooks.agent_settled({}, f.ctx);
+  assert.ok((await f.command("status")).includes("saved " + saved + " ·"));
+});
+
+for (const [target, finalTokens] of [
+  ["receipt", 2118], ["receipt", 1002], ["receipt", 318],
+  ["checkpoint with thinking", 2118], ["checkpoint with thinking", 318],
+]) {
+  test("L3 remeasures a " + target + " expanded after turn_end to " + finalTokens + " total tokens", async t => {
+    const f = setup(t, { LOCAL_CUT: "0" });
+    f.user("old");
+    f.assistant("work", text("a".repeat(4008)));
+    f.user("now");
+    assert.match(f.notice(), /rwork/);
+    const args = fold("rwork");
+    const id = "foldtool";
+    f.assistant(id, [contextCall(id, args)], { usage: { input: 100, output: 125 } });
+    const assistant = f.entries.at(-1).messages[0];
+    const receipt = await f.execute(args, id);
+    f.result(id, receipt.content, toolName);
+    f.apply(f.boundary(id).entries);
+    const measured = () => groupsOf(f.entries.map(e => ({ sourceId: e.sourceEntry.id, message: e.messages[0] })))
+      .reduce((n, g) => g.kind === "user" ? n : n + g.tokens, 0);
+    const initial = measured();
+    assert.equal(1002 - initial, 883, "saving before the later handler expands the projection");
+    const extra = (finalTokens - initial) * 4;
+    if (target === "receipt") {
+      f.entries.at(-1).messages[0].content[0].text += "x".repeat(extra);
+    } else {
+      const block = { type: "thinking", thinking: "" };
+      block.thinking = "x".repeat(extra - JSON.stringify(block).length - 1);
+      f.entries[1].messages[0].content.push(block);
+    }
+    assert.equal(measured(), finalTokens);
+    // The exchange need not still be the last group when Pi confirms the edits.
+    f.assistant("later", text("ok"));
+    f.hooks.agent_settled({}, f.ctx);
+    const net = 1002 - finalTokens;
+    const status = await f.command("status");
+    assert.ok(status.includes("saved " + Math.max(0, net) + " ·"), status);
+    assert.ok(status.includes("L3 folds " + (net > 0 ? "1 (1 call)" : "0 (0 calls)")), status);
+    f.ctx.model.contextWindow = 200000;
+    assert.deepEqual(f.hooks.session_before_compact({
+      reason: "threshold", branchEntries: [{ type: "message", id, message: assistant }],
+    }, f.ctx), net > 0 ? { cancel: true } : undefined);
+    const events = readFileSync(f.log, "utf8").trim().split("\n").map(JSON.parse);
+    assert.deepEqual(events.filter(e => e.event === "fold_backoff").map(e => e.reason), net > 0 ? [] : ["exchange_cost"]);
+    assert.equal(events.filter(e => e.event === "stage_fold").length, Number(net > 0));
+  });
+}
+
+test("L3 does not defer native compaction when a loss-making fold reuses a successful call ID", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.ctx.getContextUsage = () => ({ tokens: 198000, contextWindow: 200000 });
+  history(f, 2);
+  const branchEntries = [];
+  f.ctx.model.contextWindow = 200000;
+  const threshold = () => f.hooks.session_before_compact({ reason: "threshold", branchEntries }, f.ctx);
+  assert.match(f.notice(), /ritem0/);
+  const first = await submit(f, fold("ritem0").changes, "first", "fold_1");
+  f.apply(first.drafts);
+  branchEntries.push({ type: "message", id: "first", message: first.assistant });
+  assert.deepEqual(threshold(), { cancel: true });
+  assert.match(f.notice(), /ritem1/);
+  const second = await submit(f, fold("ritem1").changes, "second", "fold_1");
+  f.apply(second.drafts);
+  f.entries.at(-1).messages[0].content = text(raw + raw);
+  branchEntries.push({ type: "message", id: "second", message: second.assistant });
+  f.hooks.agent_settled({}, f.ctx);
+  const events = readFileSync(f.log, "utf8").trim().split("\n").map(JSON.parse);
+  assert.deepEqual(events.filter(e => e.event === "fold_backoff").map(e => e.reason), ["exchange_cost"]);
+  assert.equal(events.filter(e => e.event === "stage_fold").length, 1);
+  assert.equal(threshold(), undefined);
+});
+
+for (const failure of ["missing", "duplicated", "mismatched"]) {
+  test("L3 cannot credit a " + failure + " projected maintenance receipt", async t => {
+    const f = setup(t, { LOCAL_CUT: "0" });
+    history(f);
+    assert.ok(f.notice());
+    const { drafts } = await submit(f, fold().changes);
+    f.apply(drafts);
+    const receipt = f.entries.at(-1).messages;
+    if (failure === "missing") receipt.pop();
+    else if (failure === "duplicated") receipt.push(receipt[0]);
+    else receipt[0].toolCallId = "different";
+    f.hooks.agent_settled({}, f.ctx);
+    assert.match(await f.command("status"), /saved 0.*\nL2 cuts 0 · L3 folds 0/);
+    assert.match(readFileSync(f.log, "utf8"), /"event":"fold_backoff","reason":"stale_boundary"/);
+  });
+}
+
+test("253 high-pressure turns with unbackable L2 candidates warn once on turn 32", async t => {
+  const f = setup(t, { KEEP_ROUNDS: "0", REQUIRE_BACKUP: "1", STAGE_FOLD: "0" });
+  f.ctx.sessionManager.isPersisted = () => false;
+  observeUi(f);
+  const warnings = [];
+  f.ctx.ui.notify = (message, level) => { if (level === "warning") warnings.push(message); };
+  f.user("active");
+  f.round("big");
+  for (let i = 0; i < 253; i++) {
+    const id = "step" + i;
+    f.assistant(id, text("ok"));
+    assert.equal(f.boundary(id, { toolResultEntryIds: [] }), undefined);
+    assert.equal(warnings.length, i < 31 ? 0 : 1);
+  }
+  const events = readFileSync(f.log, "utf8").trim().split("\n").map(JSON.parse);
+  const turns = events.filter(e => e.event === "turn");
+  assert.equal(turns.length, 253);
+  assert.ok(turns.every(e => e.candidates === 1 && e.accepted === 0));
+  assert.equal(events.filter(e => e.event === "shadow" && e.result === "unavailable").length, 253);
+  assert.match(warnings[0], /no progress for 32 turns.*high context pressure.*\/compact/);
+  assert.match(await f.command("status"), /no-progress.*saved 0.*\nL2 cuts 0 · L3 folds 0/);
+});
+
+test("a vetoed L2 proposal cannot reset the warning streak", t => {
+  const f = setup(t, { KEEP_ROUNDS: "0", STAGE_FOLD: "0" });
+  observeUi(f);
+  const warnings = [];
+  f.ctx.ui.notify = message => warnings.push(message);
+  f.user("active");
+  for (let i = 0; i < 32; i++) {
+    if (i === 31) f.round("big");
+    f.assistant("step" + i, text("ok"));
+    const proposed = f.boundary("step" + i, { toolResultEntryIds: [] });
+    if (i === 31) assert.deepEqual(proposed.entries.map(e => e.targetId), ["resbig"]);
+  }
+  assert.deepEqual(warnings, [], "wait for the projected outcome");
+  f.hooks.agent_settled({}, f.ctx);
+  f.hooks.agent_settled({}, f.ctx);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /no progress for 32 turns/);
+});
+
+test("253 consecutive high-pressure turns without L2 candidates or L3 notices warn just once", async t => {
+  const f = setup(t);
+  const { status } = observeUi(f);
+  const warnings = [];
+  f.ctx.ui.notify = (message, level) => { if (level === "warning") warnings.push(message); };
+  f.user("one");
+  const step = i => {
+    assert.equal(f.notice(), undefined);
+    assert.equal(f.notice(), undefined);
+    f.assistant("step" + i, text("ok"));
+    assert.equal(f.boundary("step" + i, { toolResultEntryIds: [] }), undefined);
+  };
+  for (let i = 0; i < 253; i++) {
+    step(i);
+    assert.equal(warnings.length, i < 31 ? 0 : 1);
+  }
+  assert.match(warnings[0], /no progress.*high context pressure.*\/compact/);
+  assert.doesNotMatch(status.at(-1), /L3-paused/);
+  assert.match(await f.command("status"), /no-progress/);
+  const turns = readFileSync(f.log, "utf8").trim().split("\n").map(JSON.parse).filter(e => e.event === "turn");
+  assert.equal(turns.length, 253);
+  assert.ok(turns.every(e => e.candidates === 0 && e.accepted === 0));
+  f.ctx.getContextUsage = () => ({ tokens: 30000, contextWindow: 200000 });
+  step("low");
+  assert.doesNotMatch(status.at(-1), /no-progress/);
+  f.ctx.getContextUsage = () => ({ tokens: 180000, contextWindow: 200000 });
+  for (let i = 253; i < 285; i++) step(i);
+  assert.equal(warnings.length, 2);
+  f.hooks.session_compact({}, f.ctx);
+  assert.doesNotMatch(status.at(-1), /no-progress/);
+});
+
+for (const delivery of ["message_start", "projection"]) {
+  test("streaming user steer via " + delivery + " clears the turn pause but respects cooldown", async t => {
+    const f = setup(t, { LOCAL_CUT: "0" });
+    const { status } = observeUi(f);
+    history(f);
+    await rejectFold(f, "first");
+    await rejectFold(f, "retry");
+    assert.match(status.at(-1), /L3-paused/);
+    const steer = message => {
+      if (delivery === "message_start") f.hooks.message_start({ message }, f.ctx);
+      f.entries.push({ sourceEntry: { id: "m" + f.entries.length }, messages: [message] });
+    };
+    steer(workingAnchor());
+    for (let i = 0; i < 8; i++) {
+      assert.equal(f.notice(), undefined);
+      f.round("next" + i, text("ok"));
+      f.boundary("next" + i);
+    }
+    assert.match(status.at(-1), /L3-paused/);
+    steer({ role: "user", content: "please change direction" });
+    assert.match(f.notice(), /ritem0/);
+    assert.doesNotMatch(status.at(-1), /L3-paused/);
+    await f.command("status");
+    f.assistant("again", [call("again", toolName)]);
+    await assert.rejects(f.execute(fold("runknown"), "again"), /Unknown start_id/);
+    f.result("again", text("rejected"), toolName);
+    f.boundary("again");
+    steer({ role: "user", content: "one more request" });
+    assert.equal(f.notice(), undefined);
+    assert.match(status.at(-1), /L3-paused/);
+  });
+}
+
+test("L3 search spans a synthetic wrap and maps the hit to both physical transcript lines", async t => {
+  const f = setup(t, { LOCAL_CUT: "0", RECALL: "1" });
+  f.user("old");
+  f.assistant("work", text("a".repeat(998) + "NEEDLE" + "b".repeat(3400)));
+  f.user("next");
+  assert.match(f.notice(), /rwork/);
+  const { drafts, queued: [target] } = await submit(f, fold("rwork").changes);
+  f.apply(drafts);
+  f.hooks.agent_settled({}, f.ctx);
+  const query = "NEEDLE";
+  const global = (await f.execute({ action: "find", query })).details.hits[0];
+  assert.equal(global.toolCallId, target);
+  const regex = (await f.execute({ pattern: "/needle/i" }, "legacy", "live_compact_recall")).details.hits[0];
+  for (const hit of [global.matchLines[0], regex.matchLines[0],
+    (await f.execute({ action: "find", target, query })).details.hits[0],
+    (await f.execute({ action: "read", target: target + "#L3-L4", query })).details.hits[0]]) {
+    assert.equal(hit.line, 3);
+    assert.equal(hit.endLine, 4);
+    assert.equal(hit.matchColumn, 998);
+    assert.ok((hit.preview ?? hit.text).includes(query));
+  }
+  const lines = await f.execute({ action: "read", target: target + "#L3-L4" });
+  assert.match(textOf(lines.content), /NE"\n"EDLE/);
+  assert.deepEqual((await f.execute({ action: "find", target: target + "#L4", query })).details.hits, []);
+});
+
+test("global, targeted and group searches center long-line matches and report UTF-16 columns", async t => {
+  const f = setup(t, { RECALL: "1" });
+  const anchor = "BASE_ANCHOR_LOCAL";
+  const prefix = "a".repeat(35999) + "😀" + "a".repeat(70);
+  const suffix = "b".repeat(71) + "😀" + "c".repeat(390) + anchor;
+  const line = (prefix + anchor + suffix).padEnd(72206, "z");
+  assert.equal(line.length, 72206);
+  for (const [id, body, query] of [["long", line, anchor], ["wide", "🔥".repeat(1000) + "q".repeat(513), "q".repeat(512)]]) {
+    const index = body.indexOf(query);
+    const target = "ingress:" + id;
+    assert.equal(rememberOriginal({ targetId: target, toolCallId: target, archiveKind: "ingress", text: "head\n" + body },
+      "test", f.shadow).status, "stored");
+    f.assistant(id, text("head\n" + body));
+    f.user("next-" + id);
+    const found = await f.execute({ action: "find", query });
+    const legacy = await f.execute({ pattern: query }, "legacy", "live_compact_recall");
+    const grouped = await f.execute({ action: "find", queries: [query] });
+    for (const hit of [found.details.hits[0].matchLines[0], legacy.details.hits[0].matchLines[0],
+      grouped.details.matches[0], (await f.execute({ action: "find", target, query })).details.hits[0],
+      (await f.execute({ action: "read", target, query })).details.hits[0]]) {
+      const snippet = hit.preview ?? hit.text ?? hit.cue;
+      assert.equal(hit.line, 2);
+      assert.equal(hit.matchColumn, index);
+      assert.equal(hit.more, true);
+      assert.ok(snippet.isWellFormed());
+      assert.ok(snippet.includes(query));
+      if (id === "long") assert.equal(snippet.indexOf(query), 70);
+    }
+  }
+});
+
+test("an unprofitable summary backs off just its own range before creating a backup", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  f.user("old");
+  f.assistant("small", text("x".repeat(4000)));
+  f.round("other");
+  f.user("current");
+  assert.match(f.notice(), /rsmall\.\.rother/);
+  const args = { action: "fold", changes: [{ start_id: "rsmall", text: "y".repeat(4200) }] };
+  f.assistant("failed", [contextCall("failed", args)]);
+  await assert.rejects(f.execute(args, "failed"), /Insufficient net saving/);
+  f.result("failed", text("rejected"), toolName);
+  f.boundary("failed");
+  assert.equal([...shadowRecords("test", f.shadow)].length, 0);
+  const retry = f.notice();
+  assert.match(retry, /rother/);
+  assert.doesNotMatch(retry, /rsmall/);
+  f.apply((await submit(f, fold("rother").changes)).drafts);
+  f.hooks.agent_settled({}, f.ctx);
+  assert.match(await f.command("status"), /L3 folds 1/);
+});
+
+test("failed ranges have a bounded lifetime and a changed capacity can reopen an offer", async t => {
+  const f = setup(t, { LOCAL_CUT: "0" });
+  history(f);
+  assert.match(f.notice(), /ritem0/);
+  await submit(f, fold().changes);
+  for (let step = 0; step < 32; step++) {
+    assert.equal(f.notice(), undefined);
+    f.assistant("step" + step, text("ok"));
+    f.boundary("step" + step, { toolResultEntryIds: [] });
+  }
+  assert.match(f.notice(), /ritem0/);
+  await submit(f, fold().changes, "second");
+  assert.equal(f.notice(), undefined);
+  f.ctx.getContextUsage = () => ({ tokens: 198000, contextWindow: 201000 });
+  assert.match(f.notice(), /ritem0/);
+});
+
+test("unavailable usage, aborts, and L2 progress break the high-pressure warning streak", t => {
+  const f = setup(t, { KEEP_ROUNDS: "0", STAGE_FOLD: "0" });
+  observeUi(f);
+  const warnings = [];
+  f.ctx.ui.notify = message => warnings.push(message);
+  const high = f.ctx.getContextUsage;
+  f.user("active");
+  let next = 0;
+  const step = (outcome = "completed") => {
+    const id = "step" + next++;
+    f.assistant(id, text("ok"));
+    return f.boundary(id, { outcome, toolResultEntryIds: [] });
+  };
+  const quiet = () => {
+    for (let i = 0; i < 31; i++) step();
+    assert.equal(warnings.length, 0);
+  };
+  quiet();
+  f.ctx.getContextUsage = () => undefined;
+  step();
+  f.ctx.getContextUsage = high;
+  quiet();
+  step("aborted");
+  quiet();
+  // Save more than the gap between 182K and 85% of the 183,616 usable tokens.
+  f.round("big", text(raw + raw));
+  f.apply(step().entries);
+  f.hooks.agent_settled({}, f.ctx);
+  // Until Pi refreshes the snapshot, the confirmed cut puts usage below pressure.
+  quiet();
+  step();
+  assert.equal(warnings.length, 0);
+  f.ctx.getContextUsage = () => ({ ...high(), tokens: 182001 });
+  quiet();
+  step();
+  assert.equal(warnings.length, 1);
 });

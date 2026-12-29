@@ -1,38 +1,39 @@
-From f33907e927c500586025515cde67e310688b6547 Mon Sep 17 00:00:00 2001
+From 75d84261d2a90aa8d08b474b1dbfca6a969a0f1d Mon Sep 17 00:00:00 2001
 From: zeroqn <zeroqn@pm.me>
 Date: Mon, 28 Dec 2026 02:52:39 +0000
-Subject: [PATCH 2/5] feat(live-compact): publish tools through pi-tool-bridge
+Subject: [PATCH 2/3] feat(live-compact): publish tools through pi-tool-bridge
 
 ---
  packages/live-compact/src/context-tool.mjs    |   7 +-
  packages/live-compact/src/extension.js        |  86 ++++-
  packages/live-compact/src/penro-fold.js       |  11 +-
- packages/live-compact/src/penro-session.js    |  33 +-
+ packages/live-compact/src/penro-session.js    |  39 +-
  packages/live-compact/src/pi-compaction.js    |   2 +-
- .../live-compact/test/tool-bridge.test.mjs    | 337 ++++++++++++++++++
- 6 files changed, 456 insertions(+), 20 deletions(-)
+ .../live-compact/test/tool-bridge.test.mjs    | 338 ++++++++++++++++++
+ 6 files changed, 460 insertions(+), 23 deletions(-)
  create mode 100644 packages/live-compact/test/tool-bridge.test.mjs
 
 diff --git a/packages/live-compact/src/context-tool.mjs b/packages/live-compact/src/context-tool.mjs
-index 5a1fa9a..2db0c5d 100644
+index 97f6061..d326718 100644
 --- a/packages/live-compact/src/context-tool.mjs
 +++ b/packages/live-compact/src/context-tool.mjs
-@@ -21,7 +21,7 @@ function findGroups(items, controller, args) {
+@@ -80,7 +80,7 @@ function findGroups(items, controller, args) {
    if (!Array.isArray(queries) || !queries.length || queries.length > 8 ||
-       queries.some(q => typeof q !== "string" || !q.trim() || q.length > 512)) throw Error("Expected 1–8 literal queries");
+       queries.some(q => typeof q !== "string" || !q.trim() || q.length > MAX_QUERY_CHARS)) throw Error("Expected 1–8 literal queries");
    const paper = controller.settings.preset === "paper-v1";
 -  const groups = groupsOf(items);
 +  const groups = groupsOf(items, undefined, controller.bridgeCalls);
    const latest = groups.findLastIndex(g => g.kind === "user");
    const matches = [];
    for (const [index, group] of groups.entries()) {
-@@ -57,12 +57,13 @@ export function contextTool(access) {
+@@ -122,13 +122,14 @@ export function contextTool(access) {
          override: { [kind]: "Boolean", type: "boolean", description: "Experimental only. Permit a non-shrinking rewrite of one summary in place." },
        }, ["start_id", "text"])),
      }, ["action"]),
 -    async execute(callId, args, signal, _onUpdate, ctx) {
 +    async execute(callId, args, signal, _onUpdate, ctx, bridged = false, outer) {
        signal?.throwIfAborted();
+       args = parseArgs(args);
        const { state, controller, items, blocked, persisted } = access(ctx, args.action);
        const sessionId = persisted ? state.sessionId : undefined;
        const reply = details => ({ content: [{ type: "text", text: JSON.stringify(details) }], details });
@@ -41,7 +42,7 @@ index 5a1fa9a..2db0c5d 100644
          if (args.action === "find" && !args.target) {
            if (args.queries) return reply(findGroups(items, controller, args));
            return reply(withHint(recallShadow({ pattern: args.query, limit: args.limit }, sessionId, state.shadowPath), controller, args.limit !== undefined));
-@@ -76,7 +77,7 @@ export function contextTool(access) {
+@@ -142,7 +143,7 @@ export function contextTool(access) {
        }
        if (!["fold", "replace"].includes(args.action) || !controller.settings.stageFold) throw Error("Stage fold disabled");
        if (blocked) throw Error(blocked);
@@ -51,11 +52,11 @@ index 5a1fa9a..2db0c5d 100644
    };
  }
 diff --git a/packages/live-compact/src/extension.js b/packages/live-compact/src/extension.js
-index 6f22177..10dd18e 100644
+index e8e754a..2c9c276 100644
 --- a/packages/live-compact/src/extension.js
 +++ b/packages/live-compact/src/extension.js
 @@ -11,6 +11,50 @@ import { createRecallTool } from "./recall.mjs";
- import { loadPreferences, vaultDirectory, hasShadowSession, isPersisted, pinShadowSession, pruneShadow, rememberOriginal, shadowRoot, shadowTarget } from "./shadow.mjs";
+ import { loadCounters, saveCounters, loadPreferences, vaultDirectory, hasShadowSession, isPersisted, pinShadowSession, pruneShadow, rememberOriginal, shadowRoot, shadowTarget } from "./shadow.mjs";
  import { logEvent } from "./telemetry.mjs";
  
 +const BRIDGE_OWNERS_SYMBOL = Symbol.for("pi-tool-bridge:owners");
@@ -105,7 +106,7 @@ index 6f22177..10dd18e 100644
  function itemsFromProjection(entries) {
    const items = [];
    for (const entry of entries) {
-@@ -160,8 +204,14 @@ export default function piLiveCompact(pi) {
+@@ -166,8 +210,14 @@ export default function piLiveCompact(pi) {
    const config = settings();
    const hybrid = config.ingressOffload || config.stageFold;
    let state = sessionState();
@@ -119,8 +120,8 @@ index 6f22177..10dd18e 100644
 +  };
  
    function controller(ctx) {
-     state.penro ??= new PenroSessionController({ ...config, preset: state.preset ?? config.preset }, log);
-@@ -191,6 +241,7 @@ export default function piLiveCompact(pi) {
+     if (!state.penro) {
+@@ -211,6 +261,7 @@ export default function piLiveCompact(pi) {
      const manager = ctx?.sessionManager;
      const id = sessionIdOf(manager);
      state = sessionState(id);
@@ -128,7 +129,7 @@ index 6f22177..10dd18e 100644
      if (!manager) return;
      const { forked, isolated } = forkInfo(manager, event);
      state.unsafeFork = forked && !isolated;
-@@ -388,7 +439,7 @@ export default function piLiveCompact(pi) {
+@@ -419,7 +470,7 @@ export default function piLiveCompact(pi) {
          log({ event: "notice_failed", error: error.code || error.name });
        }
      });
@@ -137,7 +138,7 @@ index 6f22177..10dd18e 100644
    }
  
    function boundary(event, ctx, kind) {
-@@ -523,10 +574,41 @@ export default function piLiveCompact(pi) {
+@@ -574,10 +625,41 @@ export default function piLiveCompact(pi) {
    if (process.env.PI_LIVE_COMPACT_SETTLE_SWEEP === "1") {
      pi.on("agent_before_settle", (event, ctx) => boundary(event, ctx, "settle"));
    }
@@ -181,18 +182,19 @@ index 6f22177..10dd18e 100644
 +  });
  }
 diff --git a/packages/live-compact/src/penro-fold.js b/packages/live-compact/src/penro-fold.js
-index 1f96961..6753fc7 100644
+index e6c5d96..6b61fe6 100644
 --- a/packages/live-compact/src/penro-fold.js
 +++ b/packages/live-compact/src/penro-fold.js
-@@ -276,14 +276,14 @@ function splitRun(run, urgent, est, tailForWork, views = new Map(), cache) {
- 
- const archiveBytes = messages => Buffer.byteLength(JSON.stringify(messages));
+@@ -298,7 +298,7 @@ export function foldMessageTokens({ content }) {
+     (content ?? []).map(b => b.type === "text" ? b.text : JSON.stringify(b)).join("\n"));
+ }
  
 -export function groupsOf(items, log) {
 +export function groupsOf(items, log, bridgeCalls) {
    const groups = [];
    for (let i = 0; i < items.length; i++) {
      const { message, sourceId } = items[i];
+@@ -310,7 +310,7 @@ export function groupsOf(items, log) {
      const ids = [sourceId];
      const messages = [message];
      const tools = calls(message);
@@ -201,18 +203,18 @@ index 1f96961..6753fc7 100644
      const pending = new Map(tools.map(c => [c.id, c.name]));
      let complete = message.role === "assistant" && Array.isArray(message.content)
        && pending.size === tools.length && !["aborted", "error", "length"].includes(message.stopReason);
-@@ -298,6 +298,8 @@ export function groupsOf(items, log) {
+@@ -330,6 +330,8 @@ export function groupsOf(items, log) {
      }
      complete &&= pending.size === 0 && ids.every(Boolean) &&
        messages.every(m => Array.isArray(m.content) && !m.content.some(b => b.type === "image"));
 +    const bridge = complete && tools.length === 1 && bridgeCalls?.get(sourceId);
 +    const maintenance = direct || Boolean(bridge && bridge.id === tools[0].id && bridge.name === tools[0].name);
      const kind = message.role === "user" ? "user" : checkpointId(message) ? "summary" : "work";
-     const tokens = messages.reduce((sum, m) => sum + estimateTokens(typeof m.content === "string"
-       ? m.content : (m.content ?? []).map(b => b.type === "text" ? b.text : JSON.stringify(b)).join("\n")), 0);
-@@ -317,10 +319,11 @@ export function groupsOf(items, log) {
- 
- export const activeUser = groups => groups.findLast(g => g.kind === "user")?.id;
+     const tokens = messages.reduce((sum, m) => sum + foldMessageTokens(m), 0);
+     const group = { id: (kind === "summary" ? "x" : "r") + sourceId, kind, ids, messages, complete, tokens, maintenance };
+@@ -373,10 +375,11 @@ function hasUnpairedCalls(groups) {
+   return pending.size > 0;
+ }
  
 -export function soloCall(groups, callId, completed = false) {
 +export function soloCall(groups, callId, completed = false, bridged = false) {
@@ -223,36 +225,49 @@ index 1f96961..6753fc7 100644
 +      (!bridged && outer[0].name !== "live_compact_context") ||
        group.messages.length !== (completed ? 2 : 1) ||
        (completed && (!group.complete || group.messages[1].isError)) ||
-       groups.slice(0, -1).some(g => !g.complete && calls(g.messages[0]).length && g.messages.length <= calls(g.messages[0]).length)) {
+       hasUnpairedCalls(groups.slice(0, -1))) {
 diff --git a/packages/live-compact/src/penro-session.js b/packages/live-compact/src/penro-session.js
-index c7b2c0b..fd998b5 100644
+index eed2ca9..6689bcd 100644
 --- a/packages/live-compact/src/penro-session.js
 +++ b/packages/live-compact/src/penro-session.js
-@@ -28,6 +28,7 @@ export class PenroSessionController {
-   receipts = new Set();
-   stats = { peak: 0, saved: 0, input: 0, cached: 0, cuts: 0, folds: 0, native: 0, offloads: 0, miss: 0, reread: 0 };
+@@ -33,10 +33,10 @@ function attemptedRange({ budget, spans }, ids) {
+ 
+ // A partial or rewritten exchange still occupies space. Only a complete
+ // pair from the original call can earn credit or defer native compaction.
+-function projectedExchange(items, { exchangeIds, callId }) {
++function projectedExchange(items, { exchangeIds, callId }, bridgeCalls) {
+   const pair = items.filter(item => exchangeIds.includes(item.sourceId));
+   if (pair.length === 2 && pair.every((item, i) => item.sourceId === exchangeIds[i])) {
+-    const [group] = groupsOf(pair);
++    const [group] = groupsOf(pair, undefined, bridgeCalls);
+     if (group.complete && group.maintenance && group.ids.length === 2 &&
+         group.messages[1].toolCallId === callId && !group.messages[1].isError) {
+       return { tokens: group.tokens, valid: true };
+@@ -60,6 +60,7 @@ export class PenroSessionController {
+   receipts = new Map();
+   stats = { peak: 0, saved: 0, input: 0, cached: 0, cuts: 0, folds: 0, foldCalls: 0, native: 0, offloads: 0, miss: 0, reread: 0 };
    lastRead = new Map();
 +  bridgeCalls = new Map();
-   latest = 0;
+   usage;
  
-   constructor(settings, log) {
-@@ -44,6 +45,7 @@ export class PenroSessionController {
-     this.policy = this.proposed = undefined;
-     this.steps = 0;
+   get latest() {
+@@ -88,6 +89,7 @@ export class PenroSessionController {
+     this.settings.preset = preset;
+     this.policy = undefined;
      this.resetRejections();
 +    this.bridgeCalls.clear();
      this.pending.clear();
      this.resolved.clear();
-     this.receipts.clear();
-@@ -143,6 +145,7 @@ export class PenroSessionController {
-     this.receipts.clear();
-     this.invalidate();
-     this.proposed = undefined;
+     this.lastRead.clear();
+@@ -281,6 +283,7 @@ export class PenroSessionController {
+     this.persistCounters?.();
+     this.failedRanges.clear();
+     this.cancelPendingEdits();
 +    this.bridgeCalls.clear();
-     this.latest = 0;
+     this.usage = undefined;
      this.resetRejections();
      this.policy?.resetStepBaseline();
-@@ -208,6 +211,12 @@ export class PenroSessionController {
+@@ -359,6 +362,12 @@ export class PenroSessionController {
      this.stats.peak = Math.max(this.stats.peak, input);
    }
  
@@ -265,7 +280,7 @@ index c7b2c0b..fd998b5 100644
    rejectAttempt(reason, anchor) {
      // queue() runs before observe(). Remove the live grant immediately so
      // a matching error result cannot be charged a second time.
-@@ -238,8 +247,11 @@ export class PenroSessionController {
+@@ -389,8 +398,11 @@ export class PenroSessionController {
        this.invalidate();
        // A successful solitary search may use the original invitation on
        // the next step. It never reissues the notice or renews a retry.
@@ -279,16 +294,25 @@ index c7b2c0b..fd998b5 100644
            !failed.has(search.id) && scope && !scope.retry) {
          this.followUp = { kind: "search", scope: followUpScope(scope), anchor, step: this.steps };
        }
-@@ -316,7 +328,7 @@ export class PenroSessionController {
+@@ -494,7 +506,7 @@ export class PenroSessionController {
  
-   onLocalPrune(cuts, items) {
+     // A correction replaces the exchange itself, leaving no receipt to price.
+     const correction = applied[0].correction;
+-    const exchange = correction ? { tokens: 0, valid: true } : projectedExchange(items, proposed);
++    const exchange = correction ? { tokens: 0, valid: true } : projectedExchange(items, proposed, this.bridgeCalls);
+     const gross = applied.reduce((sum, { observation }) =>
+       sum + observation.removedTokens - observation.summaryTokens, 0);
+     // The projection has already changed, even when the final exchange
+@@ -529,7 +541,7 @@ export class PenroSessionController {
+   onLocalPrune(cuts, items, usageReflected = false) {
+     this.resetProgress();
      this.invalidateProjection();
 -    const inv = inventoryContext(groupsOf(items));
 +    const inv = inventoryContext(groupsOf(items, undefined, this.bridgeCalls));
-     const latestUser = items.findLastIndex(item => item.message.role === "user");
+     const latestUser = lastUserIndex(items);
      const savings = { active: 0, done: 0 };
      for (const cut of cuts) {
-@@ -335,7 +347,7 @@ export class PenroSessionController {
+@@ -552,7 +564,7 @@ export class PenroSessionController {
    notice(items) {
      if (!this.settings.stageFold || this.foldPaused()) return;
      if (this.intent || this.followUp?.step > this.steps) return;
@@ -297,12 +321,14 @@ index c7b2c0b..fd998b5 100644
      const key = prefixKey(groups);
      // configure() refreshes pressure and peak usage independently. A second
      // callback cannot create another economic step or replace a scoped offer.
-@@ -388,11 +400,12 @@ export class PenroSessionController {
+@@ -620,13 +632,14 @@ export class PenroSessionController {
      }
    }
  
 -  queue(callId, changes, items, state) {
 +  queue(callId, changes, items, state, bridged = false) {
+     // A new fold attempt supersedes the previous receipt even if it fails.
+     this.receipts.clear();
      if (this.foldPaused()) throw Error(PAUSED);
 -    const groups = groupsOf(items);
 +    const groups = groupsOf(items, undefined, this.bridgeCalls);
@@ -311,21 +337,21 @@ index c7b2c0b..fd998b5 100644
 +      const active = soloCall(groups, callId, false, bridged);
 +      if (bridged) this.recordBridgeCall(active.ids[0], active.messages[0].content.find(b => b.type === "toolCall"), "fold");
        if (this.intent || !this.grant || this.grant.key !== prefixKey(groups.slice(0, -1))) throw Error("No current fold notice");
+       const { bypass } = this.grant;
        const plans = planFold(groups, this.grant, changes);
-       const receipt = { queued: plans.map(plan => plan.target), boundary: "turn_end" };
-@@ -404,7 +417,7 @@ export class PenroSessionController {
+@@ -645,7 +658,7 @@ export class PenroSessionController {
          throw Error("Insufficient net saving after maintenance exchange");
        }
        archivePlans(plans, state);
--      this.intent = { callId, active: active.id, plans, key: this.grant.key, exchangeBudget };
-+      this.intent = { callId, active: active.id, plans, key: this.grant.key, bridged, exchangeBudget };
+-      this.intent = { callId, active: active.id, plans, key: this.grant.key, exchangeBudget, minimumSaving };
++      this.intent = { callId, active: active.id, plans, key: this.grant.key, bridged, exchangeBudget, minimumSaving };
        this.grant = undefined;
        return receipt;
      } catch (error) {
-@@ -416,8 +429,8 @@ export class PenroSessionController {
-   commit(event, items, state) {
-     const intent = this.intent;
-     this.invalidate();
+@@ -664,8 +677,8 @@ export class PenroSessionController {
+   }
+ 
+   commitIntent(intent, event, items, state) {
 -    const groups = groupsOf(items);
 -    const active = soloCall(groups, intent.callId, true);
 +    const groups = groupsOf(items, undefined, this.bridgeCalls);
@@ -334,24 +360,24 @@ index c7b2c0b..fd998b5 100644
          event.toolResultEntryIds.length !== 1 || event.toolResultEntryIds[0] !== active.ids[1] ||
          event.outcome !== "completed" || intent.key !== prefixKey(groups.slice(0, -1)) ||
 diff --git a/packages/live-compact/src/pi-compaction.js b/packages/live-compact/src/pi-compaction.js
-index 5f3f465..9ba13b9 100644
+index 02e253c..e955592 100644
 --- a/packages/live-compact/src/pi-compaction.js
 +++ b/packages/live-compact/src/pi-compaction.js
-@@ -33,7 +33,7 @@ export function deferStaleThreshold(event, receipts) {
-     if (entry.type === "compaction") return false;
-     const m = entry.message;
+@@ -95,7 +95,7 @@ export function deferStaleThreshold(event, receipts) {
      if (m?.role !== "assistant" || !m.usage || ["error", "aborted"].includes(m.stopReason)) continue;
--    return blocks(m).some(b => b.type === "toolCall" && b.name === "live_compact_context" && receipts.has(b.id));
-+    return blocks(m).some(b => b.type === "toolCall" && receipts.has(b.id));
+     // Providers can reuse a call ID. Only its confirmed Pi entry can defer.
+     const callId = receipts.get(entry.id);
+-    return !!callId && blocks(m).some(b => b.type === "toolCall" && b.name === "live_compact_context" && b.id === callId);
++    return !!callId && blocks(m).some(b => b.type === "toolCall" && b.id === callId);
    }
    return false;
  }
 diff --git a/packages/live-compact/test/tool-bridge.test.mjs b/packages/live-compact/test/tool-bridge.test.mjs
 new file mode 100644
-index 0000000..82b9ea4
+index 0000000..20c7c2d
 --- /dev/null
 +++ b/packages/live-compact/test/tool-bridge.test.mjs
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,338 @@
 +import assert from "node:assert/strict";
 +import { existsSync, mkdtempSync, rmSync } from "node:fs";
 +import { registerHooks } from "node:module";
@@ -403,7 +429,7 @@ index 0000000..82b9ea4
 +  const entries = [];
 +  const ctx = {
 +    model: { id: "glm-5.3-flash", api: "openai-completions" },
-+    getContextUsage: () => ({ tokens: 198000, contextWindow: 200000 }),
++    getContextUsage: () => ({ tokens: 182000, contextWindow: 200000 }),
 +    sessionManager: {
 +      getSessionId: () => "bridge-root",
 +      getEntries: () => [],
@@ -573,9 +599,10 @@ index 0000000..82b9ea4
 +    const entry = f.entries.find((candidate) => candidate.sourceEntry.id === draft.targetId);
 +    entry.messages = draft.replacement ? [{ ...entry.messages[0], content: draft.replacement.content }] : [];
 +  }
++  f.ctx.model.contextWindow = 200000;
 +  assert.deepEqual(f.hooks.session_before_compact({
 +    reason: "threshold",
-+    branchEntries: [{ type: "message", message: assistantMessage }],
++    branchEntries: [{ type: "message", id: "py-assistant", message: assistantMessage }],
 +  }, f.ctx), { cancel: true });
 +});
 +

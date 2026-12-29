@@ -443,18 +443,62 @@ test("default adaptive guard skips active single-user task below pressure, batch
   });
   const { handlers, ctx } = setup();
   const oneTask = [user("t1"), ...round("a1"), ...round("a2"), ...round("a3"), ...round("a4"), ...round("a5")];
-  const lowCtx = { ...ctx, getContextUsage: () => ({ tokens: 100_000, contextWindow: 1_000_000 }) };
-  // Below 85% (850k): active single-user task stays verbatim (zero mid-task rereads).
+  const lowCtx = { ...ctx, getContextUsage: () => ({ tokens: 400_000, contextWindow: 1_000_000 }) };
+  // Below 75% of the usable budget the two most recent user spans are protected.
   assert.equal(handlers.turn_end(boundary({ turnIndex: 1, toolResultEntryIds: ["a5"], context: { contextEntries: oneTask } }), lowCtx), undefined);
-  // Once user sends t2, entire completed t1 is flushed in one batch while t2 stays raw.
+  // At medium pressure only the active user span remains guarded.
   const twoTasks = [...oneTask, user("t2"), ...round("b1"), ...round("b2"), ...round("b3"), ...round("b4")];
-  const r2 = handlers.turn_end(boundary({ turnIndex: 2, toolResultEntryIds: ["b4"], context: { contextEntries: twoTasks } }), lowCtx);
+  const followUp = boundary({ turnIndex: 2, toolResultEntryIds: ["b4"], context: { contextEntries: twoTasks } });
+  assert.equal(handlers.turn_end(followUp, lowCtx), undefined);
+  const r2 = handlers.turn_end(followUp, { ...ctx, getContextUsage: () => ({ tokens: 800_000, contextWindow: 1_000_000 }) });
   assert.deepEqual(r2.entries.map((e) => e.targetId), ["a1", "a2", "a3", "a4", "a5"]);
-  // At >= 85% pressure (850k): relaxes guard and compacts old rounds inside active task (keeping latest 3).
-  const highCtx = { ...ctx, getContextUsage: () => ({ tokens: 850_000, contextWindow: 1_000_000 }) };
+  // Inside the braking band, retain the latest three rounds regardless of task.
+  const highCtx = { ...ctx, getContextUsage: () => ({ tokens: 980_000, contextWindow: 1_000_000 }) };
   const r3 = handlers.turn_end(boundary({ turnIndex: 3, toolResultEntryIds: ["a5"], context: { contextEntries: oneTask } }), highCtx);
   assert.deepEqual(r3.entries.map((e) => e.targetId), ["a1", "a2"]);
   const lastTurn = loggedEvents().filter((e) => e.event === "turn").at(-1);
   assert.equal(lastTurn.guardUserSpans, 0);
-  assert.equal(lastTurn.pressureTokens, 850_000);
+  assert.equal(lastTurn.pressureTokens, Math.floor(0.85 * 983_616));
+});
+
+test("commandless Billion inline owns L1, L2 and L3 while both recall tools keep working", async t => {
+  const { rememberOriginal, shadowRecords } = await import("../src/shadow.mjs");
+  const changes = { BILLION_CONTEXT_NATIVE: "pi", PI_LIVE_COMPACT_RECALL: "1" };
+  for (const [key, value] of Object.entries(changes)) {
+    const before = process.env[key];
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+    process.env[key] = value;
+  }
+  const id = "inline";
+  const shadow = process.env.PI_LIVE_COMPACT_SHADOW;
+  const old = { targetId: "original", toolCallId: "historic", text: "preserved text" };
+  assert.equal(rememberOriginal(old, id, shadow).status, "stored");
+  const tools = {}, hooks = {};
+  const registered = [{ name: "compress", sourceInfo: { path: "/node_modules/billion-context/dist/agent/pi-native.js" } }];
+  piLiveCompact({
+    getCommands: () => [], getAllTools: () => registered,
+    on(name, handler) { hooks[name] = handler; },
+    registerTool(tool) { tools[tool.name] = tool; },
+  });
+  const entries = contextEntries();
+  const ctx = { getContextUsage: () => ({ tokens: 180000, contextWindow: 200000 }), sessionManager: {
+    getSessionId: () => id, buildSessionProjection: () => ({ entries }),
+  } };
+  hooks.session_start({}, ctx);
+  t.after(() => hooks.session_shutdown({}, ctx));
+  const read = (name, args) => tools[name].execute("read", args, undefined, undefined, ctx);
+  const ingress = { toolName: "read", toolCallId: "large", content: [{ type: "text", text: "x".repeat(250000) }] };
+  assert.equal(hooks.tool_result(ingress, ctx), undefined);
+  assert.equal(hooks.turn_end(boundary(), ctx), undefined);
+  assert.equal(hooks.context({ messages: entries.flatMap(e => e.messages) }, ctx), undefined);
+  await assert.rejects(read("live_compact_context", { action: "fold" }), /Billion Context/);
+  for (const result of [await read("live_compact_recall", { toolCallId: "historic" }),
+    await read("live_compact_context", { action: "read", target: "historic" })]) {
+    assert.ok(result.content[0].text.endsWith(old.text));
+  }
+  assert.equal([...shadowRecords(id, shadow)].length, 1);
+  registered.length = 0;
+  assert.ok(hooks.tool_result(ingress, ctx));
+  assert.ok(hooks.context({ messages: entries.flatMap(e => e.messages) }, ctx));
+  assert.ok(hooks.turn_end(boundary(), ctx)?.entries.length);
 });

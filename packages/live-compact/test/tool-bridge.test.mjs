@@ -49,7 +49,7 @@ function setup(t, env = {}) {
   const entries = [];
   const ctx = {
     model: { id: "glm-5.3-flash", api: "openai-completions" },
-    getContextUsage: () => ({ tokens: 198000, contextWindow: 200000 }),
+    getContextUsage: () => ({ tokens: 182000, contextWindow: 200000 }),
     sessionManager: {
       getSessionId: () => "bridge-root",
       getEntries: () => [],
@@ -219,9 +219,10 @@ test("bridged fold queues and commits at turn_end using a python outer call id",
     const entry = f.entries.find((candidate) => candidate.sourceEntry.id === draft.targetId);
     entry.messages = draft.replacement ? [{ ...entry.messages[0], content: draft.replacement.content }] : [];
   }
+  f.ctx.model.contextWindow = 200000;
   assert.deepEqual(f.hooks.session_before_compact({
     reason: "threshold",
-    branchEntries: [{ type: "message", message: assistantMessage }],
+    branchEntries: [{ type: "message", id: "py-assistant", message: assistantMessage }],
   }, f.ctx), { cancel: true });
 });
 
