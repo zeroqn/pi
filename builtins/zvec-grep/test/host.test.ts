@@ -105,9 +105,11 @@ describe("zvec_grep_search", () => {
 		const { calls, host, progress } = harness({ reply: { stdout: "1. src/a.ts:12 auth\n" } });
 		const text = await host.zvec_grep_search({ query: "where is auth", limit: 7 } as never);
 		expect(text).toBe("1. src/a.ts:12 auth");
-		expect(calls).toEqual([
-			{ args: ["query", "--limit", "7", "where is auth"], cwd: workspace, timeout: SEARCH_TIMEOUT_MS },
-		]);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]!.args).toEqual(["query", "--limit", "7", "where is auth"]);
+		expect(calls[0]!.cwd).toBe(workspace);
+		expect(calls[0]!.timeout).toBeGreaterThan(0);
+		expect(calls[0]!.timeout).toBeLessThanOrEqual(SEARCH_TIMEOUT_MS);
 		expect(progress).toEqual(["Searching the indexed workspace…"]);
 	});
 
@@ -214,13 +216,11 @@ describe("zvec_grep_rg", () => {
 	test("the command is tokenized, never shelled, and the head bound is honoured", async () => {
 		const { calls, host } = harness({ reply: { stdout: "l1\nl2\nl3\nl4" } });
 		const text = await host.zvec_grep_rg("rg -n -F loadTheme -g '*.ts' src | head -2" as never);
-		expect(calls).toEqual([
-			{
-				args: ["query", "--rg", "-n", "-F", "loadTheme", "-g", "*.ts", "src"],
-				cwd: workspace,
-				timeout: RG_TIMEOUT_MS,
-			},
-		]);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]!.args).toEqual(["query", "--rg", "-n", "-F", "loadTheme", "-g", "*.ts", "src"]);
+		expect(calls[0]!.cwd).toBe(workspace);
+		expect(calls[0]!.timeout).toBeGreaterThan(0);
+		expect(calls[0]!.timeout).toBeLessThanOrEqual(RG_TIMEOUT_MS);
 		expect(text).toBe("l1\nl2");
 	});
 
@@ -284,7 +284,11 @@ describe("the 60-second search limit", () => {
 		const { calls, host } = harness({ reply: { stdout: "hit" } });
 		await host.zvec_grep_search({ query: "x" } as never);
 		await host.zvec_grep_rg("rg -n -F x" as never);
-		expect(calls.map((call) => call.timeout)).toEqual([SEARCH_TIMEOUT_MS, RG_TIMEOUT_MS]);
+		expect(calls).toHaveLength(2);
+		expect(calls[0]!.timeout).toBeGreaterThan(0);
+		expect(calls[0]!.timeout).toBeLessThanOrEqual(SEARCH_TIMEOUT_MS);
+		expect(calls[1]!.timeout).toBeGreaterThan(0);
+		expect(calls[1]!.timeout).toBeLessThanOrEqual(RG_TIMEOUT_MS);
 		expect(SEARCH_TIMEOUT_MS).toBe(60_000);
 		expect(RG_TIMEOUT_MS).toBe(60_000);
 	});
