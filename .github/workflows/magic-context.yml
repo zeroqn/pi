@@ -88,7 +88,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: steps.stale.outputs.stale == 'true'
         with:
-          bun-version: "1.5.1"
+          bun-download-url: "https://github.com/zeroqn/pi/releases/download/bun-pin/bun-aot-20261226-x86_64-linux-221264fd-bun-linux-x64.zip"
 
       # MC's plugin build runs `tsc -p ../retina-local-fs/tsconfig.build.json`,
       # so the workspace install has to exist before the plugin build can run.
@@ -231,7 +231,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.5.1"
+          bun-download-url: "https://github.com/zeroqn/pi/releases/download/bun-pin/bun-aot-20261226-x86_64-linux-221264fd-bun-linux-x64.zip"
 
       - name: Install
         run: bun install
