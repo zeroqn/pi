@@ -35,7 +35,7 @@
 	},
 	"builtFrom": {
 		"submodule": "vendor/magic-context",
-		"commit": "d167fadf902ee2a8dbc9e103570f0223fb018cef",
+		"commit": "e9ae958c3d6bf5ea373295c6dba8233c81ace27e",
 		"pluginVersion": "0.49.181",
 		"stageVersion": 2
 	},

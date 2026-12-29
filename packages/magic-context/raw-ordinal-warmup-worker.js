@@ -1,7 +1,7 @@
-import"./index-etbwptek.js";
+import"./index-4wr4v5zx.js";
 import {
   exitOnWorkerClose
-} from "./index-bpk1yksg.js";
+} from "./index-q04axt2a.js";
 import {
   serveWorkerJobs
 } from "./index-nypgv96r.js";
@@ -20,7 +20,7 @@ serveWorkerJobs(async (input, port) => {
   await main();
   async function main() {
     if (input.v2ArchiveReader) {
-      const { serveV2ArchiveReads } = await import("./v2-archive-reader-g6mxe6q2.js");
+      const { serveV2ArchiveReads } = await import("./v2-archive-reader-rg1agy9n.js");
       await serveV2ArchiveReads(port, openConnections);
       return;
     }
@@ -30,10 +30,10 @@ serveWorkerJobs(async (input, port) => {
       { getHarness, setHarness },
       { log }
     ] = await Promise.all([
-      import("./sqlite-h31aa9xr.js"),
-      import("./read-session-raw-78mqnwxy.js"),
+      import("./sqlite-x5m88wp0.js"),
+      import("./read-session-raw-3f0yn7t5.js"),
       import("./harness-9872e0ym.js"),
-      import("./logger-rzg03gfx.js")
+      import("./logger-2k1qena8.js")
     ]);
     setHarness(input.harness ?? "opencode");
     registerSqliteDiagnosticSink(log, getHarness);
@@ -44,7 +44,7 @@ serveWorkerJobs(async (input, port) => {
         throw new Error("warm-up owner closed before database open");
       }
       if (input.v2HistorianRead) {
-        const { readV2Historian } = await import("./raw-historian-worker-read-zgqk7gx8.js");
+        const { readV2Historian } = await import("./raw-historian-worker-read-ktbjjzds.js");
         const result = readV2Historian(input.path, input.sessionId, input.v2HistorianRead, input.openCancellation ? new Int32Array(input.openCancellation) : undefined);
         port.postMessage({
           kind: "v2-historian",
@@ -57,9 +57,9 @@ serveWorkerJobs(async (input, port) => {
       openConnections.add(db);
       db.exec("PRAGMA busy_timeout = 250");
       if (input.historianStart) {
-        const { readHistorianStartInputs } = await import("./historian-start-inputs-q0tbf0v9.js");
+        const { readHistorianStartInputs } = await import("./historian-start-inputs-zqdad3ra.js");
         if (input.historianStart.tokenEstimator !== undefined) {
-          const { getTokenEstimatorFingerprint, preloadTokenizer } = await import("./read-session-formatting-tcdsx5fw.js");
+          const { getTokenEstimatorFingerprint, preloadTokenizer } = await import("./read-session-formatting-0gcwkc0v.js");
           await preloadTokenizer();
           if (getTokenEstimatorFingerprint() !== input.historianStart.tokenEstimator)
             throw new Error("Historian worker token estimator differs from the host");
@@ -69,7 +69,7 @@ serveWorkerJobs(async (input, port) => {
           inputs: readHistorianStartInputs(db, input.sessionId, input.historianStart)
         };
       } else if (input.ftsRowidBackfill) {
-        const { runMessageFtsRowidMapBackfill } = await import("./message-fts-rowid-map-7dqe8wks.js");
+        const { runMessageFtsRowidMapBackfill } = await import("./message-fts-rowid-map-76nc5pnj.js");
         const { applyCheckpointFullfsyncPragma } = await import("./sqlite-context-pragmas-dw3mestt.js");
         db.exec("PRAGMA busy_timeout = 0");
         applyCheckpointFullfsyncPragma(db, false, input.platform ?? process.platform);
@@ -77,8 +77,8 @@ serveWorkerJobs(async (input, port) => {
         await runMessageFtsRowidMapBackfill(db);
         reply = { kind: "fts-rowid-backfill", checkpointFullfsync };
       } else if (input.searchArchive) {
-        const { renderSearchArchive } = await import("./search-archive-7h5j3bg3.js");
-        const { readRawSessionMessageIdOrdinalsForRangeFromDb } = await import("./read-session-raw-78mqnwxy.js");
+        const { renderSearchArchive } = await import("./search-archive-dgqr0ypf.js");
+        const { readRawSessionMessageIdOrdinalsForRangeFromDb } = await import("./read-session-raw-3f0yn7t5.js");
         const archive = input.searchArchive;
         let raw;
         try {
@@ -107,8 +107,8 @@ serveWorkerJobs(async (input, port) => {
         const { setHarness } = await import("./harness-9872e0ym.js");
         setHarness(input.harness ?? "opencode");
         const [{ indexMessageInShortChunks, liveWritesOf }, { applyContextJournalMode }] = await Promise.all([
-          import("./message-index-bounded-v1jqns0s.js"),
-          import("./storage-db-w09hpayn.js")
+          import("./message-index-bounded-pbda44a3.js"),
+          import("./storage-db-hjtzaksv.js")
         ]);
         applyContextJournalMode(db, input.path);
         const writer = db;
@@ -124,7 +124,7 @@ serveWorkerJobs(async (input, port) => {
           measurements: result.measurements
         };
       } else if (input.tagRatio !== undefined) {
-        const { scanTagOwnerSummary, scanTagOwnerDelta } = await import("./storage-tags-zhsk50h6.js");
+        const { scanTagOwnerSummary, scanTagOwnerDelta } = await import("./storage-tags-3hbzv9kg.js");
         const delta = input.tagState ? scanTagOwnerDelta(db, input.sessionId, input.tagState) : null;
         if (delta)
           reply = { kind: "tag-delta", delta };

@@ -137,7 +137,7 @@ import {
   createTodowriteTool,
   syncCtxMemoryToolEnabled,
   registerMagicContextTools
-} from "./index-01dvr73n.js";
+} from "./index-amefg037.js";
 import {
   setHarness2,
   getHarness2,
@@ -157,7 +157,7 @@ import {
   log2,
   sessionLog2,
   flushLogger2
-} from "./index-qhr6z99h.js";
+} from "./index-cmjan4v7.js";
 import {
   inRootAsyncContext2,
   detectSqliteRuntime2,
@@ -171,7 +171,7 @@ import {
   isUniqueConstraintError2,
   SqliteAcquisitionBusyError2,
   withAsyncPrivilegedWriter2
-} from "./index-etbwptek.js";
+} from "./index-4wr4v5zx.js";
 import {
   CTX_MEMORY_TOOL_NAME,
   CTX_MEMORY_CURATE_TOOL_NAME
@@ -198,7 +198,7 @@ import {
   estimateMemoizedSessionTokens2,
   estimateFixedPromptTokens2,
   normalizeText2
-} from "./index-xpdm7w9w.js";
+} from "./index-dwz6wm5p.js";
 import {
   OPENCODE_OUTPUT_CAP,
   MIN_PLAUSIBLE_CONTEXT_LIMIT,
@@ -215,7 +215,7 @@ import {
   resolveOutputReserve,
   getSdkContextLimit,
   getSdkOutputLimit
-} from "./index-sfb3t3gv.js";
+} from "./index-v0428xk1.js";
 import {
   canonicalModelIdentity,
   piModelRefToCanonical,
@@ -241,13 +241,13 @@ import {
   isFailClosedBlockingError,
   shouldBypassFailClosedBlock,
   createFailClosedController
-} from "./index-1cztgrv9.js";
+} from "./index-9zffqaza.js";
 import {
   EMBEDDING_WORKER_STOP_MAX_MS,
   getCachedLocalEmbeddingPooling,
   resolveLocalEmbeddingWorkerRuntime,
   getLoadedLocalEmbeddingRuntimes
-} from "./index-yp5gxq2p.js";
+} from "./index-hneeyvbs.js";
 import {
   pruneMissingProjectIdentities,
   setHomeProjectPermission,
@@ -258,7 +258,7 @@ import {
   resolveProjectIdentity,
   isUsableProjectIdentity,
   resolveProjectIdentityForSession
-} from "./index-jxf36a16.js";
+} from "./index-93epgnc4.js";
 import {
   isRecord,
   hiddenProviderFailure,
@@ -488,11 +488,11 @@ import {
   setSessionWorkMetrics,
   getSessionWorkMetrics,
   resolveEpochFloorForPass
-} from "./index-e4tm69ma.js";
+} from "./index-1vkx1s1w.js";
 import {
   logSlowWriteTransaction,
   WriteTransactionSteps
-} from "./index-0zpzb7fm.js";
+} from "./index-3bqde3gk.js";
 import {
   stableStringify,
   BoundedSessionMap,
@@ -502,7 +502,7 @@ import {
   observeTemporalDecisions,
   freezeTemporalDecisions,
   tagIdentityRevisionKey
-} from "./index-9b6fwrpz.js";
+} from "./index-c5tx64nk.js";
 import {
   LkgRecoveryFenceError,
   clearLkgFenceProcessState,
@@ -620,8 +620,8 @@ import {
   getSourceContents,
   recordSubagentInvocation,
   getLatestHistorianInvocationId
-} from "./index-g8x4r014.js";
-import"./index-hv6ncskr.js";
+} from "./index-nc137rfa.js";
+import"./index-b6dpc0yt.js";
 import {
   resolveOpenCodeDbPath,
   assertOpenCodeStoreGeneration,
@@ -631,11 +631,11 @@ import {
   claimOpenCodeDbDiagnosticOnce
 } from "./index-jpcm72zd.js";
 import"./index-8sqebjzk.js";
-import"./index-202h96ff.js";
-import"./index-bpk1yksg.js";
+import"./index-vt02ea9v.js";
+import"./index-q04axt2a.js";
 import {
   RAW_SUMMARY_TEXT_MAX_CHARS2
-} from "./index-dfw8wrrj.js";
+} from "./index-2f35xa72.js";
 import {
   askAnswerLines,
   removeUnsupportedCommitHashes,
@@ -682,19 +682,19 @@ import {
   RAW_SESSION_TAG_KEY_PAGE_SIZE2,
   getRawSessionTagKeysThrough2,
   readSessionChunk2
-} from "./index-rakn825v.js";
-import"./index-56khnn5s.js";
+} from "./index-tmcjp9fp.js";
+import"./index-66yefhbk.js";
 import {
   formatSynapseLaneDescriptor
-} from "./index-e2m2z4j4.js";
-import"./index-hg94gf8f.js";
+} from "./index-kvgcjgs8.js";
+import"./index-dp3qvrab.js";
 import"./index-31ycrh92.js";
 import {
   cleanSearchText,
   matchedSearchSnippet,
   clearCompressionDepth,
   clearCompressionDepthRange
-} from "./index-hq4ap4nm.js";
+} from "./index-m589hkwa.js";
 import {
   buildCanonicalChunkTextFromFts2,
   buildCompartmentSummaryFallbackText2,
@@ -704,7 +704,7 @@ import {
   replaceCompartmentChunkEmbeddings2,
   deleteChunkEmbedBackoffForSession2,
   chunkWindowSourceKey2
-} from "./index-mrkt9m32.js";
+} from "./index-6bcv8qzx.js";
 import {
   embedPauseBySession,
   embedRunStateBySession,
@@ -748,7 +748,7 @@ import {
   escapeXmlAttr,
   escapeXmlContent,
   getUncoveredCompartmentEndThrough
-} from "./index-3et83bnf.js";
+} from "./index-3bp2ft7s.js";
 import {
   getErrorMessage,
   describeError,
@@ -766,7 +766,7 @@ import {
   openCurrentDatabase2,
   openDatabaseAsync2,
   closeDatabase2
-} from "./index-p9akjqrw.js";
+} from "./index-5d7vprn8.js";
 import {
   V2_MEMORY_CATEGORIES
 } from "./index-135e8hvg.js";
@@ -778,11 +778,11 @@ import {
   expandWorkspaceIdentitySetWithAliases,
   sourceNameForMemory,
   computeWorkspaceEpochFingerprint
-} from "./index-4cjjtrvv.js";
+} from "./index-f1p6kbn8.js";
 import {
   beginBootQuietPeriod,
   scheduleAfterBootQuiet
-} from "./index-fndv6b6g.js";
+} from "./index-4eaj0ndz.js";
 import"./index-9r2s0xqh.js";
 import {
   getNotes,
@@ -803,7 +803,7 @@ import {
   createPrimer,
   updatePrimerSupport,
   updatePrimerAnswer
-} from "./index-79jvnfb2.js";
+} from "./index-maez2hvn.js";
 import {
   deriveTriggerBudget,
   deriveHistorianChunkTokens,
@@ -811,7 +811,7 @@ import {
   resolveHistorianProducerLimits,
   resolveHistorianContextLimit,
   producerSourceLocalBudget
-} from "./index-52zkj3dm.js";
+} from "./index-ck3whp22.js";
 import {
   setEmbeddingSessionBusy2
 } from "./index-9p40dgkm.js";
@@ -836,7 +836,7 @@ import {
   archiveMemory2,
   getMemoryCount2,
   getMemoryCountsByStatus2
-} from "./index-h93jbpqr.js";
+} from "./index-ekadj5rp.js";
 import {
   invalidateMemory2
 } from "./index-fh60yzxp.js";
@@ -884,7 +884,7 @@ import {
   renderMemoryBlockV2,
   stripMemoryMuralBlock,
   resetPrefixTrimFallbackState
-} from "./index-0vzff26r.js";
+} from "./index-q5zyg5z1.js";
 import {
   pushNotification2
 } from "./index-jhsypxe9.js";
@@ -944,7 +944,7 @@ import {
   logSkippedHistorianWindows,
   logSkippedHistorianWindow,
   fitHistorianPrompt
-} from "./index-9aeg9xfa.js";
+} from "./index-9w1824vb.js";
 import {
   describeShadowBackfillWriteRefusal2,
   contentSha2562,
@@ -963,7 +963,7 @@ import {
   embedSessionCompartmentChunks2,
   getEmbeddingCoverageStatus2,
   getAutoEmbeddingSessionCoverage2
-} from "./index-md3pktfq.js";
+} from "./index-q1fyt6af.js";
 import {
   GIT_SWEEP_LEASE_RENEWAL_MS,
   acquireGitSweepLease,
@@ -972,7 +972,7 @@ import {
   parkGitSweepNonIndexable,
   releaseGitSweepLease,
   recordSessionProjectIdentity
-} from "./index-qfb09dex.js";
+} from "./index-kr6x7nha.js";
 import {
   cosineSimilarity,
   promoteSessionFactsDurable,
@@ -988,9 +988,9 @@ import {
   readGitFileChangeTimesSince,
   verificationFileExists,
   normalizeVerificationFiles
-} from "./index-1n8sef6j.js";
-import"./index-chthqrp3.js";
-import"./index-9e42mfvc.js";
+} from "./index-8napag78.js";
+import"./index-zr3e97h1.js";
+import"./index-ymjsy742.js";
 import {
   USER_FACING_FAILURES,
   renderUserFacingFailure,
@@ -1005,22 +1005,22 @@ import {
   indexCommitsForProject,
   embedUnembeddedCommits,
   createAutoSearchDiagnostics
-} from "./index-nr68d18d.js";
+} from "./index-thhvdp2y.js";
 import {
   lines,
   asyncLines,
   asyncSessionEntries,
   loadDefaultPiSessionApi,
   piSessionHeaders2
-} from "./index-1z9awrba.js";
-import"./index-7eyy0t0m.js";
-import"./index-3qwcwvmw.js";
+} from "./index-c9vb5r58.js";
+import"./index-rs04az6j.js";
+import"./index-t4xf86b3.js";
 import {
   scheduleReconciliation,
   scheduleIncrementalIndex,
   scheduleClearAndReindex,
   clearSessionTracking
-} from "./index-w02rvx85.js";
+} from "./index-12sf9g1f.js";
 import {
   describeBoundaryDiagnostics,
   deriveProtectedTailTokenTarget,
@@ -1033,7 +1033,7 @@ import {
   hasRunnableCompartmentWindow,
   validateBoundarySnapshot,
   recordHighPressureNoEligibleHead
-} from "./index-rgkwdg5q.js";
+} from "./index-bxp2zxsy.js";
 import {
   PI_CONTEXT_BUDGET,
   PI_LATE_LKG_RECOVERY,
@@ -1053,11 +1053,11 @@ import {
   piTagsAsHeld,
   assertPiTagSnapshotReady,
   ensurePiTagSnapshotReady
-} from "./index-awycawgt.js";
-import"./index-h56qy691.js";
-import"./index-vbvybfwp.js";
-import"./index-re64by54.js";
-import"./index-wk1rqstd.js";
+} from "./index-tpan8m70.js";
+import"./index-rfgw0d0s.js";
+import"./index-90evmhmq.js";
+import"./index-wansg05j.js";
+import"./index-vg8mytbr.js";
 import {
   __toESM
 } from "./index-nn9x5pyd.js";
@@ -10701,7 +10701,7 @@ function getAsyncModule() {
     if (beforeModuleLoad)
       await beforeModuleLoad();
     const [{ default: singlefileAsyncifyVariant }, { newQuickJSAsyncWASMModuleFromVariant }] = await importPluginModule(() => Promise.all([
-      import("./index-g810hbfr.js").then((m)=>__toESM(m.default,1)),
+      import("./index-gsz4b60s.js").then((m)=>__toESM(m.default,1)),
       import("./index-vbp48ab1.js")
     ]));
     const module = await newQuickJSAsyncWASMModuleFromVariant(singlefileAsyncifyVariant);

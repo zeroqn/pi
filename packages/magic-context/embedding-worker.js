@@ -4,19 +4,19 @@ import {
 import {
   log2,
   flushLogger2
-} from "./index-qhr6z99h.js";
-import"./index-etbwptek.js";
+} from "./index-cmjan4v7.js";
+import"./index-4wr4v5zx.js";
 import {
   setStoragePrivatePermissionEnforcement
-} from "./index-xpdm7w9w.js";
+} from "./index-dwz6wm5p.js";
 import"./index-0g4txf1t.js";
-import"./index-e2m2z4j4.js";
+import"./index-kvgcjgs8.js";
 import {
   serveEmbeddingWorker,
   resolveLocalEmbeddingWorkerRuntime,
   getLocalEmbeddingNativeMemoryStats,
   LocalEmbeddingProvider
-} from "./index-yp5gxq2p.js";
+} from "./index-hneeyvbs.js";
 
 // ../plugin/src/features/magic-context/memory/embedding-worker.ts
 import { parentPort, workerData } from "node:worker_threads";

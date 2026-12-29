@@ -3,50 +3,50 @@ import {
 } from "./index-0h2mkab2.js";
 import {
   Database2
-} from "./index-etbwptek.js";
+} from "./index-4wr4v5zx.js";
 import {
   isWorkerCloseMessage,
   exitOnWorkerClose
-} from "./index-bpk1yksg.js";
-import"./index-qhr6z99h.js";
+} from "./index-q04axt2a.js";
+import"./index-cmjan4v7.js";
 import {
   tryInstallChunkScopeRepairTriggers
-} from "./index-jxf36a16.js";
-import"./index-xpdm7w9w.js";
-import"./index-e2m2z4j4.js";
+} from "./index-93epgnc4.js";
+import"./index-dwz6wm5p.js";
+import"./index-kvgcjgs8.js";
 import"./index-8sqebjzk.js";
-import"./index-202h96ff.js";
-import"./index-dfw8wrrj.js";
-import"./index-0zpzb7fm.js";
-import"./index-hg94gf8f.js";
-import"./index-e4tm69ma.js";
-import"./index-9b6fwrpz.js";
+import"./index-vt02ea9v.js";
+import"./index-2f35xa72.js";
+import"./index-3bqde3gk.js";
+import"./index-dp3qvrab.js";
+import"./index-1vkx1s1w.js";
+import"./index-c5tx64nk.js";
 import"./index-0g4txf1t.js";
 import"./index-jpcm72zd.js";
-import"./index-rakn825v.js";
+import"./index-tmcjp9fp.js";
 import"./index-31ycrh92.js";
-import"./index-hq4ap4nm.js";
+import"./index-m589hkwa.js";
 import {
   replaceCompartmentChunkEmbeddings2,
   recordChunkEmbedBackoff2,
   loadUnembeddedSessionChunkCandidates2,
   countUnembeddedSessionCompartments2
-} from "./index-mrkt9m32.js";
+} from "./index-6bcv8qzx.js";
 import {
   acquireGitSweepLease,
   renewGitSweepLease,
   releaseGitSweepLease,
   recordSessionProjectIdentity
-} from "./index-qfb09dex.js";
-import"./index-fndv6b6g.js";
+} from "./index-kr6x7nha.js";
+import"./index-4eaj0ndz.js";
 import"./index-9r2s0xqh.js";
 import {
   LATEST_SUPPORTED_VERSION2,
   enforceSchemaFence2,
   applyContextJournalMode2
-} from "./index-p9akjqrw.js";
-import"./index-1cztgrv9.js";
-import"./index-4cjjtrvv.js";
+} from "./index-5d7vprn8.js";
+import"./index-9zffqaza.js";
+import"./index-f1p6kbn8.js";
 import"./index-135e8hvg.js";
 import {
   serveWorkerJobs
@@ -98,20 +98,20 @@ function runChunkEmbeddingWriter(workerData, port, observe) {
       switch (input.kind) {
         case "reconcile": {
           activeReconcile = new Int32Array(input.input.cancelled);
-          const { createReconciliationReaderPool, reconcileFtsPage } = await import("./message-index-reconcile-worker-n6fmhyfp.js");
+          const { createReconciliationReaderPool, reconcileFtsPage } = await import("./message-index-reconcile-worker-yjwfx1t3.js");
           readers ??= createReconciliationReaderPool();
           value = await reconcileFtsPage(db, input.input, observe?.(input.input), readers);
           break;
         }
         case "remove-undone": {
           activeReconcile = new Int32Array(input.input.cancelled);
-          const { removeUndoneFtsRows } = await import("./message-index-reconcile-worker-n6fmhyfp.js");
+          const { removeUndoneFtsRows } = await import("./message-index-reconcile-worker-yjwfx1t3.js");
           value = await removeUndoneFtsRows(db, input.input);
           break;
         }
         case "sweep": {
           activeReconcile = new Int32Array(input.input.cancelled);
-          const { createReconciliationReaderPool, sweepFtsPage } = await import("./message-index-reconcile-worker-n6fmhyfp.js");
+          const { createReconciliationReaderPool, sweepFtsPage } = await import("./message-index-reconcile-worker-yjwfx1t3.js");
           readers ??= createReconciliationReaderPool();
           value = await sweepFtsPage(db, input.input, readers);
           break;
