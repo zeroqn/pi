@@ -88,7 +88,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: steps.stale.outputs.stale == 'true'
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.5.1"
 
       # MC's plugin build runs `tsc -p ../retina-local-fs/tsconfig.build.json`,
       # so the workspace install has to exist before the plugin build can run.
@@ -231,7 +231,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.5.1"
 
       - name: Install
         run: bun install
