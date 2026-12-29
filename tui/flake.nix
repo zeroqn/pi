@@ -77,7 +77,7 @@
       # of the Bun version too (measured 2026-12-15: canary-20261215 produced a different tree from
       # canary-20261208, with the same `bun.lock`). A fixed output is identified by the hash it declares, so a
       # stale one quietly keeps handing the build the previous tree.
-      bunDepsHash = "sha256-2HKLPL3ZoqtmcB4mzqU0sR9IQ+18evtDl36einUo5gY=";
+      bunDepsHash = "sha256-om3QZ1GCrRaUMURoweUZ1uZ9X0EFukmrI0wqFI2yPq0=";
 
       # The AOT host this flake compiles: pi from the `pi-src` input, this tree's extensions compiled in by
       # `nix/aot-host.sh --plugins`. A working pi checkout is a one-line override:
