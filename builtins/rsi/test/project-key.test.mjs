@@ -45,31 +45,31 @@ function makeRepo(remote) {
 	return dir;
 }
 
-test("projectKeyFor uses the normalized remote of a repo", (t) => {
+test("projectKeyFor uses the normalized remote of a repo", async (t) => {
 	const repo = makeRepo("git@github.com:earendil-works/pi.git");
 	t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-	assert.equal(projectKeyFor(repo), "github.com/earendil-works/pi");
+	assert.equal(await projectKeyFor(repo), "github.com/earendil-works/pi");
 });
 
-test("projectKeyFor scopes a subdirectory to the repo root's key", (t) => {
+test("projectKeyFor scopes a subdirectory to the repo root's key", async (t) => {
 	const repo = makeRepo("https://github.com/earendil-works/pi.git");
 	t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
 	const nested = path.join(repo, "a", "b");
 	fs.mkdirSync(nested, { recursive: true });
-	assert.equal(projectKeyFor(nested), "github.com/earendil-works/pi");
+	assert.equal(await projectKeyFor(nested), "github.com/earendil-works/pi");
 });
 
-test("projectKeyFor falls back to the absolute git root when there is no remote", (t) => {
+test("projectKeyFor falls back to the absolute git root when there is no remote", async (t) => {
 	const repo = makeRepo(undefined);
 	t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-	const key = projectKeyFor(repo);
+	const key = await projectKeyFor(repo);
 	// macOS temp dirs differ from the Linux path; assert the shape instead.
 	assert.equal(typeof key, "string");
 	assert.equal(path.isAbsolute(key), true);
 	assert.equal(fs.realpathSync(key), fs.realpathSync(repo));
 });
 
-test("projectKeyFor returns undefined outside a repository", (t) => {
+test("projectKeyFor returns undefined outside a repository", async (t) => {
 	const plain = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-norepo-"));
 	t.after(() => fs.rmSync(plain, { recursive: true, force: true }));
 	// A temp dir can sit under a repo in odd environments; only assert when it
@@ -77,6 +77,6 @@ test("projectKeyFor returns undefined outside a repository", (t) => {
 	try {
 		execFileSync("git", ["-C", plain, "rev-parse", "--show-toplevel"], { stdio: "ignore" });
 	} catch {
-		assert.equal(projectKeyFor(plain), undefined);
+		assert.equal(await projectKeyFor(plain), undefined);
 	}
 });

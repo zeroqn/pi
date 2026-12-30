@@ -13,7 +13,8 @@
  * enforce the governance invariants; nothing here writes outside the store.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -178,7 +179,7 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 	const withdrawSeam = registerRsiSeam({ work: seamWork, sessionFile: () => sessionFileOf(currentCtx) });
 
 	/** This session's scope: the general store plus its own project, when the cwd resolves to one. */
-	function ownScope(): Scope {
+	async function ownScope(): Promise<Scope> {
 		return scopeFor(currentCtx?.cwd ?? currentCwd);
 	}
 
@@ -187,7 +188,7 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 	 * promises: `{name, description, location, scope}`. The location is absolute, so a bash-capable
 	 * kernel can genuinely read it — RSI's counted backstop rather than decoration.
 	 */
-	function seamSkills(): { name: string; description: string; location: string; scope: string }[] {
+	async function seamSkills(): Promise<{ name: string; description: string; location: string; scope: string }[]> {
 		const shape = (skill: { name: string; description: string; filePath: string; scope: Scope }) => ({
 			name: skill.name,
 			description: skill.description,
@@ -195,7 +196,7 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 			scope: scopeKey(skill.scope),
 		});
 		try {
-			return store.listSkills(ownScope()).map(shape);
+			return store.listSkills(await ownScope()).map(shape);
 		} catch {
 			// An unencodable project key must not take the caller down; general alone.
 			return store.listSkills("general").map(shape);
@@ -203,9 +204,9 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 	}
 
 	/** One skill's content, resolved in this session's scope union - never another project's. */
-	function skillContent(name: string): { content: string; files: string[] } | undefined {
+	async function skillContent(name: string): Promise<{ content: string; files: string[] } | undefined> {
 		try {
-			if (!seamSkills().some((skill) => skill.name === name)) return undefined;
+			if (!(await seamSkills()).some((skill) => skill.name === name)) return undefined;
 			const found = store.readSkillContent(name);
 			return found ? { content: found.content, files: found.files } : undefined;
 		} catch {
@@ -275,9 +276,9 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 				provider: {
 					owner: "rsi",
 					apiVersion: 1,
-					list: () => seamSkills(),
-					read: (name: string) => {
-						const found = skillContent(name);
+					list: async () => seamSkills(),
+					read: async (name: string) => {
+						const found = await skillContent(name);
 						if (!found) return undefined;
 						return { content: parseFrontmatter(found.content).body, files: found.files };
 					},
@@ -329,7 +330,7 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 		currentCwd = event.cwd;
 		if (!config.enabled) return {};
 
-		const projectKey = projectKeyFor(event.cwd);
+		const projectKey = await projectKeyFor(event.cwd);
 		if (projectKey && config.disabledProjects.includes(projectKey)) return {};
 
 		const scope: Scope = projectKey ? { project: projectKey } : "general";
@@ -647,7 +648,7 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 
 	async function setEnabled(enabled: boolean, project: boolean, ctx: ExtensionCommandContext): Promise<void> {
 		if (project) {
-			const key = projectKeyFor(ctx.cwd);
+			const key = await projectKeyFor(ctx.cwd);
 			if (!key) {
 				ctx.ui.notify("rsi: the working directory is not in a git repo, so there is no project key", "warning");
 				return;
@@ -688,10 +689,10 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 		// absent is simply no addition — the pi-tool digest stands as it did.
 		const cells = readJournal(journalPathFor(sessionFileOf(ctx)));
 		const journalDigest = buildJournalDigest(cells);
-		const digest = [buildDigest(toScanMessages(entries), { gitStat: gitDiffStat(ctx.cwd) }), journalDigest]
+		const digest = [buildDigest(toScanMessages(entries), { gitStat: await gitDiffStat(ctx.cwd) }), journalDigest]
 			.filter((section): section is string => typeof section === "string" && section.length > 0)
 			.join("\n\n");
-		const projectKey = projectKeyFor(ctx.cwd);
+		const projectKey = await projectKeyFor(ctx.cwd);
 		const scope: Scope = projectKey ? { project: projectKey } : "general";
 		const mode = config.observeOnly ? "observe" : "write";
 
@@ -818,7 +819,7 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 			const deps: SkillActionDeps = {
 				store,
 				root: store.root,
-				scope: scopeFor(ctx.cwd),
+				scope: await scopeFor(ctx.cwd),
 				mode,
 				softAttempts: new Map<string, number>(),
 				onAction: (action, _name, held) => {
@@ -891,8 +892,8 @@ export default function rsiExtension(pi: ExtensionAPI): void {
 	}
 }
 
-function scopeFor(cwd: string): Scope {
-	const key = projectKeyFor(cwd);
+async function scopeFor(cwd: string): Promise<Scope> {
+	const key = await projectKeyFor(cwd);
 	return key ? { project: key } : "general";
 }
 
@@ -946,12 +947,16 @@ function absoluteAgainst(target: string, cwd: string): string {
 	return path.isAbsolute(target) ? target : path.resolve(cwd, target);
 }
 
-function gitDiffStat(cwd: string): string | undefined {
+const execFileAsync = promisify(execFile);
+
+async function gitDiffStat(cwd: string): Promise<string | undefined> {
 	try {
-		const out = execFileSync("git", ["-C", cwd, "diff", "--stat"], {
+		const { stdout } = await execFileAsync("git", ["-C", cwd, "diff", "--stat"], {
 			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
+			timeout: 5_000,
+			killSignal: "SIGKILL",
+		});
+		const out = stdout.trim();
 		return out.length > 0 ? out.slice(0, 4_000) : undefined;
 	} catch {
 		return undefined;

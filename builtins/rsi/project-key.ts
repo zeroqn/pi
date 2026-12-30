@@ -7,15 +7,20 @@
  * and config identity; `encodeScopeKey` is what makes it a directory name.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import * as path from "node:path";
+import { promisify } from "node:util";
 
-function git(cwd: string, args: string[]): string | undefined {
+const execFileAsync = promisify(execFile);
+
+async function git(cwd: string, args: string[]): Promise<string | undefined> {
 	try {
-		const out = execFileSync("git", ["-C", cwd, ...args], {
+		const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
 			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
+			timeout: 5_000,
+			killSignal: "SIGKILL",
+		});
+		const out = stdout.trim();
 		return out.length > 0 ? out : undefined;
 	} catch {
 		return undefined;
@@ -56,11 +61,23 @@ export function normalizeRemote(raw: string, cwd: string): string | undefined {
  * Resolve the project key for a working directory, or `undefined` when the cwd
  * is not inside a git repository (which callers treat as the `general` scope).
  */
-export function projectKeyFor(cwd: string): string | undefined {
-	const root = git(cwd, ["rev-parse", "--show-toplevel"]);
+const PROJECT_KEY_CACHE_MS = 60_000;
+const projectKeyCache = new Map<string, { at: number; value: Promise<string | undefined> }>();
+
+export function projectKeyFor(cwd: string): Promise<string | undefined> {
+	const cached = projectKeyCache.get(cwd);
+	if (cached && Date.now() - cached.at < PROJECT_KEY_CACHE_MS) return cached.value;
+
+	const value = resolveProjectKey(cwd);
+	projectKeyCache.set(cwd, { at: Date.now(), value });
+	return value;
+}
+
+async function resolveProjectKey(cwd: string): Promise<string | undefined> {
+	const root = await git(cwd, ["rev-parse", "--show-toplevel"]);
 	if (!root) return undefined;
 
-	const remote = git(cwd, ["remote", "get-url", "origin"]);
+	const remote = await git(cwd, ["remote", "get-url", "origin"]);
 	if (remote) {
 		const key = normalizeRemote(remote, root);
 		if (key) return key;
