@@ -1586,11 +1586,9 @@ export function createChildManager(deps: ChildManagerDeps) {
 		record.unsubscribeSession = undefined;
 		cancelQuiet(record);
 		if (finishedSession) {
-			try {
-				await teardown([record]);
-			} catch {
-				/* remove must still forget the record */
-			}
+			// Detached like `stop`'s teardown: disposal emits `session_shutdown` and closes the child's
+			// kernel, which must not hold the caller's cell (and `remove` must never fail on a slow close).
+			void teardown([record]);
 		}
 		return handleOf(record);
 	}
