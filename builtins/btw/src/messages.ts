@@ -31,7 +31,9 @@ export const DEFAULT_DESCRIPTION =
 	"to something you asked before. It returns a dict: `text` is the answer, and `btw_model`, " +
 	"`thinking_level`, `stop_reason`, `usage` and `side_turns` describe the call. A fault raises rather " +
 	"than returning — no usable model, a failed call, an empty answer or an abort is an exception, not an " +
-	"answer to read as one.";
+	"answer to read as one. If a call runs past its 10s foreground patience, it keeps running in " +
+	"the background and raises a catchable RuntimeError naming a task id — end the turn and wait for " +
+	"its completion notice with the result rather than polling or calling again.";
 
 export const DEFAULT_PROMPT_SNIPPET =
 	"Ask a question in this session's side thread when a second opinion is worth having but not worth your context";

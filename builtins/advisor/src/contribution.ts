@@ -55,7 +55,9 @@ export const DEFAULT_DESCRIPTION =
 	"forwarded, so the advisor sees the task, every tool call you've made and every result you've seen. " +
 	"It returns a dict: `text` is the guidance, and `advisor_model`, `effort`, `stop_reason` and `usage` " +
 	"describe the call. A fault raises rather than returning — a missing API key, a failed call, an empty " +
-	"response or an abort is an exception, not advice.";
+	"response or an abort is an exception, not advice. If a call runs past its 10s foreground patience, " +
+	"it keeps running in the background and raises a catchable RuntimeError naming a task id — end the " +
+	"turn and wait for its completion notice rather than polling or calling again.";
 
 export const DEFAULT_PROMPT_SNIPPET =
 	"Escalate to a stronger reviewer model from a cell when stuck, before substantive work, or before declaring done";

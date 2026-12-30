@@ -942,6 +942,18 @@ export function budgetEnded(seconds: number, who: string | null, killedProcess: 
 	return error;
 }
 
+/** The cell's shared foreground budget over its host calls. Like `budgetEnded` it raises `TimeoutError`,
+ * so a cell can catch it — and every later non-exempt host call in that cell is refused. */
+export function foregroundBudgetEnded(seconds: number, who: string | null, killedProcess: boolean): Error {
+	const waiting = who ? ` while waiting for ${who}(...)` : "";
+	const error = new Error(
+		`the cell ran past its foreground budget (${seconds}s)${waiting}${killedProcess ? "; its process group was killed" : ""}; ` +
+			"run longer work with background=True or end the turn — later foreground host calls in this cell are refused",
+	);
+	error.name = "TimeoutError";
+	return error;
+}
+
 /**
  * The reason an abort carries, when it is one of this repo's own — the one case in which the standard
  * message is replaced (`abortable` asks; see {@link budgetEnded} for why the check is by name).

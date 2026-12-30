@@ -8,14 +8,15 @@
  * stays is the sandbox and its durability — and two things the kernel *asks for* rather than
  * owns: the provenance rule (`provenance`) and a notice sink (`onNotice`).
  */
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type * as MontyModule from "@pydantic/monty/node";
 import { createBackgroundManager } from "./background";
-import { BASE_HOST_FNS, budgetEnded, type Ledger, type KernelHandleCore, type MountMode, type Notice, type Provenance } from "./contract";
-import { makeHost, bind, plainArgs, hostDeclarers, ownsProcess, DEFAULT_FOREGROUND_SECONDS, type Attachment, type CallDeclaration, type HostDeclarer } from "./host";
+import { BASE_HOST_FNS, budgetEnded, foregroundBudgetEnded, type Ledger, type KernelHandleCore, type MountMode, type Notice, type Provenance } from "./contract";
+import { makeHost, bind, plainArgs, hostDeclarers, ownsProcess, DEFAULT_FOREGROUND_SECONDS, FOREGROUND_BUDGET_SECONDS, FOREGROUND_BUDGET_EXEMPT, HOST_PATIENCE_SECONDS, type Attachment, type CallDeclaration, type HostDeclarer } from "./host";
 import { appendJournal, readJournal, readJournals, recordingHost, replayHost, restoredLine } from "./journal";
 import type { CellRecord, HostCallRecord, HostFns, RestoreReport } from "./journal";
 import { clientVersion, loadMonty } from "./monty";
@@ -480,12 +481,18 @@ export function createKernel(options: {
 		leaseGraceSeconds?: number;
 		/** The bound an undeclared foreground `bash` gets (`DEFAULT_FOREGROUND_SECONDS`), for a test. */
 		foregroundSeconds?: number;
+		/** The shared foreground budget over a cell's host calls (`FOREGROUND_BUDGET_SECONDS`), for a test. */
+		foregroundBudgetSeconds?: number;
+		/** Per-host-function foreground patience before background handoff (`HOST_PATIENCE_SECONDS`). */
+		hostPatienceSeconds?: Record<string, number>;
 	};
 }): Kernel {
 	const { pi, ledger } = options;
 	const maxSuspensions = options.limits?.maxSuspensions ?? MAX_SUSPENSIONS;
 	const maxFeedDurationSecs = options.limits?.maxFeedDurationSecs ?? MAX_FEED_SECONDS;
 	const foregroundSeconds = options.limits?.foregroundSeconds ?? DEFAULT_FOREGROUND_SECONDS;
+	const foregroundBudgetSeconds = options.limits?.foregroundBudgetSeconds ?? FOREGROUND_BUDGET_SECONDS;
+	const hostPatienceSeconds: Record<string, number> = { ...HOST_PATIENCE_SECONDS, ...options.limits?.hostPatienceSeconds };
 	const checkoutLimits = {
 		maxMemory: options.limits?.maxMemory ?? CHECKOUT_LIMITS.maxMemory,
 		maxSuspensions,
@@ -723,6 +730,92 @@ export function createKernel(options: {
 				// A notice must never fail a cell.
 			}
 		}
+	}
+
+	let taskCounter = 0;
+
+	/** The text a backgrounded host call's notice carries: `text` for a model-answer dict, JSON otherwise. */
+	function taskResultText(value: unknown): string {
+		if (value !== null && typeof value === "object" && typeof (value as { text?: unknown }).text === "string") {
+			return (value as { text: string }).text;
+		}
+		if (typeof value === "string") return value;
+		try {
+			return JSON.stringify(value, null, 2) ?? String(value);
+		} catch {
+			return String(value);
+		}
+	}
+
+	/** Give a slow host function (`btw`, `advisor`) a foreground patience. Inside the window its answer
+	 * comes back unchanged. Past the patience the work keeps running in the host — its own model signal is
+	 * untouched — and its answer or error arrives as a notice, while the cell raises a catchable
+	 * `RuntimeError` now so the user message path is freed. */
+	function withPatience(name: string, fn: HostFns[string], runSignal?: AbortSignal): HostFns[string] {
+		const seconds = hostPatienceSeconds[name];
+		if (typeof seconds !== "number" || !(seconds > 0) || !Number.isFinite(seconds)) return fn;
+		const wrapped = (...args: unknown[]): Promise<unknown> => {
+			const work = Promise.resolve().then(() => fn(...args));
+			let handedOff = false;
+			return new Promise<unknown>((resolve, reject) => {
+				const timer = setTimeout(() => {
+					if (sessionClosed || runSignal?.aborted) return;
+					handedOff = true;
+					const id = `${name}-${++taskCounter}`;
+					const started = Date.now();
+					work.then(
+						(value) => {
+							if (sessionClosed) return;
+							const body = taskResultText(value);
+							const cut = truncate(body);
+							const path = cut.truncated ? spill(body, id) : null;
+							raiseNotice({
+								key: `task:${id}`,
+								content: `[${id}] ${name}() finished after ${((Date.now() - started) / 1000).toFixed(1)}s in the background (past its ${seconds}s foreground patience)
+
+${cut.text}${path ? `
+
+Full output: ${path}` : ""}`,
+							});
+						},
+						(error) => {
+							if (sessionClosed) return;
+							raiseNotice({
+								key: `task:${id}`,
+								content: `[${id}] ${name}() failed in the background after ${((Date.now() - started) / 1000).toFixed(1)}s:
+
+${errorText(error)}`,
+							});
+						},
+					);
+					const error = new Error(
+						`${name}() is still running in the background (task ${id}); this is not an answer. It exceeded its ${seconds}s foreground patience. ` +
+							`End the turn to receive its completion notice with the result, or do other work — do not poll or repeat the same ${name}() call.`,
+					);
+					error.name = "RuntimeError";
+					reject(error);
+				}, seconds * 1000);
+				timer.unref?.();
+				const onRunAbort = () => clearTimeout(timer);
+				runSignal?.addEventListener("abort", onRunAbort, { once: true });
+				work.then(
+					(value) => {
+						if (handedOff) return;
+						clearTimeout(timer);
+						runSignal?.removeEventListener("abort", onRunAbort);
+						resolve(value);
+					},
+					(error) => {
+						if (handedOff) return;
+						clearTimeout(timer);
+						runSignal?.removeEventListener("abort", onRunAbort);
+						reject(error);
+					},
+				);
+			});
+		};
+		Object.defineProperty(wrapped, "name", { value: name });
+		return wrapped;
 	}
 
 	/**
@@ -1411,9 +1504,13 @@ export function createKernel(options: {
 			if (!existsSync(workerPath)) {
 				found.push(`MONTY_BIN does not exist: ${workerPath}`);
 			} else {
-				const { spawnSync } = await import("node:child_process");
-				const probe = spawnSync(workerPath, ["--version"], { encoding: "utf8" });
-				const reported = String(probe.stdout ?? "").trim();
+				// Async with a timeout: `session_start` awaits preflight, and a `spawnSync` here would freeze
+				// the event loop for as long as a wedged worker takes to answer `--version`.
+				const reported = await new Promise<string>((resolveProbe) => {
+					execFile(workerPath, ["--version"], { timeout: 5_000 }, (error, stdout) => {
+						resolveProbe(error ? "" : String(stdout ?? "").trim());
+					});
+				});
 				const mismatch = protocolProblem(clientVersion(), reported);
 				if (mismatch) found.push(mismatch);
 			}
@@ -1562,6 +1659,62 @@ export function createKernel(options: {
 					clock.abort(budgetEnded(maxFeedDurationSecs, waiting?.name ?? null, waiting ? ownsProcess(waiting.name) : false));
 				}, maxFeedDurationSecs * 1000);
 				budgetTimer.unref?.();
+				// The shared foreground budget over this cell's host calls (FOREGROUND_BUDGET_SECONDS).
+				// Per-call bounds alone let a cell chain N foreground calls into N times the cap. Once it
+				// fires, the in-flight non-exempt call rejects and later ones refuse via the aborted signal.
+				// `ask_user_question` is exempt and pauses the countdown while a person reads the dialog.
+				const foregroundClock = new AbortController();
+				let foregroundRemainingMs = foregroundBudgetSeconds * 1000;
+				let foregroundDeadline = Date.now() + foregroundRemainingMs;
+				let foregroundTimer: ReturnType<typeof setTimeout> | undefined;
+				let foregroundPauses = 0;
+				const fireForegroundBudget = () => {
+					foregroundTimer = undefined;
+					foregroundRemainingMs = 0;
+					const waiting = hostChain.outstanding()[0];
+					foregroundClock.abort(
+						foregroundBudgetEnded(foregroundBudgetSeconds, waiting?.name ?? null, waiting ? ownsProcess(waiting.name) : false),
+					);
+				};
+				const armForegroundTimer = () => {
+					if (foregroundRemainingMs <= 0) {
+						fireForegroundBudget();
+						return;
+					}
+					foregroundDeadline = Date.now() + foregroundRemainingMs;
+					foregroundTimer = setTimeout(fireForegroundBudget, foregroundRemainingMs);
+					foregroundTimer.unref?.();
+				};
+				if (foregroundBudgetSeconds > 0) armForegroundTimer();
+				const pauseForeground = () => {
+					foregroundPauses += 1;
+					if (foregroundPauses === 1 && foregroundTimer !== undefined) {
+						clearTimeout(foregroundTimer);
+						foregroundTimer = undefined;
+						foregroundRemainingMs = Math.max(0, foregroundDeadline - Date.now());
+					}
+				};
+				const resumeForeground = () => {
+					foregroundPauses = Math.max(0, foregroundPauses - 1);
+					if (foregroundPauses === 0 && !foregroundClock.signal.aborted && foregroundBudgetSeconds > 0) {
+						armForegroundTimer();
+					}
+				};
+
+				const rawExtra = withToolDispatch({ ...backgroundHostFns(), ...ledger.hostFns() }, ctx);
+				const cellExtra: HostFns = {};
+				for (const [name, fn] of Object.entries(rawExtra)) {
+					if (name === "ask_user_question") {
+						const pausing = (...args: unknown[]) => {
+							pauseForeground();
+							return Promise.resolve(fn(...args)).finally(resumeForeground);
+						};
+						Object.defineProperty(pausing, "name", { value: name });
+						cellExtra[name] = pausing;
+					} else {
+						cellExtra[name] = withPatience(name, fn, cellSignal);
+					}
+				}
 				const hostFns = makeHost({
 					root,
 					attachments,
@@ -1569,7 +1722,7 @@ export function createKernel(options: {
 					// The contributed surface plus the per-cell `tool` route to MCP tools
 					// (`tool-host.ts`): one name, composed here because the owner `tool` is per
 					// session while the dispatch target is this cell's ctx.
-					extra: withToolDispatch({ ...backgroundHostFns(), ...ledger.hostFns() }, ctx),
+					extra: cellExtra,
 					background,
 					guard: ledger.guard(),
 					// The session's egress policy, if any owner declared one: web-access refuses a shell
@@ -1582,6 +1735,8 @@ export function createKernel(options: {
 					// cell clock above: both end the cell the same way, and only one of them can be sent by a
 					// process that is already gone.
 					signal: cellSignal,
+					foregroundSignal: foregroundBudgetSeconds > 0 ? foregroundClock.signal : undefined,
+					foregroundExempt: FOREGROUND_BUDGET_EXEMPT,
 					foregroundSeconds,
 					witness: witnessFor,
 				});
@@ -1690,6 +1845,7 @@ export function createKernel(options: {
 					// The clock is the cell's, so it goes with the cell: a timer that outlived its feed would
 					// abort the *next* cell's signal the moment it fired.
 					clearTimeout(budgetTimer);
+					if (foregroundTimer !== undefined) clearTimeout(foregroundTimer);
 				}
 
 				if (!failure) journalCell(params.code, cellCalls, Date.now() - started);

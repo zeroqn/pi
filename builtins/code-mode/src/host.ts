@@ -105,6 +105,20 @@ export function ownsProcess(name: string): boolean {
  */
 export const DEFAULT_FOREGROUND_SECONDS = 60;
 
+/** The shared foreground budget across a cell's non-exempt host calls. Distinct from
+ * `DEFAULT_FOREGROUND_SECONDS` (one undeclared `bash`): chaining ten calls cannot run ten times as long. */
+export const FOREGROUND_BUDGET_SECONDS = 60;
+
+/** Host calls the foreground budget never cuts off: human dialogs and local timer management. */
+export const FOREGROUND_BUDGET_EXEMPT: ReadonlySet<string> = new Set([
+	"ask_user_question",
+	"notify_after",
+	"cancel_notify",
+]);
+
+/** Foreground patience for host calls that keep running in background once exceeded. */
+export const HOST_PATIENCE_SECONDS: Readonly<Record<string, number>> = { btw: 10, advisor: 10 };
+
 export type TextPart = { type: "text"; text: string };
 export type ImagePart = { type: "image"; data: string; mimeType: string };
 export type Attachment = ImagePart & { path: string };
@@ -482,32 +496,43 @@ export function guarded(host: HostFns, ...policies: Array<Guard | Egress | undef
  * reason `guarded` preserves it: monty identifies a host function by it, and a wrapper named
  * `<anonymous>` binds as nothing.
  */
-export function abortable(host: HostFns, signal?: AbortSignal): HostFns {
+export function abortable(
+	host: HostFns,
+	signal?: AbortSignal,
+	options?: { exempt?: ReadonlySet<string>; exemptSignal?: AbortSignal },
+): HostFns {
 	if (!signal) return host;
 	const wrapped: HostFns = {};
 	for (const [name, fn] of Object.entries(host)) {
+		// An exempt name ignores `signal` (which carries the foreground budget) and answers to `exemptSignal`
+		// (the run's own abort and the hard cell clock) instead.
+		const useSignal = options?.exempt?.has(name) ? options.exemptSignal : signal;
+		if (!useSignal) {
+			wrapped[name] = fn;
+			continue;
+		}
 		const wrapper = (...args: unknown[]): Promise<unknown> => {
 			// An abort this repo raised may carry its own reason (the cell clock: `budgetEnded`), and that
 			// reason says more than the generic message — *why* the cell is over. Any other reason (pi's own
 			// Esc, whose DOM `AbortError` has no Python exception name) is ignored.
-			if (signal.aborted) return Promise.reject(abortReason(signal) ?? aborted(name, false));
+			if (useSignal.aborted) return Promise.reject(abortReason(useSignal) ?? aborted(name, false));
 			let rejectAbort: (error: unknown) => void = () => {};
 			const cancelled = new Promise<never>((_resolve, reject) => {
 				rejectAbort = reject;
 			});
-			const onAbort = () => rejectAbort(abortReason(signal) ?? aborted(name, true, SPAWNING.has(name)));
-			signal.addEventListener("abort", onAbort, { once: true });
+			const onAbort = () => rejectAbort(abortReason(useSignal) ?? aborted(name, true, SPAWNING.has(name)));
+			useSignal.addEventListener("abort", onAbort, { once: true });
 			let work: Promise<unknown>;
 			try {
 				work = Promise.resolve(fn(...args));
 			} catch (error) {
-				signal.removeEventListener("abort", onAbort);
+				useSignal.removeEventListener("abort", onAbort);
 				return Promise.reject(error);
 			}
 			// The loser of the race is not ours to report: a call abandoned at the abort must not
 			// surface later as an unhandled rejection.
 			work.catch(() => {});
-			return Promise.race([work, cancelled]).finally(() => signal.removeEventListener("abort", onAbort));
+			return Promise.race([work, cancelled]).finally(() => useSignal.removeEventListener("abort", onAbort));
 		};
 		Object.defineProperty(wrapper, "name", { value: name });
 		wrapped[name] = wrapper;
@@ -596,6 +621,11 @@ export function makeHost(options: {
 	/** The signal driving this cell: pi's own (`rlm-wait` ticket 06), composed with the kernel's own
 	 * cell clock. Absent when neither exists, which leaves every function exactly as it was. */
 	signal?: AbortSignal;
+	/** The cell's shared foreground budget signal: composed with `signal` for non-exempt calls so an
+	 * in-flight `bash`, `find` or `grep` is killed when the budget expires. */
+	foregroundSignal?: AbortSignal;
+	/** Names that listen only to `signal`, never to `foregroundSignal` ({@link FOREGROUND_BUDGET_EXEMPT}). */
+	foregroundExempt?: ReadonlySet<string>;
 	/** The bound an undeclared foreground `bash` is given ({@link DEFAULT_FOREGROUND_SECONDS}). */
 	foregroundSeconds?: number;
 	/**
@@ -617,9 +647,18 @@ export function makeHost(options: {
 		egress,
 		engine,
 		signal,
+		foregroundSignal,
+		foregroundExempt,
 		foregroundSeconds = DEFAULT_FOREGROUND_SECONDS,
 		witness,
 	} = options;
+	// Non-exempt calls run against the run signal, the hard cell clock AND the foreground budget. The
+	// `foregroundExempt` names get `signal` alone through `abortable` below.
+	const boundedSignal = foregroundSignal
+		? signal
+			? AbortSignal.any([signal, foregroundSignal])
+			: foregroundSignal
+		: signal;
 	const base: HostFns = {
 		async bash_host(...args: unknown[]) {
 			const { command, timeout, background } = bind(args, ["command", "timeout", "background"], "bash");
@@ -650,9 +689,9 @@ export function makeHost(options: {
 				onSpawn: witness?.(str(command).split("\n")[0]?.slice(0, 120) ?? ""),
 				// The abort kills this call's group (01). A `background=True` call never reaches here,
 				// which is what keeps a handle session-owned.
-				signal,
+				signal: boundedSignal,
 			});
-			if (search && result.killed && !signal?.aborted) throw searchTimeout(bound);
+			if (search && result.killed && !boundedSignal?.aborted) throw searchTimeout(bound);
 			progress?.(`bash: exit ${result.exitCode ?? "?"} after ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 			const combined = result.stdout + (result.stderr ? `\n${result.stderr}` : "");
 			const cut = truncate(combined);
@@ -676,7 +715,7 @@ export function makeHost(options: {
 			};
 		},
 
-		find: limitedSearch(signal, async (signal, check, ...args) => {
+		find: limitedSearch(boundedSignal, async (signal, check, ...args) => {
 			const bound = bind(args, ["pattern", "path", "limit", "max_depth", "type", "fuzzy", "index"], "find");
 			const query: FindQuery = {
 				pattern: str(bound.pattern),
@@ -715,7 +754,7 @@ export function makeHost(options: {
 			return parseFindOutput(FIND_KIND, result.stdout).sort().slice(0, query.limit);
 		}),
 
-		grep: limitedSearch(signal, async (signal, check, ...args): Promise<Match[]> => {
+		grep: limitedSearch(boundedSignal, async (signal, check, ...args): Promise<Match[]> => {
 			const bound = bind(
 				args,
 				["pattern", "path", "glob", "ignore_case", "literal", "context", "limit", "fuzzy", "index"],
@@ -779,5 +818,8 @@ export function makeHost(options: {
 	// Contributed names win over base ones (ticket 01), and both halves are gated before they run.
 	// The abort gate is outermost of the three: a cancelled turn is refused before the policy is even
 	// asked, which is the order `readonly-guard`'s question ("may this call run") implies.
-	return abortable({ ...guarded(base, guard, egress), ...guarded(extra, guard, egress) }, signal);
+	return abortable({ ...guarded(base, guard, egress), ...guarded(extra, guard, egress) }, boundedSignal, {
+		exempt: foregroundExempt,
+		exemptSignal: signal,
+	});
 }
