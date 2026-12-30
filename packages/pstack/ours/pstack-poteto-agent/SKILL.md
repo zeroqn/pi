@@ -28,8 +28,10 @@ Cursor, and `pstack-pi` is the only bridge to it.
 - **Small, verified units.** Each step ends in a check you can name. A step with no check is not done,
   it is claimed.
 - **Declare long work.** Before a step that may take more than a few minutes, or a command that can
-  hang, say so with `await rlm.note(text, expect_seconds=...)` and pass a `timeout=` to bash. A parent
-  that hears nothing may decide you are stuck.
+  hang, say so with `await rlm.note(text, expect_seconds=...)`. Foreground bash is capped at 60s and
+  `timeout=` above 60 is refused: run anything that may exceed 60s with `background=True, timeout=N`.
+  A positive `time.sleep` in a cell raises `RuntimeError`.
+  A parent that hears nothing may decide you are stuck.
 - **Report back with `agent_message.send(text)`** for anything your parent needs before you finish. Your
   last assistant text is the answer `rlm.wait` returns, so make it the report, not a summary of it.
 - **Delegate only if your parent's brief says so, and only one level down.** Results arrive as

@@ -211,10 +211,10 @@ const loaded = ["prototype", "wayfinder"].map((name) => ({
 	name, description: name, scope: "package", location: join(matt, name, "SKILL.md"),
 }));
 
-function prompt(pi: Fake, ctx: unknown, text = "answer") {
+async function prompt(pi: Fake, ctx: unknown, text = "answer") {
 	const sections: Record<string, string> = {};
 	const skills = loaded.map(({ name, location }) => ({ name, filePath: location }));
-	pi.handlers.before_agent_start({ prompt: text, systemPromptOptions: { sections, skills } }, ctx);
+	await pi.handlers.before_agent_start({ prompt: text, systemPromptOptions: { sections, skills } }, ctx);
 	return sections.pstack;
 }
 
@@ -231,22 +231,22 @@ describe("Wayfinder mode", () => {
 		await pi.commands.pstack("wayfinder", ctx);
 		const map = ".scratch/receipt/map.md";
 		pi.handlers.input({ text: `Explain ${map}`, source: "rpc" }, ctx);
-		const lead = prompt(pi, ctx, `Explain ${map}`);
+		const lead = await prompt(pi, ctx, `Explain ${map}`);
 		expect(lead).toContain("wayfinder mode is on");
 		expect(lead).toContain("/skill:poteto-mode implement <map-path>");
 		const text = `/skill:poteto-mode implement ${map}`;
 		expect(pi.handlers.input({ text, source: "extension" }, ctx)).toBeUndefined();
-		expect(prompt(pi, ctx)).toContain("wayfinder mode is on");
+		expect(await prompt(pi, ctx)).toContain("wayfinder mode is on");
 		expect(pi.handlers.input({ text, source: "rpc" }, ctx)).toEqual({
 			action: "transform", text: `/skill:wayfinder-implement implement ${map}`,
 		});
-		const first = prompt(pi, ctx, text);
+		const first = await prompt(pi, ctx, text);
 		expect(first).toContain("poteto mode is on");
 		expect(first).not.toContain("wayfinder mode is on");
 		expect(first).toContain('skill("wayfinder-implement")');
 		await pi.commands.pstack("off", ctx);
 		expect(pi.handlers.input({ text, source: "rpc" }, ctx)).toBeUndefined();
-		expect(prompt(pi, ctx, text)).not.toContain("wayfinder-implement");
+		expect(await prompt(pi, ctx, text)).not.toContain("wayfinder-implement");
 	});
 
 	test("only an explicit implement request for map.md changes skill expansion", async () => {
@@ -330,21 +330,21 @@ describe("Wayfinder mode", () => {
 		await pi.commands.pstack("loop on 2", ctx);
 		for (const text of ["why /skill:wayfinder?", "/skill:wayfinder-extra"]) {
 			pi.handlers.input({ text }, ctx);
-			expect(prompt(pi, ctx, text)).toContain("poteto mode is on");
+			expect(await prompt(pi, ctx, text)).toContain("poteto mode is on");
 		}
 		pi.handlers.input({ text: "/skill:wayfinder a new project", source: "rpc" }, ctx);
 		expect(rows(sink)["pstack"]).toContain("wayfinder mode");
-		expect(prompt(pi, ctx)).toContain('skill("matt-pi")');
-		expect(prompt(pi, ctx)).not.toContain("poteto mode is on");
+		expect(await prompt(pi, ctx)).toContain('skill("matt-pi")');
+		expect(await prompt(pi, ctx)).not.toContain("poteto mode is on");
 		expect(pi.handlers.agent_before_settle({}, ctx)).toBeUndefined();
 		const branch = transcript(pi);
 		pi.handlers.session_shutdown({ reason: "reload" }, ctx);
 		const resumed = { ...ctx, sessionManager: { ...ctx.sessionManager, getBranch: () => branch } };
 		pi.handlers.session_start({ reason: "resume" }, resumed);
-		expect(prompt(pi, resumed)).toContain("wayfinder mode is on");
+		expect(await prompt(pi, resumed)).toContain("wayfinder mode is on");
 		expect(pi.handlers.agent_before_settle({}, resumed)).toBeUndefined();
 		await pi.commands.pstack("on", resumed);
-		expect(prompt(pi, resumed)).toContain("poteto mode is on");
+		expect(await prompt(pi, resumed)).toContain("poteto mode is on");
 		expect(pi.handlers.agent_before_settle({}, resumed)).toMatchObject({ continue: true });
 		expect(rows(sink)["pstack"]).toContain("poteto mode");
 	});
@@ -354,7 +354,7 @@ describe("Wayfinder mode", () => {
 		const { ctx, sink } = context(freshSession());
 		await entry(pi);
 		pi.handlers.session_start({}, ctx);
-		prompt(pi, ctx);
+		await prompt(pi, ctx);
 		const fns = skillHostFns({ ctx: () => ctx, piLoaded: () => loaded });
 		await fns.skills_host();
 		const original = await fns.skill_host("prototype");
@@ -381,16 +381,16 @@ describe("Wayfinder mode", () => {
 		pi.handlers.session_start({}, ctx);
 		await pi.commands.pstack("off", ctx);
 		pi.handlers.input({ text: "/skill:wayfinder" }, ctx);
-		prompt(pi, ctx);
+		await prompt(pi, ctx);
 		const fns = skillHostFns({ ctx: () => ctx, piLoaded: () => loaded });
 		expect((await fns.skill_host("wayfinder")).content).not.toContain("matt-pi");
-		expect(prompt(pi, ctx)).not.toContain("wayfinder mode is on");
+		expect(await prompt(pi, ctx)).not.toContain("wayfinder mode is on");
 		expect(pi.handlers.input({ text: "/skill:prototype" }, ctx)).toBeUndefined();
 		await pi.commands.pstack("wayfinder", ctx);
-		expect(prompt(pi, ctx)).toContain("wayfinder mode is on");
+		expect(await prompt(pi, ctx)).toContain("wayfinder mode is on");
 		const other = context(freshSession());
 		pi.handlers.session_start({}, other.ctx);
-		expect(prompt(pi, other.ctx)).toContain("poteto mode is on");
+		expect(await prompt(pi, other.ctx)).toContain("poteto mode is on");
 	});
 
 	test("a failed read leaves poteto active, and a disabled launch ignores Wayfinder", async () => {
@@ -398,14 +398,14 @@ describe("Wayfinder mode", () => {
 		const { ctx } = context(freshSession());
 		await entry(pi);
 		pi.handlers.session_start({}, ctx);
-		pi.handlers.before_agent_start({ systemPromptOptions: { skills: [{ name: "wayfinder", filePath: "/missing/SKILL.md" }] } }, ctx);
+		await pi.handlers.before_agent_start({ systemPromptOptions: { skills: [{ name: "wayfinder", filePath: "/missing/SKILL.md" }] } }, ctx);
 		const fns = skillHostFns({ ctx: () => ctx, piLoaded: () => loaded });
 		await expect(fns.skill_host("wayfinder")).rejects.toThrow();
-		expect(prompt(pi, ctx)).toContain("poteto mode is on");
+		expect(await prompt(pi, ctx)).toContain("poteto mode is on");
 		pi.flagValues["no-pstack"] = true;
 		pi.handlers.session_start({ reason: "reload" }, ctx);
 		pi.handlers.input({ text: "/skill:wayfinder" }, ctx);
-		expect(prompt(pi, ctx)).not.toContain("wayfinder mode is on");
+		expect(await prompt(pi, ctx)).not.toContain("wayfinder mode is on");
 		expect((await fns.skill_host("prototype")).content).toContain("LOGIC.md");
 	});
 
@@ -420,8 +420,8 @@ describe("Wayfinder mode", () => {
 		for (const on of [false, true]) {
 			branch.push({ type: "custom", customType: "pstack-mode", data: { on } });
 			pi.handlers.session_tree({ type: "session_tree" }, { ...ctx, sessionManager: manager });
-			expect(prompt(pi, ctx).includes("poteto mode is on")).toBe(on);
-			expect(prompt(pi, ctx)).not.toContain("wayfinder mode is on");
+			expect((await prompt(pi, ctx)).includes("poteto mode is on")).toBe(on);
+			expect(await prompt(pi, ctx)).not.toContain("wayfinder mode is on");
 		}
 	});
 
@@ -432,8 +432,8 @@ describe("Wayfinder mode", () => {
 		setChildDetector((session) => session === ctx);
 		try {
 			pi.handlers.session_start({ reason: "resume" }, ctx);
-			expect(prompt(pi, ctx)).toContain("poteto mode is on");
-			expect(prompt(pi, ctx)).not.toContain("wayfinder-implement");
+			expect(await prompt(pi, ctx)).toContain("poteto mode is on");
+			expect(await prompt(pi, ctx)).not.toContain("wayfinder-implement");
 		} finally {
 			__clearChildDetectorForTests();
 		}
@@ -453,7 +453,7 @@ describe("Wayfinder mode", () => {
 		registration.childFactories!({ parentSessionFile: file, parentSessionKey: sessionKey(ctx) })[0](child);
 		child.handlers.session_start({}, target.ctx);
 		await pi.commands.pstack("on", ctx);
-		const childWayfinder = prompt(child, target.ctx);
+		const childWayfinder = await prompt(child, target.ctx);
 		expect(childWayfinder).toContain("wayfinder mode is on");
 		expect(childWayfinder).not.toContain("/skill:poteto-mode implement");
 		const childFns = skillHostFns({ ctx: () => target.ctx, piLoaded: () => loaded });
@@ -461,8 +461,8 @@ describe("Wayfinder mode", () => {
 		expect(content).toContain("wayfinder mode is on");
 		expect(content).not.toContain("/skill:poteto-mode implement");
 		expect(child.handlers.input({ text: "/skill:poteto-mode implement map.md" }, target.ctx)).toBeUndefined();
-		expect(prompt(child, target.ctx)).toContain("poteto mode is on");
-		expect(prompt(child, target.ctx)).not.toContain("wayfinder-implement");
+		expect(await prompt(child, target.ctx)).toContain("poteto mode is on");
+		expect(await prompt(child, target.ctx)).not.toContain("wayfinder-implement");
 		expect(child.handlers.agent_before_settle({}, target.ctx)).toBeUndefined();
 	});
 });

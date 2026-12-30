@@ -316,7 +316,7 @@ describe("gh flows", () => {
 		expect(ghFlowsEnabled("off", true)).toBe(false);
 	});
 
-	test("makeGhDetector caches within the TTL and re-probes after it", () => {
+	test("makeGhDetector caches within the TTL and re-probes after it", async () => {
 		let clock = 1_000;
 		let present = false;
 		let calls = 0;
@@ -327,13 +327,34 @@ describe("gh flows", () => {
 			},
 			() => clock,
 		);
-		expect(detect()).toBe(false);
+		expect(await detect()).toBe(false);
 		present = true;
-		expect(detect()).toBe(false);
+		expect(await detect()).toBe(false);
 		expect(calls).toBe(1);
 		clock += GH_PROBE_TTL_MS;
-		expect(detect()).toBe(true);
+		expect(await detect()).toBe(true);
 		expect(calls).toBe(2);
+	});
+
+	test("makeGhDetector shares one in-flight probe between concurrent callers", async () => {
+		let calls = 0;
+		let release!: (present: boolean) => void;
+		const probe = new Promise<boolean>((resolve) => {
+			release = resolve;
+		});
+		const detect = makeGhDetector(
+			() => {
+				calls += 1;
+				return probe;
+			},
+			() => 1_000,
+		);
+		const first = detect();
+		const second = detect();
+		expect(calls).toBe(1);
+		release(true);
+		expect(await Promise.all([first, second])).toEqual([true, true]);
+		expect(calls).toBe(1);
 	});
 
 	test("the shipped adapter follows the section rather than a static gh absence", () => {

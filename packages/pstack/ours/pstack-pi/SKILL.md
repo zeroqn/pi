@@ -29,7 +29,7 @@ Apply `unslop` within the local writing rules.
 | `Task` with `subagent_type: "poteto-agent"` | the spawn recipe below |
 | `Task` with `subagent_type: "comment-sicko"` | the same recipe with `pstack-comment-sicko` and `readonly=True` |
 | `Task` with `subagent_type: generalPurpose` | `rlm.spawn(brief, name=...)` with no definition, on the role the playbook names |
-| reading a delegate's answer | `await rlm.wait([child_id])` |
+| reading a finished delegate's answer | `await rlm.wait([child_id])`; it refuses while the child is still running |
 | resuming a delegate | `await rlm.send(text, child)`; a fresh child with the earlier report pasted in is the default |
 | `Grep`, `Glob` | `await grep(...)`, `await find(...)`, or `bash` with `rg` |
 | running a pstack skill by name | `await skill("<name>")` in a cell, or `/skill:<name>` typed by the human |
@@ -40,12 +40,23 @@ Apply `unslop` within the local writing rules.
 pstack never inlines a definition; it passes a path. On pi the definition is a skill, so read it and
 carry its body:
 
+Spawn every independent child in one cell, then end the turn. Completion notices start the next
+turn; `rlm.wait` refuses while a child is still running.
+
 ```python
 d = (await skill("pstack-poteto-agent"))["content"]
 brief = "Goal: <the goal>.\nScope: <files, pointers — never inlined context>\nReport: <what to return>"
 h = await rlm.spawn(d + "\n\n" + brief, name="poteto-1", model=roles["bug-fix"])
 print(h["child_id"], h["status"])          # running; the answer arrives as a message
+# spawn any other independent children here, then end the turn
+```
+
+When the completion notices arrive, collect in a later cell:
+
+```python
 w = await rlm.wait([h["child_id"]])        # its last assistant text, into the kernel
+# or, for one-off status while it is still running:
+await rlm.poll(h["child_id"])
 ```
 
 - **The model comes from the role the playbook names.** `bug-fix` spawns on `bug-fix`, an `arena

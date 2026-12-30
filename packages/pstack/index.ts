@@ -119,11 +119,11 @@ function availableModels(ctx: ExtensionContext): string[] {
  * The section, written into pi's structured sections. `undefined` is returned on purpose: a returned
  * `systemPrompt` replaces the whole prompt and drops every section another extension wrote.
  */
-function writeSection(
+async function writeSection(
 	event: { systemPromptOptions?: { sections?: unknown; skills?: unknown } },
 	ctx: ExtensionContext,
 	state: SessionState,
-): void {
+): Promise<void> {
 	applyVisibility(
 		Array.isArray(event.systemPromptOptions?.skills) ? (event.systemPromptOptions?.skills as unknown[]) : [],
 		state.mode,
@@ -142,7 +142,7 @@ function writeSection(
 		resolves: (ref) => resolves(ctx, ref.provider, ref.id),
 		offers: levelsOf(ctx),
 		warnings: state.warnings ?? [],
-		ghAvailable: (config.ghFlows ?? "auto") === "auto" ? ghDetector() : false,
+		ghAvailable: (config.ghFlows ?? "auto") === "auto" ? await ghDetector() : false,
 	});
 	const sections = event.systemPromptOptions?.sections;
 	if (sections && typeof sections === "object") {
@@ -414,7 +414,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 			}
 		});
 
-		target.on("before_agent_start", (event, ctx) => {
+		target.on("before_agent_start", async (event, ctx) => {
 			const key = sessionKey(ctx);
 			const state = stateFor(key);
 			const prompt = "prompt" in event ? event.prompt : undefined;
@@ -425,7 +425,7 @@ export default async function pstack(pi: ExtensionAPI): Promise<void> {
 				location: wayfinder.filePath,
 				enter: () => switchMode(target, ctx, state, "wayfinder"),
 			});
-			writeSection(event, ctx, state);
+			await writeSection(event, ctx, state);
 		});
 
 		target.on("agent_before_settle", (event: any, ctx: ExtensionContext) => {
