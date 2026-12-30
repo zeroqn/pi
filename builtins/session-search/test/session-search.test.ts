@@ -539,6 +539,50 @@ describe("session_search search mode", () => {
 		expect(textOf(await runSearch({ query: "NEEDLE-USER", days: 1 }, fakeCtx, deps))).not.toContain("sess-new-111");
 	});
 
+	test("cwd all builds candidates across many workspace directories and still filters scratch and journal files", async () => {
+		const iso = makeIsolatedAgent("multi-dir-batches");
+		const dirA = join(iso.sessions, "ws-a");
+		const dirB = join(iso.sessions, "ws-b");
+		const scratchDir = join(iso.sessions, "ws-hidden.scratch");
+		for (const dir of [dirA, dirB, scratchDir]) mkdirSync(dir, { recursive: true });
+		for (let i = 0; i < 40; i++) {
+			const name = String(i).padStart(2, "0");
+			writeJsonl(join(dirA, `a-${name}.jsonl`), [
+				makeHeader(`sess-a-${name}`, iso.work),
+				messageRow(`a${name}`, `unrelated ${name}`, null, "2026-12-20T00:00:01.000Z"),
+			]);
+			writeJsonl(join(dirB, `b-${name}.jsonl`), [
+				makeHeader(`sess-b-${name}`, iso.work),
+				messageRow(`b${name}`, `unrelated ${name}`, null, "2026-12-20T00:00:01.000Z"),
+			]);
+		}
+		writeJsonl(join(dirB, "zz-target.jsonl"), [
+			makeHeader("sess-batch-target", iso.work),
+			messageRow("t1", "BATCHED-MULTI-DIR-NEEDLE", null, "2026-12-20T00:00:02.000Z"),
+		]);
+		writeJsonl(join(dirB, "zz-target.jsonl.rlm-journal.jsonl"), [
+			makeHeader("sess-journal-decoy", iso.work),
+			messageRow("j1", "BATCHED-MULTI-DIR-NEEDLE", null, "2026-12-20T00:00:02.000Z"),
+		]);
+		writeJsonl(join(dirB, "zz-target.jsonl.scratch", "decoy.jsonl"), [
+			makeHeader("sess-scratch-decoy", iso.work),
+			messageRow("s1", "BATCHED-MULTI-DIR-NEEDLE", null, "2026-12-20T00:00:02.000Z"),
+		]);
+		writeJsonl(join(scratchDir, "hidden.jsonl"), [
+			makeHeader("sess-scratch-ws", iso.work),
+			messageRow("h1", "BATCHED-MULTI-DIR-NEEDLE", null, "2026-12-20T00:00:02.000Z"),
+		]);
+		const result = await runSearch({ query: "BATCHED-MULTI-DIR-NEEDLE", cwd: "all", days: 0 }, iso.ctx(), iso.deps());
+		const text = textOf(result);
+		expect(result.isError).toBe(false);
+		expect(text).toContain("sess-batch-target");
+		expect(text).toContain("(entry t1)");
+		expect(text).not.toContain("sess-journal-decoy");
+		expect(text).not.toContain("sess-scratch-decoy");
+		expect(text).not.toContain("sess-scratch-ws");
+		expect(result.details.hits).toBe(1);
+	});
+
 	test("thinking text is found, phrases cross newlines, matching is case-insensitive, and regex is opt-in", async () => {
 		const { deps } = makeDeps();
 		const thinking = textOf(await runSearch({ query: "NEEDLE-THINKING" }, fakeCtx, deps));

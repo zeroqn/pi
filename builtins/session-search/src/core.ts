@@ -5,7 +5,7 @@
  * this module never writes a file.
  */
 import { spawn } from "node:child_process";
-import { closeSync, lstatSync, openSync, readFileSync, readdirSync, readSync } from "node:fs";
+import { lstat, open, readFile, readdir, type FileHandle } from "node:fs/promises";
 import { homedir as osHomedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -101,23 +101,23 @@ function isMissingFsError(error: unknown): boolean {
 	return code === "ENOENT" || code === "ENOTDIR";
 }
 
-function readFirstLine(file: string): string | null {
-	let fd: number | null = null;
+async function readFirstLine(file: string): Promise<string | null> {
+	let handle: FileHandle | null = null;
 	try {
-		fd = openSync(file, "r");
+		handle = await open(file, "r");
 		const buffer = Buffer.alloc(FIRST_LINE_BYTES);
-		const bytes = readSync(fd, buffer, 0, buffer.length, 0);
-		if (bytes <= 0) return null;
-		const text = buffer.subarray(0, bytes).toString("utf8");
+		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+		if (bytesRead <= 0) return null;
+		const text = buffer.subarray(0, bytesRead).toString("utf8");
 		const newline = text.indexOf("\n");
 		return newline >= 0 ? text.slice(0, newline) : text;
 	} catch (error) {
 		if (isMissingFsError(error)) return null;
 		throw error;
 	} finally {
-		if (fd !== null) {
+		if (handle !== null) {
 			try {
-				closeSync(fd);
+				await handle.close();
 			} catch {}
 		}
 	}
@@ -134,9 +134,9 @@ function parseHeaderLine(line: string | null): JsonRecord | null {
 	}
 }
 
-function readDirEntries(dir: string) {
+async function readDirEntries(dir: string) {
 	try {
-		return readdirSync(dir, { withFileTypes: true });
+		return await readdir(dir, { withFileTypes: true });
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException | null)?.code;
 		if (code === "ENOENT" || code === "ENOTDIR") return [];
@@ -144,8 +144,8 @@ function readDirEntries(dir: string) {
 	}
 }
 
-function listWorkspaceDirs(sessionsRoot: string): string[] {
-	return readDirEntries(sessionsRoot)
+async function listWorkspaceDirs(sessionsRoot: string): Promise<string[]> {
+	return (await readDirEntries(sessionsRoot))
 		.filter((entry) => entry.isDirectory() && !entry.name.endsWith(".scratch"))
 		.map((entry) => join(sessionsRoot, entry.name))
 		.sort();
@@ -160,8 +160,8 @@ function hasScratchSegment(file: string, sessionsRoot: string): boolean {
 		.some((segment) => segment.endsWith(".scratch"));
 }
 
-function listSessionFileNames(dir: string): string[] {
-	return readDirEntries(dir)
+async function listSessionFileNames(dir: string): Promise<string[]> {
+	return (await readDirEntries(dir))
 		.filter(
 			(entry) =>
 				entry.isFile() &&
@@ -172,43 +172,56 @@ function listSessionFileNames(dir: string): string[] {
 		.sort();
 }
 
-function buildCandidates(options: {
+/** Runs `mapper` over `items` in fixed-size batches, preserving input order. */
+async function mapInBatches<T, R>(items: T[], batchSize: number, mapper: (item: T) => Promise<R>): Promise<R[]> {
+	const results: R[] = [];
+	for (let offset = 0; offset < items.length; offset += batchSize) {
+		const mapped = await Promise.all(items.slice(offset, offset + batchSize).map(mapper));
+		for (const value of mapped) results.push(value);
+	}
+	return results;
+}
+
+async function buildCandidates(options: {
 	sessionsRoot: string;
 	cwd: string;
 	days: number;
 	nowMs: number;
 	currentFile: string | null;
-}): SessionFileInfo[] {
+}): Promise<SessionFileInfo[]> {
 	const { sessionsRoot, cwd, days, nowMs, currentFile } = options;
-	const dirs = cwd === "all" ? listWorkspaceDirs(sessionsRoot) : [join(sessionsRoot, encodeCwd(cwd))];
+	const dirs = cwd === "all" ? await listWorkspaceDirs(sessionsRoot) : [join(sessionsRoot, encodeCwd(cwd))];
 	const cutoff = days > 0 ? nowMs - days * 86400_000 : null;
 	const resolvedCwd = cwd === "all" ? null : resolve(cwd);
-	const candidates: SessionFileInfo[] = [];
+	const files: string[] = [];
 	for (const dir of dirs) {
-		for (const name of listSessionFileNames(dir)) {
+		for (const name of await listSessionFileNames(dir)) {
 			const file = resolve(join(dir, name));
 			if (currentFile && file === resolve(currentFile)) continue;
 			if (hasScratchSegment(file, sessionsRoot)) continue;
-			let mtimeMs: number;
-			try {
-				const stat = lstatSync(file);
-				if (!stat.isFile()) continue;
-				mtimeMs = stat.mtimeMs;
-			} catch (error) {
-				if (isMissingFsError(error)) continue;
-				throw error;
-			}
-			if (cutoff !== null && mtimeMs < cutoff) continue;
-			const header = parseHeaderLine(readFirstLine(file));
-			if (!header) continue;
-			if (resolvedCwd !== null) {
-				if (typeof header.cwd !== "string" || resolve(header.cwd) !== resolvedCwd) continue;
-			}
-			const id = typeof header.id === "string" && header.id.length > 0 ? header.id : basename(file, ".jsonl");
-			candidates.push({ path: file, mtimeMs, header, id });
+			files.push(file);
 		}
 	}
-	return candidates;
+	const infos = await mapInBatches(files, 32, async (file): Promise<SessionFileInfo | null> => {
+		let mtimeMs: number;
+		try {
+			const stat = await lstat(file);
+			if (!stat.isFile()) return null;
+			mtimeMs = stat.mtimeMs;
+		} catch (error) {
+			if (isMissingFsError(error)) return null;
+			throw error;
+		}
+		if (cutoff !== null && mtimeMs < cutoff) return null;
+		const header = parseHeaderLine(await readFirstLine(file));
+		if (!header) return null;
+		if (resolvedCwd !== null) {
+			if (typeof header.cwd !== "string" || resolve(header.cwd) !== resolvedCwd) return null;
+		}
+		const id = typeof header.id === "string" && header.id.length > 0 ? header.id : basename(file, ".jsonl");
+		return { path: file, mtimeMs, header, id };
+	});
+	return infos.filter((info): info is SessionFileInfo => info !== null);
 }
 
 function defaultRunRg(args: string[], env: Record<string, string | undefined>): Promise<RgResult> {
@@ -425,10 +438,10 @@ function timestampMs(timestamp: string): number {
 	return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function parseSessionDocument(file: string): { header: JsonRecord | null; entries: JsonRecord[] } {
+async function parseSessionDocument(file: string): Promise<{ header: JsonRecord | null; entries: JsonRecord[] }> {
 	let raw: string;
 	try {
-		raw = readFileSync(file, "utf8");
+		raw = await readFile(file, "utf8");
 	} catch (error) {
 		if (isMissingFsError(error)) return { header: null, entries: [] };
 		throw error;
@@ -454,13 +467,13 @@ function parseSessionDocument(file: string): { header: JsonRecord | null; entrie
 	return { header, entries };
 }
 
-function collectHits(options: {
+async function collectHits(options: {
 	files: SessionFileInfo[];
 	queryFolded: string;
 	regex: RegExp | null;
 	includeTools: boolean;
 	limit: number;
-}): { hits: SearchHit[]; capCut: boolean } {
+}): Promise<{ hits: SearchHit[]; capCut: boolean }> {
 	const { files, queryFolded, regex, includeTools, limit } = options;
 	const suffixMaxMtime: number[] = new Array(files.length);
 	let runningMax = -Infinity;
@@ -479,7 +492,7 @@ function collectHits(options: {
 		}
 		const candidate = files[index];
 		scanned++;
-		const document = parseSessionDocument(candidate.path);
+		const document = await parseSessionDocument(candidate.path);
 		for (const entry of document.entries) {
 			if (entry.type !== "message") continue;
 			const entryId = typeof entry.id === "string" && entry.id.length > 0 ? entry.id : null;
@@ -530,11 +543,11 @@ function parseNumberParam(
 	return { value };
 }
 
-function resolveReadFile(options: {
+async function resolveReadFile(options: {
 	session: string;
 	sessionsRoot: string;
 	currentFile: string | null;
-}): { file: string } | { error: string } {
+}): Promise<{ file: string } | { error: string }> {
 	const { session, sessionsRoot, currentFile } = options;
 	const root = resolve(sessionsRoot);
 	const isCurrent = (file: string): boolean => currentFile !== null && resolve(file) === resolve(currentFile);
@@ -561,13 +574,13 @@ function resolveReadFile(options: {
 		}
 		let isFile = false;
 		try {
-			isFile = lstatSync(target).isFile();
+			isFile = (await lstat(target)).isFile();
 		} catch (error) {
 			if (!isMissingFsError(error)) throw error;
 			isFile = false;
 		}
 		if (!isFile) return { error: `session_search: "${session}" is not a regular session file.` };
-		const header = parseHeaderLine(readFirstLine(target));
+		const header = parseHeaderLine(await readFirstLine(target));
 		if (!header) {
 			return { error: `session_search: "${session}" is not a session transcript (line 1 is not a session header).` };
 		}
@@ -575,10 +588,10 @@ function resolveReadFile(options: {
 	}
 	const matches: string[] = [];
 	let forbidden: "own" | "scratch" | null = null;
-	for (const dir of listWorkspaceDirs(root)) {
-		for (const name of listSessionFileNames(dir)) {
+	for (const dir of await listWorkspaceDirs(root)) {
+		for (const name of await listSessionFileNames(dir)) {
 			const file = resolve(join(dir, name));
-			const header = parseHeaderLine(readFirstLine(file));
+			const header = parseHeaderLine(await readFirstLine(file));
 			if (!header || header.id !== session) continue;
 			if (hasScratchSegment(file, root)) {
 				forbidden ??= "scratch";
@@ -668,7 +681,7 @@ function renderReadEntry(entry: JsonRecord, branchNote: string | null): string {
 	return branchNote ? `${line}\n  (${branchNote})` : line;
 }
 
-function runRead(params: JsonRecord, sessionsRoot: string, currentFile: string | null): SearchResult {
+async function runRead(params: JsonRecord, sessionsRoot: string, currentFile: string | null): Promise<SearchResult> {
 	const session = params.session;
 	if (typeof session !== "string" || session.trim().length === 0) {
 		return fail('session_search: mode "read" requires a session id or absolute session file path.');
@@ -684,9 +697,9 @@ function runRead(params: JsonRecord, sessionsRoot: string, currentFile: string |
 	const before = beforeParsed.value;
 	const after = afterParsed.value;
 
-	const resolved = resolveReadFile({ session, sessionsRoot, currentFile });
+	const resolved = await resolveReadFile({ session, sessionsRoot, currentFile });
 	if ("error" in resolved) return fail(resolved.error);
-	const document = parseSessionDocument(resolved.file);
+	const document = await parseSessionDocument(resolved.file);
 	const headerId = typeof document.header?.id === "string" ? document.header.id : session;
 	const byId = new Map<string, JsonRecord>();
 	const childrenByParent = new Map<string, JsonRecord[]>();
@@ -916,7 +929,7 @@ async function runSearchMode(
 	const cwdLabel = cwd === "all" ? "all" : resolve(cwd);
 	const nowMs = deps.now();
 
-	const candidates = buildCandidates({
+	const candidates = await buildCandidates({
 		sessionsRoot,
 		cwd,
 		days,
@@ -930,7 +943,7 @@ async function runSearchMode(
 		env: deps.env,
 		runRg: deps.spawnRg,
 	});
-	const { hits, capCut } = collectHits({
+	const { hits, capCut } = await collectHits({
 		files: ordered,
 		queryFolded,
 		regex,
@@ -1003,7 +1016,7 @@ export async function runSearch(
 		const implicitRead =
 			mode === undefined && typeof record.session === "string" && record.entry_id !== undefined;
 		if (mode === "read" || implicitRead) {
-			return runRead(record, sessionsRoot, currentFile);
+			return await runRead(record, sessionsRoot, currentFile);
 		}
 		return await runSearchMode(record, ctx, resolvedDeps, sessionsRoot, currentFile);
 	} catch (error) {
