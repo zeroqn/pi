@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHost, type HostDeps } from "../host";
+import { createHost, SEARCH_TIMEOUT_MS, type HostDeps } from "../host";
 import piWebAccess, { webAccessAnswer } from "../host";
 import { CLOSE_MARKER, OPEN_MARKER, PREAMBLE } from "../guard";
 import type { WebConfig } from "../config";
@@ -143,6 +143,89 @@ describe("provider order and fallback (ticket 04)", () => {
 		expect(error.message).toMatch(/every provider failed for "q"/);
 		expect(error.message).toMatch(/duckduckgo: .*HTTP 500/);
 		expect(error.message).toMatch(/anysearch: .*HTTP 500/);
+	});
+
+	it("shares one deadline across the provider loop, so a later provider gets only the remaining time", async () => {
+		const realNow = Date.now;
+		const base = 1_700_000_000_000;
+		let offset = 0;
+		Date.now = () => base + offset;
+		try {
+			const seen: Array<{ url: string }> = [];
+			const fetchImpl = (async (input: RequestInfo | URL) => {
+				const url = String(input);
+				seen.push({ url });
+				if (url.includes("html.duckduckgo.com")) {
+					offset += 10_000;
+					return new Response("rate limited", { status: 429 });
+				}
+				// AnySearch reports the timeout budget it was handed.
+				throw Object.assign(new Error("aborted"), { name: "TimeoutError" });
+			}) as unknown as typeof fetch;
+			const host = createHost({ cwd: "/tmp", progress: () => {} }, { config, fetchImpl });
+			const error = (await host.web_search("q").catch((caught: unknown) => caught)) as Error;
+			expect(error.name).toBe("RuntimeError");
+			expect(error.message).toMatch(/duckduckgo: .*HTTP 429/);
+			expect(error.message).toMatch(/anysearch: .*timed out after 20000 ms/);
+			expect(seen).toHaveLength(2);
+		} finally {
+			Date.now = realNow;
+		}
+	});
+
+	it("does not start another provider once the shared deadline has expired", async () => {
+		const realNow = Date.now;
+		const base = 1_700_000_000_000;
+		let offset = 0;
+		Date.now = () => base + offset;
+		try {
+			const urls: string[] = [];
+			const fetchImpl = (async (input: RequestInfo | URL) => {
+				const url = String(input);
+				urls.push(url);
+				offset += SEARCH_TIMEOUT_MS;
+				return new Response("rate limited", { status: 429 });
+			}) as unknown as typeof fetch;
+			const host = createHost({ cwd: "/tmp", progress: () => {} }, { config, fetchImpl });
+			const error = (await host.web_search("q").catch((caught: unknown) => caught)) as Error;
+			expect(error.name).toBe("RuntimeError");
+			expect(error.message).toMatch(/duckduckgo: .*HTTP 429/);
+			expect(error.message).toMatch(/anysearch: shared 30000 ms budget exhausted/);
+			expect(urls).toHaveLength(1);
+			expect(urls[0]).toContain("html.duckduckgo.com");
+		} finally {
+			Date.now = realNow;
+		}
+	});
+
+	it("cancels the in-flight provider and stops the loop when the caller aborts", async () => {
+		const controller = new AbortController();
+		const urls: string[] = [];
+		let sawAbort = false;
+		const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			urls.push(url);
+			return await new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener(
+					"abort",
+					() => {
+						sawAbort = true;
+						reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }));
+					},
+					{ once: true },
+				);
+			});
+		}) as unknown as typeof fetch;
+		const host = createHost({ cwd: "/tmp", progress: () => {}, signal: controller.signal }, { config, fetchImpl });
+		const pending = host.web_search("q");
+		await Promise.resolve();
+		expect(urls).toHaveLength(1);
+		controller.abort();
+		const error = (await pending.catch((caught: unknown) => caught)) as Error;
+		expect(sawAbort).toBe(true);
+		expect(urls).toHaveLength(1);
+		expect(error.message).toMatch(/abort/i);
+		expect(error.message).not.toMatch(/timed out/);
 	});
 
 	it("clamps num_results rather than refusing it, and asks AnySearch for the clamped number", async () => {

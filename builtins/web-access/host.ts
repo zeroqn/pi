@@ -41,6 +41,7 @@ import {
 	composeChildGrants,
 	ensureGrantRecord,
 	installSshGrant,
+	signalOf,
 } from "./grants";
 import { decide, toEgressVerdict } from "./policy";
 import { installToolSeam, type ToolSeamPi } from "./tool-seam";
@@ -74,6 +75,7 @@ export type HostContext = {
 	cwd: string;
 	sessionFile?: string;
 	progress?: (text: string) => void;
+	signal?: AbortSignal;
 };
 
 export type SearchEnvelope = {
@@ -198,8 +200,8 @@ export function createHost(ctx: HostContext, deps: HostDeps = {}) {
 	const scratchDir = ctx.sessionFile ? `${ctx.sessionFile}.scratch` : `${tmpdir()}/pi-web-access`;
 	mkdirSync(scratchDir, { recursive: true });
 
-	async function runProvider(name: string, query: string, limit: number, signal?: AbortSignal): Promise<SearchResult[]> {
-		const options = { numResults: limit, timeoutMs: SEARCH_TIMEOUT_MS, signal, fetchImpl: deps.fetchImpl };
+	async function runProvider(name: string, query: string, limit: number, timeoutMs: number, signal?: AbortSignal): Promise<SearchResult[]> {
+		const options = { numResults: limit, timeoutMs, signal, fetchImpl: deps.fetchImpl };
 		if (name === "duckduckgo") return await searchDuckDuckGo(query, options);
 		if (name === "anysearch") return await searchAnySearch(query, { ...options, apiKey: config.anysearchApiKey });
 		throw webError("ValueError", `unknown provider "${name}"`);
@@ -224,10 +226,19 @@ export function createHost(ctx: HostContext, deps: HostDeps = {}) {
 			const errors: Record<string, string> = {};
 			let empty: { provider: string; results: SearchResult[] } | null = null;
 
+			const deadline = Date.now() + SEARCH_TIMEOUT_MS;
+			const signal = ctx.signal;
 			for (const name of order) {
+				if (signal?.aborted) throw signal.reason ?? webError("RuntimeError", "web_search aborted");
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) {
+					errors[name] = `shared ${SEARCH_TIMEOUT_MS} ms budget exhausted`;
+					ctx.progress?.(`web_search: ${name} skipped — shared ${SEARCH_TIMEOUT_MS} ms budget exhausted`);
+					continue;
+				}
 				ctx.progress?.(`web_search: ${name} — ${query.slice(0, 80)}`);
 				try {
-					const found = await runProvider(name, query, ask);
+					const found = await runProvider(name, query, ask, Math.max(1, remaining), signal);
 					const kept = found.filter((result) => matchesFilter(result.url, filter)).slice(0, limit);
 					if (kept.length > 0) {
 						ctx.progress?.(`web_search: ${name} answered with ${kept.length}`);
@@ -236,6 +247,7 @@ export function createHost(ctx: HostContext, deps: HostDeps = {}) {
 					errors[name] = found.length === 0 ? "no results" : `${found.length} results, none survived domain_filter`;
 					empty ??= { provider: name, results: kept };
 				} catch (error) {
+					if (signal?.aborted) throw signal.reason ?? error;
 					errors[name] = messageOf(error);
 					ctx.progress?.(`web_search: ${name} failed — ${messageOf(error).slice(0, 100)}`);
 				}
@@ -394,6 +406,7 @@ export function webAccessAnswer(input: SessionInput): ContributorAnswer {
 			cwd: input.cwd,
 			sessionFile: input.sessionFile,
 			progress: input.progress,
+			signal: signalOf(input.ctx),
 		}),
 		description: WEB_ACCESS_DESCRIPTION,
 		guidelines: WEB_ACCESS_GUIDELINES,
