@@ -27,13 +27,12 @@ import type { McpServerConfig } from "@earendil-works/pi-coding-agent";
 import type { LoadedServer } from "./config";
 
 /**
- * How long to wait for a newly registered server's tools to appear. pi waits 10s at startup; this was
- * raised to 30s by ticket 02, because a cold stdio server on a loaded host can take longer than a warm
- * one and a false "did not answer" is worse than a slower true answer.
+ * The shared budget for a cell's newly registered servers' tools to appear — one deadline across all
+ * of them, not per server. A cell must not wait sequentially on several slow servers.
  */
-export const DEFAULT_TOOL_WAIT_MS = 30_000;
+export const DEFAULT_TOOL_WAIT_MS = 10_000;
 
-/** How often to re-read `pi.getAllTools()` while waiting. Cheap; only ever one wait at a time. */
+/** How often to re-read `pi.getAllTools()` while waiting. Cheap; one poll per waiting server. */
 export const TOOL_POLL_MS = 25;
 
 
@@ -214,15 +213,18 @@ export type RegisterInput = {
  *
  * A name is added to `registered` **before** the registration is attempted, because both outcomes are
  * terminal for the session: a config `registerMcpServer` rejects is rejected identically on the next
- * cell, and a cell that names many servers must not re-notify about the same one every turn. A
- * registration that threw, and a wait that timed out, each go to `onProblem` and the loop continues;
- * the cell is never failed here, and its own call reports the real error.
+ * cell, and a cell that names many servers must not re-notify about the same one every turn. All
+ * reached servers register and wait concurrently under one shared deadline, so several slow servers
+ * cost one timeout rather than one per server. A registration that threw, and a wait that timed out,
+ * each go to `onProblem`; the cell is never failed here, and its own call reports the real error.
  *
  * Returns the names it registered-or-attempted this call, in config order (for tests and records).
  */
 export async function registerReachedServers(code: string, input: RegisterInput): Promise<string[]> {
 	const reached = serversReachedBy(code, input.servers);
-	const handled: string[] = [];
+	const timeoutMs = input.timeoutMs ?? DEFAULT_TOOL_WAIT_MS;
+	const deadline = Date.now() + timeoutMs;
+	const results: Promise<string>[] = [];
 	for (const name of reached) {
 		if (input.registered.has(name)) continue;
 		input.registered.add(name);
@@ -236,20 +238,25 @@ export async function registerReachedServers(code: string, input: RegisterInput)
 			input.onProblem(
 				`mcp-lazy: cannot register MCP server "${name}": ${error instanceof Error ? error.message : String(error)}`,
 			);
-			handled.push(name);
+			results.push(Promise.resolve(name));
 			continue;
 		}
-		const ready = await waitForTools(input.pi, mcpNamespace(name), {
-			...(input.signal ? { signal: input.signal } : {}),
-			...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+		const remainingMs = Math.max(1, deadline - Date.now());
+		const timeoutSignal = AbortSignal.timeout(remainingMs);
+		const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
+		const wait = waitForTools(input.pi, mcpNamespace(name), {
+			signal,
+			timeoutMs: remainingMs,
 			...(input.pollMs === undefined ? {} : { pollMs: input.pollMs }),
+		}).then((ready) => {
+			if (!ready) {
+				input.onProblem(
+					`mcp-lazy: MCP server "${name}" has not connected yet, so its tools are not registered — the call will fail until it does`,
+				);
+			}
+			return name;
 		});
-		if (!ready) {
-			input.onProblem(
-				`mcp-lazy: MCP server "${name}" has not connected yet, so its tools are not registered — the call will fail until it does`,
-			);
-		}
-		handled.push(name);
+		results.push(wait);
 	}
-	return handled;
+	return Promise.all(results);
 }

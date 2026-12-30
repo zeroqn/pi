@@ -174,6 +174,30 @@ describe("registerReachedServers", () => {
 		expect(problems[0]).toContain("Invalid MCP server");
 	});
 
+
+	it("waits for multiple slow servers under one shared timeout", async () => {
+		const pi = fakePi();
+		const problems: string[] = [];
+		const slowA: LoadedServer = { name: "slow-a", config: { command: "npx" } };
+		const slowB: LoadedServer = { name: "slow-b", config: { command: "npx" } };
+		const started = Date.now();
+		const handled = await registerReachedServers('tool("mcp__slow_a__x") tool("mcp__slow_b__y")', {
+			pi,
+			servers: [slowA, slowB],
+			registered: new Set<string>(),
+			onProblem: (text) => problems.push(text),
+			timeoutMs: 50,
+			pollMs: 5,
+		});
+		const elapsed = Date.now() - started;
+		expect(handled).toEqual(["slow-a", "slow-b"]);
+		expect(pi.calls.map((call) => call.name)).toEqual(["slow-a", "slow-b"]);
+		expect(problems).toHaveLength(2);
+		expect(problems.filter((text) => text.includes('"slow-a"'))).toHaveLength(1);
+		expect(problems.filter((text) => text.includes('"slow-b"'))).toHaveLength(1);
+		expect(elapsed).toBeLessThan(150);
+	});
+
 	it("registers nothing for a cell that names no server", async () => {
 		const pi = fakePi();
 		const handled = await registerReachedServers('print("hello")', {
