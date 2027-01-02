@@ -1,8 +1,14 @@
 # Pi Live Compact
 
+<p align="center">
+  <img src="docs/penro-v121-parity-matrix.png" alt="Live Compact × Penro Loop v1.2.1 跨四仓能力对齐矩阵" width="100%">
+</p>
+
 [English](README.en.md)
 
-**v0.4.0 · L3 成为主语义引擎，L2 转为高压时的无损兜底。** Pi Live Compact 通过 Pi 原生 `context_edit` 和 `usage` 回调管理上下文。L1 在工具结果入库前归档长文本，L3 邀请模型总结已完成的阶段，L2 在压力升高时把旧工具结果收为可取回原文的卡片。
+**v0.4.3 · 2027-01-02** L3 折叠通知会标明本次最多可提交几项变更。校验失败时，错误提示会列出可拆分的区间或算出摘要还需缩短多少 token，并显示剩余重试次数。同一回合两次被拒后暂停折叠。
+
+**L3 成为主语义引擎，L2 转为高压时的无损兜底。** Pi Live Compact 通过 Pi 原生 `context_edit` 和 `usage` 回调管理上下文。L1 在工具结果入库前归档长文本，L3 邀请模型总结已完成的阶段，L2 在压力升高时把旧工具结果收为可取回原文的卡片。
 
 - **全面对齐 Penro Loop v1.2.1**。`latest` 跨轮累计 `archiveMisses`，归档重访越多，折叠越谨慎。`resolvePiReserveTokens` 优先使用 Pi 的实时 `compaction` 设置，只有在实时设置不可用时才从磁盘读取并合并 `modelOverrides`。持久化会话在 `/reload` 后从 `counters.json`（上限 64 KiB）恢复累计值。`live_compact_context` 统一按读写方向校验参数，防止混用 `queries` 和 `changes`。
 - **L3 优先，L2 自适应启动**。混合模式根据可用窗口和 L3 状态设定起切线。低压时默认保护最近 2 个用户回合。单调保留规则修复了 48K 起切时的反转，压力上升不会让可剪裁的历史反而变少。L2 ↔ L3 双向冷却，常规剪裁为 L3 让路，让模型看到完整原文再总结。
@@ -10,7 +16,26 @@
 
 扩展不自行调用模型。模型接受折叠邀请会消耗正常的输出和后续请求额度。Pi 仍负责原生窗口压缩。
 
-## v0.3.4 论文 §4.2 原生 1M 全量实测（DeepSeek-V4.1-Flash · 306/306 完赛）
+## v0.4.2 论文 §4.2 原生 1M 全量实测（Penro Loop v1.2.1 + P0 修复 · DeepSeek-V4.1-Flash · K3.2 Flash 终判）
+
+对齐 **`arXiv:2612.27532` §4.2 Table 3**，Pi 1.7.0 + **DeepSeek-V4.1-Flash**（原生 `1,000K` 窗口、实价计量 `known_cloud`）完成「Stock 原版 vs `v0.4.2`」同窗配对全量实测（`React-8` 官方 Playwright + Vitest 核验；`LongDS-145` 统一由 **Kimi Code `K3.2 Flash` (`temp=1`)** 同口径 XML 终判；原始结构化数据见 [`docs/benchmark-pi-v042-1m.json`](docs/benchmark-pi-v042-1m.json)）：
+
+- **Multi-step SWE React-8 精度领先 `+5.50pp` + 峰值直降 `−37.3%`**：严格满分 **`0/8 → 2/8`（`S4 & S5` 连满 100%）**，`S1–S7` 全线 `≥ 95.5%`（前 7 阶均分 **`98.20%`** vs 原版 `92.04%`），8 阶均分 **`87.76%`**（vs 原版 `82.26%`）；S5 触发 `L3=4` 后水位从 `616.1K` 直降至 **`172.8K (−72%)`**，总输入 **`186.67M → 160.79M (−13.9%，省 2,588 万 Token)`**，端到端狂快 **37.4 分钟（`5,729.2s → 3,487.7s, −39.1%`）**，**`0` 原生大压缩**（原版 1 次）。
+- **LongDS-145 零误拒稳定运转**：P0 修复后全集 `L3=18` 次（LongDS `12` 次 + SWE `6` 次）**`0` 次** `Fold must be called alone` 锁死；LongDS-145 **`73/145`**（较 `v0.4.0` 的 `63/145` 回升 **`+10 题`**，其中 `football 31/42` 反超原版 `29/42`），KV **`98.72%`**，耗时 `4,313.3s` 略快于原版 `4,334.4s`；全集端到端快 **37.7 分钟（`−22.5%`）**。
+
+![Pi Live Compact v0.4.2 原生 1M 论文 §4.2 基准全量实测](docs/benchmark-pi-v042-ds41flash-1m.png)
+
+<details>
+<summary>历史版本基准 · v0.4.0（DS-V4.1-Flash 1M 实价/零成本）、v0.3.4（DS-V4.1-Flash 1M）、v0.3.3（model-a 1M &amp; 275K 双轨 612 轮）与 v0.3.0（前后端 64 场 &amp; HY4 Flash 1M 206 场）</summary>
+
+### v0.4.0 论文 §4.2 原生 1M 全量实测（DeepSeek-V4.1-Flash · K3.2 Flash 终判）
+
+原始结构化数据见 [`docs/benchmark-pi-v040-1m.json`](docs/benchmark-pi-v040-1m.json)：
+
+- **React-8 SWE（实价计量 `known_cloud`）**：8 阶连续均分 `98.88% (+16.62 pp vs 原版)`，终局 `S8 13.76% → 94.35%`，总输入 `−6.8%`、峰值 `542.8K (−44.8%)`、`0` 原生压缩；零成本 `flat` 组（`rentCost: () => 0`）连斩 `S4–S8` 连续 `5/8` 满分。
+- **LongDS-145（实价计量）**：`63/145`（`L1=21 / L2=0 / L3=32 / 0 原生压缩`），KV `99.32%`，峰值 `605.5K (−38.4%)`，未缓存 `2.17M`（低于原版）。
+
+### v0.3.4 论文 §4.2 原生 1M 全量实测（DeepSeek-V4.1-Flash · 306/306 完赛）
 
 对齐 **`arXiv:2612.27532` §4.2 Table 3**，Pi 1.7.0 + **DeepSeek-V4.1-Flash** 在 **原生 1,000K 窗口** 下完成完整 306 轮对比实测（`Multi-step SWE React-8` 16 阶段官方 Playwright + Vitest 实测打分 + `LongDS-145` 290 轮独立零温裁判 `GLM-5.3 Flash (temp=0)` XML 终判）：
 
@@ -18,9 +43,6 @@
 - **LongDS-145 零原生大压缩稳控与诚实披露**：原生有损大压缩 **`1 → 0 (-100%)`**，峰值 **`983.6K → 850.2K (-13.6%)`** 并在第 120 轮由 `L2+L3` 平滑回落至 `623K`（`KV 98.20%`）；合并双赛道 306 轮总输入 **`401.21M → 369.83M (-7.8%，净省 31.38M)`**。准确率 `86/145 (59.31%) → 79/145 (54.48%, -4.83 pp)`，其中 `5` 题差值发生在首个项目 `food`（前 33 轮 L2/L3 尚未触发前），中段 `football` 反超至 **`32/42 (76.2%)`**。
 
 ![Pi Live Compact v0.3.4 原生 1M 论文 §4.2 基准全量实测](docs/benchmark-pi-v034-ds41flash-1m.png)
-
-<details>
-<summary>历史版本基准 · v0.3.3（model-a 1M & 275K 双轨 612 轮）与 v0.3.0（前后端 64 场 & HY4 Flash 1M 206 场）</summary>
 
 ### v0.3.3 论文 §4.2 双轨实测（model-a · 原生 1M & 275K · 612 轮终判）
 
@@ -161,10 +183,10 @@ Pi 1.7.0 上，**HY4 Flash (`1M`)**、**GLM‑5.3 Flash (`200K`)** 与 **model-a
 
 | 项目 | 宿主 | 版本 | 安装方式 |
 | --- | --- | --- | --- |
-| [dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) | DSH | `v1.4.0` | `dsh plugin --profile web add dsh-live-compact` |
-| **pi-live-compact**（本仓库） | Pi (`@earendil-works/pi-coding-agent` `^1.5.2`) | `v0.4.0` | `pi install npm:pi-live-compact` |
-| codex-live-compact | Codex | `v0.3.0` | — |
-| agy-live-compact | Antigravity | `v0.3.0` | — |
+| [dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) | DSH | `v1.4.4` | `dsh plugin --profile web add dsh-live-compact` |
+| **pi-live-compact**（本仓库） | Pi (`@earendil-works/pi-coding-agent` `^1.5.2`) | `v0.4.3` | `pi install npm:pi-live-compact` |
+| [codex-live-compact](https://github.com/MerkyorLynn/codex-live-compact) | Codex | `v0.3.2` | `npx -y codex-live-compact@latest install` |
+| [agy-live-compact](https://github.com/MerkyorLynn/agy-live-compact) | Antigravity | `v0.3.2` | `npx -y agy-live-compact@latest install` |
 
 ### Pi 与 DSH 历史评测
 
@@ -176,9 +198,9 @@ Pi 1.7.0 上，**HY4 Flash (`1M`)**、**GLM‑5.3 Flash (`200K`)** 与 **model-a
 > 注：两仓均为 WebUniverse 固定 20 题 × 3 模型（60 题 / 1,173 项），但 **Pi 采用 20 题单臂连续持久化会话**、**DSH 采用每题独立会话串行**，各自仅与对应原版宿主对照，不跨宿主直接比较绝对通过率。
 
 
-## v0.4.0 计费模式与折叠条件
+## 计费模式与折叠条件
 
-`PI_LIVE_COMPACT_BILLING_MODE` 默认为 `auto`。零价卡、本地提供商和本地端点自动使用 `local`。经过本地代理访问付费服务时可设为 `metered`。包月服务可设为 `flat`。`local` 和 `flat` 用相对计算权重 `[10, 1, 25]` 评估 L1，所有预设都保留窗口紧急折叠，关闭按价格或累计成本触发的 L3。只有 L3 停用、暂停或不可用时，才在制动区间内启用 L2 兜底。
+`PI_LIVE_COMPACT_BILLING_MODE` 默认为 `auto`。零价卡、本地提供商和本地引擎始终按 `local` 处理。回环或内网代理上的模型若有明确的正价报价或费率，则按 `known_cloud` 计费，否则使用 `local`。代理未提供价格时，可用 `metered` 强制按量计费。包月服务可设为 `flat`。`local` 和 `flat` 用相对计算权重 `[10, 1, 25]` 评估 L1，所有预设都保留窗口紧急折叠，关闭按价格或累计成本触发的 L3。只有 L3 停用、暂停或不可用时，才在制动区间内启用 L2 兜底。
 
 未列入内置目录的云模型优先使用宿主报价，缺失时使用 `[1, 0.05, 5]`。输入收费但缓存读取价为零时，按目录比例或输入价的 5% 估算。`latest` 与 `experimental` 默认对未列出模型采用 λ=2。只统计输入不少于 4,096 token 的请求，连续 3 次未命中缓存时升至 3。符合条件的请求命中缓存或切换模型路线时，连续计数清零，λ 恢复为 2。
 

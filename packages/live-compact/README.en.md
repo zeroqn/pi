@@ -1,12 +1,27 @@
 # Pi Live Compact
 
-[中文](README.md) · v0.4.0 · Penro Loop v1.2.1
+<p align="center">
+  <img src="docs/penro-v121-parity-matrix.png" alt="Live Compact × Penro Loop v1.2.1 4-Repo Capability Alignment Matrix" width="100%">
+</p>
+
+[中文](README.md) · Penro Loop v1.2.1
+
+**v0.4.3 · 2027-01-02** Each L3 fold notice now states how many changes you can submit. If a fold fails, the error shows which ranges to split or how many tokens to cut, plus the remaining retry count. Two rejections still pause folding for the turn.
 
 **L3 is now the primary semantic engine. L2 is the lossless fallback under high pressure.** L1 archives long tool results on arrival. L3 invites the model to summarize completed stages. When space runs low, L2 can replace older results with cards that point back to the originals. Pi keeps the session history and handles native compaction.
 
 - **Full alignment with Penro Loop v1.2.1.** The `latest` preset accumulates `archiveMisses` across turns to slow folding when the model revisits archives. `resolvePiReserveTokens` uses Pi’s live `compaction` settings when available. Only the disk fallback merges `modelOverrides` across files. Persisted sessions restore totals from `counters.json` (64 KiB limit) on `/reload`. Unified validation in `live_compact_context` keeps read and write arguments separate.
 - **L3 gets the full context before routine L2 cuts.** The adaptive hybrid start threshold tracks the usable window and L3 availability. By default, L2 protects the last two user turns below 75% usage. Monotonic retention fixes the 48K reversal, so rising pressure no longer makes fewer rounds eligible. A mutual L2 ↔ L3 cooldown keeps routine cuts from trimming the material L3 is about to summarize.
 - **Local, zero-cost and flat-rate models accrue no phantom cloud rent.** Select the billing mode with `PI_LIVE_COMPACT_BILLING_MODE` and cap the window with `PI_LIVE_COMPACT_USABLE_WINDOW`. Both `local` and `flat` use `rentCost: () => 0` and weight L1 work with `LOCAL_COMPUTE_RATES = [10, 1, 25]`. Only window pressure triggers a fold, avoiding premature cache prefix breaks that can hurt time to first token (TTFT) and accuracy.
+
+## v0.4.2 Native 1M Paper §4.2 Benchmark (`Penro Loop v1.2.1` + P0 Hotfix · `DeepSeek-V4.1-Flash` · K3.2 Flash Judge)
+
+Aligned with **`arXiv:2612.27532` §4.2 Table 3**, Pi 1.7.0 + **DeepSeek-V4.1-Flash** (native `1,000K` window, metered `known_cloud`) completed paired Stock vs `v0.4.2` runs (`React-8` verified by official Playwright + Vitest; `LongDS-145` judged uniformly by **Kimi Code `K3.2 Flash` (`temp=1`)**; raw structured JSON in [`docs/benchmark-pi-v042-1m.json`](docs/benchmark-pi-v042-1m.json)):
+
+- **Multi-step SWE `React-8` (`+5.50 pp` & `−37.3%` peak)**: strict binary solves **`0/8 → 2/8` (`S4 & S5` `100%`)**, `S1–S7` mean **`98.20%`** vs Stock `92.04%`, 8-stage mean **`87.76%`** vs Stock `82.26%`; after `L3=4` in S5, context dropped **`616.1K → 172.8K (−72%)`**, cutting total input **`−13.9%` (`−25.9M` tokens)**, wall clock **`−39.1%` (`37.4 min` faster)**, and native compactions **`1 → 0`**.
+- **`LongDS-145` zero-lockup L3 & `−22.5%` combined runtime**: `L3=18` total folds (`12` LongDS + `6` SWE) with **`0`** `Fold must be called alone` rejections; `LongDS-145` scored **`73/145`** (`+10` vs `v0.4.0`, beating Stock on `football 31/42 vs 29/42`) at `98.72%` KV hit and slightly faster than Stock (`4,313s` vs `4,334s`), for **`−22.5%` (`37.7 min`) faster** combined runtime.
+
+![Pi Live Compact v0.4.2 Native 1M Paper §4.2 Benchmark](docs/benchmark-pi-v042-ds41flash-1m.png)
 
 ## Install
 
@@ -20,10 +35,10 @@ pi install npm:pi-live-compact
 
 | Project | Host | Version | Install |
 | --- | --- | --- | --- |
-| [dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) | DSH | `v1.4.0` | `dsh plugin --profile web add dsh-live-compact` |
-| **pi-live-compact** | Pi | `v0.4.0` | `pi install npm:pi-live-compact` |
-| codex-live-compact | Codex | `v0.3.0` | — |
-| agy-live-compact | Antigravity | `v0.3.0` | — |
+| [dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) | DSH | `v1.4.4` | `dsh plugin --profile web add dsh-live-compact` |
+| **pi-live-compact** | Pi | `v0.4.3` | `pi install npm:pi-live-compact` |
+| [codex-live-compact](https://github.com/MerkyorLynn/codex-live-compact) | Codex | `v0.3.2` | `npx -y codex-live-compact@latest install` |
+| [agy-live-compact](https://github.com/MerkyorLynn/agy-live-compact) | Antigravity | `v0.3.2` | `npx -y agy-live-compact@latest install` |
 
 ## Control the display
 
@@ -51,9 +66,9 @@ PI_LIVE_COMPACT_STATUS=0 pi
 
 Persisted sessions remember explicit status bar and panel choices alongside the preset, enablement and freeze state in the private shadow directory. In-memory sessions keep these choices until the session ends. Forks have independent settings and archives.
 
-## Billing modes and fold thresholds in v0.4.0
+## Billing modes and fold thresholds
 
-`PI_LIVE_COMPACT_BILLING_MODE` defaults to `auto`. A zero cost card, a local provider ID or a local endpoint selects `local`. Use `metered` for a paid cloud service behind a local proxy. Use `flat` for a subscription with no marginal token charge. Both `local` and `flat` keep L1 offloads and urgent L3 folds active across all presets. They use `[10, 1, 25]` as relative L1 weights and skip routine and price-cliff folds. L2 can step in only inside the braking band when L3 is disabled, paused or unavailable.
+`PI_LIVE_COMPACT_BILLING_MODE` defaults to `auto`. Zero-cost cards, local provider IDs and local engines select `local`. On a loopback or private proxy, an explicit positive price or rate selects `known_cloud`. Unpriced models stay `local`. Use `metered` to force metered billing when a proxy omits prices. Use `flat` for a subscription with no marginal token charge. Both `local` and `flat` keep L1 offloads and urgent L3 folds active across all presets. They use `[10, 1, 25]` as relative L1 weights and skip routine and price-cliff folds. L2 can step in only inside the braking band when L3 is disabled, paused or unavailable.
 
 Unlisted cloud models use the host tariff when available and `[1, 0.05, 5]` otherwise. For positive input costs with a zero cache-read price, the policy estimates the cache rate from the catalog ratio or 5% of the input rate. In automatic mode, `latest` and `experimental` start unlisted models at λ=2. Among requests with at least 4,096 input tokens, three consecutive requests without cache reads raise λ to 3. A cache hit on a qualifying request or a route change resets the streak and returns λ to 2.
 
@@ -112,14 +127,24 @@ Run `npm test` for the unit and integration suite. `npm run test:compat` checks 
 
 ## Benchmarks
 
+### v0.4.0 Native 1M Paper §4.2 Benchmark (`DeepSeek-V4.1-Flash` · K3.2 Flash Judge)
+
+Aligned with **`arXiv:2612.27532` §4.2 Table 3** (`1,000K` context window on Pi 1.7.0 + **DeepSeek-V4.1-Flash**; all four arms on LongDS-145 judged uniformly by **Kimi Code `K3.2 Flash` (`temp=1`)**; structured JSON in [`docs/benchmark-pi-v040-1m.json`](docs/benchmark-pi-v040-1m.json)):
+
+- **Multi-step SWE React-8 (metered `known_cloud`)**: new record **`98.88%`** continuous mean (`+16.62 pp` vs Stock `82.26%`, `+10.49 pp` vs `v0.3.4` `88.39%`; `S8` surged **`13.76% → 94.35%`**), total input **`186.67M → 174.01M (−6.8%)`**, peak context **`982.5K → 542.8K (−44.8%)`**, **`−41.0%` faster than `v0.3.4`**, and **`0`** native compactions.
+- **LongDS-145 (metered)**: **`L2=0 / L3=32 / 0 native compactions`**, peak **`983.6K → 605.5K (−38.4%)`**, **#1 KV cache hit `99.32%`**, uncached input **`2.17M` (`−48.8%` vs `v0.3.4`, lower than Stock)**, **`−28.3%` faster than `v0.3.4`**, **`63/145`** (`+14` over zero-cost `flat` arm `49/145`).
+- **Zero-cost `local/flat` mode (`rentCost: () => 0`)**: **`5/8` consecutive `100%` React-8 solves (`S4–S8`)**, `4,354.2s` (`−41%` vs `v0.3.4`), `L2=0`, `0` native compactions.
+
+![Pi Live Compact v0.4.0 Paper §4.2 native 1M benchmark](docs/benchmark-pi-v040-ds41flash-1m.png)
+
+<details>
+<summary>Earlier benchmarks · v0.3.4 (DS-V4.1-Flash 1M), v0.3.3 (model-a 1M &amp; 275K) and v0.3.0 (frontend/backend &amp; HY4 Flash 1M)</summary>
+
 The **v0.3.4** Paper §4.2 benchmark (`arXiv:2612.27532` Table 3) ran **306/306** native `1M` turns on Pi 1.7.0 + **DeepSeek-V4.1-Flash**:
 - **Multi-step SWE React-8**: strict binary pass rate jumped from **`0/8` to `4/8` (`+50.0 pp`)** (`100%` on S1–S4, `97.62%` on S5–S7, beating stock on all `8/8` stages), continuous mean **`82.26% → 88.39% (+6.13 pp)`**, total input **`-27.7%` (`-51.65M`)**, peak context **`982.5K → 385.1K (-60.8%)`**, and **`0`** native compactions (`1 → 0`).
 - **LongDS-145 & combined**: **`0`** native compactions (`1 → 0`), peak **`983.6K → 850.2K`** (`623K` after late L2+L3, `98.20%` KV), combined 306-turn input **`401.21M → 369.83M (-7.8%, -31.38M)`**. LongDS-145 accuracy was `79/145` vs stock `86/145` (`-4.83 pp`, with 5 of the 7-turn difference occurring in the first 33-turn `food` project before L2/L3 fired; `football` led stock `32/42` vs `28/42`).
 
 ![Pi Live Compact v0.3.4 Paper §4.2 native 1M benchmark](docs/benchmark-pi-v034-ds41flash-1m.png)
-
-<details>
-<summary>Earlier benchmarks · v0.3.3 (model-a 1M & 275K) and v0.3.0 (frontend/backend & HY4 Flash 1M)</summary>
 
 The **v0.3.3** Paper §4.2 benchmark (`arXiv:2612.27532` Table 3) covered 612 model-a runs across native `1M` and `275K` windows. LongDS-145 rose from `27.59%` to `49.66%` at `1M` (`+22.07 pp`, `+32` solved, `99.53%` KV, `0` native compactions) and from `37.24%` to `45.52%` at `275K` (`+8.28 pp`). See the [Chinese README](README.md) for test conditions, React-8 regressions, and earlier frontend and backend results.
 

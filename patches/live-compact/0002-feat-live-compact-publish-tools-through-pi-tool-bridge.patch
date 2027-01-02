@@ -1,4 +1,4 @@
-From 75d84261d2a90aa8d08b474b1dbfca6a969a0f1d Mon Sep 17 00:00:00 2001
+From c0454bc7aee5329e087e8b31eeeda6391ba639b3 Mon Sep 17 00:00:00 2001
 From: zeroqn <zeroqn@pm.me>
 Date: Mon, 28 Dec 2026 02:52:39 +0000
 Subject: [PATCH 2/3] feat(live-compact): publish tools through pi-tool-bridge
@@ -52,7 +52,7 @@ index 97f6061..d326718 100644
    };
  }
 diff --git a/packages/live-compact/src/extension.js b/packages/live-compact/src/extension.js
-index e8e754a..2c9c276 100644
+index bbc82a0..81381a1 100644
 --- a/packages/live-compact/src/extension.js
 +++ b/packages/live-compact/src/extension.js
 @@ -11,6 +11,50 @@ import { createRecallTool } from "./recall.mjs";
@@ -106,7 +106,7 @@ index e8e754a..2c9c276 100644
  function itemsFromProjection(entries) {
    const items = [];
    for (const entry of entries) {
-@@ -166,8 +210,14 @@ export default function piLiveCompact(pi) {
+@@ -164,8 +208,14 @@ export default function piLiveCompact(pi) {
    const config = settings();
    const hybrid = config.ingressOffload || config.stageFold;
    let state = sessionState();
@@ -121,7 +121,7 @@ index e8e754a..2c9c276 100644
  
    function controller(ctx) {
      if (!state.penro) {
-@@ -211,6 +261,7 @@ export default function piLiveCompact(pi) {
+@@ -209,6 +259,7 @@ export default function piLiveCompact(pi) {
      const manager = ctx?.sessionManager;
      const id = sessionIdOf(manager);
      state = sessionState(id);
@@ -129,7 +129,7 @@ index e8e754a..2c9c276 100644
      if (!manager) return;
      const { forked, isolated } = forkInfo(manager, event);
      state.unsafeFork = forked && !isolated;
-@@ -419,7 +470,7 @@ export default function piLiveCompact(pi) {
+@@ -417,7 +468,7 @@ export default function piLiveCompact(pi) {
          log({ event: "notice_failed", error: error.code || error.name });
        }
      });
@@ -138,7 +138,7 @@ index e8e754a..2c9c276 100644
    }
  
    function boundary(event, ctx, kind) {
-@@ -574,10 +625,41 @@ export default function piLiveCompact(pi) {
+@@ -572,10 +623,41 @@ export default function piLiveCompact(pi) {
    if (process.env.PI_LIVE_COMPACT_SETTLE_SWEEP === "1") {
      pi.on("agent_before_settle", (event, ctx) => boundary(event, ctx, "settle"));
    }
@@ -182,11 +182,11 @@ index e8e754a..2c9c276 100644
 +  });
  }
 diff --git a/packages/live-compact/src/penro-fold.js b/packages/live-compact/src/penro-fold.js
-index e6c5d96..6b61fe6 100644
+index b95e2ac..86052bb 100644
 --- a/packages/live-compact/src/penro-fold.js
 +++ b/packages/live-compact/src/penro-fold.js
-@@ -298,7 +298,7 @@ export function foldMessageTokens({ content }) {
-     (content ?? []).map(b => b.type === "text" ? b.text : JSON.stringify(b)).join("\n"));
+@@ -306,7 +306,7 @@ export function foldMessageTokens({ content }) {
+   return images * IMAGE_TOKENS + estimateTokens(parts.join("\n"));
  }
  
 -export function groupsOf(items, log) {
@@ -194,16 +194,16 @@ index e6c5d96..6b61fe6 100644
    const groups = [];
    for (let i = 0; i < items.length; i++) {
      const { message, sourceId } = items[i];
-@@ -310,7 +310,7 @@ export function groupsOf(items, log) {
-     const ids = [sourceId];
+@@ -319,7 +319,7 @@ export function groupsOf(items, log) {
      const messages = [message];
-     const tools = calls(message);
+     const dropped = isDroppedAssistant(message);
+     const tools = dropped ? [] : calls(message);
 -    const maintenance = tools.length > 0 && tools.every(c => c.name === "live_compact_context");
 +    const direct = tools.length > 0 && tools.every(c => c.name === "live_compact_context");
      const pending = new Map(tools.map(c => [c.id, c.name]));
      let complete = message.role === "assistant" && Array.isArray(message.content)
-       && pending.size === tools.length && !["aborted", "error", "length"].includes(message.stopReason);
-@@ -330,6 +330,8 @@ export function groupsOf(items, log) {
+       && pending.size === tools.length && !dropped && message.stopReason !== "length";
+@@ -339,6 +339,8 @@ export function groupsOf(items, log) {
      }
      complete &&= pending.size === 0 && ids.every(Boolean) &&
        messages.every(m => Array.isArray(m.content) && !m.content.some(b => b.type === "image"));
@@ -212,14 +212,15 @@ index e6c5d96..6b61fe6 100644
      const kind = message.role === "user" ? "user" : checkpointId(message) ? "summary" : "work";
      const tokens = messages.reduce((sum, m) => sum + foldMessageTokens(m), 0);
      const group = { id: (kind === "summary" ? "x" : "r") + sourceId, kind, ids, messages, complete, tokens, maintenance };
-@@ -373,10 +375,11 @@ function hasUnpairedCalls(groups) {
+@@ -383,11 +385,12 @@ function hasUnpairedCalls(groups) {
    return pending.size > 0;
  }
  
 -export function soloCall(groups, callId, completed = false) {
 +export function soloCall(groups, callId, completed = false, bridged = false) {
    const group = groups.at(-1);
-   const outer = calls(group?.messages[0]);
+   const head = group?.messages[0];
+   const outer = isDroppedAssistant(head) ? [] : calls(head);
 -  if (!callId || outer.length !== 1 || outer[0].id !== callId || outer[0].name !== "live_compact_context" ||
 +  if (!callId || outer.length !== 1 || outer[0].id !== callId ||
 +      (!bridged && outer[0].name !== "live_compact_context") ||
@@ -227,7 +228,7 @@ index e6c5d96..6b61fe6 100644
        (completed && (!group.complete || group.messages[1].isError)) ||
        hasUnpairedCalls(groups.slice(0, -1))) {
 diff --git a/packages/live-compact/src/penro-session.js b/packages/live-compact/src/penro-session.js
-index eed2ca9..6689bcd 100644
+index fbd3caf..de8c07d 100644
 --- a/packages/live-compact/src/penro-session.js
 +++ b/packages/live-compact/src/penro-session.js
 @@ -33,10 +33,10 @@ function attemptedRange({ budget, spans }, ids) {
@@ -321,7 +322,7 @@ index eed2ca9..6689bcd 100644
      const key = prefixKey(groups);
      // configure() refreshes pressure and peak usage independently. A second
      // callback cannot create another economic step or replace a scoped offer.
-@@ -620,13 +632,14 @@ export class PenroSessionController {
+@@ -620,14 +632,15 @@ export class PenroSessionController {
      }
    }
  
@@ -332,23 +333,24 @@ index eed2ca9..6689bcd 100644
      if (this.foldPaused()) throw Error(PAUSED);
 -    const groups = groupsOf(items);
 +    const groups = groupsOf(items, undefined, this.bridgeCalls);
+     let validating = false;
      try {
 -      const active = soloCall(groups, callId);
 +      const active = soloCall(groups, callId, false, bridged);
 +      if (bridged) this.recordBridgeCall(active.ids[0], active.messages[0].content.find(b => b.type === "toolCall"), "fold");
-       if (this.intent || !this.grant || this.grant.key !== prefixKey(groups.slice(0, -1))) throw Error("No current fold notice");
-       const { bypass } = this.grant;
-       const plans = planFold(groups, this.grant, changes);
-@@ -645,7 +658,7 @@ export class PenroSessionController {
-         throw Error("Insufficient net saving after maintenance exchange");
+       if (this.intent || !this.grant || this.grant.key !== prefixKey(groups.slice(0, -1))) {
+         throw Error("No current fold notice (grant expired, already used, or paused for this turn; wait for a new <live_compact_notice> and continue the task normally).");
        }
+@@ -654,7 +667,7 @@ export class PenroSessionController {
+       }
+       validating = false;
        archivePlans(plans, state);
 -      this.intent = { callId, active: active.id, plans, key: this.grant.key, exchangeBudget, minimumSaving };
 +      this.intent = { callId, active: active.id, plans, key: this.grant.key, bridged, exchangeBudget, minimumSaving };
        this.grant = undefined;
        return receipt;
      } catch (error) {
-@@ -664,8 +677,8 @@ export class PenroSessionController {
+@@ -686,8 +699,8 @@ export class PenroSessionController {
    }
  
    commitIntent(intent, event, items, state) {

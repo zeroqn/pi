@@ -1,3 +1,19 @@
+## 0.4.3 (2027-01-02)
+
+- L3 折叠校验失败时，提示实际提交数量、可拆分的区间或净节省缺口，并给出摘要长度建议和剩余重试次数。同一回合连续两次被拒后仍会暂停折叠。
+- 折叠通知显示本次可提交的变更数，常规最多 4 项，紧急或触发价格阶梯时最多 8 项。
+- 感谢 @Augus1217 在 [PR #17](https://github.com/MerkyorLynn/pi-live-compact/pull/17) 中将 GitHub Actions 升级至 v7。
+
+## 0.4.2 (2027-01-01)
+
+- **P0** 修复 L3 折叠在流式回复中断（Esc/Ctrl-C、回合超时）或出错后失效的问题。只要一条助手消息（`stopReason: "aborted"` 或 `"error"`）含未执行的 `toolCall`，`soloCall()` 就会拒绝该会话后续所有单独的 `live_compact_context fold` 调用，报错 `Fold must be called alone`。现在配对检查跳过这些消息，并保留 `complete: false`，避免 Pi 的 `transformMessages` 移除折叠检查点。
+
+## 0.4.1 (2026-12-30)
+
+- **#14** L3 每张图片固定估算为 1,200 token，避免 Base64 长度导致冷却期间误触发紧急折叠。
+- **#15** `auto` 按模型区分同一回环或内网代理上的付费与未标价服务。明确的正价按云端计费，零价卡、本地提供商和本地引擎仍使用 `local`。
+- **#16** `npm test` 和直接运行 `node --test test/*.test.mjs` 默认使用临时日志。Windows 缺少符号链接权限时跳过对应测试。
+
 ## 0.4.0 (2026-12-29)
 
 **Pi Live Compact v0.4.0 将 L3 提升为主语义引擎，L2 转为高压时的无损兜底。**

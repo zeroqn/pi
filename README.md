@@ -95,10 +95,10 @@ pi install .                   # this repo's root: disk-loaded extensions, plus 
 
 `packages/live-compact/` is a vendored tree from
 [MerkyorLynn/pi-live-compact](https://github.com/MerkyorLynn/pi-live-compact), currently upstream
-[v0.4.0](https://github.com/MerkyorLynn/pi-live-compact/releases/tag/v0.4.0) (`a82f792203610e4072c9f2e9dc1a8a505bf0a0cb`)
+[v0.4.3](https://github.com/MerkyorLynn/pi-live-compact/releases/tag/v0.4.3) (`efa1572987446758a609b96fa1b0cc68fd08bf8e`)
 plus three local patches. Local patches stay applied in `packages/live-compact/`. Their exported
 snapshots live in [`patches/live-compact/`](patches/live-compact/), in series order (`0001` to `0003`)
-against pristine v0.4.0. `patches/live-compact/UPSTREAM` records the upstream tag and commit.
+against pristine v0.4.3. `patches/live-compact/UPSTREAM` records the upstream tag and commit.
 
 `main` and upstream have no merge base: earlier syncs were one-parent file copies, and the initial
 `--squash` import was moved from `builtins/live-compact` to `packages/live-compact`. Plain subtree
